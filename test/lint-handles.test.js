@@ -409,3 +409,58 @@ test("handle-source-unread: the reference parts with handles lint clean", async 
     expect(unreadFindings(part)).toEqual([]);
   }
 });
+
+// Feedback #289: the view turned the whole posed hand by a parameter derive never read (a
+// hang-loose swivel), so the meshes turned and every dot, posed by derive, stayed behind.
+const swivelPart = ({ place = (s, p, d) => d.finger.place(s, "pip", { from: "rest" }).rotateAbout({ axis: "Z", deg: p.swivel, through: [0, 0, 0] }), handle = {}, derive } = {}) => ({
+  meta: { title: "T" },
+  defaults: { mcp: 10, pip: 20, swivel: 0, gap: 4 },
+  parameters: [{ id: "s", title: "S", controls: ["mcp", "pip", "swivel", "gap"].map((key) => ({ key, label: key, min: 0, max: 90, step: 1 })) }],
+  derive: derive ?? ((p) => ({ finger: mkLimb(p) })),
+  parts: { link: { views: { posed: place }, build: (k) => k.box({ size: [1, 1, 1] }) } },
+  views: { posed: { label: "Posed" } },
+  handles: { finger: { on: "finger", drag: "angles", params: ["mcp", "pip"], ...handle } },
+});
+const motionFindings = (part) => { const r = lintPart(part); return [...r.errors, ...r.warnings, ...r.notes].filter((f) => f.rule === "handle-view-motion"); };
+
+test("handle-view-motion (warning): a placement moves the posed result by a param derive does not read", () => {
+  const fs = motionFindings(swivelPart());
+  expect(rulesOf(fs)).toEqual(["handle-view-motion"]);
+  expect(fs[0].severity).toBe("warning");
+  expect(fs[0].path).toBe("views.posed");
+  expect(fs[0].message).toMatch(/"swivel"/);
+  expect(fs[0].message).toMatch(/"link"/);
+  expect(fs[0].message).toMatch(/"finger"/);
+  expect(fs[0].hint).toMatch(/derive/);
+});
+
+test("handle-view-motion: the motion moved into derive clears it", () => {
+  const derive = (p) => ({ finger: mkLimb(p), swivel: p.swivel });
+  expect(motionFindings(swivelPart({ derive }))).toEqual([]);
+});
+
+test("handle-view-motion: a param read inside the posed frame (before place) is not motion", () => {
+  const place = (s, p, d) => d.finger.place(s.translate([p.gap, 0, 0]), "pip", { from: "rest" });
+  expect(motionFindings(swivelPart({ place }))).toEqual([]);
+});
+
+test("handle-view-motion: a param the handle's own point reads moves the dot too", () => {
+  const place = (s, p) => s.translate([p.gap, 0, 0]);
+  const handle = { on: undefined, point: (p) => [p.gap, 0, 0], drag: "point", params: ["gap"] };
+  expect(motionFindings({ ...swivelPart({ place }), handles: { g: handle } })).toEqual([]);
+});
+
+test("handle-view-motion: a view that shows no handle stays quiet", () => {
+  const part = swivelPart({ handle: { views: ["other"] } });
+  part.views = { ...part.views, other: { label: "Other" } };
+  expect(motionFindings(part)).toEqual([]);
+});
+
+test("handle-view-motion: every bundled part with handles lints clean", async () => {
+  const { readdirSync } = await import("node:fs");
+  for (const f of readdirSync(new URL("../src/parts/", import.meta.url)).filter((x) => x.endsWith(".js"))) {
+    const part = (await import(`../src/parts/${f.slice(0, -3)}.js`)).default;
+    if (!part?.handles) continue;
+    expect([f, motionFindings(part)]).toEqual([f, []]);
+  }
+});

@@ -1043,6 +1043,12 @@ Some `k.implicit` results carry a few folded triangles on rims and tapers, for e
 - **Cause:** No view's sub-parts read the derived key the handle sits on, usually because one value has two names: `on: "indexLimb"` over a placement that reads `d.poses.index`. With no view reading the source, the view rule cannot tell which views draw it, so it skips that test ([AUTHORING-PARTS.md](AUTHORING-PARTS.md) "When a handle shows"). A one-function `derive` then makes the pose params relevant in every view that reads any derived value.
 - **Fix:** Declare `views: ["<posed view>"]` on the handle, or keep one name for the value and read it in the placement under the name `on` uses.
 
+## handle-view-motion
+
+- **Symptom:** In Pose mode the part turns or swings (an animation, a slider), but its drag dots and bones stay where they were, so they float off the mesh. `handle-view-motion` warns, naming the view, the sub-parts, the parameters and the handles.
+- **Cause:** The view's placement moves the piece after the posed limb has placed it, by a parameter `derive` does not read: `views: { pose: (s, p, d) => d.finger.place(s, "pip", { from: "rest" }).rotateAbout({ axis: "Z", deg: p.swivel, through: [0, 0, 0] }) }`. A handle's point comes from `derive` (or its `point`), never from a placement ([AUTHORING-PARTS.md](AUTHORING-PARTS.md) "Where it is").
+- **Fix:** Move the motion into `derive`. For a whole posed body, make the turn the root limb's first joint, so every limb on it carries the turn ([domains/kinematics.md](domains/kinematics.md) "Turning a whole posed body"), and drop the extra transform from the placements. A parameter read inside the posed frame (`d.arm.place(s.translate([p.gripper, 0, 0]), "wrist")`) does not move the piece away from its dots, and lint does not flag it.
+
 # Hardware library
 
 Reserved for `hardware-*` patterns (issue #30). No entries yet.
