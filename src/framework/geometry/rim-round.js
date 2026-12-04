@@ -17,6 +17,8 @@
 // Work is per region (`cs.decompose()`): erosion never merges regions, so offsetting
 // each region alone is exact and keeps every match local.
 
+import { TOL } from "./mesh-fillet.js";
+
 const AREA_EPS = 1e-10; // × D²: the most negative a band/cap triangle may be (float noise)
 const SUM_TOL = 1e-7; //   × max(|A(lower)|, D²): band/cap area-sum tolerance
 
@@ -245,4 +247,36 @@ export function stitchRimRound(wasm, cs, { z0, h, top, bottom, profile, arcSegs 
     triRun: Uint32Array.from(R),
     bandLoops,
   };
+}
+
+const SELECTOR_KEYS = new Set(["inPlane", "at"]);
+
+// Which rims of the prism [z0, z0 + h] over `cs` does a fillet/chamfer call ask for?
+// null means "not a plain rim request": the caller uses the swept mesh fillet.
+export function rimRequest(selector, { z0, h, cs, r, sharpDeg = 20 }) {
+  let top, bottom;
+  if (selector == null) {
+    const lim = (sharpDeg * Math.PI) / 180;
+    for (const poly of cs.toPolygons()) {
+      let n = poly.length;
+      if (n > 1 && poly[0][0] === poly[n - 1][0] && poly[0][1] === poly[n - 1][1]) n--;
+      for (let i = 0; i < n; i++) {
+        const a = poly[(i + n - 1) % n], b = poly[i], c = poly[(i + 1) % n];
+        const ux = b[0] - a[0], uy = b[1] - a[1], vx = c[0] - b[0], vy = c[1] - b[1];
+        const turn = Math.abs(Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy));
+        if (turn > lim) return null;
+      }
+    }
+    top = bottom = true;
+  } else {
+    if (typeof selector !== "object" || Array.isArray(selector)) return null;
+    if (selector.inPlane !== "XY") return null;
+    for (const k of Object.keys(selector)) if (!SELECTOR_KEYS.has(k)) return null;
+    const c = selector.at ?? 0;
+    top = Math.abs(c - (z0 + h)) <= TOL;
+    bottom = Math.abs(c - z0) <= TOL;
+    if (top === bottom) return null; // neither, or a zero-height prism
+  }
+  const fits = top && bottom ? 2 * r < 0.95 * h : r < h;
+  return fits ? { top, bottom } : null;
 }

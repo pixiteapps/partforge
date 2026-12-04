@@ -2,8 +2,8 @@
 // round (boolean-free fast path) uses exactly the points the sweep does.
 import { beforeAll, describe, expect, it } from "vitest";
 import Module from "manifold-3d";
-import { blendSegs, rimProfile } from "../src/framework/geometry/mesh-fillet.js";
-import { stitchRimRound } from "../src/framework/geometry/rim-round.js";
+import { blendSegs, rimProfile, TOL } from "../src/framework/geometry/mesh-fillet.js";
+import { rimRequest, stitchRimRound } from "../src/framework/geometry/rim-round.js";
 
 describe("rimProfile", () => {
   it("fillet matches the sweep's cross-section", () => {
@@ -113,6 +113,9 @@ describe("stitchRimRound", () => {
     expect(res.out.bandLoops.length).toBe(2);
     const runs = new Set(res.out.triRun);
     for (const k of [0, 1, 2]) expect(runs.has(k)).toBe(true);
+    const perim = 64 * 2 * 10 * Math.sin(Math.PI / 64);
+    const area = 0.5 * 64 * 100 * Math.sin((2 * Math.PI) / 64);
+    expect(relErr(res.volume, area * 6 - 2 * (1 - Math.PI / 4) * 1 * perim)).toBeLessThan(2e-3);
   });
 
   it("frame with island", () => {
@@ -124,6 +127,19 @@ describe("stitchRimRound", () => {
     expect(res.status).toBe("NoError");
     expect(res.components).toBe(2);
     expect(res.genus).toBe(res.plainGenus);
+    // outer 160 + hole 120 + island 40 of rounded rim; area 1600 - 900 + 100
+    expect(relErr(res.volume, 800 * 4 - (1 - Math.PI / 4) * 0.25 * 320)).toBeLessThan(2e-3);
+  });
+
+  it("plate with two separated holes", () => {
+    const res = stitch(
+      [rect(0, 0, 40, 30), rect(8, 12, 14, 18).reverse(), rect(26, 12, 32, 18).reverse()],
+      filletOpts(0.5, { h: 4 }),
+    );
+    expect(res.out).not.toBeNull();
+    expect(res.status).toBe("NoError");
+    expect(res.out.bandLoops.length).toBe(3);
+    expect(res.genus).toBe(2);
   });
 
   it("chamfer box, both rims, is exact", () => {
@@ -177,5 +193,55 @@ describe("stitchRimRound", () => {
     expect(dumb).toBeNull();
     expect(created.size).toBeGreaterThan(2);
     for (const c of created) expect(deleted.has(c)).toBe(true);
+  });
+});
+
+describe("rimRequest", () => {
+  const cs = (contours) => new wasm.CrossSection(contours);
+  const sq = () => cs([rect(0, 0, 10, 10)]);
+  const base = { z0: 0, h: 16, r: 1 };
+  const withCs = (contours, fn) => { const c = cs(contours); try { return fn(c); } finally { c.delete?.(); } };
+
+  it("picks the rim", () => {
+    withCs([rect(0, 0, 10, 10)], (c) => {
+      const o = { ...base, cs: c };
+      expect(rimRequest({ inPlane: "XY", at: 16 }, o)).toEqual({ top: true, bottom: false });
+      expect(rimRequest({ inPlane: "XY", at: 16 + TOL / 2 }, o)).toEqual({ top: true, bottom: false });
+      expect(rimRequest({ inPlane: "XY", at: 0 }, o)).toEqual({ top: false, bottom: true });
+      expect(rimRequest({ inPlane: "XY" }, o)).toEqual({ top: false, bottom: true });
+      expect(rimRequest({ inPlane: "XY", at: 8 }, o)).toBeNull();
+      expect(rimRequest({ inPlane: "XY", at: 16 + 10 * TOL }, o)).toBeNull();
+      expect(rimRequest({ inPlane: "XY", at: 5 }, { ...o, z0: 5, h: 3 })).toEqual({ top: false, bottom: true });
+    });
+  });
+
+  it("rejects other selectors", () => {
+    withCs([rect(0, 0, 10, 10)], (c) => {
+      const o = { ...base, cs: c };
+      expect(rimRequest({ dir: "Z" }, o)).toBeNull();
+      expect(rimRequest({ inPlane: "XY", at: 16, near: [0, 0, 16] }, o)).toBeNull();
+      expect(rimRequest({ inPlane: "XY", at: 16, dir: "X" }, o)).toBeNull();
+      expect(rimRequest({ inPlane: "XZ" }, o)).toBeNull();
+      expect(rimRequest(() => true, o)).toBeNull();
+    });
+  });
+
+  it("selector-free needs a smooth outline", () => {
+    withCs([ngon(64, 10)], (c) => expect(rimRequest(null, { ...base, cs: c })).toEqual({ top: true, bottom: true }));
+    withCs([ngon(64, 10)], (c) => expect(rimRequest(undefined, { ...base, cs: c })).toEqual({ top: true, bottom: true }));
+    withCs([rect(0, 0, 10, 10)], (c) => expect(rimRequest(null, { ...base, cs: c })).toBeNull());
+  });
+
+  it("fit rules", () => {
+    withCs([rect(0, 0, 10, 10)], (c) => {
+      const o = { z0: 0, h: 10, cs: c };
+      expect(rimRequest({ inPlane: "XY", at: 10 }, { ...o, r: 10 })).toBeNull();
+      expect(rimRequest({ inPlane: "XY", at: 10 }, { ...o, r: 9.9 })).toEqual({ top: true, bottom: false });
+    });
+    withCs([ngon(64, 10)], (c) => {
+      const o = { z0: 0, h: 10, cs: c };
+      expect(rimRequest(null, { ...o, r: 0.48 * 10 })).toBeNull();
+      expect(rimRequest(null, { ...o, r: 0.45 * 10 })).toEqual({ top: true, bottom: true });
+    });
   });
 });

@@ -48,7 +48,7 @@
 import { sweepSeedFrame } from "./sweep.js";
 import { segsForSagitta } from "./circle-segs.js";
 
-const TOL = 1e-4;            // selector / coplanarity tolerance (mm)
+export const TOL = 1e-4;            // selector / coplanarity tolerance (mm)
 const WELD = 1e6;            // vertex weld quantization (1/WELD mm grid)
 const COLLINEAR_DEG = 0.1;   // joints straighter than this extend a line run
 const SMOOTH_MAX_DEG = 30;   // joints turning more than this are corners (chain ends)
