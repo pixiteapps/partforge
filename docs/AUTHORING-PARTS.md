@@ -3370,6 +3370,14 @@ Both read derived values only. A handle never reads built geometry (a face, an e
 mesh point): the solver calls `derive` many times a frame, never the kernel. Keep the
 point a pure function, like `derive` itself.
 
+**A view's placement never moves a handle.** The dot sits where `derive` (or `point`)
+says, whatever the sub-part's placement in that view does to the mesh. So any motion a
+placement adds on top of what `derive` posed (a turn of the whole body, a swing, an
+offset driven by a parameter) moves the mesh and leaves its dots behind. Motion the
+handles must follow belongs in `derive`: for a posed limb, make a whole-body turn the
+root limb's first joint (kinematics.md, "Turning a whole posed body"), and keep the
+placement to `place(s, joint, { from: "rest" })`. Lint warns (`handle-view-motion`).
+
 ### What it drives: `params`
 
 `params` lists the numeric parameters the drag may write (each a numeric key of
@@ -3676,7 +3684,7 @@ not a non-empty string), `handle-point-throws`,
 `handle-unknown-param`, `handle-unknown-view` (a `views` entry that is not a key of
 `views`), the limb rules `handle-param-count`, `handle-aim-toward` and
 `handle-unknown-joint` (all errors), and the warnings `handle-inert`, `handle-axis-moves`
-`handle-crowded`, `handle-limb-per-joint`, `handle-source-unread` and `handle-joint-range`. `handle-source-unread` warns when no view's sub-parts read a handle's source and it shows in two or more views ("When a handle shows"). `handle-joint-range` warns when an `angles` handle's `joints` entry is driven by a slider whose `min`/`max` reaches past its joint's range (a hinge's `range / scale`, a ball's `±cone`): a drag stops at the joint's own range, so set the slider's range to it. `handle-inert` nudges each listed param one step at the defaults, and
+`handle-crowded`, `handle-limb-per-joint`, `handle-source-unread`, `handle-view-motion` and `handle-joint-range`. `handle-view-motion` warns when, in a view that shows handles, a placement moves a piece a handle sits on by a parameter `derive` does not read, after the posed limb has placed it ("Where it is"). `handle-source-unread` warns when no view's sub-parts read a handle's source and it shows in two or more views ("When a handle shows"). `handle-joint-range` warns when an `angles` handle's `joints` entry is driven by a slider whose `min`/`max` reaches past its joint's range (a hinge's `range / scale`, a ball's `±cone`): a drag stops at the joint's own range, so set the slider's range to it. `handle-inert` nudges each listed param one step at the defaults, and
 again with each param at 0%, 25%, 50%, 75% and 100% of its range (the others at their
 defaults), and warns where no nudge moves the point 0.01 mm, naming the value: "inert at
 drawerOpen = 0". `handle-crowded` warns when more than 5 handles without a `showOn` show in
@@ -5205,7 +5213,7 @@ previously didn't; that's the fix working as intended, not a regression.
 `default-view-ambiguous` (warnings). **Handles** — `handle-no-source`,
 `handle-unknown-source`, `handle-bad-drag`, `handle-bad-group`, `handle-unknown-param`, `handle-param-count`,
 `handle-aim-toward`, `handle-unknown-joint`, `handle-point-throws`, `handle-unknown-view` (all errors),
-`handle-inert`, `handle-axis-moves`, `handle-crowded`, `handle-limb-per-joint`, `handle-joint-range` (warnings); `wrap-needs-range` (error): a declared
+`handle-inert`, `handle-axis-moves`, `handle-crowded`, `handle-limb-per-joint`, `handle-source-unread`, `handle-view-motion`, `handle-joint-range` (warnings); `wrap-needs-range` (error): a declared
 `handles` entry with neither or both of `on`/`point`; an `on` that is not a point source
 in `derive`'s result, or an `at` it lacks, or a `"goal"`/`"angles"` handle whose `on` is
 not a posed limb; a handle with no `drag` or an unknown one,
@@ -5217,7 +5225,7 @@ the defaults; a `views` list that is empty, not strings, or names a view `views`
 `handle-inert` warns when nudging each listed param by one step moves the point under
 0.01 mm, at the defaults or with any listed param at 0/25/50/75/100% of its range (it names
 the value); `handle-axis-moves` when a rotary axis shifts (0.01 mm / 0.1 deg) as the handle's
-own params change; `handle-crowded` when more than 5 handles without `showOn` show in one view (a group counting once); `handle-limb-per-joint` when two or more geometric handles sit on one posed limb (use one `"angles"` handle). `invalid-probes` fires when a declared
+own params change; `handle-crowded` when more than 5 handles without `showOn` show in one view (a group counting once); `handle-limb-per-joint` when two or more geometric handles sit on one posed limb (use one `"angles"` handle); `handle-view-motion` when a view's placement moves a handle's piece by a parameter `derive` does not read (move that motion into `derive`). `invalid-probes` fires when a declared
 `probes` block isn't an object of functions (see "Probes" above).
 
 **Parameter schema** — `features-requires-sliders`, `features-requires-on`,
