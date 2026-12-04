@@ -17,7 +17,7 @@ describe("filleted box shades with the true rolling-ball normals", () => {
   test("every face, band and corner vertex is within 0.1° of the analytic normal", () => {
     // before: 9° at the corners and ~2.4° at the band's tangent boundary
     const { worst, at, judged } = auditNormals(box().toMesh(), filletedBoxTruth);
-    expect(judged).toBeGreaterThan(2000);
+    expect(judged).toBeGreaterThan(1500);   // ~1 870 at preview's 1.5 µm blend cross-section (mesh-fillet BLEND_SAG_BY_TIER)
     expect(worst, `worst at ${at}`).toBeLessThan(0.1);
   });
 

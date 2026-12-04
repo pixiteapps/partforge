@@ -28,7 +28,7 @@ import { makeProfileWarner } from "./profile-warnings.js";
 import { meshToStl } from "./mesh-stl.js";
 import { creasedNormals } from "./creased-normals.js";
 import { loftShadingPolicy, BLEND, ORGANIC, CREASED_SKIN } from "./shading-policy.js";
-import { meshFillet, meshChamfer, UnsupportedEdgeError } from "./mesh-fillet.js";
+import { meshFillet, meshChamfer, UnsupportedEdgeError, BLEND_SAG_BY_TIER } from "./mesh-fillet.js";
 import { affineAt, IDENTITY, invertAffine, mapSurface } from "./blend-surfaces.js";
 import { flatFacePlanes, meshOffset, meshRoundAll, prismSection, roundAllSegs } from "./mesh-roundall.js";
 import { SEGS, circleSegs, doubleCurvatureSegs } from "./circle-segs.js";
@@ -90,6 +90,9 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
   // Per-radius count for every site that facets a circle it knows the radius of; the
   // samplers behind prism/extrude/Shape2D take it as a function (profile.js).
   const segsAt = (r) => circleSegs(r, quality);
+  // the mesh fillet's cross-section sagitta for this tier (mesh-fillet.js BLEND_SAG_BY_TIER);
+  // its cache keys already carry `segs`, which differs by tier
+  const blendSag = BLEND_SAG_BY_TIER[quality] ?? BLEND_SAG_BY_TIER.print;
   // The doubly-curved family's own per-radius count (sphere, a lathe's profile arcs,
   // a rounded box's corners) — circle-segs.js explains why they are sized apart.
   const dcAt = (r) => doubleCurvatureSegs(r, quality);
@@ -818,14 +821,14 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
       if (r === 0) return wrap(m, hash); // contract: zero magnitude is the identity
       S();
       return cached(h("fillet", hash, r, selector ?? null, segs), () =>
-        meshCadOp("fillet", m, () => meshFillet(kernel, wrap(m, hash), { r, edges: selector, segs, segsAt })));
+        meshCadOp("fillet", m, () => meshFillet(kernel, wrap(m, hash), { r, edges: selector, segs, segsAt, blendSag })));
     },
     _chamferRaw: (d, selector) => {
       if (typeof selector === "function") throw new KernelCapabilityError("chamfer: function selectors need the OCCT backend");
       if (d === 0) return wrap(m, hash);
       S();
       return cached(h("chamfer", hash, d, selector ?? null, segs), () =>
-        meshCadOp("chamfer", m, () => meshChamfer(kernel, wrap(m, hash), { d, edges: selector, segs, segsAt })));
+        meshCadOp("chamfer", m, () => meshChamfer(kernel, wrap(m, hash), { d, edges: selector, segs, segsAt, blendSag })));
     },
 
     // The AUTHOR-FACING ops degrade on failure instead of failing the build (the
