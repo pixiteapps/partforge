@@ -942,3 +942,34 @@ describe("offsetRegions — a sharp join extends an arc along its own circle", (
     expect(profileArea(offsetRegions([region(sq(10))], 1, SHARP))).toBeCloseTo(144, 9);
   });
 });
+
+describe("round joins: a nearly smooth line corner takes the miter apex (feedback #291)", () => {
+  // a point-list outline turning a little at every vertex — text after a slant or any
+  // toRegions round trip. An arc per vertex tessellated to two-plus points beside the
+  // two line ends; within OFFSET_TOL the apex is one point and indistinguishable.
+  const ngon = (n, r) => {
+    const pts = Array.from({ length: n }, (_, i) => [r * Math.cos((2 * Math.PI * i) / n), r * Math.sin((2 * Math.PI * i) / n)]);
+    return { start: pts[0], segments: [...pts.slice(1).map((p) => ({ to: p })), { to: pts[0] }] };
+  };
+  test("a 200-gon grown 3 round stays a 200-gon of lines, every vertex within 1e-3 of the true round offset", () => {
+    // turn 1.8°: apex bulge 3·(1/cos 0.9° − 1) ≈ 0.37 µm ≤ OFFSET_TOL
+    const { contour } = _offsetContour(ngon(200, 10), 3, "round");
+    expect(contour.segments.every((s) => !s.via && !s.c1)).toBe(true);
+    expect(contour.segments.length).toBe(200);
+    // the source vertex sits on r = 10, so the round offset's arc there is at 13; the apex is a hair outside
+    for (const s of contour.segments) {
+      const d = Math.hypot(s.to[0], s.to[1]);
+      expect(d).toBeGreaterThanOrEqual(13 - 1e-9);
+      expect(d - 13).toBeLessThanOrEqual(1e-3);
+    }
+  });
+  test("a 36-gon grown 3 round keeps its arcs: 10° turns bulge ~11 µm, past the tolerance", () => {
+    const { contour } = _offsetContour(ngon(36, 10), 3, "round");
+    expect(contour.segments.filter((s) => s.via).length).toBe(36);
+  });
+  test("an inset leaves the same corners to the overlap-side trim, untouched", () => {
+    const { contour } = _offsetContour(ngon(200, 10), -3, "round");
+    expect(contour.segments.every((s) => !s.via && !s.c1)).toBe(true);
+    expect(contour.segments.length).toBe(200);
+  });
+});

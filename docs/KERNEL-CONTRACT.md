@@ -674,7 +674,9 @@ the one readback that tessellates nothing.
 **Offset runs on the contour IR too.** `Shape2D.offset(delta, { corners })` runs
 backend-independently on the contour IR — no backend `CrossSection` or `Drawing` is
 ever involved. Lines and arcs offset exactly (arcs stay arcs); cubics are
-approximated to ≤ 1e-3 mm deviation. `corners: "round"` inserts exact arc joins,
+approximated to ≤ 1e-3 mm deviation. `corners: "round"` inserts exact arc joins
+(except where two lines meet at a turn small enough that their miter apex lies within
+that same 1e-3 mm of the arc: the apex stands in for it),
 `"chamfer"` a true 45°-bisecting bevel chord at every corner angle, `"sharp"` miters
 with limit 2 (falling back to the bevel chord past the limit) — where an arc meets the
 corner it extends along its own circle, not its end tangent (OCCT's intersection join,
@@ -702,7 +704,7 @@ backwards for the holes (see the migration note below).
 | Op | Contract |
 |---|---|
 | `union(other)` / `cut(other)` / `cutAll(others[])` / `intersect(other)` | 2-D boolean ops; `other` may be a `Shape2D` or a raw profile (lifted via `shape2d` first). Curve-exact and backend-identical (paper.js). |
-| `offset(delta, {corners?, segs?})` | Grows (`delta>0`) or insets (`delta<0`) by `delta` mm; `corners` = `round` (default) / `chamfer` / `sharp`. Runs backend-independently on the contour IR — lines/arcs offset exactly, cubics approximate to ≤ 1e-3 mm; `chamfer` is a true 45°-bisecting bevel at every corner angle, `sharp` miters with limit 2 (an arc at the corner extends along its circle — OCCT's intersection join, to the resolver's 5e-3 mm, the tangent miter where the extensions never meet). Backend-identical by construction, like every other Shape2D op. Holes offset material-wise (`-delta` where the outer gets `delta`). `segs` is accepted and ignored. Empty in → empty out (short-circuits before the engine). Throws if the offset collapses the shape. |
+| `offset(delta, {corners?, segs?})` | Grows (`delta>0`) or insets (`delta<0`) by `delta` mm; `corners` = `round` (default) / `chamfer` / `sharp`. Runs backend-independently on the contour IR — lines/arcs offset exactly, cubics approximate to ≤ 1e-3 mm, and a `round` corner where two lines meet at so small a turn that the miter apex sits within that same 1e-3 mm of the arc takes the apex instead of an arc (an outline rebuilt from points turns a few degrees at every vertex; one point there, not an arc's two or more); `chamfer` is a true 45°-bisecting bevel at every corner angle, `sharp` miters with limit 2 (an arc at the corner extends along its circle — OCCT's intersection join, to the resolver's 5e-3 mm, the tangent miter where the extensions never meet). Backend-identical by construction, like every other Shape2D op. Holes offset material-wise (`-delta` where the outer gets `delta`). `segs` is accepted and ignored. Empty in → empty out (short-circuits before the engine). Throws if the offset collapses the shape. |
 | `area()` | Net area (Σ\|outers\| − Σ\|holes\|), mm². Curve-exact. |
 | `boundingBox()` | `{min, max}` — axis-aligned 2-D bounds, curve-exact (no `center`/`size`, unlike `Solid.boundingBox`). |
 | `toRegions()` | Materialize into `{outer, holes}[]` point-ring region arrays (`assembleRegions`), tessellating curves at the backend's LOD; a boolean result may be several disjoint regions. |
