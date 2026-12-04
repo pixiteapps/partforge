@@ -89,6 +89,7 @@ export function buildControls(root, parameters, params, onDirty, onCommit, opts 
   const groupIds = new Set();     // ids that are group/section wrappers, never controls
   const syncFns = [];             // { key, sync } for every widget
   const rawSyncs = new Map();     // sectionId -> [{ key, sync }] for preset application
+  const pickers = [];             // { select, keys } per preset picker: the keys its bundles write
   const widgetSyncs = new Map();  // id -> the RAW widget sync (no markCustom)
   const disposers = [];           // widget teardown — a font picker lives OUTSIDE root
   const nodeById = new Map();     // id -> node, for the reveal re-sync
@@ -265,13 +266,19 @@ export function buildControls(root, parameters, params, onDirty, onCommit, opts 
       const bundle = node.presets[select.value];
       if (!bundle) return; // "Custom"
       Object.assign(params, bundle);
-      for (const { key, sync } of rawSyncs.get(sectionCtx.id)) if (key in params) sync();
+      // The picker's own section, as always, and any control elsewhere that the
+      // bundle writes: a picker may sit in a section of its own, above the
+      // controls it sets.
+      for (const [id, list] of rawSyncs) {
+        for (const { key, sync } of list) if (id === sectionCtx.id ? key in params : key in bundle) sync();
+      }
       onEdit();
       commit(Object.keys(bundle));
     });
     // The section's controls need a handle on the picker to drop it to Custom
     // when one of them is edited. First picker in the section wins.
     if (sectionCtx && !sectionCtx.preset) sectionCtx.preset = select;
+    pickers.push({ select, keys: new Set(Object.values(node.presets).flatMap((b) => Object.keys(b))) });
     nodeEls.set(node.id, select);
     container.append(select);
   }
@@ -294,8 +301,11 @@ export function buildControls(root, parameters, params, onDirty, onCommit, opts 
     // Editing a control in a preset section diverges from the preset, so the
     // picker falls back to Custom (controls.js:296). A feature's own slider and a
     // toggle do NOT — `marksCustom` is false for them.
+    // So does editing, in any section, a key that a picker's bundles write.
     const markCustom = () => {
-      if (node.marksCustom && sectionCtx?.preset) sectionCtx.preset.value = "Custom";
+      if (!node.marksCustom) return;
+      if (sectionCtx?.preset) sectionCtx.preset.value = "Custom";
+      for (const { select, keys } of pickers) if (keys.has(node.key)) select.value = "Custom";
     };
     const widget = factory(node, params, {
       onChange: () => { markCustom(); onEdit(); },

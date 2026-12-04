@@ -15,7 +15,7 @@ import organic from "../src/framework/domains/organic/manifest.js";
 
 const FINGERS = ["index", "middle", "ring", "pinky"];
 const DIGITS = [...FINGERS, "thumb"];
-const CONTROLS = part.parameters.flatMap((g) => g.controls);
+const CONTROLS = part.parameters.flatMap((g) => g.controls).filter((c) => c.type !== "preset");
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
 // The cage at params p, built the way the part's build does: skinned to derive's limbs.
@@ -39,24 +39,25 @@ test("params, derive and handles: one posed limb and one angles-mode handle per 
   ].sort());
   for (const f of FINGERS) {
     expect(CONTROLS.find((c) => c.key === `${f}Knuckle`)).toMatchObject({ min: -10, max: 90 });
-    expect(CONTROLS.find((c) => c.key === `${f}Curl`)).toMatchObject({ min: 0, max: 80 });
+    expect(CONTROLS.find((c) => c.key === `${f}Curl`)).toMatchObject({ min: 0, max: 100 });
   }
-  expect(CONTROLS.find((c) => c.key === "thumbCurl")).toMatchObject({ min: 0, max: 50 });
+  expect(CONTROLS.find((c) => c.key === "thumbCurl")).toMatchObject({ min: 0, max: 60 });
   expect(CONTROLS.find((c) => c.key === "thumbOppose")).toMatchObject({ min: -22, max: 98 });
   expect(CONTROLS.find((c) => c.key === "thumbAbduct")).toMatchObject({ min: 0, max: 70 });
   const d = part.derive(part.defaults);
   expect(Object.keys(d).sort()).toEqual([...DIGITS].sort());
   // Each finger's limb starts at its base knuckle in the palm; the thumb's at the wrist,
   // with its two base joints there.
-  // The ring and little fingers have one more joint low in the palm, which cups it.
-  for (const f of FINGERS) expect(d[f].bones.joints.map((j) => j.name)).toEqual([...(f === "ring" || f === "pinky" ? [`${f}.cup`] : []), `${f}.mcp`, `${f}.pip`, `${f}.dip`]);
+  // The ring and little fingers have one more joint low in the palm, which cups it. Every
+  // finger turns sideways (`close`) at its knuckle, after the knuckle's bend, as it bends.
+  for (const f of FINGERS) expect(d[f].bones.joints.map((j) => j.name)).toEqual([...(f === "ring" || f === "pinky" ? [`${f}.cup`] : []), `${f}.mcp`, `${f}.close`, `${f}.pip`, `${f}.dip`]);
   expect(d.thumb.bones.joints.map((j) => j.name.slice(6))).toEqual(["abduct", "oppose", "mcp", "ip"]);
   for (const n of DIGITS) expect(d[n].bones.r, n).not.toBeNull();
   expect(Object.keys(part.views).sort()).toEqual(["assembly", "print"]);
   expect(Object.keys(part.handles).sort()).toEqual([...DIGITS].sort());
   for (const f of FINGERS) expect(part.handles[f]).toEqual({ on: f, drag: "angles", params: [`${f}Knuckle`, `${f}Curl`], joints: { mcp: `${f}Knuckle`, pip: `${f}Curl` } });
   // The cupping joint follows the knuckle, a share of its bend.
-  const CUP = { ring: 0.05, pinky: 0.1 };
+  const CUP = { ring: 0.05, pinky: 0.05 };
   const bent = part.derive({ ...part.defaults, ringKnuckle: 60, pinkyKnuckle: 60 });
   for (const f of ["ring", "pinky"]) {
     expect(bent[f].ikInfo().joints[0]).toMatchObject({ name: "cup", follower: true });
@@ -122,7 +123,7 @@ const CASES = [
   ["the OK sign", OK_SIGN],
   ...GRIPS.map((g) => [`holding ${g.name}`, g.pose]),
   // An open hand with the thumb at the far corner of its range.
-  ["an open hand, the thumb opposed, abducted and curled", { ...Object.fromEntries(FINGERS.flatMap((f) => [[`${f}Knuckle`, 0], [`${f}Curl`, 0]])), thumbOppose: 98, thumbAbduct: 70, thumbCurl: 50 }],
+  ["an open hand, the thumb opposed, abducted and curled", { ...Object.fromEntries(FINGERS.flatMap((f) => [[`${f}Knuckle`, 0], [`${f}Curl`, 0]])), thumbOppose: 98, thumbAbduct: 70, thumbCurl: 60 }],
   ...APART,
   // One parameter at an end of its range, the others at their defaults.
   ...CONTROLS.flatMap((c) => [[`${c.key} min`, { [c.key]: c.min }], [`${c.key} max`, { [c.key]: c.max }]]),

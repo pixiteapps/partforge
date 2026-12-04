@@ -466,6 +466,34 @@ frame is `{ parent?, at, rotate? }`. The base frame has a `parent` only when the
 has one. These are the same frames that `place` and `world` use, and they go straight
 into a `k.implicit` spec (see "Organic bodies").
 
+### Turning a whole posed body
+
+To turn or swing a whole posed body (a hand that swivels, an arm on a turntable), make
+the turn a joint of the ROOT limb, not a transform in a view's placement. Handles read
+the posed limbs from `derive`; a turn added only in the placement turns the meshes and
+leaves every dot where it was (lint: `handle-view-motion`).
+
+Put a zero-length joint first, at the turn's centre, and give the next joint an `offset`
+to where the body used to start. Every limb on `"<root>.tip"` then carries the turn:
+
+```js
+derive: (p) => {
+  const palm = limb("palm", {
+    at: [0, 0, 0], toward: [0, 1, 0], bendToward: [0, 0, -1],
+    joints: [
+      { name: "swivel", axis: [0, 0, 1], length: 0, range: [-90, 90] },  // the whole-body turn
+      { name: "stand", axis: [0, 1, 0], offset: PIVOT, range: [-180, 180] },
+    ],
+    lengths: [0, 0],
+  }).pose({ bend: { swivel: p.swivel, stand: p.stand } });
+  // INDEX is a limb declared with parent: "palm.tip"
+  return { palm, index: INDEX.pose({ curl: p.indexCurl }, palm) };
+},
+```
+
+The placements stay `d.index.place(s, "mcp", { from: "rest" })`: no extra `rotate` or
+`rotateAbout` on top.
+
 ## Mirroring
 
 `mirror: "YZ"` (or `"XZ"`, `"XY"`) reflects the limb's inputs (`at`, `toward` and

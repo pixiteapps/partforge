@@ -112,6 +112,36 @@ test("editing any control drops the FIRST picker to Custom (first-picker-wins)",
   expect(second.value).toBe("Tall");   // other pickers untouched (first-picker-wins)
 });
 
+// A picker in a section of its own, above the sections it sets (the hand parts).
+const pickerAbove = () => [
+  { id: "pose", title: "Pose", controls: [{ type: "preset", presets: { Open: { od: 1, h: 2 }, Fist: { od: 9, h: 25 } } }] },
+  { id: "body", title: "Body", controls: [{ key: "od", type: "slider", label: "OD", min: 1, max: 10, step: 1 }] },
+  { id: "top", title: "Top", controls: [{ key: "h", type: "slider", label: "H", min: 1, max: 30, step: 1 }] },
+];
+
+test("a picker in its own section syncs the controls it sets in other sections", () => {
+  document.body.innerHTML = '<div id="root"></div>';
+  const root = document.getElementById("root");
+  const params = { od: 1, h: 2 };
+  buildControls(root, pickerAbove(), params, () => {});
+  const picker = root.querySelector("select.preset");
+  picker.value = "Fist";
+  picker.dispatchEvent(new Event("change"));
+  expect(params).toEqual({ od: 9, h: 25 });
+  expect([...root.querySelectorAll('input[type="range"]')].map((r) => r.value)).toEqual(["9", "25"]);
+  expect(picker.value).toBe("Fist");           // no self-Custom
+});
+
+test("editing a control in another section that a picker sets drops it to Custom", () => {
+  document.body.innerHTML = '<div id="root"></div>';
+  const root = document.getElementById("root");
+  buildControls(root, pickerAbove(), { od: 1, h: 2 }, () => {});
+  const picker = root.querySelector("select.preset");
+  const [, hBox] = root.querySelectorAll("input.num");
+  hBox.value = "7"; hBox.dispatchEvent(new Event("input"));
+  expect(picker.value).toBe("Custom");
+});
+
 test("disclosure buttons carry aria-controls naming their body element", () => {
   document.body.innerHTML = '<div id="root"></div>';
   const root = document.getElementById("root");
