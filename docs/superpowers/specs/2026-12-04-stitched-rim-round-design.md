@@ -155,17 +155,15 @@ gets.
 **Identity, shading and lines.**
 - Wall and caps keep the input solid's run identity (its original IDs, so labels
   and face policies carry over).
-- Each band loop gets a fresh reserved ID, marked BLEND in the backend's policy
-  table, registered through `_markBlendSurface` with a `{ kind: "spine", pts, closed:
-  true, r }` descriptor whose `pts` are the ball-centre path: the loop's ring at the
-  station of full inset r, lifted to the ball-centre height (h − r for a top rim).
-  That is exact at sharp outward corners and at rounded inward ones alike, where a
-  single `{ kind: "path" }` descriptor would bend normals near every sharp corner by
-  up to ~45° (`pathNormal` interpolates vertex bisectors) and could not represent the
-  torus of an inward corner. (Builder-check call: the mesh fillet instead splits the
-  rim into per-stretch tools with path and circle descriptors; one spine per loop
-  gives the same exact normals with one ID.) The result shades with the analytic
-  rolling-ball normals and draws band-boundary lines between band and faces.
+- Each band loop is split at its sharp convex corners into open stretches (a loop with
+  none stays one closed stretch). Each stretch gets a fresh reserved ID, marked BLEND,
+  registered with a `{ kind: "spine", pts, closed, r }` descriptor whose `pts` are the
+  ball-centre path along that stretch (the full-inset ring lifted to the ball-centre
+  height, extended a little past the corner). (Amended during build, 2026-12-04: one
+  closed spine per loop was NOT exact at a sharp corner — the nearest spine point
+  across the whole mitre is the corner vertex, a sphere normal, 23° worst on a box
+  against the sweep's 15°. Split stretches match the sweep.) The result shades with
+  the analytic rolling-ball normals and draws band-boundary lines between band and faces.
 
 **Cache.** Same `_filletRaw`/`_chamferRaw` keys as today (the inputs did not change;
 a new partforge version may change the cached answer). One WASM object per key.
