@@ -201,6 +201,16 @@ function joinSegs(corner, aEnd, bStart, inTan, outTan, delta, corners) {
 // (round/chamfer/sharp + miter limit) at its interior vertices.
 export const _joinSegs = joinSegs;
 
+// Whether a gap-side round join between two plain-line pieces is close enough to smooth
+// that the miter apex stands in for its arc: the apex's bulge past the arc,
+// |delta|·(1/cos(θ/2) − 1), is within OFFSET_TOL.
+function nearlySmoothLineJoin(prev, next, inTan, outTan, delta) {
+  const a = prev.segments.at(-1), b = next.segments[0];
+  if (a.via || a.c1 || b.via || b.c1) return false;
+  const cosHalf = Math.sqrt(Math.max(0, (1 + dot(inTan, outTan)) / 2));
+  return cosHalf > 0 && Math.abs(delta) * (1 / cosHalf - 1) <= OFFSET_TOL;
+}
+
 // Offset one explicitly-closed ring. Returns { contour, dirty }.
 export function _offsetContour(contour, delta, corners) {
   const pts = [contour.start, ...contour.segments.map((s) => s.to)];
@@ -267,6 +277,19 @@ export function _offsetContour(contour, delta, corners) {
       const ext = corners === "sharp" && !prev.dirty && !next.dirty
         ? extendedJoin(point, prev.segments.length > 1 ? prev.segments.at(-2).to : prev.start, prev.segments.at(-1), bStart, next.segments[0], inTan, outTan, delta)
         : null;
+      // Round, nearly smooth, line meets line: where the miter apex sits within OFFSET_TOL
+      // of the round join's arc — the deviation the engine already accepts for a cubic's
+      // offset — extend both lines to the apex instead (the overlap side's exact trim,
+      // mirrored), so the corner is ONE point. The apex lies |delta|/cos(θ/2) from the
+      // corner, |delta|·(1/cos(θ/2) − 1) ≈ |delta|·θ²/8 past the arc. This is the polyline
+      // case: an outline rebuilt from points (text after a slant, any toRegions round trip)
+      // turns a few degrees at nearly every vertex, and an arc there tessellates to two
+      // points beside the two line ends — a third of a 3 mm text backing's points were
+      // sub-micron filler every later extrude, fillet and boolean paid for (feedback #291).
+      if (corners === "round" && !prev.dirty && !next.dirty && nearlySmoothLineJoin(prev, next, inTan, outTan, delta)) {
+        const X = lineIntersect(aEnd, inTan, bStart, outTan);
+        if (X) { prev.segments.at(-1).to = X; next.start = X; continue; }
+      }
       joins[i] = ext ?? joinSegs(point, aEnd, bStart, inTan, outTan, delta, corners);
       continue;
     }
