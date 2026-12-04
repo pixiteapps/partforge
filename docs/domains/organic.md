@@ -1619,13 +1619,15 @@ Each digit is a `limb` posed in `derive`:
   (the `mcp` angle, -10° to 90°) and `<f>Curl` (the `pip` angle, 0° to 100°), for `f` in
   `index`, `middle`, `ring` and `pinky`. `close` is a `"spread"` joint of no length at
   `mcp`'s point, after it, that follows `mcp` (`FINGERS`' `close`: -11° on the index, 0°
-  on the middle finger, 8° on the ring finger and 31° on the pinky at a full bend). Once
+  on the middle finger, 8° on the ring finger and 24° on the pinky at a full bend). Once
   the knuckle is bent it turns about the line up the hand, so it swings each first bone
-  sideways and the middle knuckles of a fist lie side by side, 18 to 21 mm apart, where
+  sideways and the middle knuckles of a fist lie side by side, 20 to 22 mm apart, where
   the open hand's fan out 25 to 32 mm. Before `mcp` it would turn about the palm's normal,
   along which a bent finger points, and barely move them. `skin`'s `set` holds each
   finger's column of the palm out of its `close` turn (`turn: { "<f>.close": 0 }`), which
-  would swing the column into the strip beside it.
+  would swing the column into the strip beside it. The pinky's column takes 0.15 of its
+  turn (`carry`): held still, it left a notch between the pinky and the ring finger in a
+  fist, and much more folds the strip when the pinky bends alone.
   The ring and little fingers have one more joint, `cup`, low in the palm. It follows the
   later `mcp` joint at a share of its bend (0.05 and 0.1), so the palm folds on that side
   as the hand closes;
@@ -1634,7 +1636,7 @@ Each digit is a `limb` posed in `derive`:
   (`thumbOppose`, -22° to 98°) turns it about the line up the hand, round to the palm's
   front and across it. 0 is the thumb at rest, already 22° round toward the front as a
   relaxed hand holds it; -22° lays it flat beside the palm. Both aim up the hand. `mcp`
-  (`thumbCurl`, 0° to 50°) curls the thumb, and `ip` follows `mcp` at 0.8. These two
+  (`thumbCurl`, 0° to 60°) curls the thumb, and `ip` follows `mcp` at 0.8. These two
   aim down the thumb's own bones.
 
 ```js
@@ -1663,11 +1665,12 @@ const KNUCKLE = { rows: 3, rise: 4, depth: 5 };
 // knuckle's bend. `close` swings the bent finger sideways at its knuckle, by a share of the
 // knuckle's bend (degrees at a full bend, positive toward the thumb side): the first bones of
 // an open hand fan out, and in a fist they lie side by side, middle knuckles touching.
+// `carry` is the share of that turn its column of the palm takes (none unless given).
 const FINGERS = {
   index:  { col: 6, neck: 6, splay: 3,  lengths: [17.5, 24, 25.5], r: [18, 18, 17, 17], arch: [0.5, 0],  flat: 0.86, converge: 0, close: -11 },
   middle: { col: 4, neck: 9, splay: 0,  lengths: [18.5, 28, 26.5], r: [18, 18, 17, 17], arch: [0, 0],    flat: 0.86, converge: 3, close: 0 },
   ring:   { col: 2, neck: 6, splay: -4, lengths: [18.5, 27, 26.5], r: [18, 18, 17, 17], arch: [-0.5, 0], flat: 0.84, converge: 7, close: 8, cup: 0.05 },
-  pinky:  { col: 0, neck: 3, splay: -2,  lengths: [12.5, 19, 23.5], r: [16, 16, 15, 15], arch: [-3, -1],  flat: 0.76, converge: 2, close: 31, cup: 0.1 },
+  pinky:  { col: 0, neck: 3, splay: -2,  lengths: [12.5, 19, 23.5], r: [16, 16, 15, 15], arch: [-3, -1],  flat: 0.76, converge: 2, close: 24, carry: 0.15, cup: 0.1 },
 };
 // A cupping palm bone starts `z` mm up the hand; its fold is spread over `blend` mm.
 const CUP = { z: 30, blend: 44 };
@@ -1709,7 +1712,7 @@ const along = (p, n, d) => p.map((v, i) => v + d * n[i]);
 const squareTo = (v, n) => unit(v.map((x, i) => x - dot(v, n) * n[i]));
 
 // Opposition is measured from the thumb's rest: negative lays it flat beside the palm.
-const RANGE = { knuckle: [-10, 90], curl: [0, 100], thumbCurl: [0, 50], thumbOppose: [-THUMB.rest, 120 - THUMB.rest], thumbAbduct: [0, 70] };
+const RANGE = { knuckle: [-10, 90], curl: [0, 100], thumbCurl: [0, 60], thumbOppose: [-THUMB.rest, 120 - THUMB.rest], thumbAbduct: [0, 70] };
 const DIGITS = [...Object.keys(FINGERS), "thumb"];
 // The flat under the wrist sits this far above the cage's lowest point (mm).
 const FLAT_ABOVE = 2.4;
@@ -1826,13 +1829,15 @@ function cageHand(make, posed) {
   // `set` gives each finger's column of the knuckle rings to that finger alone, and the
   // strips between the columns stretch. A column takes none of its finger's sideways
   // `close` turn, which would swing it into the strip beside it: the finger turns above it.
+  // The pinky's is the exception (its `carry`). It turns most, and with its column held
+  // still the turn left a notch between it and the ring finger in a fist.
   if (posed) c.skin(DIGITS.map((n) => posed[n]), {
     blend: {
       // The thumb's two base joints bend the whole pad, from the wrist up.
       "thumb.abduct": THUMB.base, "thumb.oppose": THUMB.base, "thumb.mcp": BLEND.curl, "thumb.ip": BLEND.tip,
       ...Object.fromEntries(Object.keys(FINGERS).flatMap((f) => [...(FINGERS[f].cup ? [[`${f}.cup`, CUP.blend]] : []), [`${f}.close`, BLEND.knuckle], [`${f}.mcp`, BLEND.knuckle], [`${f}.pip`, BLEND.curl], [`${f}.dip`, BLEND.tip]])),
     },
-    set: Object.keys(FINGERS).map((f) => ({ faces: own[f], follow: { [f]: 1 }, turn: { [`${f}.close`]: 0 } })),
+    set: Object.keys(FINGERS).map((f) => ({ faces: own[f], follow: { [f]: 1 }, turn: { [`${f}.close`]: FINGERS[f].carry ?? 0 } })),
   });
   return c;
 }

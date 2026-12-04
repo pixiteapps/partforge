@@ -365,10 +365,10 @@ test("the guide's hand is the reference part's, line for line", () => {
   expect(controls.indexCurl).toEqual([0, 100]);
   expect(controls.thumbAbduct).toEqual([0, 70]);
   expect(controls.thumbOppose).toEqual([-22, 98]);
-  expect(controls.thumbCurl).toEqual([0, 50]);
+  expect(controls.thumbCurl).toEqual([0, 60]);
   expect(text).toContain("(`thumbAbduct`, 0° to 70°)");
   expect(text).toContain("(`thumbOppose`, -22° to 98°)");
-  expect(text).toContain("(`thumbCurl`, 0° to 50°)");
+  expect(text).toContain("(`thumbCurl`, 0° to 60°)");
   // The handles the prose shows are the part's.
   expect(cageHandPart.handles.thumb).toEqual({ on: "thumb", drag: "angles", params: ["thumbCurl"], joints: { abduct: "thumbAbduct", oppose: { param: "thumbOppose", scale: -1 }, mcp: "thumbCurl" } });
   expect(cageHandPart.handles.index).toEqual({ on: "index", drag: "angles", params: ["indexKnuckle", "indexCurl"], joints: { mcp: "indexKnuckle", pip: "indexCurl" } });

@@ -27,6 +27,9 @@ const resolveOpen = (node, autoOpen) => {
   return autoOpen;                               // "auto" or unset
 };
 
+const presetKeys = (group) => group.children.flatMap((n) =>
+  n.kind === "group" ? presetKeys(n) : n.kind === "preset" ? Object.values(n.presets ?? {}).flatMap((b) => Object.keys(b)) : []);
+
 export function computeState(tree, { params, relevant }) {
   const state = new Map();
   const showAll = !(relevant instanceof Set);
@@ -45,7 +48,9 @@ export function computeState(tree, { params, relevant }) {
       if (node.kind === "group") {
         // A group is dimmed when nothing inside it is relevant — the
         // .section-hidden behavior, generalized from sections to any group.
-        const keys = controlNodes([node]).map((c) => c.key);
+        // A preset counts by the keys its bundles write, so a section holding
+        // only a picker shows while what it sets is relevant.
+        const keys = [...controlNodes([node]).map((c) => c.key), ...presetKeys(node)];
         const dimmed = !showAll && !keys.some((k) => relevant.has(k));
         // Only a TOP-LEVEL group gets `.section-hidden` (display:none). An inner
         // group merely dims, because collapsing an inner group out of the layout

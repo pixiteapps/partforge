@@ -41,7 +41,7 @@ test("params, derive and handles: one posed limb and one angles-mode handle per 
     expect(CONTROLS.find((c) => c.key === `${f}Knuckle`)).toMatchObject({ min: -10, max: 90 });
     expect(CONTROLS.find((c) => c.key === `${f}Curl`)).toMatchObject({ min: 0, max: 100 });
   }
-  expect(CONTROLS.find((c) => c.key === "thumbCurl")).toMatchObject({ min: 0, max: 50 });
+  expect(CONTROLS.find((c) => c.key === "thumbCurl")).toMatchObject({ min: 0, max: 60 });
   expect(CONTROLS.find((c) => c.key === "thumbOppose")).toMatchObject({ min: -22, max: 98 });
   expect(CONTROLS.find((c) => c.key === "thumbAbduct")).toMatchObject({ min: 0, max: 70 });
   const d = part.derive(part.defaults);
@@ -123,7 +123,7 @@ const CASES = [
   ["the OK sign", OK_SIGN],
   ...GRIPS.map((g) => [`holding ${g.name}`, g.pose]),
   // An open hand with the thumb at the far corner of its range.
-  ["an open hand, the thumb opposed, abducted and curled", { ...Object.fromEntries(FINGERS.flatMap((f) => [[`${f}Knuckle`, 0], [`${f}Curl`, 0]])), thumbOppose: 98, thumbAbduct: 70, thumbCurl: 50 }],
+  ["an open hand, the thumb opposed, abducted and curled", { ...Object.fromEntries(FINGERS.flatMap((f) => [[`${f}Knuckle`, 0], [`${f}Curl`, 0]])), thumbOppose: 98, thumbAbduct: 70, thumbCurl: 60 }],
   ...APART,
   // One parameter at an end of its range, the others at their defaults.
   ...CONTROLS.flatMap((c) => [[`${c.key} min`, { [c.key]: c.min }], [`${c.key} max`, { [c.key]: c.max }]]),
