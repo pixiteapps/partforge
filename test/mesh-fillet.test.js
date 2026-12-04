@@ -5,12 +5,19 @@
 //   circular rim fillet: Pappus — removed area times the path of its centroid
 // Watertightness is checked structurally (every welded edge borders 2 triangles).
 import { describe, it, expect, beforeAll } from "vitest";
+import Module from "manifold-3d";
 import { bootManifoldKernel } from "../src/testing/manifold.js";
+import { createManifoldKernel } from "../src/framework/geometry/manifold-backend.js";
 import { detectSharpEdges, chainEdges } from "../src/framework/geometry/mesh-fillet.js";
 import { KernelCapabilityError } from "../src/framework/geometry/errors.js";
 
-let k;
-beforeAll(async () => { k = await bootManifoldKernel(); });
+let k, kSweep;
+beforeAll(async () => {
+  k = await bootManifoldKernel();
+  const wasm = await Module();
+  wasm.setup();
+  kSweep = createManifoldKernel(wasm, { quality: "preview", rimStitch: false }); // the swept fillet alone
+});
 
 const CORNER = (r) => (1 - Math.PI / 4) * r * r;
 // centroid offset of the removed corner region (unit square minus quarter disc),
@@ -317,7 +324,16 @@ describe("face-plane rim tighter than the planar sweep can follow", () => {
     expect(Math.abs(base.volume() - out.volume() - pappus) / pappus).toBeLessThan(0.01);
   });
   it("a radius the revolve cannot fit either refuses rather than building a broken solid", () => {
-    const cyl = k.cylinder({ r: R, h: H });
+    // tests the sweep's refusal: the stitched rim round (rim-round.js) builds this rim
+    const cyl = kSweep.cylinder({ r: R, h: H });
     expect(() => cyl._filletRaw(2.9, { inPlane: "XY", at: H })).toThrow(KernelCapabilityError);
+  });
+  it("the same radius is built by the stitched rim round, genus 0 at the Pappus volume", () => {
+    const cyl = k.cylinder({ r: R, h: H }), r = 2.9;
+    const out = cyl._filletRaw(r, { inPlane: "XY", at: H });
+    expect(k._rimStitched(out)).toBe(true);
+    expect(out.genus()).toBe(0);
+    const pappus = CORNER(r) * 2 * Math.PI * (R - r * CORNER_XBAR);
+    expect(relErr(cyl.volume() - out.volume(), pappus)).toBeLessThan(2e-3);
   });
 });

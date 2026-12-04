@@ -8,10 +8,17 @@
 // for free-standing corner arcs). Wall-time itself is not asserted — too flaky — but
 // triangle counts are deterministic and the boolean's cost tracks them.
 import { describe, it, expect, beforeAll } from "vitest";
+import Module from "manifold-3d";
 import { bootManifoldKernel } from "../src/testing/manifold.js";
+import { createManifoldKernel } from "../src/framework/geometry/manifold-backend.js";
 
-let k;
-beforeAll(async () => { k = await bootManifoldKernel(); });
+let k, kSweep;
+beforeAll(async () => {
+  k = await bootManifoldKernel();
+  const wasm = await Module();
+  wasm.setup();
+  kSweep = createManifoldKernel(wasm, { quality: "preview", rimStitch: false }); // the swept fillet alone
+});
 
 const relErr = (v, expected) => Math.abs(v - expected) / Math.abs(expected);
 
@@ -77,5 +84,28 @@ describe("the blend cross-section is tiered: 1.5 µm at preview, 1 µm at print"
     expect(coarse._m.numTri()).toBeLessThan(0.9 * fine._m.numTri());
     expect(relErr(coarse.volume(), fine.volume())).toBeLessThan(1e-4);
     expect(coarse.genus()).toBe(0);
+  });
+});
+
+describe("the stitched rim round (rim-round.js) replaces the sweep on an extrusion's rim", () => {
+  // feedback #291's lettering class: 21 glyph regions (19 glyphs plus the i and ! dots)
+  // in one extrusion, top rim rounded. The stitch builds the bands directly with no
+  // tools and no boolean. Measured 2026-12-04: 111,292 vs 158,442 triangles (0.70×),
+  // volumes 7174.740 vs 7174.736, about 1.9 s vs 3.5 s on the dev machine.
+  it("stitched text rim is lighter and faster", () => {
+    const build = (kk) => {
+      const body = kk.extrude({ profile: kk.text2d("Save the Butterflies!", { size: 25 }), h: 3 });
+      const t0 = performance.now();
+      const out = body.fillet(0.375, { inPlane: "XY", at: 3 });
+      return { out, body, ms: performance.now() - t0 };
+    };
+    const s = build(k), w = build(kSweep);
+    console.info(`stitched text rim: ${s.ms.toFixed(0)} ms, ${s.out._m.numTri()} tris; sweep: ${w.ms.toFixed(0)} ms, ${w.out._m.numTri()} tris`);
+    expect(k._rimStitched(s.out)).toBe(true);
+    expect(kSweep._rimStitched(w.out)).toBe(false);
+    expect(s.out._m.numTri()).toBeLessThan(0.75 * w.out._m.numTri());
+    expect(relErr(s.out.volume(), w.out.volume())).toBeLessThan(1e-3);
+    // a rim round keeps the extrusion's topology (the sweep's "a" measured genus 4, not 1)
+    expect(s.out.genus()).toBe(s.body.genus());
   });
 });
