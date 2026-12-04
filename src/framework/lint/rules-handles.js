@@ -3,7 +3,11 @@
 // included) or at a `point` function, and moves by its `drag`. Every rule reads only the
 // declaration, `defaults` and the resolved `d`, and never throws on a malformed one.
 import { err, warn } from "./finding.js";
-import { resolveDerived } from "../derive.js";
+import { resolveDerived, resolveDerivedAttributed } from "../derive.js";
+import { recorder } from "../read-recorder.js";
+import { createProbeKernel } from "../geometry/probe.js";
+import { placeOf } from "../sub-part-views.js";
+import { viewSubParts } from "../part-model.js";
 import { rangesOf, jointBounds } from "../pose/param-solve.js";
 import { locateHandle, sourceInfo, resolveGeom, handleAxis } from "../pose/handle-source.js";
 import { declaredViews, handleSourceKeys, handlesShownInView, viewSourceReads } from "../pose/handle-views.js";
@@ -181,6 +185,32 @@ function handlesInView(part, view, ids) {
   let shown;
   try { shown = new Set(handlesShownInView(part, view, { ...part.defaults })); } catch { return ids; }
   return ids.filter((id) => shown.has(id));
+}
+
+// handle-view-motion's probes. paramLog: p, logging each key read in order. watchPlace: d,
+// with every `place` method reachable from it (a posed limb, `d.poses.index`) logging PLACED
+// when it returns, so the rule can tell a param read inside the posed frame from one after it.
+const PLACED = Symbol("placed");
+const paramLog = (p, log) => new Proxy({ ...p }, {
+  get(t, key) { if (typeof key === "string") log.push(key); return Reflect.get(t, key); },
+});
+function watchPlace(d, log, depth = 0) {
+  return new Proxy(d, {
+    get(t, key) {
+      const v = Reflect.get(t, key);
+      if (v === null || typeof v !== "object" || depth >= 3) return v;
+      if (typeof v.place === "function") {
+        return new Proxy(v, {
+          get(lt, lk) {
+            const m = Reflect.get(lt, lk);
+            if (lk !== "place" || typeof m !== "function") return m;
+            return (...args) => { const r = m.apply(lt, args); log.push(PLACED); return r; };
+          },
+        });
+      }
+      return watchPlace(v, log, depth + 1);
+    },
+  });
 }
 
 export const HANDLE_RULES = [
@@ -584,6 +614,78 @@ export const HANDLE_RULES = [
       const quote = (xs) => xs.map((x) => JSON.stringify(x)).join(", ");
       return [warn("handle-source-unread", `handle${unread.length > 1 ? "s" : ""} ${quote(unread.map((u) => u.name))} sit${unread.length > 1 ? "" : "s"} on ${quote(sources)}, which no view's sub-parts read, so ${unread.length > 1 ? "they show" : "it shows"} in views ${quote(shownIn)} whether or not those views draw that source`,
         "Declare where each handle belongs with `views: [...]` (keys of `views`). If a placement reads the same value under another name (`d.poses.index` beside `d.indexLimb`), that alias is why this fired: read it under the name the handle uses, or list the views outright.", "handles")];
+    },
+  },
+  {
+    // Feedback #289: a view placement turned the whole hand by a parameter (a hang-loose
+    // swivel) that derive never read. The meshes turned; every handle dot, which comes
+    // from derive's posed limbs, stayed where it was. A handle's point is computed from
+    // derive (and its own `point` function) only, never from a view's placement, so any
+    // parameter a placement adds on top moves the mesh away from its dots. One finding per
+    // view, naming the parameters.
+    id: "handle-view-motion",
+    run: ({ part, d, deriveError }) => {
+      if (deriveError || !d || !isPlainObject(part?.views) || !isPlainObject(part?.parts)) return [];
+      const entries = handleEntries(part);
+      if (!entries.length) return [];
+      const p = { ...part.defaults };
+      let deriveInputs, kernel;
+      try {
+        ({ allInputs: deriveInputs } = resolveDerivedAttributed(part, p));
+        ({ kernel } = createProbeKernel());
+      } catch { return []; }
+      const out = [];
+      for (const view of Object.keys(part.views)) {
+        const shown = new Set(handlesInView(part, view, entries.map(([name]) => name)));
+        if (!shown.size) continue;
+        // what the shown handles' points and axes read of p: a dot that reads a param moves with it
+        const handleReads = new Set();
+        const sources = new Set();
+        const showOn = new Set();
+        let unlinked = false;
+        for (const [name, h] of entries) {
+          if (!shown.has(name)) continue;
+          for (const fn of [h.point, h.axis]) {
+            if (typeof fn !== "function") continue;
+            try { fn(recorder(p, handleReads), d); } catch { /* reads before the throw count */ }
+          }
+          const keys = handleSourceKeys(h, p, d);
+          keys.forEach((k) => sources.add(k));
+          const on = Array.isArray(h.showOn) ? h.showOn : typeof h.showOn === "string" ? [h.showOn] : [];
+          on.forEach((s) => showOn.add(s));
+          if (!on.length) unlinked = true;
+        }
+        let names;
+        try { names = viewSubParts(part, view, p); } catch { continue; }
+        const motion = new Set();
+        const pieces = [];
+        for (const sp of names) {
+          const place = placeOf(part.parts[sp]);
+          if (!place) continue;
+          const dReads = new Set();
+          const log = []; // param keys in read order, and PLACED after each derived place() returns
+          try {
+            const built = part.parts[sp].build(kernel, recorder(p, new Set()), recorder(d, new Set()));
+            place(built, { view, purpose: "display", p: paramLog(p, log), d: watchPlace(recorder(d, dReads), log) });
+          } catch { /* reads before the throw count */ }
+          // only pieces a shown handle sits on: named by its showOn, reading its source, or any piece when a handle names neither
+          const linked = unlinked || showOn.has(sp) || [...dReads].some((k) => sources.has(k));
+          if (!linked) continue;
+          // a param read before the last derived place() returns moves the piece inside the posed frame (a gripper
+          // finger sliding open), which the dots never measure; only a read after it moves the posed result itself
+          const after = log.lastIndexOf(PLACED);
+          const extra = [...new Set(log.slice(after + 1))].filter((k) => k !== PLACED && !deriveInputs.has(k) && !handleReads.has(k));
+          if (!extra.length) continue;
+          extra.forEach((k) => motion.add(k));
+          pieces.push(sp);
+        }
+        if (!motion.size) continue;
+        const quote = (xs, max = Infinity) => xs.slice(0, max).map((x) => JSON.stringify(x)).join(", ") + (xs.length > max ? ` and ${xs.length - max} more` : "");
+        const keys = [...motion];
+        out.push(warn("handle-view-motion", `in view ${JSON.stringify(view)}, the placement${pieces.length > 1 ? "s" : ""} of ${quote(pieces, 3)} read${pieces.length > 1 ? "" : "s"} ${quote(keys)}, which derive does not read, so ${pieces.length > 1 ? "those pieces move" : "that piece moves"} away from ${shown.size > 1 ? "the handles" : "the handle"} ${quote([...shown])} when ${keys.length > 1 ? "they change" : "it changes"}`,
+          "A handle's dot comes from derive (its `on` source or `point` function), never from a view's placement. Move that motion into derive so the posed values carry it: a turn of the whole body becomes a base joint of the root limb (a zero-length joint before the rest), and the placements keep only `place(s, joint, { from: \"rest\" })`.", `views.${view}`));
+      }
+      return out;
     },
   },
   {
