@@ -57,7 +57,7 @@ test("params, derive and handles: one posed limb and one angles-mode handle per 
   expect(Object.keys(part.handles).sort()).toEqual([...DIGITS].sort());
   for (const f of FINGERS) expect(part.handles[f]).toEqual({ on: f, drag: "angles", params: [`${f}Knuckle`, `${f}Curl`], joints: { mcp: `${f}Knuckle`, pip: `${f}Curl` } });
   // The cupping joint follows the knuckle, a share of its bend.
-  const CUP = { ring: 0.05, pinky: 0.1 };
+  const CUP = { ring: 0.05, pinky: 0.05 };
   const bent = part.derive({ ...part.defaults, ringKnuckle: 60, pinkyKnuckle: 60 });
   for (const f of ["ring", "pinky"]) {
     expect(bent[f].ikInfo().joints[0]).toMatchObject({ name: "cup", follower: true });

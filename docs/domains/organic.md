@@ -1629,7 +1629,7 @@ Each digit is a `limb` posed in `derive`:
   turn (`carry`): held still, it left a notch between the pinky and the ring finger in a
   fist, and much more folds the strip when the pinky bends alone.
   The ring and little fingers have one more joint, `cup`, low in the palm. It follows the
-  later `mcp` joint at a share of its bend (0.05 and 0.1), so the palm folds on that side
+  later `mcp` joint at a share of its bend (0.05 on both), so the palm folds on that side
   as the hand closes;
 - the thumb is a limb from the wrist end of the pad, with four joints. `abduct`
   (`thumbAbduct`, 0° to 70°) swings the thumb forward out of the palm. `oppose`
@@ -1670,7 +1670,7 @@ const FINGERS = {
   index:  { col: 6, neck: 6, splay: 3,  lengths: [17.5, 24, 25.5], r: [18, 18, 17, 17], arch: [0.5, 0],  flat: 0.86, converge: 0, close: -11 },
   middle: { col: 4, neck: 9, splay: 0,  lengths: [18.5, 28, 26.5], r: [18, 18, 17, 17], arch: [0, 0],    flat: 0.86, converge: 3, close: 0 },
   ring:   { col: 2, neck: 6, splay: -4, lengths: [18.5, 27, 26.5], r: [18, 18, 17, 17], arch: [-0.5, 0], flat: 0.84, converge: 7, close: 8, cup: 0.05 },
-  pinky:  { col: 0, neck: 3, splay: -2,  lengths: [12.5, 19, 23.5], r: [16, 16, 15, 15], arch: [-3, -1],  flat: 0.76, converge: 2, close: 24, carry: 0.15, cup: 0.1 },
+  pinky:  { col: 0, neck: 3, splay: -2,  lengths: [12.5, 19, 23.5], r: [16, 16, 15, 15], arch: [-3, -1],  flat: 0.76, converge: 2, close: 24, carry: 0.15, cup: 0.05 },
 };
 // A cupping palm bone starts `z` mm up the hand; its fold is spread over `blend` mm.
 const CUP = { z: 30, blend: 44 };
