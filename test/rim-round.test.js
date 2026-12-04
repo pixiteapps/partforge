@@ -3,7 +3,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import Module from "manifold-3d";
 import { blendSegs, rimProfile, TOL } from "../src/framework/geometry/mesh-fillet.js";
-import { rimRequest, stitchRimRound } from "../src/framework/geometry/rim-round.js";
+import { bandStretches, rimRequest, stitchRimRound } from "../src/framework/geometry/rim-round.js";
 
 describe("rimProfile", () => {
   it("fillet matches the sweep's cross-section", () => {
@@ -198,7 +198,6 @@ describe("stitchRimRound", () => {
 
 describe("rimRequest", () => {
   const cs = (contours) => new wasm.CrossSection(contours);
-  const sq = () => cs([rect(0, 0, 10, 10)]);
   const base = { z0: 0, h: 16, r: 1 };
   const withCs = (contours, fn) => { const c = cs(contours); try { return fn(c); } finally { c.delete?.(); } };
 
@@ -243,5 +242,57 @@ describe("rimRequest", () => {
       expect(rimRequest(null, { ...o, r: 0.48 * 10 })).toBeNull();
       expect(rimRequest(null, { ...o, r: 0.45 * 10 })).toEqual({ top: true, bottom: true });
     });
+  });
+});
+
+// bandStretches: a band loop's ball-centre ring split at its sharp convex corners, so
+// each stretch's spine descriptor gives the cylinder normal right up to the mitre
+// crease (one closed spine answers a sphere normal there: the nearest point of a
+// sharp ring corner is the corner itself).
+describe("bandStretches", () => {
+  const z = (pts, zc = 9) => pts.map((p) => [p[0], p[1], zc]);
+  it("a smooth ring stays one closed spine", () => {
+    const spine = z(ngon(64, 7));
+    const { stretches, segStretch } = bandStretches(spine, 1);
+    expect(stretches).toEqual([{ pts: spine, closed: true }]);
+    expect([...segStretch].every((v) => v === 0)).toBe(true);
+  });
+  it("a rectangle splits into four extended sides", () => {
+    const spine = z(rect(-12, -12, 12, 12));
+    const { stretches, segStretch } = bandStretches(spine, 3);
+    expect(stretches.length).toBe(4);
+    for (const s of stretches) {
+      expect(s.closed).toBe(false);
+      expect(s.pts.length).toBe(4); // the side, extended past both corners
+      for (const p of s.pts) expect(p[2]).toBe(9);
+    }
+    // segment i (spine[i] → spine[i+1]) belongs to the stretch that starts at corner i
+    expect([...segStretch]).toEqual([0, 1, 2, 3]);
+    const s0 = stretches[0].pts; // the side (-12,-12) → (12,-12), extended by ≥ r·tan 45° = r
+    expect(s0[0][0]).toBeLessThanOrEqual(-15);
+    expect(s0[0][1]).toBe(-12);
+    expect(s0[3][0]).toBeGreaterThanOrEqual(15);
+  });
+  it("reflex corners and holes", () => {
+    // an L (one reflex corner, which the inset rounds into an arc and never mitres)
+    const L = z([[0, 0], [10, 0], [10, 4], [4, 4], [4, 10], [0, 10]]);
+    expect(bandStretches(L, 1).stretches.length).toBe(5);
+    // a hole ring runs CW: its corners turn right, away from the material, so the
+    // band rounds them (torus) — no split
+    expect(bandStretches(z(rect(0, 0, 4, 4).reverse()), 1).stretches).toEqual([{ pts: z(rect(0, 0, 4, 4).reverse()), closed: true }]);
+  });
+});
+
+describe("bandStretches on a real inset ring", () => {
+  it("near-coincident vertices do not read as corners", () => {
+    // a 64-gon with every vertex doubled a hair apart (the inset leaves such pairs)
+    const spine = [];
+    for (const p of ngon(64, 7)) { spine.push([p[0], p[1], 9]); spine.push([p[0] + 1e-9, p[1] - 1e-9, 9]); }
+    expect(bandStretches(spine, 1).stretches).toEqual([{ pts: spine, closed: true }]);
+    // and a doubled rectangle corner is still ONE corner, extended along its sides
+    const sq = [[-12, -12, 9], [-12 + 1e-9, -12, 9], [12, -12, 9], [12, 12, 9], [-12, 12, 9]];
+    const { stretches } = bandStretches(sq, 3);
+    expect(stretches.length).toBe(4);
+    for (const st of stretches) for (const p of st.pts) expect(Math.max(Math.abs(p[0]), Math.abs(p[1]))).toBeLessThan(15.5);
   });
 });

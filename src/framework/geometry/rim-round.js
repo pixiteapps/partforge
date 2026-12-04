@@ -280,3 +280,73 @@ export function rimRequest(selector, { z0, h, cs, r, sharpDeg = 20 }) {
   const fits = top && bottom ? 2 * r < 0.95 * h : r < h;
   return fits ? { top, bottom } : null;
 }
+
+// A band loop's descriptor spine(s). The erosion keeps a convex corner of the section
+// SHARP, so the band there is a MITRE: the two sides' cylinders meet in a crease, as a
+// B-rep rim fillet builds it. One closed spine cannot shade that: the nearest point of
+// a sharp ring corner to anything in the corner's column is the corner itself, so the
+// spine answers a SPHERE normal there (measured 23° off on a box's band). So the ring is
+// split at every sharp convex corner (left turn past `sharpDeg`; rings run with the
+// material on their left, outer CCW and holes CW) into open stretches, each extended
+// straight past both its corners far enough to cover the mitre zone (r·tan(turn/2)):
+// a point on a side's band then finds its centre on that side's own line. Reflex
+// corners are never split (the Round-join inset rounds them, and the band there is a
+// torus the nearest point already answers), nor are gentle turns (a sampled curve
+// shades smooth along one spine).
+//
+// Returns { stretches: [{ pts, closed }], segStretch } where segStretch[i] is the
+// stretch owning ring segment i (spine[i] → spine[i + 1]). No sharp corner: one
+// closed stretch, the ring itself.
+export function bandStretches(spine, r, sharpDeg = 20) {
+  const n = spine.length, lim = (sharpDeg * Math.PI) / 180;
+  const segStretch = new Int32Array(n);
+  const one = { stretches: [{ pts: spine, closed: true }], segStretch };
+  // Turns are read on the ring's DISTINCT vertices: the inset can leave near-coincident
+  // vertex pairs (sub-TOL segments) whose float-noise direction would read as a
+  // spurious sharp turn. A vertex within TOL of the last kept one is skipped.
+  const keep = [];
+  for (let i = 0; i < n; i++) {
+    const p = spine[i], q = keep.length ? spine[keep[keep.length - 1]] : null;
+    if (!q || Math.hypot(p[0] - q[0], p[1] - q[1]) > TOL) keep.push(i);
+  }
+  while (keep.length > 1) {
+    const p = spine[keep[keep.length - 1]], q = spine[keep[0]];
+    if (Math.hypot(p[0] - q[0], p[1] - q[1]) > TOL) break;
+    keep.pop();
+  }
+  const m = keep.length;
+  if (m < 3) return one;
+  const turn = new Map(), corners = [];
+  for (let j = 0; j < m; j++) {
+    const a = spine[keep[(j + m - 1) % m]], b = spine[keep[j]], c = spine[keep[(j + 1) % m]];
+    const ux = b[0] - a[0], uy = b[1] - a[1], vx = c[0] - b[0], vy = c[1] - b[1];
+    const t = Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
+    if (t > lim) { corners.push(keep[j]); turn.set(keep[j], t); }
+  }
+  if (!corners.length) return one;
+  const ext = (i) => r * Math.tan(Math.min(turn.get(i), (170 * Math.PI) / 180) / 2) * 1.1;
+  // the end point moved d further along q → p, q the nearest point at least TOL away
+  const away = (pts, end, d) => {
+    const step = end ? -1 : 1, i0 = end ? pts.length - 1 : 0, p = pts[i0];
+    let q = null;
+    for (let i = i0 + step; i >= 0 && i < pts.length; i += step)
+      if (Math.hypot(pts[i][0] - p[0], pts[i][1] - p[1]) > TOL) { q = pts[i]; break; }
+    if (!q) return null;
+    const L = Math.hypot(p[0] - q[0], p[1] - q[1]);
+    return [p[0] + ((p[0] - q[0]) / L) * d, p[1] + ((p[1] - q[1]) / L) * d, p[2]];
+  };
+  const stretches = [];
+  for (let k = 0; k < corners.length; k++) {
+    const a = corners[k], b = corners[(k + 1) % corners.length];
+    const len = ((b - a + n - 1) % n) + 1; // segments a … b−1 (all n when one corner)
+    const pts = [];
+    for (let j = 0; j <= len; j++) {
+      pts.push(spine[(a + j) % n]);
+      if (j < len) segStretch[(a + j) % n] = k;
+    }
+    const head = away(pts, false, ext(a)), tail = away(pts, true, ext(b));
+    if (!head || !tail) return one;
+    stretches.push({ pts: [head, ...pts, tail], closed: false });
+  }
+  return { stretches, segStretch };
+}
