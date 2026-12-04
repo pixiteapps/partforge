@@ -74,7 +74,7 @@
   }) → null | {
     positions: Float64Array,   // xyz, world frame
     indices: Uint32Array,      // outward-facing triangles
-    triRun: Uint8Array,        // per triangle: 0 = wall/caps, k ≥ 1 = band loop k-1
+    triRun: Uint32Array,       // per triangle: 0 = wall/caps, k ≥ 1 = band loop k-1
     bandLoops: Array<{ spine: number[][] }>, // per band loop: the full-inset ring lifted to ball-centre height
   }
   ```
