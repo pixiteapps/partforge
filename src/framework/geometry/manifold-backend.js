@@ -8,11 +8,15 @@ import { h } from "./solid-hash.js";
 import { ensureOutward, openEdgeCount } from "./mesh-repair.js";
 import { manifoldFromMesh, manifoldFromWeldedMesh, ringStackManifold } from "./mesh-build.js";
 import { compileImplicit, meshImplicit, implicitHashable, choosePreviewEdge, IMPLICIT_DEFAULTS } from "./implicit/index.js";
+import { meshFieldBuilder } from "./implicit/mesh-field-loader.js";
+import { foldedLeafError, foldedLeafWarning } from "./implicit/ir.js";
 import { createSampleCache } from "./implicit/sample-cache.js";
 import { implicitFrames } from "./implicit/frame-report.js";
 import { bindVertices, MAX_BIND_FRAMES } from "./implicit/bindings.js";
 import { implicitShapeHash } from "./implicit/call-id.js";
 import { createCage, isCage, meshSubdiv } from "./subdiv/index.js";
+import { topologyKey } from "./subdiv/surface.js";
+import { tiesFor, tiesHold } from "./subdiv/ties.js";
 import { encodeBindingProps, decodeBindings, BIND_PROPS } from "./mesh-bindings.js";
 import { createSolidCache } from "./solid-cache.js";
 import { hoistCommonSuffix } from "./transform-hoist.js";
@@ -51,6 +55,12 @@ const emptyProfile = (op) => new Error(
 const PLANE_NORMAL = { XY: [0, 0, 1], XZ: [0, 1, 0], YZ: [1, 0, 0] };
 // Trees whose automatic k.implicit preview edge a kernel remembers (each entry is a hash and a number).
 const AUTO_PREVIEW_MEMO = 256;
+// Solids whose k.implicit mesh field (a BVH and its pseudonormals) a kernel remembers,
+// bounded by count and by estimated bytes. A field keeps about 263 bytes per triangle
+// (measured: 85 MB for 323k triangles), estimated here as 270.
+const MESH_FIELD_MEMO = 32;
+const MESH_FIELD_BYTES = 192 * 1024 * 1024;
+const MESH_FIELD_BYTES_PER_TRI = 270;
 // 'preview' = interactive view (fast); 'print' = STL export (high-res, used only
 // by the export path — Manifold meshing is cheap, so we tessellate generously).
 // Full-circle segment counts live in circle-segs.js: preview is a flat SEGS.preview,
@@ -73,7 +83,8 @@ function axisAngleMat4(axis, deg) {
 
 const BYTES_PER_TRI = 160, BYTES_PER_VERT = 24;
 
-export function createManifoldKernel(wasm, { quality = "preview" } = {}) {
+// `meshFieldBudget` (bytes) bounds the mesh field memo; tests set a small one.
+export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudget = MESH_FIELD_BYTES } = {}) {
   const { Manifold, CrossSection } = wasm;
   const segs = SEGS[quality], tube = TUBE[quality];
   // Per-radius count for every site that facets a circle it knows the radius of; the
@@ -233,9 +244,38 @@ export function createManifoldKernel(wasm, { quality = "preview" } = {}) {
   // A preview k.subdiv's limit mesh with each triangle's cage face, beside the cached
   // solid: what provenance.js matches a clicked triangle back to its cage face with.
   const subdivSources = new WeakMap();
+  // A preview k.subdiv body with no creases, by the originalID its one run carries (and,
+  // after a label(), the fresh id that run is re-stamped to): its rest limit mesh, the
+  // cage's topology key and the level built. What toMesh({ ties: true }) ties the
+  // delivered vertices to (subdiv/ties.js). Entries live as long as the cache entry.
+  const subdivSkins = new Map();
   // k.implicit's automatic preview edge per tree hash (a pure function of the tree, so
   // never stale); cleared whole when it reaches AUTO_PREVIEW_MEMO trees.
   const autoPreviewEdges = new Map();
+  // k.implicit's `solid` leaf fields, by solid `_hash` (a solid's hash names its geometry,
+  // so an entry is never stale). Least recently used entries go first, while the memo holds
+  // MESH_FIELD_MEMO entries or the new field would take it over meshFieldBudget bytes. A
+  // field larger than the budget is built and returned but not kept. An evicted field that
+  // is needed again is simply built again. dropCache empties the memo.
+  const meshFields = new Map();   // _hash -> { field, bytes }
+  let meshFieldBytes = 0;
+  const meshFieldOf = (solid) => {
+    const hit = meshFields.get(solid._hash);
+    if (hit !== undefined) { meshFields.delete(solid._hash); meshFields.set(solid._hash, hit); return hit.field; }
+    // The builder loads on demand: not loaded yet, this throws code NEEDS_MESH_FIELD
+    // (jobs.js loads it and runs the job again).
+    const field = meshFieldBuilder()(solid.toMesh());
+    const bytes = field.tris * MESH_FIELD_BYTES_PER_TRI;
+    if (bytes > meshFieldBudget) return field;
+    while (meshFields.size >= MESH_FIELD_MEMO || meshFieldBytes + bytes > meshFieldBudget) {
+      const [oldest, entry] = meshFields.entries().next().value;
+      meshFields.delete(oldest);
+      meshFieldBytes -= entry.bytes;
+    }
+    meshFields.set(solid._hash, { field, bytes });
+    meshFieldBytes += bytes;
+    return field;
+  };
   // k.implicit's leaf samples across builds (implicit/sample-cache.js): a preview build
   // anchors its grid to the world lattice and reuses the samples a pose change did not
   // reach — the same bytes as a cold build. Bounded (SAMPLE_CACHE_BYTES); never used at print.
@@ -414,13 +454,15 @@ export function createManifoldKernel(wasm, { quality = "preview" } = {}) {
   // Copy the mesh out into JS-owned arrays (so it survives cleanup) and free the
   // transient mesh handle.
   let activeProv = null; // provenance.js recorder, between beginProvenance/endProvenance
-  function meshOut(m, asStl) {
+  function meshOut(m, asStl, opts) {
     settle(m);
     const g = m.getMesh();
     const r = asStl ? stlFromMesh(g) : creasedNormals(g, { policies: oidPolicies, featureLabels, surfaces: blendSurfaces });
     if (!asStl) {
       const bindings = decodeBindings(g, implicitCalls, bindingRepair(g));
       if (bindings) r.bindings = bindings;
+      const ties = opts?.ties ? skinTies(g, r.positions) : null;
+      if (ties) r.ties = ties;
     }
     // Per-triangle param provenance, only while a build has provenance active.
     const o = !asStl && activeProv ? activeProv.originsFor(g) : null;
@@ -428,6 +470,48 @@ export function createManifoldKernel(wasm, { quality = "preview" } = {}) {
     g.delete?.();
     return r;
   }
+
+  // The delivered (non-indexed, triVerts-order) mesh's ties to one k.subdiv body's limit
+  // mesh: { key, level, tri, w } (subdiv/ties.js), or null. Null unless every skin run in
+  // the mesh is the SAME preview, crease-free k.subdiv body with no transform on it (a
+  // moved body would be placed in the wrong frame), and every vertex is tied — a unioned
+  // piece's own vertices are not, so it sends none. Last, every vertex placed from its tie
+  // on the rest limit mesh must land where it was delivered, inside its triangle (every
+  // weight in [0, 1], or outside by float32 rounding at most: tiesHold): a wrong tie is
+  // never sent.
+  function skinTies(g, positions) {
+    if (subdivSkins.size === 0) return null;
+    const roid = g.runOriginalID, ri = g.runIndex, rt = g.runTransform, fid = g.faceID;
+    const nTri = (g.triVerts.length / 3) | 0;
+    let skin = null;
+    for (let r = 0; r < roid.length; r++) {
+      const rec = subdivSkins.get(roid[r]);
+      if (!rec) continue;
+      if ((skin && skin !== rec) || !isIdentityAt(rt, r, roid.length)) return null;
+      skin = rec;
+    }
+    if (!skin || !fid || fid.length !== nTri || positions.length !== nTri * 9) return null;
+    const faceTri = new Int32Array(nTri).fill(-1);
+    for (let r = 0; r < roid.length; r++) {
+      if (subdivSkins.get(roid[r]) !== skin) continue;
+      for (let t = ri[r] / 3; t < ri[r + 1] / 3; t++) faceTri[t] = fid[t];
+    }
+    const t = tiesFor({ positions, faceTri, limitPositions: skin.positions, limitIndices: skin.indices });
+    if (t.untied !== 0) return null;
+    if (!tiesHold(t, positions, skin.positions, skin.indices)) return null;
+    return { key: skin.key, level: skin.level, tri: t.tri, w: t.w };
+  }
+  // Fails closed: a missing or short transform is not identity. The one exception is a
+  // mesh of ONE run with no transform array at all: Manifold gives a fresh original (an
+  // import no boolean has touched yet, such as a bare k.subdiv) an empty runTransform, and
+  // that run is in its own frame.
+  const isIdentityAt = (rt, r, runs) => {
+    if ((!rt || rt.length === 0) && runs === 1) return true;
+    if (!rt || rt.length < (r + 1) * 12) return false;
+    const M = affineAt(rt, r);
+    for (let i = 0; i < 12; i++) if (Math.abs(M[i] - IDENTITY[i]) > 1e-7) return false;
+    return true;
+  };
 
   // Raw indexed mesh (positions x,y,z per vertex + triangle indices) for 3MF.
   function indexedMeshOut(m) {
@@ -868,10 +952,12 @@ export function createManifoldKernel(wasm, { quality = "preview" } = {}) {
           if (pol !== undefined) oidPolicies.set(newId, pol);
           const surf = blendSurfaces.get(oldId);
           if (surf) blendSurfaces.set(newId, surf);
+          const skin = subdivSkins.get(oldId);
+          if (skin) subdivSkins.set(newId, skin);
         }
         const newIds = [...idMap.values()];
         return { value: wrap(o, lh, undefined, { runs, idMap }), pin: o, dispose: () => {
-          for (const id2 of newIds) { featureLabels.delete(id2); oidPolicies.delete(id2); blendSurfaces.delete(id2); }
+          for (const id2 of newIds) { featureLabels.delete(id2); oidPolicies.delete(id2); blendSurfaces.delete(id2); subdivSkins.delete(id2); }
           o.delete?.();
         } };
       });
@@ -909,7 +995,8 @@ export function createManifoldKernel(wasm, { quality = "preview" } = {}) {
       return wrap(T(b.translate(center)), h("scale", hash, factor, center), undefined,
         { runs: runsThrough(m, scaleAffine(factor, center)), idMap: idMaps.get(m) });
     },
-    toMesh: () => { S(); return meshOut(m, false); },
+    // `ties: true` adds a k.subdiv body's ties (skinTies) when it has them.
+    toMesh: (opts) => { S(); return meshOut(m, false, opts); },
     toSTL: () => { S(); return Promise.resolve(meshOut(m, true)); },
     toIndexedMesh: () => { S(); return indexedMeshOut(m); },
     });
@@ -1012,6 +1099,56 @@ export function createManifoldKernel(wasm, { quality = "preview" } = {}) {
           opts.pitch, opts.invert, opts.range, opts.origin),
         build,
       );
+    },
+    // The reference compare view (oracle/compare.js): the part `a` and its reference
+    // `b` in, three solids out that share no volume — common, missing (in `b` only)
+    // and excess (in `a` only). A difference piece whose mean thickness (2V/A) is
+    // under `tolerance` is a facet skin, not a feature: it is dropped, and so stays
+    // part of `common` = (a ∪ b) − missing − excess. Refused before any boolean when
+    // the two together pass the triangle ceiling, or when either is empty. Never
+    // cached, and every WASM object is T()-tracked, so the caller's cleanup() frees
+    // the intermediates (the returned solids live until that cleanup too). The
+    // default ceiling is COMPARE_MAX_TRIANGLES, written as a literal because the
+    // kernel must not import ./oracle/* (the kit never loads it; kit-layering.test.js).
+    _compareSolids: (a, b, { tolerance = 0, maxTriangles = 300000 } = {}) => {
+      settleSolid(a); settleSolid(b);
+      if (a._m.numTri() + b._m.numTri() > maxTriangles) return { skipped: "too-large" };
+      if (a._m.isEmpty() || b._m.isEmpty()) return { skipped: "not-closed" };
+      const regions = [];
+      const thick = (mm, change) => {
+        const kept = [];
+        let total = 0;
+        for (const piece of mm.decompose()) {
+          T(piece);
+          const v = piece.volume(), area = piece.surfaceArea();
+          if (!(v > 1e-6 && area > 0 && (2 * v) / area >= tolerance)) continue;
+          kept.push(piece);
+          total += v;
+          const { min, max } = piece.boundingBox();
+          regions.push({
+            change,
+            mm3: v,
+            at: [0, 1, 2].map((i) => (min[i] + max[i]) / 2),
+            size: [0, 1, 2].map((i) => max[i] - min[i]),
+          });
+        }
+        return { m: kept.length ? T(Manifold.compose(kept)) : null, volume: total };
+      };
+      const missing = thick(T(b._m.subtract(a._m)), "missing");
+      const excess = thick(T(a._m.subtract(b._m)), "excess");
+      let common = T(a._m.add(b._m));
+      if (missing.m) common = T(common.subtract(missing.m));
+      if (excess.m) common = T(common.subtract(excess.m));
+      const out = (m, tag) => (m ? wrap(m, h("compare", tag, a._hash, b._hash, tolerance)) : null);
+      regions.sort((x, y) => y.mm3 - x.mm3);
+      return {
+        common: out(common.isEmpty() ? null : common, "common"),
+        missing: out(missing.m, "missing"),
+        excess: out(excess.m, "excess"),
+        missingVolume: missing.volume,
+        excessVolume: excess.volume,
+        regions: regions.slice(0, 8),
+      };
     },
     // The change tracker's boolean diff (oracle/changes.js): two plain meshes in,
     // added (new − old) and removed (old − new) material out, split into connected
@@ -1122,7 +1259,7 @@ export function createManifoldKernel(wasm, { quality = "preview" } = {}) {
     // the bracket's calls — which is why such a solid's key holds the slot. A frameless
     // call binds nothing: no props, and the key it always had. Print never binds.
     implicit: (spec) => {
-      const compiled = compileImplicit(spec, { images });
+      const compiled = compileImplicit(spec, { images, meshFieldOf });
       const isPreview = quality !== "print";
       let slot = 0, call = null;
       if (isPreview && bracketDepth > 0) {
@@ -1159,13 +1296,28 @@ export function createManifoldKernel(wasm, { quality = "preview" } = {}) {
         const pieces = out.triOwner ? compiled.ownerK : 1;
         const first = wasm.Manifold.reserveIDs(pieces), ids = Array.from({ length: pieces }, (_, i) => first + i);
         const extra = binds ? { per: BIND_PROPS, data: encodeBindingProps(bindVertices(compiled, out.positions, edge), slot) } : null;
-        const m = T(out.triOwner ? manifoldFromWeldedMesh(wasm, out.positions, out.indices, undefined, out.triOwner, ids, extra)
-          : manifoldFromWeldedMesh(wasm, out.positions, out.indices, first, null, null, extra));
+        // A solid leaf whose mesh folds so its field's sign is wrong off the fold
+        // (compiled.foldedLeaves, mesh-field-build.js findFolds) usually still builds: the
+        // wrong region is thin and the sampler rarely reaches it. So such a leaf is refused
+        // only when Manifold refuses the mesh ("Not manifold"), with the first folded leaf's
+        // place (the original error kept as `cause`), and otherwise the build warns once.
+        // Only Manifold's NotManifold is replaced: any other error passes through. Compared by
+        // name, not instanceof, because the error class belongs to one wasm module.
+        const folded = compiled.foldedLeaves ?? [];
+        let m;
+        try {
+          m = T(out.triOwner ? manifoldFromWeldedMesh(wasm, out.positions, out.indices, undefined, out.triOwner, ids, extra)
+            : manifoldFromWeldedMesh(wasm, out.positions, out.indices, first, null, null, extra));
+        } catch (e) {
+          if (folded.length > 0 && e?.name === "ManifoldError" && e.code === "NotManifold") throw Object.assign(foldedLeafError(folded[0]), { cause: e });
+          throw e;
+        }
+        const warnings = folded.length > 0 ? [...out.warnings, foldedLeafWarning(folded[0])] : out.warnings;
         const policy = out.triOwner ? Object.freeze({ ...ORGANIC, group: first }) : ORGANIC;
         for (const id of ids) oidPolicies.set(id, policy);
         implicitMs.add(m); // a union with this operand may be delivered in two stages
         const value = wrap(m, key);
-        implicitWarnings.set(value, out.warnings);
+        implicitWarnings.set(value, warnings);
         implicitIds.set(value, ids);
         return { value, pin: m, dispose: () => { for (const id of ids) oidPolicies.delete(id); m.delete?.(); } };
       });
@@ -1176,8 +1328,9 @@ export function createManifoldKernel(wasm, { quality = "preview" } = {}) {
       return solid;
     },
     // Where a k.implicit spec's frames and labelled nodes end up (implicit/frame-report.js).
-    // Pure and mesh-free, so it is not cached.
-    implicitFrames: (spec) => implicitFrames(spec, { images }),
+    // Pure (it never meshes the spec), so it is not cached; a solid leaf's field comes from the same
+    // memo as k.implicit's (meshFieldOf), so a frames probe does not rebuild it.
+    implicitFrames: (spec) => implicitFrames(spec, { images, meshFieldOf }),
     // A subdivision cage (subdiv/cage.js): plain data the build edits in place. Pure, not cached.
     cage: (opts) => createCage(opts),
     // Cage → smooth solid (subdiv/): Catmull-Clark at the level the tier's tolerance needs
@@ -1198,8 +1351,13 @@ export function createManifoldKernel(wasm, { quality = "preview" } = {}) {
         // parts is a same-surface edge).
         const regions = out.triRegion ? out.regions : 1;
         const id = wasm.Manifold.reserveIDs(regions), ids = Array.from({ length: regions }, (_, i) => id + i);
+        // A crease-free preview body is its own skin: each limit triangle is imported as
+        // its own face (faceID = its index), which is what ties a delivered vertex to it.
+        const skin = !out.triRegion && tier !== "print";
+        const faceID = skin ? Uint32Array.from({ length: out.indices.length / 3 }, (_, t) => t) : null;
         const m = T(out.triRegion ? manifoldFromWeldedMesh(wasm, out.positions, out.indices, undefined, out.triRegion, ids)
-          : manifoldFromWeldedMesh(wasm, out.positions, out.indices, id));
+          : manifoldFromWeldedMesh(wasm, out.positions, out.indices, id, null, null, null, faceID));
+        if (skin) subdivSkins.set(id, { positions: out.positions, indices: out.indices, key: topologyKey(snapshot), level: out.level });
         ids.forEach((oid, part) => {
           if (!out.triRegion) { oidPolicies.set(oid, ORGANIC); return; }
           const hard = new Set();
@@ -1209,7 +1367,7 @@ export function createManifoldKernel(wasm, { quality = "preview" } = {}) {
         const value = wrap(m, key);
         subdivWarnings.set(value, out.warnings);
         if (tier !== "print") subdivSources.set(value, { positions: out.positions, indices: out.indices, triFace: out.triFace, ids: snapshot.ids });
-        return { value, pin: m, dispose: () => { for (const i of ids) oidPolicies.delete(i); m.delete?.(); } };
+        return { value, pin: m, dispose: () => { for (const i of ids) { oidPolicies.delete(i); subdivSkins.delete(i); } m.delete?.(); } };
       });
       for (const w of subdivWarnings.get(solid) ?? []) recordWarning(w);
       return solid;
@@ -1347,6 +1505,7 @@ export function createManifoldKernel(wasm, { quality = "preview" } = {}) {
     },
     _acceptsMesh: true,
     _sampleCache: sampleCache,   // tests and the bench: k.implicit's preview sample cache
+    _meshFieldMemo: () => ({ entries: meshFields.size, bytes: meshFieldBytes }),   // tests: the mesh field memo's size
     shape2d,
     // Backend-internal region adapter: the shared native engine (contour-offset.js)
     // that Shape2D.offset itself runs on — published here for callers that want the
@@ -1367,7 +1526,7 @@ export function createManifoldKernel(wasm, { quality = "preview" } = {}) {
     beginProvenance: (prov) => { activeProv = prov; },
     endProvenance: () => { activeProv = null; },
     sweepCache: () => cache.sweep(),
-    dropCache: () => { cache.clear(); sampleCache.clear(); },
+    dropCache: () => { cache.clear(); sampleCache.clear(); meshFields.clear(); meshFieldBytes = 0; },
     setCacheBudget: (bytes) => cache.setBudget(bytes),
     trimCache: () => cache.trim(),
     cacheBytes: () => cache.retainedBytes(),

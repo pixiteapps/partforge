@@ -40,6 +40,88 @@
     "declared": 0,
     "evaluated": 0
   },
+  "cage-hand.js#assembly": {
+    "ok": true,
+    "view": "assembly",
+    "cases": [
+      {
+        "name": "defaults",
+        "params": {
+          "indexKnuckle": 10,
+          "indexCurl": 16,
+          "middleKnuckle": 14,
+          "middleCurl": 20,
+          "ringKnuckle": 18,
+          "ringCurl": 24,
+          "pinkyKnuckle": 22,
+          "pinkyCurl": 28,
+          "thumbCurl": 12,
+          "thumbOppose": 0,
+          "thumbAbduct": 0
+        },
+        "checks": [
+          {
+            "scope": "subpart",
+            "subpart": "hand",
+            "metric": "watertight",
+            "kind": "gate",
+            "expr": "true",
+            "actual": true,
+            "status": "pass",
+            "pass": true,
+            "message": "true == true"
+          }
+        ]
+      }
+    ],
+    "failures": [],
+    "warnings": [],
+    "costs": [],
+    "unevaluated": [],
+    "declared": 1,
+    "evaluated": 1
+  },
+  "cage-hand.js#print": {
+    "ok": true,
+    "view": "print",
+    "cases": [
+      {
+        "name": "defaults",
+        "params": {
+          "indexKnuckle": 10,
+          "indexCurl": 16,
+          "middleKnuckle": 14,
+          "middleCurl": 20,
+          "ringKnuckle": 18,
+          "ringCurl": 24,
+          "pinkyKnuckle": 22,
+          "pinkyCurl": 28,
+          "thumbCurl": 12,
+          "thumbOppose": 0,
+          "thumbAbduct": 0
+        },
+        "checks": [
+          {
+            "scope": "subpart",
+            "subpart": "hand",
+            "metric": "watertight",
+            "kind": "gate",
+            "expr": "true",
+            "actual": true,
+            "status": "pass",
+            "pass": true,
+            "message": "true == true"
+          }
+        ]
+      }
+    ],
+    "failures": [],
+    "warnings": [],
+    "costs": [],
+    "unevaluated": [],
+    "declared": 1,
+    "evaluated": 1
+  },
   "demo.js#spacer": {
     "ok": true,
     "view": "spacer",
@@ -29176,7 +29258,7 @@
     "evaluated": 19
   },
   "import-demo.js#reference": {
-    "ok": false,
+    "ok": true,
     "view": "reference",
     "cases": [
       {
@@ -29212,16 +29294,10 @@
             "metric": "overlaps",
             "kind": "gate",
             "expr": "0",
-            "actual": 1,
-            "status": "fail",
-            "pass": false,
-            "message": "1 != 0",
-            "hint": "sub-parts interpenetrate near the reported location — adjust placement or add clearance in derive()",
-            "location": [
-              10,
-              7,
-              4
-            ]
+            "actual": 0,
+            "status": "pass",
+            "pass": true,
+            "message": "0 == 0"
           },
           {
             "scope": "subpart",
@@ -29369,26 +29445,7 @@
         ]
       }
     ],
-    "failures": [
-      {
-        "case": "defaults",
-        "scope": "view",
-        "subpart": null,
-        "metric": "overlaps",
-        "kind": "gate",
-        "expr": "0",
-        "actual": 1,
-        "status": "fail",
-        "pass": false,
-        "message": "1 != 0",
-        "hint": "sub-parts interpenetrate near the reported location — adjust placement or add clearance in derive()",
-        "location": [
-          10,
-          7,
-          4
-        ]
-      }
-    ],
+    "failures": [],
     "warnings": [],
     "costs": [],
     "unevaluated": [],
@@ -33408,6 +33465,43 @@
           "lefthand": false,
           "headAcross": 17,
           "headH": 6.4
+        },
+        "checks": []
+      }
+    ],
+    "failures": [],
+    "warnings": [
+      {
+        "case": null,
+        "scope": "part",
+        "subpart": null,
+        "metric": "expectations",
+        "kind": "warn",
+        "expr": "evaluated",
+        "actual": 0,
+        "status": "warn",
+        "pass": null,
+        "message": "no expectations declared",
+        "hint": "nothing was verified — pin the dimensions and features the part is meant to have in verify.expect (and a process profile for bed fit and min wall), so every edit re-checks them"
+      }
+    ],
+    "costs": [],
+    "unevaluated": [],
+    "declared": 0,
+    "evaluated": 0
+  },
+  "solid-leaf-demo.js#main": {
+    "ok": null,
+    "view": "main",
+    "cases": [
+      {
+        "name": "defaults",
+        "params": {
+          "demo": 0,
+          "blend": 8,
+          "offset": -2,
+          "knurl": 0.7,
+          "cell": 10
         },
         "checks": []
       }

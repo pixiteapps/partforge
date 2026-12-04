@@ -4,7 +4,8 @@ Use this domain for smooth organic bodies: a hand, a paw, a creature, a blobby o
 sculpted form. You describe the body as a tree of shapes (spheres, capsules,
 ellipsoids, …) on named frames, joined by smooth blends, and `k.implicit` meshes the
 tree into one watertight solid. Joints stay smooth because the blend is part of the
-shape, not a fillet applied later.
+shape, not a fillet applied later. A tree can also hold a solid you already built, as a
+`solid` leaf. Then a blend, an offset or a texture works on that solid too.
 
 The domain has a second way to build a smooth body: box-model a coarse cage of quads
 with `k.cage` and smooth it into a solid with `k.subdiv`. See "A controlled surface:
@@ -33,8 +34,8 @@ The domain has two reference parts. `src/parts/organic-hand.js` is a posable han
 with `k.implicit`: five digits on frame chains, a `contact` root, attachments and crease
 detail (its builders are also the fixture in `test/fixtures/implicit-trees.js`).
 `src/parts/organic-whale.js` is a whale built from one subdivision cage. The worked
-example in "Worked example: a two-toe paw" is complete and tested, and so is the whale
-in "Worked example: a whale".
+examples in "Worked example: a two-toe paw" and "Worked example: a wall hook" are
+complete and tested, and so is the whale in "Worked example: a whale".
 
 ## When to use it, and when not
 
@@ -44,7 +45,7 @@ bodies, limbs, handles that grow out of a surface, sculpted reliefs.
 Do **not** use it for prismatic or mechanical parts. A bracket, a box, a gear or a
 threaded boss is better built with the ordinary ops (`k.box`, `k.cylinder`, booleans,
 `fillet`). Those are exact, export to STEP, and build faster. A tree of only boxes,
-cylinders and half-spaces with no blending is ordinary CSG in disguise.
+cylinders, half-spaces and `solid` leaves with no blending is ordinary CSG in disguise.
 
 For one continuous skin whose outline you want to control exactly (a whale, a fish, a
 hull), a subdivision cage is often the better tool; see "When a cage, and when an
@@ -54,6 +55,10 @@ When an organic body needs a flat, a hole or a mating face, build the body with
 `k.implicit` and then apply ordinary booleans to the solid it returns. `k.implicit`
 returns an ordinary `Solid`: transforms, booleans, `measure`, `verify`, STL and 3MF
 export all work on it.
+
+To round, grow, shrink or texture a solid you already have, put it in a tree as a
+`solid` leaf. The solid can be an ordinary solid, a `k.subdiv` body or an import. See
+"Solids in a tree".
 
 ## Backend: Manifold only
 
@@ -82,8 +87,8 @@ implicit: OCCT cannot build k.implicit (it is mesh-native) — this part reached
   (AP242's `TESSELLATED_SOLID`), with its name and colour, so the file carries a closed
   mesh body beside the exact ones. A sub-part that calls `k.implicit` anywhere is one mesh
   body, including any ordinary ops in it. The pin does not change this split. Expect
-  about 40 bytes per triangle: the reference hand (`src/parts/organic-hand.js`, ~116k triangles
-  at its print grid) adds about 4 MB. A sub-part that calls both
+  about 40 bytes per triangle: the reference hand (`src/parts/organic-hand.js`, ~590k triangles
+  at its print grid) adds about 22 MB. A sub-part that calls both
   `k.implicit` and `shell` cannot export; use an `onion` node for a hollow organic body.
 - A kernel with no implicit engine at all (a host's own kernel) throws
   `implicit: this kernel has no implicit engine — build the part on the Manifold backend`.
@@ -168,7 +173,7 @@ An unknown field is an error. "axis" fields take `"x"`, `"y"`, `"z"` or a non-ze
 | `subtract` | `children` | `k` | The first child minus the rest, blended by `k`. |
 | `contact` | `children` | `gap`, `bulge`, `attach` | Children that press together instead of blending. Must be the root. See "Blends and contact". |
 | `mirror` | `child` | `plane` | The child plus its reflection across `plane`: `"yz"` (the default, x → −x), `"xz"` or `"xy"`. |
-| `round` | `child`, `r` | | The child's surface moved out by `r`: rounds its edges and grows it by `r`. |
+| `offset` | `child`, `d` | | The child's surface moved by `d` mm: out for `d > 0`, in for `d < 0`. Exact over a `solid`, a sphere, a capsule or a box; a bound over a blend, an ellipsoid or a warp. |
 | `onion` | `child`, `t` | | A shell `2·t` thick, centred on the child's surface. |
 | `displace` | `child`, `amount`, `by` | | Moves the surface out by `amount × by`, where `by` is `{ expr, uniforms?, textures? }` (see "Formulas") and its value is clamped to −1…1. `amount` is the most it can move, in mm. |
 | `twist` | `child`, `degPerMm` | `axis` | Turns the child about `axis` (default `"z"`) by `degPerMm` degrees per mm along it. |
@@ -176,6 +181,9 @@ An unknown field is an error. "axis" fields take `"x"`, `"y"`, `"z"` or a non-ze
 | `taper` | `child`, `from`, `to` | `axis` | Scales the child's cross-section along `axis` (default `"z"`): `from: [position, scale]` to `to: [position, scale]`, linear between, held beyond. Scales must be > 0 and the positions must differ. |
 | `repeat` | `child` | `linear`, `polar` | Copies of the child. Exactly one of `linear: { step: [x, y, z], count }` (copy i at `i × step`) or `polar: { count, axis? }` (equal turns about `axis`, default `"z"`). `count` is 1 to 256. |
 | `expr` | `sdf`, `box` | `uniforms`, `textures`, `lipschitz` | A distance formula. See "Formulas". |
+| `solid` | `solid` | | A solid you already built: an ordinary solid, a `k.subdiv` body, an import, or another `k.implicit` result. Its distance is exact. It is read once, at the call. The whole result is one mesh at the grid. The solid's sharp edges and corners are kept. See "Solids in a tree". |
+
+`round` (`{ child, r }`) is an older name for `offset` with `d = r`. It still builds.
 
 A tree is checked as a whole: every issue is listed, with its path, in one error.
 
@@ -205,6 +213,83 @@ A contact node must be the **root** of its spec, its children's labels must be u
 it needs at least 2 children and takes at most 127. To combine a contact group with
 other shapes, add them as children, or build them as separate `k.implicit` calls and
 join the solids with ordinary booleans.
+
+### Solids in a tree
+
+A `solid` leaf puts a solid you already built into the tree. Use it to blend two
+ordinary solids, to join a cage body to other pieces with a smooth blend, to grow or
+shrink a solid, or to texture one.
+
+- The leaf's distance is exact. It is the distance to the solid's mesh.
+- The leaf reads the solid as it is when you call `k.implicit`. For example, a cage you
+  edit after `k.subdiv` does not change a solid already built from it.
+- The whole result is one mesh at the grid. The sharp edges and corners of an ordinary
+  solid are kept. Its flat faces are remeshed at the grid, and its curved faces follow
+  the grid, not the solid's own facets. A round smaller than about a tenth of the grid
+  edge is drawn sharp. Use a grid fine enough for the rounds you care about.
+- `frame` and `at` place the solid as they place any node.
+- A solid whose mesh folds back on itself so badly that its inside cannot be told from
+  its outside usually builds, with a warning that names a point on the fold. Examples are
+  some damaged STL files and a few rim or taper triangles of a `k.implicit` result. If
+  the build fails, it is refused with that point: repair the mesh there in a mesh tool
+  first.
+
+A rounded join between two ordinary solids. A sharp `union` of the same two solids has
+a square corner where the boss meets the plate. The blend fills that corner:
+
+```js
+const plate = k.box({ min: [-15, -10, 0], max: [15, 10, 4] });
+const boss = k.cylinder({ r: 4, h: 12 }).at([0, 0, 4]);
+const rounded = k.implicit({ preview: 1, root: { kind: "union", k: 4, children: [{ kind: "solid", solid: plate }, { kind: "solid", solid: boss }] } });
+rounded.volume() > plate.union(boss).volume();   // true
+```
+
+**A boss on a curved wall.** Where a boss meets a tube, the seam is a curve in 3D, not a
+straight line or a circle. The blend needs no edge to select. It fills the joint all the
+way round and leaves the boss's top where it was:
+
+```js
+const pipe = k.cylinder({ r: 12, h: 40, center: true }).rotateY(90);
+const stem = k.cylinder({ r: 4, h: 18 });
+const sprouted = k.implicit({ preview: 1, root: { kind: "union", k: 3, children: [{ kind: "solid", solid: pipe }, { kind: "solid", solid: stem }] } });
+sprouted.volume() > pipe.union(stem).volume();   // true
+sprouted.boundingBox().max[2];   // 18
+```
+
+A mesh `fillet` can also round this seam, from a point that lies on it
+(`edges: { near: [4, 0, 12] }` here). The blend needs no such point. For a complete part, with
+holes cut after meshing, see "Worked example: a wall hook".
+
+**Offsets and shells of any solid.** An `offset` over a `solid` leaf moves its surface
+by `d`: out for `d > 0`, in for `d < 0`. To make a skin, cut the inward offset from the
+solid:
+
+```js
+const bracket = k.box({ size: [20, 20, 10] }).union(k.cylinder({ r: 5, h: 10 }).at([0, 0, 5]));
+const grown = k.implicit({ preview: 1, root: { kind: "offset", d: 1, child: { kind: "solid", solid: bracket } } });
+grown.boundingBox().max.map(Math.round);   // [11, 11, 16]
+const skin = bracket.cut(k.implicit({ preview: 1, root: { kind: "offset", d: -2, child: { kind: "solid", solid: bracket } } }));
+skin.volume() < bracket.volume();   // true
+```
+
+The offset is much faster than `Solid.offset` on a large mesh (see "Resolution, preview
+and cost"). An outward offset rounds every convex edge with radius `d`. An inward offset
+keeps the solid's convex edges sharp.
+
+**A texture on a plain solid.** A `displace` over a `solid` leaf moves the solid's
+surface by a formula. This knurls a cylinder: the first lines make 16 ridges around the
+axis, and the turn with `p.z` makes them helical. `max` of two opposite turns crosses
+them. The two flat ends get the texture too; cut them flat after meshing if they must be
+plain:
+
+```js
+const knob = k.cylinder({ r: 6, h: 12 });
+const knurled = k.implicit({ preview: 0.5, root: { kind: "displace", amount: 0.4, child: { kind: "solid", solid: knob }, by: { expr: "vec2 z = normalize(p.xy); for (int i = 0; i < 4; i++) { z = vec2(z.x * z.x - z.y * z.y, 2.0 * z.x * z.y); } float c = cos(p.z * 1.3); float s = sin(p.z * 1.3); return max(z.x * c - z.y * s, z.x * c + z.y * s);" } } });
+Math.round(10 * knurled.boundingBox().max[0]) / 10;   // 6.4
+```
+
+To join a cage body to other pieces with a blend, see "When a cage, and when an implicit
+tree".
 
 ### Formulas (`expr`)
 
@@ -277,9 +362,54 @@ cells.
 - A result is cached on the spec and each image it reads, per tier. Editing
   `resolution` does not rebuild the preview, and the reverse.
 
-Measured on an Apple M1 Max (`docs/research/organic-shapes.md` §9), the hand fixture
-costs about 0.19 s in the engine at its 1.5 mm preview, about 0.42 s at 0.8 mm and about
-1 s at 0.5 mm. Manifold's import of the mesh adds to that.
+Measured on an Apple M1 Max with `node scripts/bench-implicit.mjs --core on` (CPU
+time), the hand fixture costs about 0.28 s in the engine at its 1.5 mm preview, about
+0.9 s at 0.8 mm and about 2.2 s at 0.5 mm. Manifold's import of the mesh adds to that.
+
+A `solid` leaf costs more than a plain shape. Measured with
+`node scripts/bench-implicit.mjs --core on` (CPU time, 0.6 mm grid), the engine takes
+about 0.47 s for a plate and boss join at preview and about 0.85 s at print. On a
+preview kernel, a 2 mm inward offset of a body of 2,950 triangles takes about 0.46 s
+end to end with `k.implicit`. `Solid.offset(-2)` on the same body takes about 9.3 s.
+
+**Sharp edges and corners.** The mesh keeps the field's sharp edges and corners: a box
+or cylinder in a tree, a `union` or `intersect` with `k: 0`, a flat cut, and the edges of
+a `solid` leaf. A flat face is still meshed at the grid, and a curved face still follows
+the grid. An edge rounded by less than about a tenth of the grid edge is drawn sharp.
+Shapes made of smooth blends look almost unchanged, but the stage still costs time
+(see below). A `k.implicit` result is shaded with a crease angle of 80°, so an edge
+between about 25° and 80° is sharp in the mesh and in the export but can still look
+smooth on screen.
+
+- A corner gets a point on it where three faces meet and each pair of them meets at more
+  than about 25°. In the cases measured, every such corner got its point: boxes 3 to 12
+  grid cells wide at three grid offsets, a thin shell, a bent box and a box with a hole
+  cut through it.
+- A corner can still stay cut by a small facet. This is most likely where four or more
+  faces meet. Of 36 pyramid tips with 4 or 6 faces at a 0.6 mm grid, 2 stayed cut, up to
+  about 0.5 mm short of the tip. On a fine texture, such as a knurl, some corners where
+  three faces meet stay cut too.
+- Where two faces of a corner meet at less than about 25°, it is drawn as an edge, not a
+  corner. The mesh still passes very close to it: within 0.02 mm on the hand's palm.
+- No corner point is placed beside a curved sharp edge, such as a hole's rim, where only
+  two faces meet. A box with a hole through it, a torus cut flat and a textured gyroid
+  vase get none.
+- Small notches can remain where a sharp edge fades into a blend.
+- A smooth `union` of three or more children has real creases where a third child is
+  within `k`. Those creases are drawn as straight lines.
+- A texture finer than the grid (a `displace` or a knurl) is not sharpened where it is
+  active. Neither is a real edge in that same region.
+- A texture or formula whose creases the grid does resolve is sharpened, and that can
+  more than double the part's build time. On a knurl at a 0.3 mm print grid, keeping the
+  edges took 170% of the time of the meshing before it, with the native core.
+- A part with a lattice or an `abs` formula whose creases the grid resolves can cost
+  nearly as much as the meshing before it. A gyroid vase at a 1.2 mm preview grid took
+  75% with the native core.
+- Measured with the native core, it adds about 3% to the time of the meshing before it
+  on the hand at its 1.5 mm preview, about 7% at 0.8 mm and 5% at 0.5 mm. It adds 11% on
+  the plate and boss join at preview, 7% at print, 8% on the blob shrink, and 16% on a
+  boss near a plate's edge or in a bracket's inside corner at 0.6 mm.
+- Without the native core it adds about 5% on the hand and 13% to 25% on those solids.
 
 **Thin features.** A feature thinner than two grid cells can break up or grow handles.
 The build warns (see "Errors and warnings"). Thicken the feature, or build it as its own
@@ -296,6 +426,9 @@ A whole body moved rigidly by a `views` placement does not.
 
 ### Dragging a pose
 
+This section is about `k.implicit` bodies. A `k.subdiv` body's drag is under "The
+surface: `k.subdiv`".
+
 While you drag a slider, the app does not rebuild the body on every move. It bends the
 last exact mesh instead, at display rate, and rebuilds exactly when you let go or pause.
 A handle drag in Pose mode bends it the same way (pose the body's frames with limbs and
@@ -311,6 +444,12 @@ sources on both sides, and a plain operand (a `k.box` in the union) unchanged.
 
 **What does not.** A `setParams` call, an animation, a posed or moved result, and any
 change to a shape (a radius, a node, the detail, an image) rebuild as before.
+
+**A `solid` leaf during a drag.** A `solid` leaf with its own `frame` moves with that
+frame. A `solid` leaf without a `frame` follows the nearest posed piece until the exact
+build lands. To keep a static solid in place during a drag, give it its own frame that
+the pose does not move. Away from a blend with a posed piece, its vertices then follow
+only that frame.
 
 **How.** Each vertex of a preview mesh remembers which frame or frames it follows. A
 move blends the frames' rigid motions per vertex, so a finger follows its joints and the
@@ -333,15 +472,15 @@ Measured on an Apple M1 Max, native core on, the hand part at its 1.5 mm preview
 
 | Step | Time |
 | --- | --- |
-| Bend the mesh (296,946 corners), curl 30 to 31 | 5.3 ms |
-| Bind a build's vertices (the body, 38,895 vertices) | 12.6 ms |
-| Exact rebuild, one finger (`flexIndex` 60 to 62), cold / warm | 723 / 704 ms |
-| Exact rebuild, every finger (`curl` 30 to 32), cold / warm | 767 / 777 ms |
-| First mesh (the pieces), cold / warm | 536 / 526 ms |
-| Real union mesh, cold / warm | 739 / 704 ms |
+| Bend the mesh (297,192 corners), every finger's curl up 0.01 | 5.2 ms |
+| Bind a build's vertices (the body, 38,936 vertices) | 16.2 ms |
+| Exact rebuild, one finger (`indexCurl` up 0.02), cold / warm | 768 / 725 ms |
+| Exact rebuild, every finger (each curl up 0.02), cold / warm | 808 / 753 ms |
+| First mesh (the pieces), cold / warm | 568 / 552 ms |
+| Real union mesh, cold / warm | 768 / 728 ms |
 
-The warm rebuild reuses the preview sample cache: 76% of the one-finger samples hit and
-21% of the all-finger samples. A palm block's program includes the bulge regions of every
+The warm rebuild reuses the preview sample cache: 85% of the one-finger leaves hit and
+59% of the all-finger leaves. A palm block's program includes the bulge regions of every
 finger, so a flex misses the palm's blocks and the saving is small once the nails, the
 union and the mesh import are added. Cold and warm meshes are identical.
 
@@ -358,7 +497,7 @@ the solid. `report()` gives plain JSON:
 - `labels`: each label's box, `{ min, max, center, approximate: true }`. The box always
   contains the labelled piece but can be generous: it grows by a blend's or a contact's
   reach and by the summed `amplitude` of all `detail`, and a label at or under a
-  `round`, `onion`, `displace` or warp reports the outermost such node's box. Copies made by `mirror` and
+  `offset`, `onion`, `displace` or warp reports the outermost such node's box. Copies made by `mirror` and
   `repeat`, and duplicate labels, are in one box.
 - `mirrored`: true after an odd number of `mirror` calls.
 
@@ -417,10 +556,15 @@ implicit: root.radius: the child is too long to bend at radius 5 (it would wrap 
 implicit: detail[0].image: unknown image "skin" — declare it in the part's `images` field
 implicit: the shape is empty at a 1 mm grid — nothing is inside it (check subtract order and sizes), or it is thinner than the grid
 implicit: a 0.05 mm grid over this shape has 8.0e+12 cells (limit 2e+10) — raise `resolution`/`preview` or split the part
+implicit: root.solid: the solid is empty
+implicit: root.solid: the solid's mesh is not closed: 3 directed edges are not matched by its reverse (the mesh is open or inconsistently wound)
 ```
 
-The last one is an `ImplicitSizeError` (`code: "IMPLICIT_SIZE"`). The empty-shape error
-is a plain `Error`. The others are `ImplicitSpecError`s.
+The grid error (`a 0.05 mm grid`) is an `ImplicitSizeError` (`code: "IMPLICIT_SIZE"`).
+The empty-shape error is a plain `Error`. The others are `ImplicitSpecError`s. The last
+two come from a `solid` leaf: a solid with no volume, and a mesh that is open or wound
+inconsistently. A `solid` field that is not a solid is a structural issue, which
+`validateImplicit` also finds: `root.solid: must be a solid (the result of a kernel op)`.
 
 A build can also succeed with a warning in its build warnings (which `partforge
 measure` and the app show):
@@ -434,7 +578,7 @@ The other warnings are a shape clipped flat at the edge of its sampling box (enl
 contact search between two children that found too much overlap to resolve (those two
 get no bulge).
 
-Relevant entries in `docs/ERROR-PATTERNS.md`: `implicit-limbs-miss-target`, `implicit-thin-feature`, `implicit-blend-eats-child`, `implicit-lipschitz-low`.
+Relevant entries in `docs/ERROR-PATTERNS.md`: `implicit-limbs-miss-target`, `implicit-thin-feature`, `implicit-blend-eats-child`, `implicit-lipschitz-low`, `implicit-solid-empty`, `implicit-solid-open`, `implicit-solid-not-a-solid`.
 
 ## What lint and verify check
 
@@ -449,9 +593,9 @@ cage, so the build finds a cage that passes through itself (see "Validity").
 | `implicit-spec-invalid` | error | The engine's compiler rejects the spec: a bad node or field, a frame cycle, a formula error, a contact below the root, an attach naming a missing label, an undeclared image. The message is the build's own error. Image names are checked only against a static `images` object. |
 | `implicit-needs-manifold` | error | `k.implicit` or `k.subdiv` (the message names which) in a part that builds on OCCT: `meta.backend: "occt"`, a `shell` that routes the part there, or a `fillet`/`chamfer` with a function selector in any sub-part (whatever the pin). |
 | `implicit-thin-feature` | warning | The thinnest feature is under 2 cells of the preview grid (the spec's `preview`, or the automatic choice) or the print grid. |
-| `implicit-blend-eats-child` | warning | A blend's `k`, or a contact `attach` entry's `k`, is wider than a child it joins: the child melts into a blob. |
+| `implicit-blend-eats-child` | warning | A blend's `k`, or a contact `attach` entry's `k`, is wider than a child it joins: the child melts into a blob. Lint has no geometry for a `solid` leaf, so the rule does not check a solid leaf. It still checks the other children of that blend. |
 | `implicit-lipschitz-low` | warning | An `expr` formula, sampled on 512 points of its `box`, changes faster per mm than its `lipschitz`. A spot check, not a proof. Formulas that read a texture are skipped. |
-| `implicit-csg-in-disguise` | note | Only boxes, cylinders and halfspaces under sharp booleans: plain CAD that the standard ops build exactly. |
+| `implicit-csg-in-disguise` | note | Only boxes, cylinders, halfspaces and `solid` leaves under sharp booleans: plain CAD that the standard ops build exactly. A blend (`k > 0`) or an `offset` clears it. |
 
 - **Measure** shows the build's warnings (a thin feature, a clipped shape) under
   `warnings`, the same text the app shows.
@@ -475,14 +619,19 @@ other reference part, `src/parts/organic-whale.js`, also lints clean and passes 
   limb points somewhere else. Report the frames to check.
 - **A blend wider than the pieces eats them.** Keep `k` below the smallest piece it
   joins. Use `contact` where pieces should press, not fuse.
-- **`round` grows the shape** by `r`, and `onion` makes a shell `2·t` thick centred on the
+- **`offset` with a positive `d` grows the shape** by `d`, and `onion` makes a shell `2·t` thick centred on the
   surface. Size the child for that.
+- **A `solid` leaf is remeshed at the grid with the rest of the tree.** Its sharp edges
+  and corners are kept, but its faces are new triangles at the grid. To keep the solid's
+  own faces, build them after meshing with an ordinary boolean.
 - **A probe returns the frame set, not its `report()`.** Calling `report()` in a probe
   fails lint.
 - **Contact is root-only.** Put the other shapes inside it, or build them separately.
 - **No exact STEP.** Pin `meta.backend: "manifold"`. A STEP export writes an organic
   sub-part as a tessellated (mesh) solid; export STL or 3MF for printing.
 - **Build flats and holes after meshing**, with ordinary booleans on the returned solid.
+  Keep them more than `k` from a blended joint, because the blend fills in around the
+  joint. See "Worked example: a wall hook".
 
 ## Worked example: a two-toe paw
 
@@ -553,6 +702,76 @@ The points to copy:
   params only change the frames' rotate steps.
 - **`meta.backend: "manifold"`** pins the part to the backend that can build it.
 
+## Worked example: a wall hook
+
+A flat plate with a round arm that curves up and ends in a ball. The plate stands in the
+XZ plane with its back on the wall (y = 0). Both pieces are ordinary solids. One `union`
+with a blend joins them as `solid` leaves, so the arm grows out of the plate with a
+smooth fillet all round. The screw holes are cut after `k.implicit`, with ordinary
+booleans, high on the plate and far from the joint.
+
+```js
+// The plate and the arm are ordinary solids; the blend joins them.
+const hookSpec = (k, p) => {
+  const plate = k.box({ min: [-20, 0, 0], max: [20, 5, 70] });
+  // A quarter of a torus in the YZ plane: it leaves the plate along +Y and turns up.
+  const arc = k.torus({ rMajor: p.reach, rMinor: 5 }).rotateY(90)
+    .intersect(k.box({ min: [-10, 0, -p.reach - 10], max: [10, p.reach + 10, 0] }));
+  const arm = arc.union(k.sphere(6).at([0, p.reach, 0])).at([0, 5, 15 + p.reach]);
+  return {
+    root: { kind: "union", k: p.blend, children: [{ kind: "solid", solid: plate }, { kind: "solid", solid: arm }] },
+    resolution: 0.5,
+    preview: 0.75,
+  };
+};
+
+// A screw hole along +Y, countersunk into the front face (y = 5).
+const countersunk = (k, z) => k.cylinder({ r: 2, h: 7 })
+  .union(k.cylinder({ r1: 2, r2: 5.5, h: 3.5 }).at([0, 0, 3]))
+  .rotateX(-90).at([0, -1, z]);
+
+export default {
+  meta: { title: "Wall hook", units: "mm", backend: "manifold" },
+  parameters: [{ id: "shape", title: "Shape", advanced: [
+    { key: "reach", label: "Reach", unit: "mm", min: 12, max: 20, step: 1 },
+    { key: "blend", label: "Blend", unit: "mm", min: 0, max: 6, step: 0.5 },
+  ] }],
+  defaults: { reach: 18, blend: 4 },
+  parts: {
+    hook: {
+      label: "Hook",
+      views: ["hook"],
+      // Holes after meshing, with ordinary booleans, far from the blended joint.
+      build: (k, p) => k.implicit(hookSpec(k, p)).cut(countersunk(k, 48)).cut(countersunk(k, 62)),
+    },
+  },
+  views: { hook: { label: "Hook" } },
+  verify: { expect: { hook: { watertight: true, holes: 2 } } },
+};
+```
+
+At the defaults the hook's box is `[-20, 0, 0]` to `[20, 29, 70]` (the ball's front is at
+y = 5 + 18 + 6). `verify` passes: the solid is watertight and has the two holes. Above
+z = 30 the blended body is still exactly the plate, so the holes cut a plain flat plate.
+On an Apple M1 Max the part builds in about 0.5 s at its 0.75 mm preview and about
+1.1 s at its 0.5 mm print grid.
+
+The points to copy:
+
+- **Build each piece as an ordinary solid.** The plate is a `k.box`; the arm is a torus
+  cut to a quarter, with a sphere on its end. Use the ordinary ops for each piece, not
+  implicit primitives.
+- **Blend only the joint.** One `union` with `k` over the two `solid` leaves. `k` sets
+  the size of the fillet where the arm meets the plate.
+- **Holes and flats after meshing, more than `k` from the joint.** The blend fills in
+  around the joint, so a hole there would cut into the fillet. Cut them from the solid
+  that `k.implicit` returns, with ordinary booleans. Then they are not remeshed at the
+  grid.
+- **Pick `resolution` and `preview` for the smallest round you care about.** Here that
+  is the 4 mm blend: a 0.75 mm preview grid and a 0.5 mm print grid.
+- **The plate keeps crisp edges.** The sharp edges and corners of a `solid` leaf are kept,
+  so only the joint is rounded.
+
 ## Jointed bodies
 
 For a body with jointed limbs, pose the joint chain with `limb` from
@@ -599,6 +818,11 @@ implicitDistance(pad)(0, 0, 10);   // 4
 implicitDistance(pad)(5, 0, 0);    // -1.5
 ```
 
+A node with a `solid` leaf also needs the mesh field builder. Outside a worker job,
+`implicitDistance` throws an error with code `NEEDS_MESH_FIELD` until
+`loadMeshFieldBuilder()` has resolved. `partforge/geometry` does not export it; import it
+from `partforge/oracle`.
+
 The kinematics guide has the defaults, the errors, and a worked hand.
 
 ## A controlled surface: the subdivision cage
@@ -623,15 +847,32 @@ it. It builds on Manifold only (see "Backend: Manifold only").
 - **Use a cage for one continuous skin whose outline matters**: a whale, a fish, a
   bottle with a sculpted shoulder, a hull, a paw, a hand. You place the control points,
   so you control the silhouette directly, and the surface has no blend widths to tune.
-  Limbs grow out of the body as extrudes, and a slider can bend them (`rotate`), as long
-  as the bent parts do not touch each other or the body.
+  Limbs grow out of the body as extrudes, built straight. A `limb` posed in `derive`
+  bends them through `cage.skin` (see "Posing a cage with limbs: `skin`"), so a
+  Pose-mode handle can drag the limb, as long as the bent parts do not touch each other
+  or the body.
 - **Use an implicit tree for pieces that press together, blend where they meet, or pose
   by frames**: fingers that close against the palm, toes that fan and merge, a body with
-  crease detail, a limb the user drags in Pose mode. The cage has none of these: it has
-  no frames, no `contact`, no detail, and no pose-drag bindings, and a cage that passes
-  through itself is an error.
-- The two join each other only by ordinary booleans (`union`, `cut`), which leave a
-  sharp seam where they meet. Do not plan on a smooth join between a cage and a tree.
+  crease detail. The cage has none of these: it has no frames, no `contact`, no detail,
+  and a cage that passes through itself is an error. A pose drag on a cage follows the
+  pointer (see "The surface: `k.subdiv`"), but it stops where the body would pass through
+  itself.
+- To join a cage body to anything else with a smooth blend, put both in one tree as
+  `solid` leaves under a `union` with `k`. The result is one mesh at the grid. Sharp
+  edges of an ordinary solid are kept, but a round smaller than about a tenth of the grid
+  edge is drawn sharp too. Keep the grid fine where that matters.
+  An ordinary boolean (`union`, `cut`) also joins them, with a sharp seam.
+
+A cage body grown smoothly out of a post:
+
+```js
+const torsoCage = k.cage({ box: { size: [24, 14, 12], segs: [2, 1, 1] } });
+torsoCage.extrude("+x:0,0", { by: 8, scale: 0.55 });
+const torso = k.subdiv(torsoCage).at([0, 0, 16]);
+const post = k.cylinder({ r: 3, h: 14 }).at([-3, 0, 2]);
+const perched = k.implicit({ preview: 1, root: { kind: "union", k: 4, children: [{ kind: "solid", solid: torso }, { kind: "solid", solid: post }] } });
+perched.volume() > torso.union(post).volume();   // true
+```
 
 ### Starting the cage: `k.cage`
 
@@ -640,7 +881,11 @@ it. It builds on Manifold only (see "Backend: Manifold only").
 - `size` is `[x, y, z]` in mm, all positive. `center` defaults to `[0, 0, 0]` (the box
   is centred on it in all three axes).
 - `segs` is how many faces each side is split into along x, y and z, default
-  `[1, 1, 1]`. A side across x and y has `segs[0] × segs[1]` faces.
+  `[1, 1, 1]`. A side across x and y has `segs[0] × segs[1]` faces. The cuts are even.
+- An entry of `segs` may instead be a list of widths in mm, which must add up to `size`
+  on that axis: `segs: [[15, 3, 18.5, 3, 19, 3, 19.5], 1, 3]` cuts x into seven faces of
+  those widths. Ids count the faces as for a number (`+z:4,0`). Under a mirror, the
+  widths across the plane must read the same from both ends.
 - `mirror` is `"yz"` (reflect X), `"xz"` (reflect Y) or `"xy"` (reflect Z), through
   the box's centre. See "Mirror".
 
@@ -666,7 +911,7 @@ An extrude replaces the faces it extrudes and names the new ones after them:
   list, even with one face.
 - **`steps: n`:** the extrude is cut into `n` rings. Ring `m` (1 is next to the base)
   names its sides `<id>.<m>.sK`; the last ring drops the `.<m>`. Only the last ring is a
-  cap.
+  cap. A `steps` list of `n` scales gives the same ids as `steps: n`.
 
 **Side order.** Side `k` sits on boundary edge `k`. Take the two world axes least
 aligned with the face's normal (the region's summed normal), in x, y, z order; call them
@@ -684,8 +929,14 @@ bar.faces("arm.1.");   // ["arm.1.s0", "arm.1.s1", "arm.1.s2", "arm.1.s3"]
 bar.faces("arm.s");   // ["arm.s0", "arm.s1", "arm.s2", "arm.s3"]
 ```
 
-Do not guess ids for faces deep in a model. Read them back with `faces(prefix)`, and
-pick by `normal` or `centroid` when you need "the side that faces +Y".
+Do not guess ids for faces deep in a model. Read them back with `faces(prefix)`. To get
+"the side that faces +Y", ask `faces` for it: `facing` keeps the faces that point that
+way, and `near` puts the face nearest a point first.
+
+```js
+bar.faces("arm.s", { facing: "+y" });   // ["arm.s2"]
+bar.faces("+z:0,0>:", { near: [30, 0, 15] });   // ["+z:0,0>:1", "+z:0,0>:0"]
+```
 
 ### Changing the cage
 
@@ -694,12 +945,22 @@ pick by `normal` or `centroid` when you need "the side that faces +Y".
   along the faces' normal (their summed normal for a region), or an `[x, y, z]` offset.
   `scale` (a number, or `[sx, sy, sz]` along the world axes, default 1) sizes the cap
   about its own centre. `steps` (an integer, default 1) cuts the extrude into rings.
+  The rings run evenly from the base to the cap.
   The extruded faces are gone afterwards; their id names the cap and sides' family.
   A region must be edge-connected and have one boundary loop: a region with a hole
   throws. An `id` must be a non-empty string without `~`, and may not be an id in use
   or head a family in use (an id that an existing `<id>:` or `<id>.` id starts with).
-- **`move(face | faces, [x, y, z])`** moves the faces' points. A point shared with a
-  neighbour moves once, so the neighbours stretch to follow.
+- **`steps` as a list** gives each ring its own scale: `steps: [1.1, 1, 0.92]`, each entry
+  a number or `[sx, sy, sz]`. Each ring is the one before it, moved one step (`by` over
+  the number of entries) and scaled about its own centre. With numbers as entries this is
+  the same as three extrudes of a third of `by`, the first scaled 1.1 and the last 0.92.
+  A list is never read as a scale, even with three entries. `scale` and a `steps` list
+  together are an error.
+- **`move(face | faces, [x, y, z] | distance)`** moves the faces' points. A point shared
+  with a neighbour moves once, so the neighbours stretch to follow. A number moves the
+  points that far along the faces' normal (their summed normal for a region), by the rule
+  `extrude` uses for a number `by`. Faces whose normals cancel out, such as two opposite
+  sides, need an `[x, y, z]` offset.
 - **`scale(face | faces, s, { about? })`** scales the faces' points by `s` (a number or
   `[sx, sy, sz]`) about the point `about`. Omitted (or `null`), it is the points' mean;
   under a mirror, for faces with an edge on the plane, the mean of the faces and their
@@ -723,7 +984,11 @@ The read methods change nothing:
   normal, pointing out.
 - **`size(id)`** is `[u, v]`: the face's extent along its first in-plane axis (the mean
   length of edges 1 and 3), then along its second (edges 0 and 2).
-- **`faces(prefix?)`** lists the ids that start with `prefix` (every id when omitted).
+- **`faces(prefix?, { facing?, near? })`** lists the ids that start with `prefix` (every
+  id when omitted). `facing` is `"+x"`, `"-x"`, `"+y"`, `"-y"`, `"+z"`, `"-z"` or an
+  `[x, y, z]` direction. It keeps only the faces whose normal is within 45° of it. `near`
+  is a point `[x, y, z]`. It orders the faces by the distance from each face's centroid,
+  nearest first. Either may be given alone. `faces` works after `skin` too.
 - **`bounds()`** is `{ min, max }` of the cage's points (the surface lies inside it).
 
 ```js
@@ -735,7 +1000,230 @@ bar.size("arm");   // [10, 10]
 bar.bounds();   // { min: [-32, -10, -10], max: [30, 10, 15] }
 bar.rotate("arm", { axis: "y", deg: 90 });
 bar.normal("arm").map(Math.round);   // [0, 0, 1]
+bar.extrude("+y:0,0", { by: 6, steps: [1.1, 1, 0.92], id: "lug" });   // "lug"
+bar.faces("lug.2.");   // ["lug.2.s0", "lug.2.s1", "lug.2.s2", "lug.2.s3"]
+bar.move("lug", 2);
+bar.centroid("lug");   // [-10, 18, 0]
 ```
+
+### Posing a cage with limbs: `skin`
+
+`rotate` bends one place in a cage by hand. A finger, a tail or a hand has joints, and a
+`limb` from `partforge/kinematics` poses them. For a body like that, build the cage
+straight and make one call: `cage.skin(limbs)` moves each point of the cage with the
+limbs near it. You name limbs and faces, never points.
+
+- **Use `skin`** when a limb's joints bend the body: several joints along one limb,
+  several limbs on one body, or a Pose-mode handle that drags a limb.
+- **Use `rotate`** to shape the cage, and for one bend that a slider drives directly
+  ("A bend a slider drives", under "Recipes").
+
+The steps:
+
+1. Build the whole cage in the limbs' rest pose, the shape `limb.pose({})` gives. That
+   is every joint at 0, except a joint whose range leaves 0 out: it rests at the value
+   in its range nearest 0.
+2. Give each limb `r`: its radius at each joint, then at its tip. `r` decides which
+   points follow the limb.
+
+A limb for a cage is easiest to place from `points` read off the cage at rest: each
+joint where it sits in the body, then the tip ("A limb from joint points" in
+`docs/domains/kinematics.md`). The worked hand below does that for every digit.
+3. Pose the limbs in `derive`, and call `c.skin([...])` last in the cage code. Then
+   `k.subdiv(c)`.
+
+```js
+// An arm: a box, ten 6 mm rings straight up, and a tapered end.
+const stalk = (make) => {
+  const c = make({ box: { size: [20, 20, 20] } });
+  let cur = "+z:0,0";
+  for (let i = 0; i < 10; i++) cur = c.extrude(cur, { by: 6, id: `ring${i}` });
+  c.extrude(cur, { by: 5, scale: 0.6, id: "end" });
+  return c;
+};
+const arm = limb("arm", {
+  at: [0, 0, 25], toward: [0, 0, 1], bendToward: [0, -1, 0],
+  joints: [{ name: "elbow", range: [0, 90] }, { name: "wrist", range: [0, 60] }],
+  lengths: [30, 20], r: [15, 15, 15],
+});
+const armPose = arm.pose({ bend: { elbow: 60, wrist: 40 } });
+const bentArm = stalk(cage);
+const armReport = bentArm.skin(armPose);
+armReport.limbs;   // { arm: { points: 48, full: 40 } }
+armPose.report.tip;   // [0, -45.677, 36.527]
+bentArm.centroid("end").map((v) => Math.round(v * 1000) / 1000);   // [0, -45.677, 36.527]
+bentArm.centroid("-z:0,0");   // [0, 0, -10]
+```
+
+The rings are at z = 10, 16, 22 and so on, and the joints at z = 25 and 55, each between
+two rings. The limb's tip is the end cap's centre, so the two agree when bent. The box's
+base is more than 1.5 radii from the limb's line, so it stays where it was built.
+
+**Which points follow a limb.** At rest a limb is a line: its joints in order, then its
+tip. A point follows the limb when both of these are true:
+
+- **It is near.** Within the limb's radius at the nearest spot on the line, it follows
+  fully. From 1 to 1.5 radii its pull fades to nothing. Past the tip, the tip's radius
+  holds.
+- **It can see the limb.** The straight line from the point to that nearest spot crosses
+  no face of the cage. This keeps a finger's points from following the finger beside it:
+  the two are near, but faces are between them.
+
+A point that two limbs pull lands between the places each would give it, by how hard
+each pulls (pulls that add up to more than 1 are scaled down to 1). A point that no limb
+pulls fully keeps the rest of its weight on the body, which does not move.
+
+**How a point turns.** Along the limb, a point takes a share of each joint's angle. The
+share is 0 before the joint and 1 after it, and rises smoothly across `blend` mm centred
+on the joint, measured along the limb. The point then turns about each joint by its
+share of that joint's angle, last joint first. A turn keeps a bent joint's thickness,
+where mixing the bent and straight positions would pinch it. `blend` defaults to the
+limb's radius at the joint. Give one number for every joint, or set joints by name:
+`{ blend: { "arm.elbow": 24 } }`. A joint left out takes the default.
+
+**A joint that is never 0 is a fixed tilt.** A joint whose range is one value, such as
+`[30, 30]`, always has that bend. The limb rests with it, so build the cage along the
+tilted line. It turns no point, and the joints after it bend from the tilted line.
+
+```js
+const leaning = limb("leaning", {
+  at: [0, 0, 25], toward: [0, 0, 1], bendToward: [0, -1, 0],
+  joints: [{ name: "tilt", range: [30, 30] }, { name: "elbow", range: [0, 90] }],
+  lengths: [0, 50], r: [12, 12, 10],
+});
+leaning.pose({}).values;   // [30, 0]
+leaning.pose({}).report.tip;   // [0, -25, 68.301]
+```
+
+**Two limbs that move apart need a strip of faces between them.** A point near both
+limbs follows both, so one limb drags the other with it. With a narrow strip of faces
+between them, no point is near both: each edge of the strip goes with its own limb, and
+the strip stretches. The `shared` count in the report says how many points two limbs
+pull.
+
+```js
+// Two prongs on a block. With `strip`, the block is three columns and the middle one is a
+// strip; without it, the two prongs share an edge.
+const fork = (make, strip) => {
+  const c = make({ box: { size: [50, 20, 20], segs: [strip ? 3 : 2, 1, 1] } });
+  for (const [name, col] of [["left", 0], ["right", strip ? 2 : 1]]) {
+    let cur = `+z:${col},0`;
+    for (let i = 0; i < 6; i++) cur = c.extrude(cur, { by: 6, id: `${name}${i}` });
+    c.extrude(cur, { by: 4, scale: 0.6, id: `${name}End` });
+  }
+  return c;
+};
+const prongs = (x) => ["left", "right"].map((name, i) => limb(name, {
+  at: [i ? x : -x, 0, 19], toward: [0, 0, 1], bendToward: [0, -1, 0],
+  joints: [{ name: "base", range: [0, 90] }], lengths: [31], r: [14, 12],
+}));
+const [left, right] = prongs(50 / 3);
+const split = fork(cage, true);
+split.skin([left.pose({ bend: [70] }), right.pose({})]).shared;   // 0
+split.centroid("right1.s1").map((v) => Math.round(v * 1000) / 1000);   // [16.667, -10, 19]
+const [joinedLeft, joinedRight] = prongs(12.5);
+const joined = fork(cage, false);
+joined.skin([joinedLeft.pose({ bend: [70] }), joinedRight.pose({})]).shared;   // 26
+joined.centroid("right1.s1").map((v) => Math.round(v * 1000) / 1000);   // [12.5, -9.632, 17.507]
+```
+
+With the strip, the right prong's palm side (`right1.s1`) stays where it was built while
+the left prong bends 70°. Without it, the right prong's base is dragged 1.5 mm down.
+
+**Setting weights yourself: `set`.** The automatic weights are right for most points.
+Where they are not, `set` is a list of `{ faces, follow?, turn? }` entries, applied in
+order to the points of the named faces:
+
+- `follow` is which limbs pull those points, and how hard (0 to 1), by limb name. It
+  replaces the automatic pulls. What the limbs leave under 1 stays with the body. A sum
+  over 1 is an error.
+- `turn` is those points' share of a joint's angle, by joint name (`"left.base"`). It
+  replaces the automatic share for that joint only.
+- A point in two entries takes the later one, key by key.
+
+```js
+const held = fork(cage, true);
+const heldReport = held.skin([left.pose({ bend: [70] }), right.pose({})], {
+  set: [
+    { faces: ["+z:1,0"], follow: { left: 0.5, right: 0.5 } },   // the strip shared evenly
+    { faces: held.faces("left0."), turn: { "left.base": 0 } },   // the ring below the joint holds still
+  ],
+});
+heldReport.faces["+z:1,0"];   // { follow: { left: 0.5, right: 0.5 } }
+held.centroid("left0.s1").map((v) => Math.round(v * 1000) / 1000);   // [-16.667, -10, 13]
+```
+
+**The report.** `skin` returns what it decided, as plain data:
+
+- `limbs.<name>`: `{ points, full }`, how many points the limb pulls, and how many it
+  pulls fully. Few full points means `r` is too small for the body's thickness.
+- `shared`: points pulled by more than one limb. Between two limbs that move apart it
+  should be 0 (add a strip of faces).
+- `still`: points no limb pulls. These are the body that holds still.
+- `faces.<id>.follow`: the mean pull of each limb over the face's points. A face left
+  out is wholly still. Read a face here to check that it follows the limb you meant.
+
+```js
+armReport.faces["ring0.s0"];   // { follow: { arm: 0.509 } }
+armReport.faces["ring5.s0"];   // { follow: { arm: 1 } }
+"-z:0,0" in armReport.faces;   // false
+```
+
+**Checking the sizes.** `partforge measure` lists every posed limb under `limbs`. Each
+joint has its bone's length and the body's width and depth at that joint. Compare the
+lengths with the real thing, and check that the body is the size you meant at each joint.
+The cut is square to the joint's aim, which is the bone's direction unless a `toward` aims
+the joint another way. The width is measured along the joint's bend axis, and the depth across it. A joint
+inside a hollow body reads the innermost outline round it, which is the cavity's.
+
+**Errors.** Each names the limb, the joint or the face:
+
+```text
+skin: limb "arm" has no r — give the limb its radii
+skin: limb "arm" pulls no point of the cage: its rest line is 50.7 mm from the nearest point. Check its at and toward, or its r
+skin: set[0].follow names "lefft", which is not one of these limbs: left, right
+skin: set[0].follow adds up to 1.3 for face "+z:1,0" — at most 1
+skin: set[0].turn names "left.bse", which is not a joint of these limbs: left.base, right.base
+skin: set[0].turn names "left.base" for face "-z:0,0", whose points limb "left" does not pull — give the entry a follow, or name a face the limb pulls
+skin: unknown option "blends" — skin takes blend and set
+cage: extrude after skin — skin is the last change to a cage
+skin: a mirrored cage cannot be skinned yet
+skin: limb "index" has a parent — skin takes limbs in part coordinates for now
+```
+
+- **No `r`**: add `r` to the limb, one radius per joint and one for the tip.
+- **Pulls no point**: the limb's rest line is not inside the cage. Check its `at`,
+  `toward` and `lengths` against the cage at rest, or make `r` larger.
+- **A name that is not a limb or a joint**: use the limb's name, and a joint as
+  `"<limb>.<joint>"`.
+- **Adds up to more than 1**: lower the pulls in that `follow` entry.
+- **A `turn` on a face no limb pulls**: give the entry a `follow` for that limb too, or
+  name a face the limb reaches.
+- **A change after `skin`**: `skin` is the last change to a cage. Its weights were worked
+  out from the cage at rest, so do every `extrude`, `move`, `scale`, `rotate` and
+  `crease` first. A second `skin` is also refused: pass every limb in one call. Reading
+  the cage after `skin` (`centroid`, `normal`, `size`, `faces`, `bounds`) gives the posed
+  values.
+- **A mirrored cage, or a limb with a `parent`**: not supported yet. Build the cage
+  without `mirror`, and give each limb in part coordinates (no `parent`).
+
+A posed cage that passes through itself is found by `k.subdiv`, as before, and the error
+names the faces.
+
+**Modelling rules.** These came from the cage hand:
+
+- **A strip of faces between two limbs that move apart** (above). The hand's palm is
+  seven columns across: four fingers and a narrow strip between each pair.
+- **A ring of points on each side of the line a joint bends on, never on it.** Put each
+  joint between two rings. A ring on the joint's line creases when the joint bends.
+- **A sharper bend needs a longer `blend`**, or the inner side of the bend folds. A rule
+  of thumb: `blend` at least 1.5 × the distance from the joint to the inner surface × the
+  angle in radians. A finger's 90° knuckle 6 mm behind the palm's surface needs about
+  14 mm.
+- **A limb's first bone can start inside the body**, so the body bends with it: a
+  finger's base knuckle inside the palm, a thumb's first bone from the wrist. The points
+  near that bone follow it, and the body around them bends too.
+
 
 ### Creases
 
@@ -783,7 +1271,10 @@ With `mirror`, the cage stays whole and symmetric through the plane:
   (`+y:0,0>~`). The far box side has no ids of its own: under `mirror: "xz"` there are
   no `-y:` ids (its faces are `+y:0,0~`, `+y:1,0~`, …), and on a side the plane cuts,
   the far half is named the same way (there is no `+x:0,0`; that face is `+x:1,0~`).
-  You can read a `~` id, but you cannot change one.
+  You can read a `~` id, but you cannot change one. So `faces` with `facing` can return
+  `~` ids: under `mirror: "yz"`, `facing: "-x"` returns only far-side faces. To change
+  one side, leave the `~` ids out first, with `.filter((id) => !id.endsWith("~"))`. The
+  mirror follows.
 - **`segs` across the plane must be even**, so the plane falls on a row of points.
 - **A point on the plane stays on it.** It keeps only the in-plane part of a move,
   scale or rotate. So a face with an edge on the plane does not turn rigidly: its plane
@@ -832,9 +1323,48 @@ no solid already built, so you can build, change and build again.
 - **A cage has at most 2,000 faces.**
 - **It shades smooth** and takes every ordinary `Solid` op afterwards. A flat to print
   on is an ordinary `cut` with a box.
-- **No pose drag.** A param that changes the cage (a `rotate` angle, an extrude
-  length) rebuilds the body, and the rebuild is
-  fast: the whale below rebuilds in well under a second at print quality.
+- **A drag that moves the cage's points follows the pointer.** While a slider or a
+  Pose-mode handle drag changes only where the cage's points are (a `rotate` angle, an
+  extrude length), the viewer re-poses the last exact mesh from the moved points, with
+  no build. The exact build replaces it after a 150 ms pause or on release, and the
+  drag's commit is reported once, after that build. This needs a build that smooths
+  exactly one cage with no creases and asks no geometry question of a solid (reading the
+  cage is fine), and a `place()`, if any, that only moves the body. A `cut` is fine
+  while its numbers stay the same during the drag. A cut placed from a cage value that
+  moves with the pose changes the build's shape, so every move rebuilds. During the drag
+  a cut face is not recut (its rim rides the skin), and shading at a sharply bent joint
+  can differ slightly, until the exact build lands. This is not the approximate bend of a
+  `k.implicit` drag ("Dragging a pose"): the re-posed skin lies on the smooth surface of
+  the moved cage.
+- **The same drag works on a cached preview** (`mountPreview({ glb, part })`, a public
+  forge page). A preview file written by partforge 0.202.0 or later stores, for a body
+  that takes this fast path, where each vertex sits on the smooth surface. A Pose-mode
+  handle that moves only the cage's points then shows on the preview and re-poses the
+  body there, with no kernel and the same limits: it stops at the last pose in which the
+  body does not pass through itself. A preview has no exact build, so the last pose drawn
+  stays on screen after release. The re-posed body is drawn without its edge lines until
+  it returns to the pose the file was built at. The handles stay hidden on a preview file
+  from an older version, and on a part with a `collisions` block that keeps pieces solid
+  in Pose mode (the preview checks collisions against the file's mesh only).
+  `partforge measure` answers for a file this version writes. So it lists such handles
+  under `preview handles:` as shown, unless the part's collisions hide them.
+- **Anything else rebuilds the whole body on each move**: a piece unioned onto the body
+  (eyes, nails), a fillet or chamfer on it, a creased cage, two cages in one sub-part, a
+  change to the cage's faces (an extrude count, `steps`), `setParams`, an animation and
+  the print tier. The rebuild is fast for a small cage: the whale below rebuilds in well
+  under a second at print quality. A large cage, such as the hand below, takes longer.
+
+To keep a drag fast:
+
+1. Place a print flat from the cage or from constants, not from the solid's
+   `boundingBox()`, and keep its numbers the same at every pose.
+2. Bend and reshape with moves of points (`rotate`, `move`, `scale`) that the slider
+   drives. A parameter that changes the number of faces (an extrude count, `steps`)
+   rebuilds on each move.
+3. Keep the body one cage with no pieces unioned onto it. Make eyes, nails or other
+   added pieces their own sub-part: each sub-part is checked alone, so the body still
+   follows the pointer (the added piece rebuilds when the drag changes it). Or accept a
+   rebuild on each move.
 
 ```js
 const smoothBox = (segs) => k.subdiv(k.cage({ box: { size: [20, 20, 20], segs } })).boundingBox();
@@ -848,10 +1378,23 @@ smoothBox([2, 2, 2]).max[0];   // 10
   limbs crossing) is an error at print quality and a build warning at preview. Both
   name the cage faces that cross, so you can find them. A face whose own surface
   crosses is named once, as `-y:1,0 folds through itself`.
+- **A drag never draws a pose that passes through itself.** A handle stops at the last
+  valid pose. A panel slider's thumb can move past it, but the body holds, and the value
+  returns to the last valid one. The drag's check is coarser than the build's, so the
+  exact build after the drag is the final word: if it refuses the pose, the params the
+  drag changed go back to where the drag began.
 - **A body with no volume throws** at both qualities, and so does one turned inside out.
   When it also passes through itself, the error names the crossing instead.
 - **Two faces lying exactly flat on each other are not detected.** Keep separate parts
   of the cage apart.
+- **To find the poses that do not build**, run `partforge measure <part> --ranges`. It
+  builds the part at its defaults, at each slider's ends, and at random poses. It lists
+  each pose that throws, and each pose whose body passes through itself. Its last line
+  counts the cage faces those messages name. Start with the face named most often. A pose
+  that does not build is not always a fault: a drag stops at the last pose that builds.
+  It builds at preview quality. A print-quality export can still fail at a pose this run
+  passes, because the preview mesh is coarser. See "Which poses do not build" in
+  AUTHORING-PARTS.md.
 
 ### Recipes
 
@@ -886,6 +1429,9 @@ smoothBox([2, 2, 2]).max[0];   // 10
 - **A knuckle or bulge** is a short extrude with `scale` above 1, followed by one with
   `scale` below 1.
 - **A tip** is a last short extrude with `scale` about 0.6.
+- **One face of a ring**, such as the back of one finger's column: ask for the ring's
+  sides that face that way, nearest the column's cap,
+  `c.faces("knuckle.2.s", { facing: "+y", near: c.centroid(cap) })[0]`.
 - **A flat for printing** is an ordinary boolean `cut` on the result.
 
 ### Drag handles on a cage
@@ -908,7 +1454,48 @@ In the part: `derive: (p) => ({ tail: eel(cage, p).centroid("tail") })`,
 `build: (k, p) => k.subdiv(eel(k.cage, p))`, and a handle
 `{ point: (p, d) => d.tail, params: ["tail"], drag: "axis", direction: [1, 0, 0] }`.
 The smooth surface lies inside the cage, so the handle sits just off the skin. Every
-such drag is a shape drag: the cage is rebuilt and smoothed again as the handle moves.
+handle on a cage, this one and the limb-driven ones below, follows the pointer as a
+slider does (see "The surface: `k.subdiv`"), and stops at the last pose in which the body
+does not pass through itself.
+
+**A limb that bends, driven by a `limb`.** For a finger, a leg or a tail that bends at
+joints, let a `limb` from `partforge/kinematics` decide the angles. Build the cage
+straight, pose the limb in `derive`, and skin the cage to it (see "Posing a cage with
+limbs: `skin`"). Give the limb one `angles` handle (one per chain, not a handle per
+joint). The handle sits on the limb's tip, so put the tip on the cage: make the limb's
+tip the centre of the cage's last cap, and put each joint between two rings.
+
+```js
+const fingerCage = (make, posed) => {
+  const c = make({ box: { size: [20, 20, 20] } });
+  let cur = c.extrude("+z:0,0", { by: 4, scale: 0.85, id: "neck" });
+  for (let i = 0; i < 9; i++) cur = c.extrude(cur, { by: 6, id: `ring${i}` });
+  c.extrude(cur, { by: 6, scale: 0.6, id: "tip" });
+  if (posed) c.skin(posed);
+  return c;
+};
+const finger = limb("finger", {
+  at: [0, 0, 23],   // the rings are at z = 20, 26, …: each joint sits between two of them
+  toward: [0, 0, 1], bendToward: [0, -1, 0],
+  joints: [{ name: "base", range: [-10, 90] }, { name: "middle", range: [0, 90] }],
+  lengths: [30, 21], r: [13, 13, 13],
+});
+fingerCage(cage, null).centroid("tip");   // [0, 0, 74]
+const fingerPose = finger.pose({ bend: { base: 20, middle: 40 } });
+fingerPose.report.tip;   // [0, -28.447, 61.691]
+fingerCage(cage, fingerPose).centroid("tip").map((v) => Math.round(v * 1000) / 1000);   // [0, -28.447, 61.691]
+```
+
+Straight, the limb's tip is the tip cap's centre, and bent, the two still agree: the tip
+cap is past every joint's `blend`, so it takes each joint's whole turn. In the part, with
+`knuckle` and `curl` params:
+`derive: (p) => ({ finger: finger.pose({ bend: { base: p.knuckle, middle: p.curl } }) })`,
+`build: (k, p, d) => k.subdiv(fingerCage(k.cage, d.finger))`, and a handle
+`{ on: "finger", drag: "angles", params: ["knuckle", "curl"] }`. Drag the fingertip and
+the drag solves `knuckle` and `curl`. It stops at each joint's `range`. Keep the ranges
+inside the poses that build: a cage may not pass through itself, so stop a joint before
+the limb reaches the body or another limb. Give the handle `joints` (`{ base: "knuckle",
+middle: "curl" }`) and each named joint gets its own rotate ring.
 
 On a mirrored cage, give a side feature a second handle at the reflected point with the
 same `params` (for `mirror: "xz"`, `point: (p, d) => [d.fin[0], -d.fin[1], d.fin[2]]`).
@@ -937,6 +1524,13 @@ cage: region [+z:0,0, +z:1,0, +z:2,0, +z:0,1, +z:2,1, +z:0,2, +z:1,2, +z:2,2] ha
 cage: id "+y:0,0>" is already in use (by "+y:0,0>")
 cage: box.segs make 5400 faces, more than MAX_CAGE_FACES (2000)
 cage: rotate axis must be "x", "y", "z" or a non-zero [x, y, z], not "up"
+cage: box.segs[0] widths add up to 9, not the box's size 10
+cage: mirror "yz" needs box.segs[0] widths that read the same from both ends
+cage: extrude takes scale or a steps list, not both
+cage: extrude steps[1] 0 makes a ring edge shorter than 0.000001 mm; use a larger scale for that step
+cage: move by a number, but the faces' normal sums to zero length; give [x, y, z]
+cage: faces facing must be "+x", "-x", "+y", "-y", "+z", "-z" or a non-zero [x, y, z], not "up"
+cage: faces has no option "towards"
 ```
 
 `k.subdiv` throws or warns with `subdiv: ` messages:
@@ -1010,69 +1604,434 @@ The points to copy:
 - **Calibrate the length.** The surface lies inside its cage, so the whale's length is
   measured once (`CAGE_LENGTH`) and the params scale from it.
 
-### Worked example: a hand that curls
+### Worked example: a hand that follows its limbs
 
-One cage, no mirror: a palm with four faces across its top (one per finger), a wrist, a
-thumb from the lower face of one side, and a `curl` param from 0 (open) to 1 (a loose
-fist). The palm faces -Y, the fingers point to +Z, and the thumb leaves the +X side.
+`src/parts/cage-hand.js` builds a posable hand from one cage, no mirror, built straight
+and posed by one `skin` call. The palm faces -Y, the fingers point to +Z, and the thumb
+leaves the +X side. The palm is a box seven columns across: a column per finger and a
+narrow strip between each pair. Its top three rings are the base knuckles, inside the
+palm as a hand's are. The fingers grow from the knuckle rows, and the thumb grows from
+the top of a pad on the +X side, with a short web ring between the pad and the palm.
+Each digit is a `limb` posed in `derive`:
+
+- each finger is a limb of three joints, `mcp`, `pip`, and `dip`, which follows `pip`
+  at 0.75. `mcp` is the base knuckle, inside the palm. Its params are `<f>Knuckle` (the
+  `mcp` angle, -10° to 90°) and `<f>Curl` (the `pip` angle, 0° to 80°), for `f` in
+  `index`, `middle`, `ring` and `pinky`. The ring and little fingers have one more
+  joint, `cup`, low in the palm. It follows the later `mcp` joint at a share of its bend
+  (0.05 and 0.1), so the palm folds on that side as the hand closes;
+- the thumb is a limb from the wrist end of the pad, with four joints. `abduct`
+  (`thumbAbduct`, 0° to 70°) swings the thumb forward out of the palm. `oppose`
+  (`thumbOppose`, -22° to 98°) turns it about the line up the hand, round to the palm's
+  front and across it. 0 is the thumb at rest, already 22° round toward the front as a
+  relaxed hand holds it; -22° lays it flat beside the palm. Both aim up the hand. `mcp`
+  (`thumbCurl`, 0° to 50°) curls the thumb, and `ip` follows `mcp` at 0.8. These two
+  aim down the thumb's own bones.
 
 ```js
-function handCage(make, p) {
-  const c = make({ box: { size: [78, 28, 80], center: [0, 0, 60], segs: [4, 1, 2] } });
-  c.scale(c.faces("+z:"), [1.08, 1, 1]);
-  const w = c.extrude(c.faces("-z:"), { by: 14, scale: [0.62, 0.85, 1], id: "wrist" });
-  c.extrude(w, { by: 22, id: "arm" });
-  // One ring of a bend: extrude, then swing the new cap about the centre of the face it
-  // grew from. The next extrude follows the turned cap.
-  const ring = (cur, by, deg, axis, opts) => {
-    const hinge = c.centroid(cur);
-    const cap = c.extrude(cur, { by, ...opts });
-    if (deg) c.rotate(cap, { axis, deg, about: hinge });
-    return cap;
-  };
-  const digit = (face, tag, lens, splay, bend, axis = "x") => {
-    let cur = c.extrude(face, { by: 5, scale: [0.82, 0.85, 1], id: `${tag}Neck` });
-    if (splay) c.rotate(cur, { axis: "y", deg: splay });
-    lens.forEach((L, i) => {
-      // A knuckle: three short rings share the bend. Past the first knuckle (which sits
-      // in the palm) the first ring widens and the last narrows, which draws the joint.
-      cur = ring(cur, 6, bend / 3, axis, { id: `${tag}K${i}a`, scale: i ? 1.12 : 1 });
-      cur = ring(cur, 6, bend / 3, axis, { id: `${tag}K${i}b` });
-      cur = ring(cur, 6, bend / 3, axis, { id: `${tag}K${i}c`, scale: i ? 0.9 : 1 });
-      cur = c.extrude(cur, { by: L - 18, scale: 0.94, id: `${tag}P${i}` });
+import { limb } from "partforge/kinematics";
+import { cage } from "partforge/organic";
+
+const RING = 5;                     // a knuckle ring's length (mm); three per knuckle
+// The palm's seven columns, by their widths across X: pinky, strip, ring, strip, middle,
+// strip, index. The strips are 3 mm, so the hand is about 86 mm across the knuckles and the
+// fingers lie close together, as a hand's do. The strip beside the pinky is 5 mm: the palm
+// folds there, which stretches it further.
+const PALM = { size: [81, 26, 90], center: [0, 0, 57], segs: [[14.25, 5, 18, 3, 18.75, 3, 19], 1, 3] };
+// The base knuckles: the top `rows` rings of the palm. Each finger's joint is `rise` mm
+// above the lowest of them and `depth` mm behind the palm's front face, where a palm creases.
+const KNUCKLE = { rows: 3, rise: 4, depth: 5 };
+// Per finger: its palm column, its neck out of the palm (mm; the necks draw the arc of the
+// finger webs), its splay about Y (degrees, positive toward the thumb side), its three
+// bones' lengths past the neck, and its limb's radii (at each joint, then the tip). The
+// lengths follow measured finger bones: knuckle to middle joint about 42, 46, 43 and 34 mm
+// (the knuckle is 11 mm inside the palm), then 24, 28, 27 and 19, then 23 to 24 to the tip.
+// `arch` moves its knuckle [toward the back of the hand, up] (mm): the knuckles sit on an
+// arc, the middle finger's highest and furthest back. `flat` is the finger's depth as a
+// share of the palm's, so a finger is a little wider than it is deep. `converge` turns the
+// way its two outer joints curl toward the thumb side (degrees): curled fingers point at
+// the base of the thumb. `cup` is how far its palm bone folds forward, as a share of its
+// knuckle's bend.
+const FINGERS = {
+  index:  { col: 6, neck: 6, splay: 3,  lengths: [17.5, 24, 25.5], r: [18, 18, 17, 17], arch: [0.5, 0],  flat: 0.86, converge: 0 },
+  middle: { col: 4, neck: 9, splay: 0,  lengths: [18.5, 28, 26.5], r: [18, 18, 17, 17], arch: [0, 0],    flat: 0.86, converge: 3 },
+  ring:   { col: 2, neck: 6, splay: -4, lengths: [18.5, 27, 26.5], r: [18, 18, 17, 17], arch: [-0.5, 0], flat: 0.84, converge: 7, cup: 0.05 },
+  pinky:  { col: 0, neck: 3, splay: -2,  lengths: [12.5, 19, 23.5], r: [16, 16, 15, 15], arch: [-3, -1],  flat: 0.76, converge: 2, cup: 0.1 },
+};
+// A cupping palm bone starts `z` mm up the hand; its fold is spread over `blend` mm.
+const CUP = { z: 30, blend: 44 };
+// Surface relief (mm). `head` raises the knuckle on the back of the hand over each finger,
+// and `mound` the pad on the palm under it. `pad` pushes out the palm side of each finger
+// bone, so the joints between them show as creases; `nail` moves the tip cap toward the
+// back, so the tip is flat on the nail side and full on the pad side.
+const SHAPE = { head: 1, mound: 1.5, pad: [0.5, 0.5, 1.2], nail: 1.5 };
+
+// The thumb's side: the two lower rows of the +X side push out `web` mm as a ring of soft
+// flesh and then on to `pad` mm as the pad, `thick` times the palm's thickness, which swings
+// in `tuck` degrees at the wrist: the ball of the thumb is a wedge that runs from the wrist
+// out to the thumb's root in one slope, with no step where it meets the palm. The thumb
+// grows from the pad's top: it leans out `lean` degrees and toward the palm side `forward`
+// degrees, then a short root (scaled by `neck`) and two segments.
+// The thumb's limb starts at the wrist end of the pad, `hinge` mm from the middle of the
+// pad's root ([toward the palm's middle, toward the palm side]) and `cmc` mm up the palm,
+// where a thumb's first bone pivots. It has two joints there: abduction swings the thumb
+// forward out of the palm, and opposition turns it about its own direction, round to the
+// palm's front and across it. The cage is built with the thumb already `rest` degrees round
+// toward the front, as a relaxed hand holds it, so the skin at its base stretches less at
+// the far end of its travel. `drop` brings the pad's top [in, down] (mm), which sets the
+// length of the thumb's first bone: about 45 mm from its pivot to its middle joint.
+const THUMB = {
+  pad: 32, web: 10, thick: 1.05, tuck: 24, lean: 23, root: 5, neck: [1, 0.92, 1], forward: 10,
+  lengths: [30, 25], follow: 0.8, hinge: [2, 15], cmc: 22, drop: [7, 13], rest: 22, r: [26, 26, 19, 18, 18], base: 60
+};
+// How long each kind of joint's bend is spread along its digit (mm). A sharper bend needs
+// a longer stretch, or the skin on its inner side folds.
+const BLEND = { knuckle: 22, curl: 24, tip: 18 };
+const PALMWARD = [0, -1, 0];        // the fingers curl toward the palm side
+// The thumb curls toward the palm's middle: this direction, turned with the thumb's rest.
+const THUMB_CURL = ((a) => [-0.75 * Math.cos(a) - Math.sin(a), 0.75 * Math.sin(a) - Math.cos(a), 0])((THUMB.rest * Math.PI) / 180);
+
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const unit = (v) => v.map((x) => x / Math.hypot(...v));
+const along = (p, n, d) => p.map((v, i) => v + d * n[i]);
+// The part of `v` square to the unit vector `n`: a limb's bendToward for a digit along n.
+const squareTo = (v, n) => unit(v.map((x, i) => x - dot(v, n) * n[i]));
+
+// Opposition is measured from the thumb's rest: negative lays it flat beside the palm.
+const RANGE = { knuckle: [-10, 90], curl: [0, 80], thumbCurl: [0, 50], thumbOppose: [-THUMB.rest, 120 - THUMB.rest], thumbAbduct: [0, 70] };
+const DIGITS = [...Object.keys(FINGERS), "thumb"];
+// The flat under the wrist sits this far above the cage's lowest point (mm).
+const FLAT_ABOVE = 2.4;
+const LABEL = { index: "Index", middle: "Middle", ring: "Ring", pinky: "Pinky", thumb: "Thumb" };
+
+// The palm before anything grows from it: the box, thinner and a little wider at the
+// knuckles, the pinky side lower, with a pad on each side of the heel (the thumb's is the
+// bigger one).
+const palm = (make) => {
+  const c = make({ box: { size: PALM.size, center: PALM.center, segs: PALM.segs } });
+  c.scale(c.faces("+z:"), [1.08, 0.82, 1]);
+  c.move("-x:0,2", [0, 0, -5]);
+  c.move("+x:0,2", [0, 0, -2]);
+  c.scale(c.faces("-z:"), [0.88, 1, 1]);
+  c.move(["-y:5,0", "-y:6,0"], [0, -7, 0]);
+  // The heel of the hand, on the pinky side: forward and a little out.
+  c.move(["-y:0,0", "-y:1,0"], [0, -5, 0]);
+  c.move("-x:0,0", [-2.5, 0, 0]);
+  for (const f of Object.values(FINGERS)) c.move(`+z:${f.col},0`, [0, f.arch[0], f.arch[1]]);
+  // The top comes down by the knuckle rings' height: cageHand grows them back as rings.
+  c.move(c.faces("+z:"), [0, 0, -KNUCKLE.rows * RING]);
+  return c;
+};
+
+// Where the thumb pivots, on a palm nothing has grown from yet.
+const thumbPivot = (p0) => {
+  const a = p0.centroid("+x:0,0"), b = p0.centroid("+x:0,1");
+  return [(a[0] + b[0]) / 2 - THUMB.hinge[0], (a[1] + b[1]) / 2 - THUMB.hinge[1], THUMB.cmc];
+};
+
+/**
+ * The hand's cage. `make` is k.cage (or partforge/organic's cage); `posed` maps each digit
+ * to its posed limb, and the cage follows them. Without `posed` it is the cage at rest,
+ * which is what the limbs are placed from.
+ */
+function cageHand(make, posed) {
+  const c = palm(make);
+  // Where the thumb's limb starts, read before anything grows from the palm.
+  const pivot = thumbPivot(c);
+  const w = c.extrude(c.faces("-z:"), { by: 12, scale: [0.72, 1.04, 1], id: "wrist" });
+  c.extrude(w, { by: 24, scale: 1.06, id: "arm" });
+  // A knuckle is one extrude in three short rings, so the surface has points to bend with.
+  // Past a digit's middle knuckle the first ring widens and the last narrows, which draws
+  // the joint.
+  const knuckle = (cur, tag, wide) => c.extrude(cur, { by: 3 * RING, id: tag, steps: [wide ? 1.1 : 1, 1, wide ? 0.92 : 1] });
+  // A digit from the cap `cur` on, straight: a knuckle and a segment per length, then a
+  // blunt tip. A finger starts at its second knuckle (`from` 1): its first is in the palm.
+  const digit = (cur, name, lengths, from = 0) => {
+    lengths.forEach((L, i) => {
+      if (i >= from) cur = knuckle(cur, `${name}K${i}`, i === 1);
+      // From a knuckle's last ring to the next knuckle's first: L less a whole knuckle.
+      cur = c.extrude(cur, { by: i >= from ? L - 3 * RING : L, scale: 0.94, id: `${name}P${i}` });
     });
-    c.extrude(cur, { by: 5, scale: 0.6, id: `${tag}Tip` });
+    c.extrude(cur, { by: RING, scale: 0.55, id: `${name}Tip` });
   };
-  const bend = p.curl * 80;
-  digit("+z:0,0", "pinky", [30, 23, 21], -5, bend);
-  digit("+z:1,0", "ring", [38, 28, 23], -2, bend);
-  digit("+z:2,0", "middle", [41, 30, 24], 1, bend);
-  digit("+z:3,0", "index", [37, 27, 23], 4, bend);
-  let t = c.extrude("+x:0,0", { by: 8, scale: [1, 0.85, 0.6], id: "thumbRoot" });
-  c.rotate(t, { axis: "y", deg: -45 });
-  t = c.extrude(t, { by: 20, scale: 0.9, id: "thumb1" });
-  t = ring(t, 6, -8, "y", { id: "thumbKa", scale: 1.12 });
-  t = ring(t, 6, -8, "y", { id: "thumbKb", scale: 0.9 });
-  t = c.extrude(t, { by: 16, scale: 0.92, id: "thumb2" });
-  c.extrude(t, { by: 5, scale: 0.6, id: "thumbTip" });
+  // The base knuckles: the palm's top grows back as three rings across all seven columns.
+  const top = Array.from({ length: PALM.segs[0].length }, (_, col) => `+z:${col},0`);
+  const caps = c.extrude(top, { by: KNUCKLE.rows * RING, steps: KNUCKLE.rows, id: "knuckle" });
+  // Each finger's head is the back of its column on the middle ring, and its mound the front
+  // on the lowest: the ring's face on that side nearest the column's cap. `own` is its
+  // column of the knuckle rings, front and back: the faces that follow that finger alone.
+  const own = {};
+  for (const [name, f] of Object.entries(FINGERS)) {
+    const near = c.centroid(caps[f.col]);
+    const column = (ring, side) => c.faces(ring, { facing: side, near })[0];
+    c.move(column("knuckle.2.s", "+y"), [0, SHAPE.head, 0]);
+    c.move(column("knuckle.1.s", "-y"), [0, -SHAPE.mound, 0]);
+    own[name] = ["knuckle.1.s", "knuckle.2.s", "knuckle.s"].flatMap((ring) => [column(ring, "+y"), column(ring, "-y")]);
+  }
+  for (const [name, f] of Object.entries(FINGERS)) {
+    const hinge = c.centroid(caps[f.col]);
+    const neck = c.extrude(caps[f.col], { by: f.neck, scale: [1, f.flat, 1], id: `${name}Neck` });
+    if (f.splay) c.rotate(neck, { axis: "y", deg: f.splay, about: hinge });
+    digit(neck, name, f.lengths, 1);
+    SHAPE.pad.forEach((d, i) => c.move(c.faces(`${name}P${i}.s`, { facing: "-y" })[0], [0, -d, 0]));
+    c.move(`${name}Tip`, [0, SHAPE.nail, 0]);
+  }
+  // The thumb's side of the palm. The two lower rows of the +X side push out twice: a short
+  // ring (the web, the flesh between the palm and the thumb's first bone) and then the pad,
+  // which is that bone. Both swing in about their top edges so the pad is narrow at the
+  // wrist. The thumb grows from the pad's top (the side that faces the fingers), leaning
+  // out about its inner edge.
+  const row = PALM.size[2] / PALM.segs[2];
+  const boneLength = THUMB.pad - THUMB.web;
+  const topOf = (face) => c.centroid(face).map((v, i) => v + (i === 2 ? row / 2 : 0));
+  const webCap = c.extrude(["+x:0,0", "+x:0,1"], { by: THUMB.web, id: "thenarWeb" });
+  const webTopEdge = topOf(webCap[1]);
+  const pad = c.extrude(webCap, { by: boneLength, scale: [1, THUMB.thick, 1], id: "thenar" });
+  const sides = c.faces("thenar.s");
+  const tuckWeb = (THUMB.tuck * THUMB.web) / THUMB.pad;
+  c.rotate([...pad, ...sides], { axis: "y", deg: tuckWeb, about: webTopEdge });
+  c.rotate(pad, { axis: "y", deg: THUMB.tuck - tuckWeb, about: topOf(pad[1]) });
+  // The pad's top: its one side that faces up the hand.
+  const [shelf] = c.faces("thenar.s", { facing: "+z" });
+  // The pad's top comes down and in, so the thumb's first bone is its real length. The web
+  // then slopes from the palm down to the thumb's root, as the skin there does.
+  c.move(shelf, [-THUMB.drop[0], 0, -THUMB.drop[1]]);
+  const inner = c.centroid(shelf).map((v, i) => v - (i === 0 ? boneLength / 2 : 0));
+  c.rotate(shelf, { axis: "y", deg: THUMB.lean, about: inner });
+  const base = c.centroid(shelf);
+  const t = c.extrude(shelf, { by: THUMB.root, scale: THUMB.neck, id: "thumbRoot" });
+  c.rotate(t, { axis: "x", deg: THUMB.forward, about: base });
+  digit(t, "thumb", THUMB.lengths);
+  // The thumb's rest: a turn about the line up the hand through the thumb's pivot. The
+  // web's outer ring goes half way, and the pad and the thumb the whole way.
+  const thumbFaces = c.faces("thumb");
+  const turn = (faces) => c.rotate([...pad, ...thumbFaces, ...faces], { axis: "z", deg: -THUMB.rest / 2, about: pivot });
+  turn(c.faces("thenar.s"));
+  turn([]);
+  // The cage follows the limbs. A point follows a limb whose line it is near and can see,
+  // so the thumb takes the pad, the web and the front of the palm beside it: the ball of the
+  // thumb moves with it. The fingers' lines are closer together than their reach, so at the
+  // knuckles two or three would share each point and each would get a part of its own bend.
+  // `set` gives each finger's column of the knuckle rings to that finger alone, and the
+  // strips between the columns stretch.
+  if (posed) c.skin(DIGITS.map((n) => posed[n]), {
+    blend: {
+      // The thumb's two base joints bend the whole pad, from the wrist up.
+      "thumb.abduct": THUMB.base, "thumb.oppose": THUMB.base, "thumb.mcp": BLEND.curl, "thumb.ip": BLEND.tip,
+      ...Object.fromEntries(Object.keys(FINGERS).flatMap((f) => [...(FINGERS[f].cup ? [[`${f}.cup`, CUP.blend]] : []), [`${f}.mcp`, BLEND.knuckle], [`${f}.pip`, BLEND.curl], [`${f}.dip`, BLEND.tip]])),
+    },
+    set: Object.keys(FINGERS).map((f) => ({ faces: own[f], follow: { [f]: 1 } })),
+  });
   return c;
 }
-handCage(cage, { curl: 0 }).faces().length;   // 296
+
+// Each limb is placed from the cage at rest, by its joints' points. A digit's last cap is its
+// tip: its normal is the digit's direction, and its joints are back along that line.
+// A joint sits in the middle of its knuckle's middle ring, so a ring of points lies on each
+// side of the line it bends on and none lies on it: a ring on the line creases.
+const MID = RING / 2;
+const REST = cageHand(cage, null);
+const restLine = (name, lengths) => {
+  const toward = REST.normal(`${name}Tip`), tip = REST.centroid(`${name}Tip`);
+  // The limb's tip is the tip cap's middle; the joint before the last two bones is back
+  // by their lengths.
+  return { toward, tip, joint: along(tip, toward, MID - (lengths[lengths.length - 1] + lengths[lengths.length - 2])) };
+};
+// A finger's first joint is inside the palm, near its front face, and its middle joint is
+// back on the finger's own line. Its first bone runs between the two. A finger whose palm
+// bone cups has one more joint before that, low in the palm. It follows the knuckle by a
+// share of its bend: the palm folds as the finger closes. The limb's toward is the
+// finger's line, so its two outer joints bend square to it, turned by `converge`. The
+// joints in the palm aim straight up the hand and bend straight forward (STRAIGHT): a
+// knuckle that turned as it bent would carry its column of the palm into the next one.
+const P0 = palm(cage);
+const STRAIGHT = { toward: [0, 0, 1], bendToward: PALMWARD };
+const FINGER_LIMB = Object.fromEntries(Object.entries(FINGERS).map(([name, f]) => {
+  const { toward, joint: pip } = restLine(name, f.lengths);
+  const hinge = [P0.centroid(`-y:${f.col},2`)[1] + KNUCKLE.depth, P0.centroid(`+z:${f.col},0`)[2] + KNUCKLE.rise];
+  const onLine = along(pip, toward, -(pip[2] - hinge[1]) / toward[2]);
+  const mcp = [onLine[0], hinge[0], hinge[1]];
+  const dip = along(pip, toward, f.lengths[1]);
+  const cup = f.cup ? [along(mcp, toward, -(mcp[2] - CUP.z) / toward[2])] : [];
+  const turn = (f.converge * Math.PI) / 180;
+  return [name, limb(name, {
+    points: [...cup, mcp, pip, dip, along(dip, toward, f.lengths[2] - MID)],
+    toward, bendToward: squareTo([Math.sin(turn), -Math.cos(turn), 0], toward),
+    joints: [
+      ...(f.cup ? [{ name: "cup", ...STRAIGHT, range: [RANGE.knuckle[0] * f.cup, RANGE.knuckle[1] * f.cup], follow: { joint: "mcp", ratio: f.cup } }] : []),
+      { name: "mcp", ...STRAIGHT, range: RANGE.knuckle },
+      { name: "pip", range: RANGE.curl },
+      { name: "dip", range: [0, RANGE.curl[1] * 0.75], follow: { joint: "pip", ratio: 0.75 } },
+    ],
+    r: [...(f.cup ? [f.r[0]] : []), ...f.r],
+  })];
+}));
+// The thumb's limb starts at the wrist end of the pad. Its first two joints sit there and
+// aim straight up the hand, so opposition (a turn about that line) carries the thumb round
+// the palm's edge and abduction (a bend there) swings it forward. The two after them aim
+// down the thumb's own bones and curl toward THUMB_CURL.
+const THUMB_LIMB = (() => {
+  const { toward, joint: mcp } = restLine("thumb", THUMB.lengths);
+  const pivot = thumbPivot(P0);
+  const ip = along(mcp, toward, THUMB.lengths[0]);
+  return limb("thumb", {
+    points: [pivot, pivot, mcp, ip, along(ip, toward, THUMB.lengths[1] - MID)],
+    bendToward: THUMB_CURL,
+    joints: [
+      { name: "abduct", toward: [0, 0, 1], bendToward: PALMWARD, range: RANGE.thumbAbduct },
+      { name: "oppose", axis: "twist", toward: [0, 0, 1], range: [-RANGE.thumbOppose[1], -RANGE.thumbOppose[0]] },
+      { name: "mcp", range: RANGE.thumbCurl },
+      { name: "ip", range: [0, RANGE.thumbCurl[1] * THUMB.follow], follow: { joint: "mcp", ratio: THUMB.follow } },
+    ],
+    r: THUMB.r,
+  });
+})();
+
+/** Every digit posed: the four fingers from their knuckles in the palm, the thumb from the wrist. */
+function poseDigits(p) {
+  const out = {};
+  for (const name of Object.keys(FINGERS)) {
+    out[name] = FINGER_LIMB[name].pose({ bend: { mcp: p[`${name}Knuckle`], pip: p[`${name}Curl`] } });
+  }
+  out.thumb = THUMB_LIMB.pose({ bend: { abduct: p.thumbAbduct, oppose: -p.thumbOppose, mcp: p.thumbCurl } });
+  return out;
+}
+
+const handParams = {
+  indexKnuckle: 10, indexCurl: 16, middleKnuckle: 14, middleCurl: 20,
+  ringKnuckle: 18, ringCurl: 24, pinkyKnuckle: 22, pinkyCurl: 28, thumbCurl: 12,
+  thumbOppose: 0, thumbAbduct: 0,
+};
+const handDigits = poseDigits(handParams);
+handDigits.index.values;   // [10, 16, 12]
+const hand = cageHand(cage, handDigits);
+hand.faces().length;   // 370
+handDigits.index.report.tip;   // [43.984, -29.958, 171.714]
+hand.centroid("indexTip").map(Math.round);   // [44, -30, 172]
 ```
 
-In the part: `build: (k, p) => k.subdiv(handCage(k.cage, p))`, then an ordinary `cut`
-with a box under the wrist for a flat to stand on.
+`handParams` is the part's defaults. In the part:
 
-- **One top face per finger.** `segs: [4, 1, 2]` gives the palm four faces across X on
-  its top and one face through its thickness, so its edge is round. Each finger starts
-  with a short narrower neck, which keeps the fingers separate.
-- **A knuckle is three short rings that share the bend.** Each ring swings about the
-  centre of the face it grew from (`ring`), a third of the joint's angle each, so the
-  inside of the bend does not fold. The rings are 6 mm long on fingers about 24 mm
-  thick, a quarter of the thickness. On the two knuckles past the palm the first ring
-  widens and the last narrows, which draws the joint.
-- **The thumb turns before it grows.** Its root is a short extrude out of the side,
-  turned 45° about Y; the extrudes after it follow that direction.
-- **It builds clean from `curl: 0` to `curl: 1`.** Past a fist the fingertips would
-  reach the palm, and a cage may not pass through itself: stop the slider before
-  contact. For fingers that must press into the palm, use an implicit tree.
+- `derive: (p) => poseDigits(p)` poses every digit.
+- `build: (k, p, d) => k.subdiv(cageHand(k.cage, d))`, then an ordinary `cut` with a box
+  under the wrist for a flat to stand on. The box's top is the cage's lowest point
+  (`cage.bounds().min[2]`, the arm's end, which no limb pulls) plus 2.4 mm. The smooth
+  body lies inside the cage, so that removes a slab about 1.5 mm thick at every pose.
+- `handles` has one `angles` handle per digit: `{ on: "index", drag: "angles", params:
+  ["indexKnuckle", "indexCurl"], joints: { mcp: "indexKnuckle", pip: "indexCurl" } }` for
+  each finger, and `{ on: "thumb", drag: "angles", params: ["thumbCurl"], joints: {
+  abduct: "thumbAbduct", oppose: { param: "thumbOppose", scale: -1 }, mcp: "thumbCurl" } }` for the thumb. Drag
+  a fingertip and the drag solves that finger's knuckle and curl. The `dip` joint is not
+  a param: it follows `pip`, as the thumb's `ip` follows its `mcp`. The ring and little
+  fingers' `cup` joint comes before `mcp` and follows it, so the palm folds with the
+  knuckle and needs no entry in `joints`. `joints` gives each
+  named joint its own rotate ring, so the thumb's opposition and abduction are rings on
+  the thumb's handle. Drag a ring to turn that one joint and leave the others where they
+  are.
+
+The points to copy:
+
+- **Place a print flat from the cage or from constants, not from the solid's
+  `boundingBox()`** (rule 1 of "To keep a drag fast", under "The surface: `k.subdiv`").
+  The viewer re-poses the body during a drag only when it can trust the build without
+  running it. A build that measures its own solid cannot be trusted that way, so each move
+  of a drag would rebuild the whole hand. Reading the cage (`cage.bounds()`) is fine, and
+  the hand's flat keeps its numbers at every pose because the arm's end never moves.
+- **Build straight, then one `skin` call.** No face is turned by hand to pose the hand.
+  The limbs are posed in `derive`, and `cageHand` skins the cage to them as its last
+  step. Without limbs it returns the cage at rest.
+- **A strip between each pair of fingers.** The palm's seven columns are a finger, a
+  strip, a finger, and so on, given as `box.segs` widths. So two fingers never share a
+  point, and one can bend alone. The strip stretches between them.
+- **Each finger's column of the knuckle rings follows that finger alone.** The fingers'
+  lines are closer together than their reach, so without help two or three limbs share
+  every point at the knuckles. A shared point takes only a part of each finger's bend, the
+  short neck above it takes the rest, and the neck folds. `skin`'s `set` gives each
+  column's front and back faces to its own finger (`follow: { [finger]: 1 }`), picked with
+  `faces(ring, { facing, near })`.
+- **A joint inside the palm bends straight forward.** A finger's `mcp` and `cup` joints
+  carry `toward: [0, 0, 1]` and `bendToward: [0, -1, 0]`, so its column of the palm moves
+  in its own plane and never slides sideways. With the limb's own `bendToward` there, which
+  turns toward the thumb, the ring finger's column moved 4 mm sideways at 90° and went
+  through a 3 mm strip. The two outer joints keep the limb's `bendToward`.
+- **A strip that is sheared further is wider.** The palm's fold pushes the pinky's column
+  forward of the ring finger's, so the strip between them is 5 mm and the others are 3.
+- **The base knuckles are inside the palm.** The palm's top grows back as three rings
+  across all seven columns, and each finger's `mcp` joint sits in them, 5 mm behind the
+  palm's front face where a palm creases. The finger's first bone runs from there to its
+  `pip`, which is back on the finger's own line. The limb is given its joints' points,
+  so `mcp` sits off that line with no offset to work out. So a knuckle bends the top of
+  the palm with it.
+- **Each joint is in the middle of a ring.** A knuckle is one extrude with a `steps` list
+  of three short rings, and the limb's joint sits in the middle of the middle ring
+  (`MID`), so a ring of points lies on each side of the line it bends on. A ring on that
+  line creases.
+- **`blend` by kind of joint.** A base knuckle bends 90° about 5 mm from the palm's
+  surface and takes 22 mm; a curl, deeper in the finger, takes 24 mm; the tip joint 18 mm.
+  The thumb's two base joints take 60 mm, so the whole pad bends with them, from the
+  wrist up.
+- **The thumb's limb starts at the wrist.** It runs straight up the hand from the wrist
+  end of the pad, where a thumb's first bone pivots, so opposition (a turn about that
+  line) carries the thumb round the palm's edge and abduction swings it forward. The
+  thumb itself leans away from that line. Its limb is built from points
+  ("A limb from joint points" in `docs/domains/kinematics.md`): `abduct` and `oppose`
+  carry their own `toward: [0, 0, 1]`, and `mcp` and `ip` aim down the thumb's bones and
+  curl toward the limb's `bendToward`. No joint is there only to turn a frame.
+- **Build a limb in the middle of its travel.** The thumb's rest is 22° of opposition,
+  not flat beside the palm, so the skin at its base stretches less at either end. A
+  larger rest turn left a ridge where the pad meets the palm.
+- **Take bone lengths from measurements.** Each finger's joints are spaced as measured
+  finger bones are: knuckle to middle joint about 42, 46, 43 and 34 mm for the index to
+  the little finger, with the knuckle 11 mm inside the palm, then 24, 28, 27 and 19 mm,
+  then about 23 mm to the tip. A first segment drawn by eye comes out too long, because
+  a third of that bone is hidden in the palm.
+- **A hand's shape is in small numbers.** The knuckles sit on an arc (`arch`), a finger
+  is a little wider than it is deep (`flat`) and narrows toward its tip, the heel has a
+  pad on the little finger's side, and the wrist is narrower than the palm. Curled
+  fingers point toward the base of the thumb (`converge` turns each finger's
+  `bendToward`, which its two outer joints use). Two neighbours that converge by different amounts meet in a fist, so
+  the ring and little fingers turn nearly alike.
+- **A limb leaves the body from a pad, not from the body's side.** A thumb extruded
+  straight out of a side face points sideways and joins the palm as a stalk. Here the
+  two lower rows of the +X side are extruded together as one pad as wide as the thumb,
+  and the pad is swung in about its top edge so it is narrow at the wrist. The thumb
+  grows from the pad's top: the side face of the extrusion that faces the fingers, found
+  by its normal.
+- **Measure the bones, and the built body.** A cage's width is not the smooth body's, and
+  a limb's length is hard to judge by eye. `partforge measure` lists each posed limb under
+  `limbs`: each joint's position, its bone's length, and the built body's width and depth
+  at that joint. The thumb's first bone was 64 mm from its pivot to its middle joint until
+  it was measured. A hand's is about 46, and the report now gives 46.5. The hand was
+  94 mm across the knuckles with fingers 18 mm wide, so the gaps between the fingers were
+  too wide, not the fingers too thin. Now the index's base joint reads about 88 mm across.
+  `test/cage-hand.test.js` holds these numbers, so an edit that stretches the thumb or
+  widens the hand fails it.
+- **Relief is a few small moves.** A raised knuckle on the back of the hand over each
+  finger, a pad on the palm under it, the palm side of each finger bone pushed out by
+  0.5 to 1.2 mm so the joints show as creases, and each tip cap moved toward the back so
+  the tip is flat on the nail side. Larger pads fold on the inside of a full curl.
+- **Check the proportions against a photograph.** The pad's width, the thumb's lean and
+  its length were set by laying the model's outline, seen from the palm side with the
+  digits straight, over photographs of an open hand at the same scale. A limb's length
+  and where it leaves the body are hard to judge by eye.
+- **The limbs are placed from the cage, not by hand.** `REST` is the cage at rest, and
+  each limb's `points` are read off it: a digit runs along its tip cap's normal, its tip
+  is the tip cap's centre, and its joints are back along that line by the digit's lengths. Reshape
+  the palm and the limbs follow. Each limb's tip is within 1 mm of its cage tip at the
+  defaults, so the handle sits on the fingertip.
+- **A pose moves the cage's points, never its faces.** Every pose has the same 370 faces
+  and the same ids.
+- **It builds clean across the sliders' ranges**, with one limit. The four fingers build
+  at every combination of their knuckles and curls, at print quality too: one finger at
+  90° between two bent back 10°, or the index straight and the rest closed. The limit is
+  the thumb. In front of the palm (opposed or abducted) it can meet closed fingers: an
+  open hand builds at any opposition, abduction and thumb curl, and a fist builds with
+  the thumb at the palm's side, but an opposed or curled thumb can press into a fist. A
+  drag stops at the last pose that builds. `partforge measure src/parts/cage-hand.js
+  --ranges` lists the poses whose preview passes through itself, and every one it finds
+  is the thumb in a finger. At 38° of opposition, with the index bent, the
+  thumb's tip meets the index finger's (the OK sign), and opposed and abducted nearly all
+  the way the hand closes round a bar of 1.5 inch radius, the ring and little fingers
+  bent a little less than the other two. With the fingers curled further and the thumb
+  less abducted it wraps a bar of half that radius, seated in the palm. For fingers that
+  must press into the palm, use an implicit tree.

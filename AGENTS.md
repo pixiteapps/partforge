@@ -32,7 +32,7 @@ at `clearance: 0` and gated; `test/fixtures/pin-hinge.js` is the guide's real pi
 `text-smoke.js` (worker text-render CI fixture), `mixed-smoke.js` (the
 split-backend CI fixture — a shelled sub-part beside a plain one, exercising
 per-sub-part routing), `import-demo.js` (the `imports`/`k.import`
-reference part - STL ghost + deviation gate + import-in-boolean + the `probes`
+reference part - STL import as a reference sub-part + deviation gate + import-in-boolean + the `probes`
 block, part-declared measurements reported by measure/inspect),
 `propeller.js` (the `k.loftSmooth` reference part - spline-interpolated
 airfoil blades with a live smooth/raw A/B toggle),
@@ -73,7 +73,7 @@ organic domain's `k.subdiv` reference part and the worked example of the cage se
 of `docs/domains/organic.md` - one mirrored `k.cage` box-modelled into body, tail stock,
 flukes, dorsal and pectoral fins, smoothed by `k.subdiv`, with a flat cut under the belly;
 `length` and `tailLift` controls; the guide shows `whaleCage` verbatim and
-`test/organic-docs.test.js` holds the two equal; no demo page), `gearbox.js` (the rotary-handle reference part and the
+`test/organic-docs.test.js` holds the two equal; no demo page), `cage-hand.js` (the reference part for Pose mode on a `k.subdiv` body and the worked hand of the cage section of `docs/domains/organic.md`, which shows its code from the kinematics import to the end of `poseDigits` verbatim (`test/organic-docs.test.js` holds the two equal) - the cage is built straight and posed by one `cage.skin` call from a `limb` per digit posed in `derive`: a palm seven columns across (a finger, a strip, a finger, …) whose top three rings are the base knuckles, the fingers' `mcp` joints inside the palm, and the thumb's limb from the wrist with `abduct` and `oppose` joints; one angles-mode handle per digit on `<f>Knuckle`/`<f>Curl` (the thumb's on `thumbCurl`, with `abduct`/`oppose` rings); a pose moves cage points, never faces; neighbouring base knuckles more than about 70° apart fold the strip between them, and an opposed thumb can meet closed fingers; `cage-hand.html`), `gearbox.js` (the rotary-handle reference part and the
 worked example of `docs/domains/mechanisms.md` - three spur gears placed by one
 `gearTrain` from `partforge/mechanisms` in `derive`, a rotary handle on every gear and a
 crank, all writing one `wrap: true` `driveAngle`, and a `spin` animation that never
@@ -371,7 +371,14 @@ the installed package, so let the publish finish before bumping the dep there.
   them would get their own vertex array back. Empty or absent `edges` writes none
   and decodes to an EMPTY array, never undefined, which would make the viewer
   derive lines by angle. Materials from `cadAppearance`, the sub-part's `display`
-  block in node extras). Versions 1 and 2 still decode (`test/fixtures/preview-v1.glb`,
+  block in node extras). Since version 7 a k.subdiv body's `ties` ride along: two
+  application attributes (`_PARTFORGE_TIE_TRI`, two u16 halves of the limit triangle;
+  `_PARTFORGE_TIE_W`, two normalized u16 weights) in the file's own vertex order, mapped
+  after weld + reorder and added after quantize like the lines, plus the node extra
+  `partforgeTies` `{ key, level, pose }`. The cage's points are not stored: a reader with
+  the part runs its cage code at `partforgeParams` and checks the key. A mesh with no
+  ties writes version 6's bytes, the version digit apart (`test/fixtures/preview-v6*.glb`,
+  `test/gltf-encode-ties.test.js`). Versions 1 and 2 still decode (`test/fixtures/preview-v1.glb`,
   `preview-v2.glb`). It is
   worker-safe — no three.js, no DOM, no Blob (`test/gltf-layering.test.js`) — and
   deterministic; bump `PREVIEW_ENCODER_VERSION` whenever its bytes change, since
@@ -472,7 +479,20 @@ the installed package, so let the publish finish before bumping the dep there.
   `PREVIEW_HANDLE_SAMPLES`; mount-preview steps it one handle per idle slice,
   `previewHandlesStepper`); `measure()` reports it as `previewHandles` only when
   asked (`previewHandles: true`, which the CLI's measure verb passes — the inspect
-  path never pays for it). While a baked animation plays, `getParams()` follows the
+  path never pays for it). Since 0.202.0 a version 7 file's tied cage body may be
+  re-posed too (`preview-cage.js`): the plan is rebuilt from the probe's snapshot at the
+  file params (in the cage's frame; `ties.pose` moves each deform into the decoded
+  frame), checked once in idle time with `tiesAgree(…, { tolerance, quantized: true })`
+  (tolerance from the decoder's `ties.step`), and `previewHandlesStepper`'s `cageKeys`
+  accepts a handle whose samples keep that body trusted, cagePosable, of the file's key
+  and shapeHash. A pose the deform cannot draw is invalid (no exact build follows), so
+  the guard stops the handle; the release leaves the last pose drawn. A part whose
+  `collisions` keep pieces solid in Pose mode gets no re-posed cage body
+  (`collisionsCoverCages`): the collision index holds the file's meshes. The cage-base
+  entry rule is one export, `cagePosableEntry` (skin/cage-deform.js), for the editor and
+  the preview. `measure()` learns
+  the keys by meshing each cagePosable canonical build with `ties: true`
+  (`previewTieKeys`), so its answer is for a file this version writes. While a baked animation plays, `getParams()` follows the
   player (the live params under its values); a press pauses it and writes them.
   Since 0.194.0 the file may bake ANY animation of its view, not only the autoplay
   one: `samplePreviewAnimation`'s `animation` option names it (undefined keeps the
@@ -937,7 +957,7 @@ the installed package, so let the publish finish before bumping the dep there.
   `clearance: 0` a seated or pinned pair reads as an allowed touch, never a start contact.
 - **`src/framework/core/`** + **`native/`** - the native core: C++ ports of the
   hottest per-vertex JS (`creasedNormals` with the fillet-surface evaluators,
-  the oracle's BVH + min-wall, and the implicit engine's sample/mesh/cleanup/detail
+  the oracle's BVH + min-wall, and the implicit engine's sample/mesh/cleanup/sharpen/detail
   path), compiled to WebAssembly as TWO builds (generated by
   `scripts/build-core-wasm.mjs`, committed). The BASE build, `core-wasm.js`, holds
   creased normals and the BVH only (scalar); every worker imports it statically, so
@@ -958,14 +978,23 @@ the installed package, so let the publish finish before bumping the dep there.
   must let that error reach `handle` (catching it per sub-part would report it as a
   build failure). `bootManifoldKernel` always loads it, and the tests run with it
   loaded (`test/setup/full-core.js`; `test/core-split.test.js` and
-  `test/core-split-jobs.test.js` cover the base-only realm). Either build is
+  `test/core-split-jobs.test.js` cover the base-only realm). A `k.implicit` `solid`
+  leaf needs the mesh field builder (`implicit/mesh-field-build.js`, which imports the
+  oracle's BVH). It loads on demand the same way: the first solid leaf throws
+  `NEEDS_MESH_FIELD`, and `handle` loads it (`mesh-field-loader.js`) and runs the job
+  again. It has no JS fallback, so a host that builds a solid leaf with a kernel of its
+  own must await `loadMeshFieldBuilder()` (partforge/oracle, partforge/testing) first,
+  or boot with `bootManifoldKernel({ meshFields: true })`. `bootManifoldKernel` does not
+  load it by default, and the tests that build solid leaves pass `meshFields: true`.
+  `ir.js` and everything else in the worker's eager closure or the kit's closure import
+  only `mesh-field-slot.js`, never the loader. Either build is
   instantiated synchronously on first use. `creased-normals.js` dispatches to it
   (well-formed MeshGL only), `implicit/index.js`'s `meshImplicit` runs everything
   after `planLeaves` on one native session (`core/implicit-core.js`'s
   `meshImplicitCore`; a refusal or fault falls back to the JS engine, and
   `test/implicit-speed.test.js` gates its speed on `cpuMs`; a contact node - only ever
   the top of the spec (nested, it is a compile error) - takes the OWNER path: `ip_mesh_owners` →
-  `ip_cleanup` → `ip_crease` → `ip_untangle` → `ip_detail`, each vertex carrying its
+  `ip_cleanup` → `ip_crease` → `ip_sharpen` → `ip_untangle` → `ip_detail`, each vertex carrying its
   owner piece, `ownerHeld`, `pinned` and `crease` through every stage, so exact gaps and
   crisp creases are cut natively; `native/README.md` "The owner path"), and `cachedBVH` hands out core-backed indexes ONLY
   on paths partforge owns — no Map (meshGaps frees them) or a `coreBVHCache()`
@@ -1002,7 +1031,9 @@ the installed package, so let the publish finish before bumping the dep there.
   bindings), `frames-only.js` (`framesOnlyChange`) and `skin-drag.js` (the drag state,
   the 150 ms pause, `hold()` for captures). `canSkin` needs a trusted probe, skinnable
   on both sides, an equal `shapeHash` (the build hash without implicit frames, assets
-  included) and a frames-only change; anything else rebuilds. Bindings are made by
+  included) and a frames-only change; anything else rebuilds. The call id counts every
+  `solid` leaf as the same `"solid"`, so a change of only a leaf's solid passes
+  `framesOnlyChange`; the probe's `shapeHash` is what refuses it. Bindings are made by
   `geometry/implicit/bindings.js` per call slot and ride Manifold vertex properties
   (`mesh-bindings.js`); the preview cache key carries the slot only for calls that bind.
   The preview sample cache (`geometry/implicit/sample-cache.js`, native `ip_sample_cached`)
@@ -1012,6 +1043,21 @@ the installed package, so let the publish finish before bumping the dep there.
   `_takeProvisionalPieces`; mount never caches it and drops the stage during a drag or
   playback (`provisional: false`). While deformed, edge lines are hidden. `npm run
   bench:pose-drag` times it.
+  A `k.subdiv(cage)` body is the second kind of base (spec
+  `docs/superpowers/specs/2026-11-22-cage-pose-drag-design.md`): `skin/cage-deform.js`
+  re-poses the last exact mesh from the moved cage points through its `ties`
+  (`geometry/subdiv/ties.js`, delivered by the canonical preview `generate` job only
+  when every vertex is tied, so a piece unioned onto the body has none). The probe entry
+  must be trusted and `cagePosable` (one cage, no creases, the subdiv result itself or a
+  union/cut with plain solids, unposed) with an equal `shapeHash` (the build less the
+  cage's points) and the same cage topology; anything else rebuilds. Before a pose is
+  drawn `cagePoseValidity` (the coarse through-itself check) runs on it: a refused pose
+  is held, a handle stops there (`validityGuard`), a slider's value goes back to
+  `lastValidParams()`, and if the exact build after the drag still reports the body
+  passing through itself the drag's keys go back to where it began. The drag's commit
+  is held until that build answers. `npm run bench:cage-drag` times it in Node; in
+  Chromium (Metal) on the cage hand a later move costs about 24 ms of JS, and the first
+  move, which builds the drag state, about 95 ms.
 - **`src/testing/`** - the genuinely Node-only harness, and only that:
   `manifold.js` / `occt.js` (boot a WASM kernel from disk), `render.js` (write
   PNGs), `error-patterns.js` (read `docs/ERROR-PATTERNS.md`). Never import these
@@ -1136,6 +1182,35 @@ statement of this rule.
   than through an API call (`measure/dim3-scene.js`, `selection/feature-highlight.js`,
   the cutaway's idle fade, the animation driver) must call
   `viewer.requestRender()`, or the change shows up only on the next orbit.
+- **Capture-frame runtime (0.204.0)**: `runtime.renderCurrent` renders through
+  `renderOffscreen` into a REUSED frame set (`frameSetFor` in `viewer.js`: one
+  target, readback buffer, canvas and ImageData for the last size asked, released
+  with `_rt` and by an idle timer `FRAME_SET_IDLE_MS` = 5 s after the last
+  `renderCurrent`, re-armed by each call and cleared on park and dispose), so its
+  canvas is overwritten by the next call. The live-framing capture path
+  (`captureLiveFraming`, shared with `captureCurrent`) runs `catchUpForCapture`
+  first: `cutaway.updateForCamera()` when the cutaway is on, and in the live
+  realistic look a full-resolution shadow render when `shadowMovedAt` says the
+  poses moved since the last one — because a host seeks and captures with no live
+  frame between. Measure dimensions are NOT caught up (they rebuild only in
+  measure-mode's `onFrame`); the README tells the host to wait one `onRendered`. `onRendered`
+  listeners run right after the live draw, the one moment the live canvas reads
+  back. `setCameraCue`/`setCamera` and `seek(t, { camera: true })` move the camera
+  through `viewer.cuePose` + `viewer.jumpCameraTo` (no tween, not a user grab);
+  the seek's pose comes from `cameraPoseAt` in `animation.js`, with EVERY cue's
+  pose read once at the first camera seek and kept beside `renderStart`
+  (`renderPoses` in `animation-controls.js`, both cleared by `resetRenderStart`):
+  re-reading `cuePose` per seek re-frames on the moving part, so a held cue
+  creeps and a rebuilding track reads the previous frame's geometry.
+  `cameraPoseAt` composes the same `tweenPoseAt` the live cue tween uses (`camera-tween.js` re-exports it).
+  `tweenPoseAt` lives in `animation.js` because that file's import closure must
+  stay three-free (lint reads it), so the Spherical arithmetic is written out by
+  hand there. `whenSettled` (mount.js) resolves its waiters in `settleIfIdle`,
+  which reads the regen loop's `isIdle()`; the loop's `onKick` and the end of
+  every worker-message handler call it. **`settleIfIdle()` must run after every
+  site that can leave the loop idle**, or a waiter hangs until dispose. The
+  host's picking switch is the `pickingOn` flag in mount.js, read per click by
+  the picker's `suppressed` gate and by the hover label's hint.
 - `type: "custom"` controls (`panel/widgets/custom.js`, `panel/scoped-params.js`,
   `panel/json-value.js`) run PART-AUTHORED functions in the panel's realm. The value
   contract is `isJsonValue`, shared with hosts through `partforge/panel-values`; a
