@@ -362,7 +362,7 @@ test("the guide's hand is the reference part's, line for line", () => {
   // The ranges the prose gives are the part's.
   const controls = Object.fromEntries(cageHandPart.parameters.flatMap((g) => g.controls).map((ctl) => [ctl.key, [ctl.min, ctl.max]]));
   expect(controls.indexKnuckle).toEqual([-10, 90]);
-  expect(controls.indexCurl).toEqual([0, 80]);
+  expect(controls.indexCurl).toEqual([0, 100]);
   expect(controls.thumbAbduct).toEqual([0, 70]);
   expect(controls.thumbOppose).toEqual([-22, 98]);
   expect(controls.thumbCurl).toEqual([0, 50]);

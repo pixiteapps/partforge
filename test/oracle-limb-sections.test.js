@@ -142,7 +142,8 @@ describe("measure's limbs", () => {
   it("reports the cage hand's bones and the body's size at each joint", () => {
     const r = measure(k, cageHand, undefined, {}, { handles: false });
     const d = cageHand.derive({ ...cageHand.defaults });
-    expect(r.limbs.index.joints).toHaveLength(3);
+    // mcp (zero length: close shares its point), close, pip, dip.
+    expect(r.limbs.index.joints).toHaveLength(4);
     expect(r.limbs.thumb.joints).toHaveLength(4);
     for (const [name, l] of Object.entries(r.limbs)) {
       const bones = d[name].bones;
@@ -152,7 +153,7 @@ describe("measure's limbs", () => {
         expect(Math.abs(j.length - Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]))).toBeLessThan(0.2);
       });
     }
-    const [mcp, pip] = r.limbs.index.joints;
+    const [mcp, , pip] = r.limbs.index.joints;
     expect(mcp.width).toBeGreaterThan(80);
     expect(mcp.width).toBeLessThan(92);
     expect(pip.width).toBeGreaterThan(15);

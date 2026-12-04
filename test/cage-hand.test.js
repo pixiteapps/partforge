@@ -15,7 +15,7 @@ import organic from "../src/framework/domains/organic/manifest.js";
 
 const FINGERS = ["index", "middle", "ring", "pinky"];
 const DIGITS = [...FINGERS, "thumb"];
-const CONTROLS = part.parameters.flatMap((g) => g.controls);
+const CONTROLS = part.parameters.flatMap((g) => g.controls).filter((c) => c.type !== "preset");
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
 // The cage at params p, built the way the part's build does: skinned to derive's limbs.
@@ -39,7 +39,7 @@ test("params, derive and handles: one posed limb and one angles-mode handle per 
   ].sort());
   for (const f of FINGERS) {
     expect(CONTROLS.find((c) => c.key === `${f}Knuckle`)).toMatchObject({ min: -10, max: 90 });
-    expect(CONTROLS.find((c) => c.key === `${f}Curl`)).toMatchObject({ min: 0, max: 80 });
+    expect(CONTROLS.find((c) => c.key === `${f}Curl`)).toMatchObject({ min: 0, max: 100 });
   }
   expect(CONTROLS.find((c) => c.key === "thumbCurl")).toMatchObject({ min: 0, max: 50 });
   expect(CONTROLS.find((c) => c.key === "thumbOppose")).toMatchObject({ min: -22, max: 98 });
@@ -48,8 +48,9 @@ test("params, derive and handles: one posed limb and one angles-mode handle per 
   expect(Object.keys(d).sort()).toEqual([...DIGITS].sort());
   // Each finger's limb starts at its base knuckle in the palm; the thumb's at the wrist,
   // with its two base joints there.
-  // The ring and little fingers have one more joint low in the palm, which cups it.
-  for (const f of FINGERS) expect(d[f].bones.joints.map((j) => j.name)).toEqual([...(f === "ring" || f === "pinky" ? [`${f}.cup`] : []), `${f}.mcp`, `${f}.pip`, `${f}.dip`]);
+  // The ring and little fingers have one more joint low in the palm, which cups it. Every
+  // finger turns sideways (`close`) at its knuckle, after the knuckle's bend, as it bends.
+  for (const f of FINGERS) expect(d[f].bones.joints.map((j) => j.name)).toEqual([...(f === "ring" || f === "pinky" ? [`${f}.cup`] : []), `${f}.mcp`, `${f}.close`, `${f}.pip`, `${f}.dip`]);
   expect(d.thumb.bones.joints.map((j) => j.name.slice(6))).toEqual(["abduct", "oppose", "mcp", "ip"]);
   for (const n of DIGITS) expect(d[n].bones.r, n).not.toBeNull();
   expect(Object.keys(part.views).sort()).toEqual(["assembly", "print"]);
