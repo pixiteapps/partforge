@@ -56,3 +56,26 @@ describe("k.revolve honors a per-call segment override", () => {
     expect(relErr(coarse.volume(), fine.volume())).toBeLessThan(2e-2);
   });
 });
+
+describe("the blend cross-section is tiered: 1.5 µm at preview, 1 µm at print", () => {
+  it("BLEND_SAG_BY_TIER pins both tiers", async () => {
+    const { BLEND_SAG_BY_TIER } = await import("../src/framework/geometry/mesh-fillet.js");
+    expect(BLEND_SAG_BY_TIER).toEqual({ preview: 1.5e-3, print: 1e-3 });
+  });
+
+  it("a 0.6 mm rim on a many-point outline carries a lighter band at preview, same volume class", async () => {
+    // feedback #291's shape class: a thousands-station rim whose band is stations × facets
+    const { meshFillet } = await import("../src/framework/geometry/mesh-fillet.js");
+    const ring = Array.from({ length: 400 }, (_, i) => {
+      const t = (2 * Math.PI * i) / 400, rr = 12 + 1.5 * Math.sin(5 * t);
+      return [rr * Math.cos(t), rr * Math.sin(t)];
+    });
+    const body = k.extrude({ profile: ring, h: 3 });
+    const opts = { r: 0.6, edges: { inPlane: "XY", at: 3 }, segs: 116 };
+    const fine = meshFillet(k, body, { ...opts, blendSag: 1e-3 });
+    const coarse = meshFillet(k, body, { ...opts, blendSag: 1.5e-3 });
+    expect(coarse._m.numTri()).toBeLessThan(0.9 * fine._m.numTri());
+    expect(relErr(coarse.volume(), fine.volume())).toBeLessThan(1e-4);
+    expect(coarse.genus()).toBe(0);
+  });
+});
