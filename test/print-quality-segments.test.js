@@ -283,9 +283,10 @@ describe("mesh fillet at print quality", () => {
     expect(fP.volume()).toBeLessThan(rawP.volume());          // convex fillets remove material
     expect(fQ.volume()).toBeLessThan(rawQ.volume());
     expect(Math.abs(fQ.volume() - fP.volume()) / fP.volume()).toBeLessThan(0.01);
-    // r = 6 is under the floor radius, so the flanks facet identically at both tiers
-    // and — with the tool following the flank rather than the cap — so do the blends.
-    expect(tris(fQ)).toBe(tris(fP));
+    // r = 6 is under the floor radius, so the flanks facet identically at both tiers and
+    // the tool follows the flank rather than the cap; only the blend's own cross-section
+    // differs, finer at print by design (mesh-fillet BLEND_SAG_BY_TIER: 1.5 µm vs 1 µm).
+    expect(tris(fQ)).toBeGreaterThan(tris(fP));
   });
 });
 
