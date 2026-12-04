@@ -67,9 +67,23 @@ export class UnsupportedEdgeError extends Error {
 // the 0.02·r term keeps micro-blends sane, and the floor of 12 keeps every facet
 // angle (≤30°) under the viewer's 35° same-surface crease threshold.
 const BLEND_SAG = 1e-3; // mm — max chord sagitta of a blend cross-section
-function blendSegs(segs, r) {
-  return segsForSagitta(r, Math.min(BLEND_SAG, 0.02 * r), 12, segs);
+function blendSegs(segs, r, sag = BLEND_SAG) {
+  return segsForSagitta(r, Math.min(sag, 0.02 * r), 12, segs);
 }
+// The cross-section's sagitta per quality tier (apply's `blendSag`; the mesh backend
+// passes its tier's). Print keeps BLEND_SAG; preview draws at 1.5 µm. The band's
+// triangles are stations × cross-section facets, a text rim has thousands of stations,
+// and every later boolean on the body pays for them (feedback #291: a lettering label's
+// two bodies 12 % lighter, its build ~7 % faster on top of the offset fix).
+// 1.5 µm is as coarse as it goes, and the limit is the oracle, not the eye: flexRoot
+// reads a fillet's radius off the band's facets, the boundary-line overlay follows the
+// band's rings, and both depend on facet PHASE, not just density — swept on the suite,
+// 2 µm put a coarse-wall cross-hole's contact line 0.23 mm off (bound 0.125), 2.5 µm read
+// a 1 mm flex root as 0.99 and flipped its "≥ 1 mm" gate, 3 µm missed a 0.6 mm radius by
+// 1.9 %. Going coarser needs those readers made tessellation-robust first.
+// Only the cross-section density moves: the corner arcs' angular density
+// (cornerArcSegs) stays at BLEND_SAG, so the horn's containment proof is untouched.
+export const BLEND_SAG_BY_TIER = Object.freeze({ preview: 1.5e-3, print: BLEND_SAG });
 // One derivation for a synthetic corner arc's angular density, shared by revolveTool
 // (which sweeps at it) and cornerHornTool (whose apothem bound below depends on it) —
 // the horn's containment proof only holds if both compute the same number.
@@ -2437,8 +2451,8 @@ function curvedWallRim(rays, ch, magnitude) {
 
 // ---------------------------------------------------------------------------
 // Entry points.
-//   meshFillet(k, solid, { r, edges?, segs?, sharpDeg? })  → Solid
-//   meshChamfer(k, solid, { d, edges?, segs?, sharpDeg? }) → Solid
+//   meshFillet(k, solid, { r, edges?, segs?, sharpDeg?, segsAt?, blendSag? })  → Solid
+//   meshChamfer(k, solid, { d, edges?, segs?, sharpDeg?, segsAt?, blendSag? }) → Solid
 export function meshFillet(k, solid, opts) { return apply(k, solid, "fillet", opts?.r, opts); }
 export function meshChamfer(k, solid, opts) { return apply(k, solid, "chamfer", opts?.d, opts); }
 
@@ -2563,7 +2577,7 @@ export function meshFilletWork(solid, { mode = "fillet", magnitude, edges, sharp
 // closed-revolve dephase, cornerHornTool's sphere burial) ask it; everything sized
 // from the blend's own sagitta bound keeps the cap. Absent, it is the cap — the
 // pre-print-rule behaviour, and byte-identical at preview either way.
-function apply(k, solid, mode, magnitude, { edges, segs = DEFAULT_SEGS, sharpDeg = 20, segsAt = null } = {}) {
+function apply(k, solid, mode, magnitude, { edges, segs = DEFAULT_SEGS, sharpDeg = 20, segsAt = null, blendSag = BLEND_SAG } = {}) {
   if (!(magnitude > 0)) throw new Error(`mesh ${mode}: magnitude must be > 0`);
   const flankAt = segsAt ?? (() => segs);
   const plan = planChains(solid, mode, magnitude, edges, sharpDeg);
@@ -2573,7 +2587,7 @@ function apply(k, solid, mode, magnitude, { edges, segs = DEFAULT_SEGS, sharpDeg
     throw new UnsupportedEdgeError(`general chain: too many sections for the mesh ${mode} (${maxStations} stations > ${MAX_GENERAL_STATIONS})`);
   if (general && work > GENERAL_WORK_BUDGET)
     throw new UnsupportedEdgeError(`general chain: too complex for the mesh ${mode} (work ${Math.round(work)} > budget ${GENERAL_WORK_BUDGET})`);
-  const pSegs = blendSegs(segs, magnitude);
+  const pSegs = blendSegs(segs, magnitude, blendSag);
   // general sections probe the walls on the mesh: a fillet's flank curvature and
   // contacts, a chamfer's setbacks
   const rims = effective.filter((ch) => ch.kind === "planar" && ch.closed);
