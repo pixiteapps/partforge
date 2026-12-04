@@ -28,7 +28,7 @@ import { makeProfileWarner } from "./profile-warnings.js";
 import { meshToStl } from "./mesh-stl.js";
 import { creasedNormals } from "./creased-normals.js";
 import { loftShadingPolicy, BLEND, ORGANIC, CREASED_SKIN } from "./shading-policy.js";
-import { meshFillet, meshChamfer, UnsupportedEdgeError, BLEND_SAG_BY_TIER, blendSegs, rimProfile } from "./mesh-fillet.js";
+import { meshFillet, meshChamfer, UnsupportedEdgeError, BLEND_SAG_BY_TIER, blendSegs, rimProfile, TOL as RIM_TOL } from "./mesh-fillet.js";
 import { bandStretches, rimRequest, stitchRimRound } from "./rim-round.js";
 import { affineAt, IDENTITY, invertAffine, mapSurface } from "./blend-surfaces.js";
 import { flatFacePlanes, meshOffset, meshRoundAll, prismSection, roundAllSegs } from "./mesh-roundall.js";
@@ -656,12 +656,23 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
         inId = g0.runOriginalID[0];
         const rt = g0.runTransform;
         inMat = rt?.length >= 12 ? Array.from(rt.subarray(0, 12)) : Array.from(IDENTITY);
+        // An EXACT prism only: every vertex on the bottom or the top plane. The stitch
+        // rebuilds the whole solid from one mid slice, and prismSection's three interior
+        // slices and volume check pass a NEARLY prismatic solid (an import is one run):
+        // a shallow top pocket or a small bottom chamfer would silently vanish.
+        const vp = g0.vertProperties, np = g0.numProp;
+        let zMin = Infinity, zMax = -Infinity;
+        for (let i = 2; i < vp.length; i += np) { zMin = Math.min(zMin, vp[i]); zMax = Math.max(zMax, vp[i]); }
+        for (let i = 2; i < vp.length; i += np)
+          if (Math.abs(vp[i] - zMin) > RIM_TOL && Math.abs(vp[i] - zMax) > RIM_TOL) return null;
       } finally {
         g0.delete?.();
       }
       sect = prismSection(wasm, m);
       if (!sect) return null;
       const { cs, z0, h: height } = sect;
+      // and its volume is the section's area times its height, tighter than prismSection's
+      if (Math.abs(m.volume() - cs.area() * height) > 1e-6 * cs.area() * height) return null;
       const req = rimRequest(selector, { z0, h: height, cs, r: magnitude });
       if (!req) return null;
       const out = stitchRimRound(wasm, cs, {
@@ -694,14 +705,23 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
         if (!segStretch) { runOf[t] = loopFirst[lr - 1]; continue; }
         const a = I[t * 3] * 3, b = I[t * 3 + 1] * 3, c = I[t * 3 + 2] * 3;
         const gx = (P[a] + P[b] + P[c]) / 3, gy = (P[a + 1] + P[b + 1] + P[c + 1]) / 3;
+        // Nearest segment; a tie goes to the larger signed distance past the segment's
+        // LINE. Inside a sharp convex corner's normal cone both neighbouring segments
+        // are nearest at the corner itself, exactly tied, and the band there is the
+        // mitre: the side whose half-plane the point is deeper past (the rings run with
+        // the material on their left, so outward is the right-hand normal).
         const ring = out.bandLoops[lr - 1].spine, n = ring.length;
-        let best = 0, bestD = Infinity;
+        const tieTol = 1e-12 * magnitude * magnitude;
+        let best = 0, bestD = Infinity, bestLine = -Infinity;
         for (let i = 0; i < n; i++) {
           const p = ring[i], q = ring[(i + 1) % n];
           const ex = q[0] - p[0], ey = q[1] - p[1], L2 = ex * ex + ey * ey;
-          const u = L2 > 0 ? Math.max(0, Math.min(1, ((gx - p[0]) * ex + (gy - p[1]) * ey) / L2)) : 0;
+          if (!(L2 > 0)) continue;
+          const u = Math.max(0, Math.min(1, ((gx - p[0]) * ex + (gy - p[1]) * ey) / L2));
           const D = (p[0] + u * ex - gx) ** 2 + (p[1] + u * ey - gy) ** 2;
-          if (D < bestD) { bestD = D; best = i; }
+          if (D > bestD + tieTol) continue;
+          const line = ((gx - p[0]) * ey - (gy - p[1]) * ex) / Math.sqrt(L2);
+          if (D < bestD - tieTol || line > bestLine) { bestD = Math.min(bestD, D); best = i; bestLine = line; }
         }
         runOf[t] = loopFirst[lr - 1] + segStretch[best];
       }

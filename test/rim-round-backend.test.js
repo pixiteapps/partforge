@@ -8,6 +8,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import Module from "manifold-3d";
 import { createManifoldKernel } from "../src/framework/geometry/manifold-backend.js";
 import { auditNormals, filletedBoxTruth } from "./helpers/normal-truth.js";
+import { surfaceNormal } from "../src/framework/geometry/blend-surfaces.js";
 
 let wasm, k, kSweep;
 beforeAll(async () => {
@@ -236,5 +237,65 @@ describe("stitched rim round in the Manifold backend", () => {
     const w = kSweep.extrude({ profile: ngon(64, 8), h: 8 }).roundAll(1);
     expect(relErr(s.volume(), w.volume())).toBeLessThan(1e-9);
     expect(tris(s)).toBe(tris(w));
+  });
+
+  it("a NEARLY prismatic import is not rebuilt from its mid slice", () => {
+    // An import is one run, so the single-run gate does not stop it; the stitch must
+    // demand an exact prism (every vertex on the bottom or top plane), or it erases
+    // whatever lies outside prismSection's three interior slices.
+    const near = {
+      pocket: kSweep.box({ min: [0, 0, 0], max: [40, 30, 16] }).cut(kSweep.box({ min: [10, 10, 15.9], max: [30, 20, 17] })),
+      chamfer: kSweep.box({ min: [0, 0, 0], max: [40, 30, 16] }).chamfer(0.5, { inPlane: "XY", at: 0 }),
+    };
+    for (const [name, solid] of Object.entries(near)) {
+      const { positions, indices } = solid.toIndexedMesh();
+      const reg = (kk) => kk._registerImport({ name: `near-${name}`, digest: `near-${name}`, positions: Float32Array.from(positions), indices: Uint32Array.from(indices) });
+      reg(k);
+      reg(kSweep);
+      const s = k.import(`near-${name}`).fillet(1, { inPlane: "XY", at: 16 });
+      const w = kSweep.import(`near-${name}`).fillet(1, { inPlane: "XY", at: 16 });
+      expect(k._rimStitched(s), name).toBe(false);
+      expect(relErr(s.volume(), w.volume()), name).toBeLessThan(1e-9);
+    }
+    // an exact prism import still stitches
+    const { positions, indices } = kSweep.box({ min: [0, 0, 0], max: [40, 30, 16] }).toIndexedMesh();
+    k._registerImport({ name: "exact-box", digest: "exact-box", positions: Float32Array.from(positions), indices: Uint32Array.from(indices) });
+    expect(k._rimStitched(k.import("exact-box").fillet(1, { inPlane: "XY", at: 16 }))).toBe(true);
+  });
+
+  it("every band triangle shades from its own side's spine, even on short stretches", () => {
+    // 20×10 rectangle with 45° corner chamfers: each chamfer is a short stretch between
+    // two sharp corners. A band triangle whose centroid sits in a corner's normal cone
+    // is equally near both neighbouring segments (the corner itself); handing it to the
+    // wrong one shades it from the wrong spine.
+    for (const leg of [3, 1.5, 1.2]) {
+      const prof = [[leg, 0], [20 - leg, 0], [20, leg], [20, 10 - leg], [20 - leg, 10], [leg, 10], [0, 10 - leg], [0, leg]];
+      const s = k.extrude({ profile: prof, h: 5 }).fillet(1, { inPlane: "XY", at: 5 });
+      expect(k._rimStitched(s)).toBe(true);
+      const g = s._m.getMesh();
+      try {
+        const vp = g.vertProperties, np = g.numProp, tv = g.triVerts;
+        let judged = 0, wrong = 0;
+        for (let r = 0; r < g.runOriginalID.length; r++) {
+          const desc = k._blendSurface(g.runOriginalID[r]);
+          if (!desc) continue;
+          for (let t = g.runIndex[r] / 3; t < g.runIndex[r + 1] / 3; t++) {
+            const P = [0, 1, 2].map((c) => [0, 1, 2].map((j) => vp[tv[t * 3 + c] * np + j]));
+            const u = [0, 1, 2].map((j) => P[1][j] - P[0][j]), v = [0, 1, 2].map((j) => P[2][j] - P[0][j]);
+            const f = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], L = Math.hypot(...f);
+            if (!(L > 1e-9)) continue;
+            const c = [0, 1, 2].map((j) => (P[0][j] + P[1][j] + P[2][j]) / 3);
+            const n = surfaceNormal(desc, c);
+            if (!n) continue;
+            judged++;
+            if (Math.abs(n[0] * f[0] + n[1] * f[1] + n[2] * f[2]) / L < Math.cos((30 * Math.PI) / 180)) wrong++;
+          }
+        }
+        expect(judged, `leg ${leg}`).toBeGreaterThan(100);
+        expect(wrong, `leg ${leg}`).toBe(0);
+      } finally {
+        g.delete?.();
+      }
+    }
   });
 });
