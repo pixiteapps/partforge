@@ -1282,11 +1282,14 @@ A preset picker is a node like any other:
 Each key of `presets` is a name, each value a bundle of parameter overrides (every
 key of which must exist in `defaults` — `preset-key-not-in-defaults`). The picker
 lists the names plus **Custom**, and opens on the first name. Choosing a preset
-assigns its overrides over `params` and refreshes that section's controls; editing
-any control in the section afterwards drops the picker to **Custom**.
+assigns its overrides over `params` and refreshes that section's controls and every
+control elsewhere that the bundle writes; editing any control in the section, or a
+control anywhere whose key a bundle writes, afterwards drops the picker to **Custom**.
 
 Because it is a node, a picker can sit **anywhere** in `controls` — among the
-controls it affects, not necessarily at the top — and a section may carry more than
+controls it affects, not necessarily at the top, or in a section of its own above
+them (a section holding only a picker shows while any key it writes is relevant;
+the hand parts do this) — and a section may carry more than
 one. Note that Custom-marking tracks the section's **first** picker only, so if two
 pickers in one section both need to show divergence, give each its own section.
 
