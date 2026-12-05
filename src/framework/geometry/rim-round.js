@@ -41,9 +41,54 @@ const triArea = (V, a, b, c) =>
   ((V[3 * b] - V[3 * a]) * (V[3 * c + 1] - V[3 * a + 1]) -
     (V[3 * c] - V[3 * a]) * (V[3 * b + 1] - V[3 * a + 1])) / 2;
 
-// One region's loops: { outer (CCW), holes (CW) }, closing duplicate dropped, or null
-// if the section is not exactly one outer loop with non-degenerate loops.
-function regionLoops(cs, lenTol, areaEps) {
+// Drop the vertices of a closed loop that lie within `eps` of the chord between the
+// kept vertices around them. A Round-join inset doubles a curved outline's points at
+// every concave turn (the join's two ends, a hair apart, nearly in line), and every
+// such point is a vertex on each later station, the band and the cap that
+// simplify(eps) then spends a collapse on. Removing them here keeps the surface within
+// the same eps: a vertex is skipped only while EVERY skipped vertex since the last kept
+// one stays within eps of the chord from it to the candidate. The loop's first vertex
+// is kept as the anchor: the vertex furthest from its neighbours' chord, a real corner
+// that every station has, never a mid-edge point (a fixed rule keeps it deterministic).
+// eps ≤ 0: the loop.
+export function thinLoop(loop0, eps) {
+  const n = loop0.length;
+  if (!(eps > 0) || n <= 3) return loop0;
+  let s0 = 0, worst = -1;
+  for (let i = 0; i < n; i++) {
+    const p = loop0[(i + n - 1) % n], v = loop0[i], q = loop0[(i + 1) % n];
+    const ex = q[0] - p[0], ey = q[1] - p[1], L = Math.hypot(ex, ey);
+    const dev = L > 0 ? Math.abs((v[0] - p[0]) * ey - (v[1] - p[1]) * ex) / L : Math.hypot(v[0] - p[0], v[1] - p[1]);
+    if (dev > worst) { worst = dev; s0 = i; }
+  }
+  const loop = s0 ? [...loop0.slice(s0), ...loop0.slice(0, s0)] : loop0;
+  const out = [loop[0]];
+  let a = 0; // last kept
+  const within = (i, j) => {
+    // all of a+1 … j-1 within eps of chord a → j (j may be n, the anchor again)
+    const p = loop[a], q = loop[j % n];
+    const ex = q[0] - p[0], ey = q[1] - p[1], L = Math.hypot(ex, ey);
+    if (!(L > eps)) return false;
+    for (let k = i; k < j; k++) {
+      const v = loop[k];
+      if (Math.abs((v[0] - p[0]) * ey - (v[1] - p[1]) * ex) / L > eps) return false;
+      const u = ((v[0] - p[0]) * ex + (v[1] - p[1]) * ey) / (L * L);
+      if (!(u > 0 && u < 1)) return false; // a skipped vertex must project inside
+    }
+    return true;
+  };
+  for (let j = 2; j <= n; j++) {
+    if (within(a + 1, j)) continue; // loop[j-1] can be skipped so far
+    out.push(loop[j - 1]);
+    a = j - 1;
+  }
+  return out.length >= 3 ? out : loop0;
+}
+
+// One region's loops: { outer (CCW), holes (CW) }, closing duplicate dropped, thinned
+// within `thin` (thinLoop), or null if the section is not exactly one outer loop with
+// non-degenerate loops.
+function regionLoops(cs, lenTol, areaEps, thin = 0) {
   const outers = [], holes = [];
   for (const poly of cs.toPolygons()) {
     let loop = poly.map((p) => [p[0], p[1]]);
@@ -51,6 +96,7 @@ function regionLoops(cs, lenTol, areaEps) {
       const a = loop[0], b = loop[loop.length - 1];
       if (Math.hypot(a[0] - b[0], a[1] - b[1]) <= lenTol) loop = loop.slice(0, -1);
     }
+    loop = thinLoop(loop, thin);
     if (loop.length < 3) return null;
     const A = signedArea(loop);
     if (!(Math.abs(A) > areaEps)) return null;
@@ -91,7 +137,7 @@ function matchHoles(prev, cand) {
  *   bandLoops: [{ spine }] (the loop's full-inset ring at ball-centre height) }.
  *   Builds no Manifold.
  */
-export function stitchRimRound(wasm, cs, { z0, h, top, bottom, profile, arcSegs } = {}) {
+export function stitchRimRound(wasm, cs, { z0, h, top, bottom, profile, arcSegs, thin = 0 } = {}) {
   if (!top && !bottom) return null;
   if (!Number.isFinite(z0) || !(h > 0) || !(arcSegs > 0)) return null;
   if (!Array.isArray(profile) || profile.length < 2) return null;
@@ -126,11 +172,22 @@ export function stitchRimRound(wasm, cs, { z0, h, top, bottom, profile, arcSegs 
   // unless the band's area proof holds.
   const zipper = (A, Ap, B, Bp, flip, run) => {
     const nA = A.length, nB = B.length;
+    // The first rung joins A[0] to the nearer end of B's nearest SEGMENT. The nearest
+    // B vertex alone can lie across a narrow stem when B has no vertex beside A[0] (a
+    // thinned straight side), and a rung across the stem folds the band.
     let j0 = 0, bd = Infinity;
-    Bp.forEach((p, j) => {
-      const d = Math.hypot(p[0] - Ap[0][0], p[1] - Ap[0][1]);
-      if (d < bd) { bd = d; j0 = j; }
-    });
+    const [ax, ay] = Ap[0];
+    for (let j = 0; j < nB; j++) {
+      const p = Bp[j], q = Bp[(j + 1) % nB];
+      const ex = q[0] - p[0], ey = q[1] - p[1], L2 = ex * ex + ey * ey;
+      const u = L2 > 0 ? Math.max(0, Math.min(1, ((ax - p[0]) * ex + (ay - p[1]) * ey) / L2)) : 0;
+      const d = (p[0] + u * ex - ax) ** 2 + (p[1] + u * ey - ay) ** 2;
+      if (d < bd) {
+        bd = d;
+        const dp = (p[0] - ax) ** 2 + (p[1] - ay) ** 2, dq = (q[0] - ax) ** 2 + (q[1] - ay) ** 2;
+        j0 = dq < dp ? (j + 1) % nB : j;
+      }
+    }
     const a = (x) => x % nA, b = (y) => (y + j0) % nB;
     const d2 = (p, q) => (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2;
     const sign = flip ? -1 : 1;
@@ -178,16 +235,16 @@ export function stitchRimRound(wasm, cs, { z0, h, top, bottom, profile, arcSegs 
     regions = cs.decompose();
     if (!regions.length) return null;
     for (const region of regions) {
-      const st0 = regionLoops(region, lenTol, areaEps);
+      const st0 = regionLoops(region, lenTol, areaEps, thin);
       if (!st0) return null;
       const stations = [[st0.outer, ...st0.holes]];
       for (let i = 1; i < n; i++) {
-        let off = null, parts = null;
+        let off = null;
         try {
           off = region.offset(-profile[i].inset, "Round", 2, arcSegs);
-          parts = off.decompose();
-          if (parts.length !== 1) return null;
-          const s = regionLoops(parts[0], lenTol, areaEps);
+          // regionLoops refuses anything but exactly one outer loop, which is the
+          // station staying one region (decompose splits by outer loop)
+          const s = regionLoops(off, lenTol, areaEps, thin);
           if (!s || s.holes.length !== st0.holes.length) return null;
           const prev = stations[i - 1];
           const holes = matchHoles(prev.slice(1), s.holes);
@@ -195,7 +252,6 @@ export function stitchRimRound(wasm, cs, { z0, h, top, bottom, profile, arcSegs 
           stations.push([s.outer, ...holes]);
         } finally {
           off?.delete?.();
-          if (parts) for (const p of parts) p.delete?.();
         }
       }
 
@@ -408,9 +464,17 @@ export function nearestSpineSegment(ring, x, y, tieTol) {
 // reference. With every cell visited the search stops regardless.
 export function spineSegmentGrid(ring, r) {
   const n = ring.length;
+  // the ring's segments as flat arrays: start point, edge vector, |edge|², |edge| (the
+  // arithmetic below is segD2's and segBeyond's, operation for operation, so the grid
+  // answers bit-identically to nearestSpineSegment)
+  const px = new Float64Array(n), py = new Float64Array(n), ex = new Float64Array(n), ey = new Float64Array(n);
+  const sL2 = new Float64Array(n), sL = new Float64Array(n);
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, tot = 0;
   for (let i = 0; i < n; i++) {
     const p = ring[i], q = ring[(i + 1) % n];
+    px[i] = p[0]; py[i] = p[1]; ex[i] = q[0] - p[0]; ey[i] = q[1] - p[1];
+    const L2 = ex[i] * ex[i] + ey[i] * ey[i];
+    sL2[i] = L2; sL[i] = Math.sqrt(L2);
     if (p[0] < minX) minX = p[0];
     if (p[1] < minY) minY = p[1];
     if (p[0] > maxX) maxX = p[0];
@@ -420,60 +484,72 @@ export function spineSegmentGrid(ring, r) {
   const cell = Math.max(r, tot / Math.max(n, 1), 1e-9 * Math.hypot(maxX - minX, maxY - minY), 1e-12);
   const pad = 1e-6 * cell;
   const cx = (x) => Math.floor((x - minX) / cell), cy = (y) => Math.floor((y - minY) / cell);
-  const lo = [cx(minX - pad), cy(minY - pad)], hi = [cx(maxX + pad), cy(maxY + pad)];
-  const W = hi[1] - lo[1] + 1;
-  const key = (i, j) => (i - lo[0]) * W + (j - lo[1]);
-  const cells = new Map();
+  const lo0 = cx(minX - pad), lo1 = cy(minY - pad), hi0 = cx(maxX + pad), hi1 = cy(maxY + pad);
+  const W = hi1 - lo1 + 1, nCells = (hi0 - lo0 + 1) * W;
+  // CSR cell lists: each segment in every cell its padded bounding box touches
+  const cellStart = new Int32Array(nCells + 1);
+  const box = new Int32Array(4 * n);
   for (let s = 0; s < n; s++) {
-    const p = ring[s], q = ring[(s + 1) % n];
-    const i0 = cx(Math.min(p[0], q[0]) - pad), i1 = cx(Math.max(p[0], q[0]) + pad);
-    const j0 = cy(Math.min(p[1], q[1]) - pad), j1 = cy(Math.max(p[1], q[1]) + pad);
-    for (let i = i0; i <= i1; i++)
-      for (let j = j0; j <= j1; j++) {
-        const kk = key(i, j);
-        const list = cells.get(kk);
-        if (list) list.push(s);
-        else cells.set(kk, [s]);
-      }
+    const x0 = px[s], x1 = px[s] + ex[s], y0 = py[s], y1 = py[s] + ey[s];
+    const i0 = cx(Math.min(x0, x1) - pad) - lo0, i1 = cx(Math.max(x0, x1) + pad) - lo0;
+    const j0 = cy(Math.min(y0, y1) - pad) - lo1, j1 = cy(Math.max(y0, y1) + pad) - lo1;
+    box[4 * s] = i0; box[4 * s + 1] = i1; box[4 * s + 2] = j0; box[4 * s + 3] = j1;
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) cellStart[i * W + j + 1]++;
   }
+  for (let c = 0; c < nCells; c++) cellStart[c + 1] += cellStart[c];
+  const cellItems = new Int32Array(cellStart[nCells]), fill = cellStart.slice(0, nCells);
+  for (let s = 0; s < n; s++)
+    for (let i = box[4 * s]; i <= box[4 * s + 1]; i++)
+      for (let j = box[4 * s + 2]; j <= box[4 * s + 3]; j++) cellItems[fill[i * W + j]++] = s;
   const stamp = new Int32Array(n).fill(-1);
   const idx = new Int32Array(n), d2 = new Float64Array(n);
   let query = 0;
   return {
     cell,
     nearest(x, y, tieTol) {
-      const qx = cx(x), qy = cy(y), tag = query++;
+      // query cell, relative to the grid's origin cell
+      const qx = cx(x) - lo0, qy = cy(y) - lo1, I = hi0 - lo0, J = hi1 - lo1, tag = query++;
       let count = 0, minD = Infinity;
-      const visit = (i, j) => {
-        const list = cells.get(key(i, j));
-        if (!list) return;
-        for (const s of list) {
-          if (stamp[s] === tag) continue;
-          stamp[s] = tag;
-          const D = segD2(ring, s, x, y);
-          idx[count] = s;
-          d2[count++] = D;
-          if (D < minD) minD = D;
-        }
-      };
       for (let k = 0; ; k++) {
-        const ia = Math.max(qx - k, lo[0]), ib = Math.min(qx + k, hi[0]);
-        const ja = Math.max(qy - k, lo[1]), jb = Math.min(qy + k, hi[1]);
-        if (k === 0) {
-          if (ia <= ib && ja <= jb) visit(qx, qy);
-        } else {
-          // the ring's rows (top and bottom) and its columns between them, clipped
-          if (qy - k >= lo[1]) for (let i = ia; i <= ib; i++) visit(i, qy - k);
-          if (qy + k <= hi[1]) for (let i = ia; i <= ib; i++) visit(i, qy + k);
-          const ja2 = Math.max(qy - k + 1, lo[1]), jb2 = Math.min(qy + k - 1, hi[1]);
-          if (qx - k >= lo[0]) for (let j = ja2; j <= jb2; j++) visit(qx - k, j);
-          if (qx + k <= hi[0]) for (let j = ja2; j <= jb2; j++) visit(qx + k, j);
+        const ia = Math.max(qx - k, 0), ib = Math.min(qx + k, I);
+        const ja = Math.max(qy - k, 0), jb = Math.min(qy + k, J);
+        // the ring at Chebyshev distance k, clipped: its two rows, then its two columns
+        for (let i = ia; i <= ib; i++) {
+          for (let j = ja; j <= jb; j++) {
+            if (k > 0 && i !== qx - k && i !== qx + k && j !== qy - k && j !== qy + k) {
+              j = qy + k - 1; // jump to the ring's far row
+              continue;
+            }
+            const c = i * W + j;
+            for (let t = cellStart[c], te = cellStart[c + 1]; t < te; t++) {
+              const s = cellItems[t];
+              if (stamp[s] === tag) continue;
+              stamp[s] = tag;
+              let D;
+              if (!(sL2[s] > 0)) D = Infinity;
+              else {
+                const u = Math.max(0, Math.min(1, ((x - px[s]) * ex[s] + (y - py[s]) * ey[s]) / sL2[s]));
+                D = (px[s] + u * ex[s] - x) ** 2 + (py[s] + u * ey[s] - y) ** 2;
+              }
+              idx[count] = s;
+              d2[count++] = D;
+              if (D < minD) minD = D;
+            }
+          }
         }
         const reach = k * cell;
         if (minD + tieTol < reach * reach) break;
-        if (qx - k <= lo[0] && qx + k >= hi[0] && qy - k <= lo[1] && qy + k >= hi[1]) break; // all visited
+        if (qx - k <= 0 && qx + k >= I && qy - k <= 0 && qy + k >= J) break; // all visited
       }
-      return minD === Infinity ? 0 : pickSegment(ring, idx, d2, count, minD, x, y, tieTol);
+      if (minD === Infinity) return 0;
+      // pickSegment's rule on the flat arrays
+      let best = 0, bestLine = -Infinity;
+      for (let t = 0; t < count; t++) {
+        if (d2[t] > minD + tieTol) continue;
+        const s = idx[t], line = ((x - px[s]) * ey[s] - (y - py[s]) * ex[s]) / sL[s];
+        if (line > bestLine || (line === bestLine && s < best)) { best = s; bestLine = line; }
+      }
+      return best;
     },
   };
 }

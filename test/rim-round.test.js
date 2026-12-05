@@ -3,7 +3,8 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import Module from "manifold-3d";
 import { blendSegs, rimProfile, TOL } from "../src/framework/geometry/mesh-fillet.js";
-import { bandStretches, nearestSpineSegment, rimRequest, spineSegmentGrid, stitchRimRound } from "../src/framework/geometry/rim-round.js";
+import { bandStretches, nearestSpineSegment, rimRequest, spineSegmentGrid, stitchRimRound, thinLoop } from "../src/framework/geometry/rim-round.js";
+import tStem from "./fixtures/rim-round-t-stem.json" with { type: "json" };
 import { bootManifoldKernel } from "../src/testing.js";
 
 describe("rimProfile", () => {
@@ -304,12 +305,12 @@ describe("bandStretches on a real inset ring", () => {
 // the brute-force reference. The grid must give the reference's segment for every band
 // triangle, near-ties in the mitre cones included.
 describe("spineSegmentGrid", () => {
-  function compare(contours, { r, h, mode = "fillet" }) {
+  function compare(contours, { r, h, mode = "fillet", thin = 0 }) {
     const cs = new wasm.CrossSection(contours);
     try {
       const out = stitchRimRound(wasm, cs, {
         z0: 0, h, top: true, bottom: false,
-        profile: rimProfile(mode, r, blendSegs(116, r, 1.5e-3)), arcSegs: blendSegs(116, r),
+        profile: rimProfile(mode, r, blendSegs(116, r, 1.5e-3)), arcSegs: blendSegs(116, r), thin,
       });
       expect(out).toBeTruthy();
       const P = out.positions, I = out.indices, tieTol = 1e-12 * r * r;
@@ -358,5 +359,95 @@ describe("spineSegmentGrid", () => {
     expect(res.judged).toBeGreaterThan(10000);
     expect(res.ties).toBeGreaterThan(0); // near-ties (measured 1,007 of 112,767) are exercised
     expect(res.mismatches).toBe(0);
+    // and on the thinned rings the backend stitches
+    const thin = compare(contours, { r: 0.375, h: 3, thin: 1e-4 });
+    expect(thin.judged).toBeGreaterThan(5000);
+    expect(thin.ties).toBeGreaterThan(0);
+    expect(thin.mismatches).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// thinLoop: the stitch's rings lose the vertices simplify(eps) would collapse anyway.
+
+const distToLoop = (p, loop) => {
+  let best = Infinity;
+  for (let i = 0; i < loop.length; i++) {
+    const a = loop[i], b = loop[(i + 1) % loop.length];
+    const ex = b[0] - a[0], ey = b[1] - a[1], L2 = ex * ex + ey * ey;
+    const u = L2 > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * ex + (p[1] - a[1]) * ey) / L2)) : 0;
+    best = Math.min(best, Math.hypot(a[0] + u * ex - p[0], a[1] + u * ey - p[1]));
+  }
+  return best;
+};
+
+describe("thinLoop", () => {
+  const eps = 1e-4;
+  it("drops in-line points and keeps the corners, never anchoring mid-edge", () => {
+    // starts mid-edge, with several in-line points per side
+    const sq = [[5, 0], [7, 0], [10, 0], [10, 4], [10, 10], [3, 10], [0, 10], [0, 0], [2, 0]];
+    const out = thinLoop(sq, eps);
+    expect(out.length).toBe(4);
+    for (const c of [[10, 0], [10, 10], [0, 10], [0, 0]]) expect(out).toContainEqual(c);
+  });
+  it("keeps a point off the chord by more than eps, drops one within it", () => {
+    const keep = thinLoop([[0, 0], [5, 2 * eps], [10, 0], [10, 10], [0, 10]], eps);
+    expect(keep).toContainEqual([5, 2 * eps]);
+    const drop = thinLoop([[0, 0], [5, 0.5 * eps], [10, 0], [10, 10], [0, 10]], eps);
+    expect(drop).not.toContainEqual([5, 0.5 * eps]);
+  });
+  it("leaves eps ≤ 0 and triangles alone", () => {
+    const sq = [[0, 0], [1, 0], [2, 0], [2, 2], [0, 2]];
+    expect(thinLoop(sq, 0)).toBe(sq);
+    const t = [[0, 0], [1, 0], [0, 1]];
+    expect(thinLoop(t, eps)).toBe(t);
+  });
+  it("stays within eps of a real inset ring and drops its doubled join points", async () => {
+    const k = await bootManifoldKernel();
+    const contours = [];
+    for (const rg of k.text2d("Butterflies", { size: 25 }).toRegions()) contours.push(rg.outer, ...rg.holes);
+    const cs = new wasm.CrossSection(contours);
+    const off = cs.offset(-0.2, "Round", 2, blendSegs(116, 0.375));
+    try {
+      let before = 0, after = 0;
+      for (const poly of off.toPolygons()) {
+        const loop = poly.map((p) => [p[0], p[1]]);
+        const out = thinLoop(loop, eps);
+        before += loop.length;
+        after += out.length;
+        for (const p of loop) expect(distToLoop(p, out)).toBeLessThanOrEqual(eps * (1 + 1e-9));
+        for (const p of out) expect(loop).toContainEqual(p); // only original points
+      }
+      expect(after).toBeLessThan(0.95 * before);
+    } finally {
+      off.delete?.();
+      cs.delete?.();
+    }
+  });
+});
+
+describe("stitchRimRound with thinned rings", () => {
+  it("the italic t: a mid-edge start beside the stem does not fold the band", () => {
+    const res = stitch([tStem.loop], { ...filletOpts(0.375, { h: 3 }), thin: 1e-4 });
+    expect(res.out).not.toBeNull();
+    expect(res.status).toBe("NoError");
+    expect(res.genus).toBe(0);
+  });
+  it("text: fewer triangles, the same solid", async () => {
+    const k = await bootManifoldKernel();
+    const contours = [];
+    for (const rg of k.text2d("Save the Butterflies!", { size: 25 }).toRegions()) contours.push(rg.outer, ...rg.holes);
+    const opts = filletOpts(0.375, { h: 3, profile: rimProfile("fillet", 0.375, blendSegs(116, 0.375, 1.5e-3)) });
+    const full = stitch(contours, opts);
+    const thin = stitch(contours, { ...opts, thin: 1e-4 });
+    expect(full.out).not.toBeNull();
+    expect(thin.out).not.toBeNull();
+    expect(thin.status).toBe("NoError");
+    expect(thin.genus).toBe(full.genus);
+    expect(thin.components).toBe(full.components);
+    expect(relErr(thin.volume, full.volume)).toBeLessThan(1e-6);
+    // measured 0.85× on this upright text; the sheared #291 label's rings double far
+    // more join points and thin to 0.50× (test/mesh-fillet-perf.test.js measures that)
+    expect(thin.out.triRun.length).toBeLessThan(0.9 * full.out.triRun.length);
   });
 });

@@ -33246,10 +33246,10 @@
             "kind": "cost",
             "expr": "<=1",
             "accepted": false,
-            "actual": 3.30071098e-7,
+            "actual": 5.17677043e-8,
             "status": "pass",
             "pass": true,
-            "message": "3.3007109794808615e-7 <= 1"
+            "message": "5.176770434261047e-8 <= 1"
           },
           {
             "scope": "subpart",
@@ -33269,10 +33269,10 @@
             "kind": "cost",
             "expr": ">=10",
             "accepted": false,
-            "actual": 99.7035946,
+            "actual": 99.7727285,
             "status": "pass",
             "pass": true,
-            "message": "99.70359463151136 >= 10"
+            "message": "99.772728490623 >= 10"
           },
           {
             "scope": "subpart",
@@ -33463,10 +33463,10 @@
             "kind": "cost",
             "expr": "<=1",
             "accepted": false,
-            "actual": 3.30071098e-7,
+            "actual": 5.17677043e-8,
             "status": "pass",
             "pass": true,
-            "message": "3.3007109794808615e-7 <= 1"
+            "message": "5.176770434261047e-8 <= 1"
           },
           {
             "scope": "subpart",
@@ -33486,10 +33486,10 @@
             "kind": "cost",
             "expr": ">=10",
             "accepted": false,
-            "actual": 99.7035946,
+            "actual": 99.7727285,
             "status": "pass",
             "pass": true,
-            "message": "99.70359463151136 >= 10"
+            "message": "99.772728490623 >= 10"
           },
           {
             "scope": "subpart",
