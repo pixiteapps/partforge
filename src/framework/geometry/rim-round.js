@@ -45,12 +45,19 @@ const triArea = (V, a, b, c) =>
 // kept vertices around them. A Round-join inset doubles a curved outline's points at
 // every concave turn (the join's two ends, a hair apart, nearly in line), and every
 // such point is a vertex on each later station, the band and the cap that
-// simplify(eps) then spends a collapse on. Removing them here keeps the surface within
-// the same eps: a vertex is skipped only while EVERY skipped vertex since the last kept
-// one stays within eps of the chord from it to the candidate. The loop's first vertex
-// is kept as the anchor: the vertex furthest from its neighbours' chord, a real corner
-// that every station has, never a mid-edge point (a fixed rule keeps it deterministic).
-// eps ≤ 0: the loop.
+// simplify(eps) then spends a collapse on. A vertex is skipped only while EVERY skipped
+// vertex since the last kept one stays within eps of the chord from it to the candidate
+// and projects inside it, so the thinned loop is within eps of the loop (and the
+// finished mesh, simplified again afterwards, within about 2·eps of the true surface).
+// A chord skips at most THIN_MAX_SKIP vertices, which bounds the pass at O(n·cap) on a
+// long run of in-line points. The loop's first vertex is kept as the anchor: the vertex
+// furthest from its neighbours' chord, a real corner that every station has, never a
+// mid-edge point (a fixed rule keeps it deterministic). eps ≤ 0: the loop.
+//
+// Thinning moves each loop on its own, so two loops (or two parts of one) closer than
+// eps could cross after it, which no band or cap proof sees; regionLoops checks every
+// chord (thinnedLoopsCross) and keeps a station's loops unthinned if any crosses.
+const THIN_MAX_SKIP = 64;
 export function thinLoop(loop0, eps) {
   const n = loop0.length;
   if (!(eps > 0) || n <= 3) return loop0;
@@ -66,6 +73,7 @@ export function thinLoop(loop0, eps) {
   let a = 0; // last kept
   const within = (i, j) => {
     // all of a+1 … j-1 within eps of chord a → j (j may be n, the anchor again)
+    if (j - a - 1 > THIN_MAX_SKIP) return false;
     const p = loop[a], q = loop[j % n];
     const ex = q[0] - p[0], ey = q[1] - p[1], L = Math.hypot(ex, ey);
     if (!(L > eps)) return false;
@@ -85,18 +93,106 @@ export function thinLoop(loop0, eps) {
   return out.length >= 3 ? out : loop0;
 }
 
+// Does any CHORD of the thinned loops (an edge whose ends were not neighbours in the
+// original loop) touch or cross an edge it shares no end with? The original loops are
+// Clipper output, simple and disjoint, so a crossing in the thinned set must involve a
+// chord: checking chords against every edge near them is complete. Touching or
+// collinear overlap counts as crossing (conservative: the caller then keeps the
+// station unthinned). Uniform grid over all edges, cell = mean edge length.
+export function thinnedLoopsCross(origLoops, thinLoops) {
+  const ax = [], ay = [], bx = [], by = [], aRef = [], bRef = [], chord = [];
+  for (let l = 0; l < thinLoops.length; l++) {
+    const T = thinLoops[l], O = origLoops[l];
+    if (T === O) {
+      for (let i = 0; i < T.length; i++) {
+        const p = T[i], q = T[(i + 1) % T.length];
+        ax.push(p[0]); ay.push(p[1]); bx.push(q[0]); by.push(q[1]); aRef.push(p); bRef.push(q); chord.push(false);
+      }
+      continue;
+    }
+    const at = new Map(O.map((p, i) => [p, i]));
+    for (let i = 0; i < T.length; i++) {
+      const p = T[i], q = T[(i + 1) % T.length];
+      const ip = at.get(p), iq = at.get(q);
+      ax.push(p[0]); ay.push(p[1]); bx.push(q[0]); by.push(q[1]); aRef.push(p); bRef.push(q);
+      chord.push((ip + 1) % O.length !== iq);
+    }
+  }
+  const m = ax.length;
+  if (!chord.some(Boolean)) return false;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, tot = 0;
+  for (let e = 0; e < m; e++) {
+    minX = Math.min(minX, ax[e], bx[e]); maxX = Math.max(maxX, ax[e], bx[e]);
+    minY = Math.min(minY, ay[e], by[e]); maxY = Math.max(maxY, ay[e], by[e]);
+    tot += Math.hypot(bx[e] - ax[e], by[e] - ay[e]);
+  }
+  const span = Math.max(maxX - minX, maxY - minY, 1e-12);
+  // mean edge length, widened so the grid has at most ~4 cells per edge
+  const cell = Math.max(tot / m, span / Math.sqrt(4 * m + 16), 1e-12);
+  const pad = 1e-9 * span;
+  const W = Math.floor((maxY - minY + 2 * pad) / cell) + 1;
+  const ci = (x) => Math.floor((x - minX + pad) / cell), cj = (y) => Math.floor((y - minY + pad) / cell);
+  const cells = new Map();
+  const boxOf = (e) => [ci(Math.min(ax[e], bx[e]) - pad), ci(Math.max(ax[e], bx[e]) + pad), cj(Math.min(ay[e], by[e]) - pad), cj(Math.max(ay[e], by[e]) + pad)];
+  for (let e = 0; e < m; e++) {
+    const [i0, i1, j0, j1] = boxOf(e);
+    for (let i = i0; i <= i1; i++)
+      for (let j = j0; j <= j1; j++) {
+        const k = i * W + j, list = cells.get(k);
+        if (list) list.push(e); else cells.set(k, [e]);
+      }
+  }
+  const orient = (px, py, qx, qy, rx, ry) => (qx - px) * (ry - py) - (qy - py) * (rx - px);
+  const onSeg = (px, py, qx, qy, rx, ry) =>
+    Math.min(px, qx) <= rx && rx <= Math.max(px, qx) && Math.min(py, qy) <= ry && ry <= Math.max(py, qy);
+  const hit = (e, f) => {
+    const d1 = orient(ax[f], ay[f], bx[f], by[f], ax[e], ay[e]), d2 = orient(ax[f], ay[f], bx[f], by[f], bx[e], by[e]);
+    const d3 = orient(ax[e], ay[e], bx[e], by[e], ax[f], ay[f]), d4 = orient(ax[e], ay[e], bx[e], by[e], bx[f], by[f]);
+    if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
+    if (d1 === 0 && onSeg(ax[f], ay[f], bx[f], by[f], ax[e], ay[e])) return true;
+    if (d2 === 0 && onSeg(ax[f], ay[f], bx[f], by[f], bx[e], by[e])) return true;
+    if (d3 === 0 && onSeg(ax[e], ay[e], bx[e], by[e], ax[f], ay[f])) return true;
+    if (d4 === 0 && onSeg(ax[e], ay[e], bx[e], by[e], bx[f], by[f])) return true;
+    return false;
+  };
+  for (let e = 0; e < m; e++) {
+    if (!chord[e]) continue;
+    const [i0, i1, j0, j1] = boxOf(e), seen = new Set();
+    for (let i = i0; i <= i1; i++)
+      for (let j = j0; j <= j1; j++) {
+        const list = cells.get(i * W + j);
+        if (!list) continue;
+        for (const f of list) {
+          if (f === e || seen.has(f)) continue;
+          seen.add(f);
+          // edges sharing an end (neighbours along a loop) meet there by design
+          if (aRef[f] === aRef[e] || aRef[f] === bRef[e] || bRef[f] === aRef[e] || bRef[f] === bRef[e]) continue;
+          if (hit(e, f)) return true;
+        }
+      }
+  }
+  return false;
+}
+
 // One region's loops: { outer (CCW), holes (CW) }, closing duplicate dropped, thinned
-// within `thin` (thinLoop), or null if the section is not exactly one outer loop with
+// within `thin` (thinLoop) unless a thinned chord would cross another edge, or null if the section is not exactly one outer loop with
 // non-degenerate loops.
 function regionLoops(cs, lenTol, areaEps, thin = 0) {
-  const outers = [], holes = [];
+  const outers = [], holes = [], loops = [];
   for (const poly of cs.toPolygons()) {
     let loop = poly.map((p) => [p[0], p[1]]);
     if (loop.length > 1) {
       const a = loop[0], b = loop[loop.length - 1];
       if (Math.hypot(a[0] - b[0], a[1] - b[1]) <= lenTol) loop = loop.slice(0, -1);
     }
-    loop = thinLoop(loop, thin);
+    loops.push(loop);
+  }
+  let use = loops;
+  if (thin > 0) {
+    const thinned = loops.map((l) => thinLoop(l, thin));
+    if (!thinnedLoopsCross(loops, thinned)) use = thinned;
+  }
+  for (const loop of use) {
     if (loop.length < 3) return null;
     const A = signedArea(loop);
     if (!(Math.abs(A) > areaEps)) return null;
@@ -451,7 +547,7 @@ export function nearestSpineSegment(ring, x, y, tieTol) {
 }
 
 // The same answer from a uniform grid over the ring's segments: cell size
-// max(r, mean segment length), each segment listed in every cell its bounding box
+// max(r, mean segment length, √(area / (4n + 64))), each segment listed in every cell its bounding box
 // (padded by a hair for float rounding) touches. A query visits square rings of cells
 // k = 0, 1, 2, … around its own cell and stops once minD + tieTol < (k·cell)².
 //
@@ -481,7 +577,11 @@ export function spineSegmentGrid(ring, r) {
     if (p[1] > maxY) maxY = p[1];
     tot += Math.hypot(q[0] - p[0], q[1] - p[1]);
   }
-  const cell = Math.max(r, tot / Math.max(n, 1), 1e-9 * Math.hypot(maxX - minX, maxY - minY), 1e-12);
+  // The flat cell arrays cost the grid's AREA, so the cell also grows until there are
+  // at most ~4 cells per segment (a long thin ring with a small r); the stop rule below
+  // holds for any cell size, so this changes the work, never the answer.
+  const cell = Math.max(r, tot / Math.max(n, 1), 1e-9 * Math.hypot(maxX - minX, maxY - minY), 1e-12,
+    Math.sqrt(((maxX - minX) * (maxY - minY)) / (4 * n + 64)));
   const pad = 1e-6 * cell;
   const cx = (x) => Math.floor((x - minX) / cell), cy = (y) => Math.floor((y - minY) / cell);
   const lo0 = cx(minX - pad), lo1 = cy(minY - pad), hi0 = cx(maxX + pad), hi1 = cy(maxY + pad);

@@ -3,7 +3,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import Module from "manifold-3d";
 import { blendSegs, rimProfile, TOL } from "../src/framework/geometry/mesh-fillet.js";
-import { bandStretches, nearestSpineSegment, rimRequest, spineSegmentGrid, stitchRimRound, thinLoop } from "../src/framework/geometry/rim-round.js";
+import { bandStretches, nearestSpineSegment, rimRequest, spineSegmentGrid, stitchRimRound, thinLoop, thinnedLoopsCross } from "../src/framework/geometry/rim-round.js";
 import tStem from "./fixtures/rim-round-t-stem.json" with { type: "json" };
 import { bootManifoldKernel } from "../src/testing.js";
 
@@ -396,6 +396,16 @@ describe("thinLoop", () => {
     const drop = thinLoop([[0, 0], [5, 0.5 * eps], [10, 0], [10, 10], [0, 10]], eps);
     expect(drop).not.toContainEqual([5, 0.5 * eps]);
   });
+  it("a chord skips at most 64 vertices (bounded work on a long in-line run)", () => {
+    const side = Array.from({ length: 1000 }, (_, i) => [i / 100, 0]);
+    const loop = [...side, [10, 0], [10, 10], [0, 10]];
+    const out = thinLoop(loop, eps);
+    expect(out.length).toBeGreaterThan(1000 / 65);
+    expect(out.length).toBeLessThan(1000 / 64 + 6);
+    const t0 = performance.now();
+    thinLoop(Array.from({ length: 20000 }, (_, i) => [i / 1000, 0]).concat([[20, 5], [0, 5]]), eps);
+    expect(performance.now() - t0).toBeLessThan(150); // measured 367 ms uncapped
+  });
   it("leaves eps ≤ 0 and triangles alone", () => {
     const sq = [[0, 0], [1, 0], [2, 0], [2, 2], [0, 2]];
     expect(thinLoop(sq, 0)).toBe(sq);
@@ -423,6 +433,23 @@ describe("thinLoop", () => {
       off.delete?.();
       cs.delete?.();
     }
+  });
+});
+
+describe("thinnedLoopsCross", () => {
+  const eps = 1e-4;
+  // the outer's top edge bulges 0.9·eps over a hole whose peak sits 0.5·eps under the
+  // bulge: thinning flattens the bulge and the peak would poke through the outer loop
+  const outer = [[0, 0], [10, 0], [10, 1], [5, 1 + 0.9 * eps], [0, 1]];
+  const hole = [[4, 0.5], [5, 1 + 0.5 * eps], [6, 0.5]].reverse();
+  it("catches a thinned chord crossing another loop", () => {
+    const thinned = [thinLoop(outer, eps), thinLoop(hole, eps)];
+    expect(thinned[0].length).toBe(4); // the bulge was dropped
+    expect(thinnedLoopsCross([outer, hole], thinned)).toBe(true);
+  });
+  it("passes loops that stay apart", () => {
+    const far = hole.map(([x, y]) => [x, y - 0.2]);
+    expect(thinnedLoopsCross([outer, far], [thinLoop(outer, eps), thinLoop(far, eps)])).toBe(false);
   });
 });
 
