@@ -350,3 +350,130 @@ export function bandStretches(spine, r, sharpDeg = 20) {
   }
   return { stretches, segStretch };
 }
+
+// Which ring segment owns the point (x, y)? The nearest one (squared distance D to the
+// closed segment); among the segments within `tieTol` of the nearest D, the one whose
+// LINE the point is furthest beyond along its outward (right-hand) normal; then the
+// lowest index. Inside a sharp convex corner's normal cone both neighbouring segments
+// are nearest at the corner itself, exactly tied, and the band there is the mitre: the
+// side whose half-plane the point is deeper past. The rule is order-free (a min, then a
+// max over a set), so any search that visits a superset of the near-tie set answers
+// exactly what this does.
+function segD2(ring, i, x, y) {
+  const n = ring.length, p = ring[i], q = ring[(i + 1) % n];
+  const ex = q[0] - p[0], ey = q[1] - p[1], L2 = ex * ex + ey * ey;
+  if (!(L2 > 0)) return Infinity;
+  const u = Math.max(0, Math.min(1, ((x - p[0]) * ex + (y - p[1]) * ey) / L2));
+  return (p[0] + u * ex - x) ** 2 + (p[1] + u * ey - y) ** 2;
+}
+function segBeyond(ring, i, x, y) {
+  const n = ring.length, p = ring[i], q = ring[(i + 1) % n];
+  const ex = q[0] - p[0], ey = q[1] - p[1];
+  return ((x - p[0]) * ey - (y - p[1]) * ex) / Math.sqrt(ex * ex + ey * ey);
+}
+// the rule's second half over `count` visited segments idx[k] with distances d2[k]
+function pickSegment(ring, idx, d2, count, minD, x, y, tieTol) {
+  let best = 0, bestLine = -Infinity;
+  for (let k = 0; k < count; k++) {
+    if (d2[k] > minD + tieTol) continue;
+    const i = idx[k], line = segBeyond(ring, i, x, y);
+    if (line > bestLine || (line === bestLine && i < best)) { best = i; bestLine = line; }
+  }
+  return best;
+}
+
+// The reference: every segment (O(n) per point). Tests pin the grid to it.
+export function nearestSpineSegment(ring, x, y, tieTol) {
+  const n = ring.length, idx = new Int32Array(n), d2 = new Float64Array(n);
+  let minD = Infinity;
+  for (let i = 0; i < n; i++) {
+    idx[i] = i;
+    d2[i] = segD2(ring, i, x, y);
+    if (d2[i] < minD) minD = d2[i];
+  }
+  return minD === Infinity ? 0 : pickSegment(ring, idx, d2, n, minD, x, y, tieTol);
+}
+
+// The same answer from a uniform grid over the ring's segments: cell size
+// max(r, mean segment length), each segment listed in every cell its bounding box
+// (padded by a hair for float rounding) touches. A query visits square rings of cells
+// k = 0, 1, 2, … around its own cell and stops once minD + tieTol < (k·cell)².
+//
+// Why that stop is safe: every cell at Chebyshev ring k + 1 or beyond lies MORE than
+// k·cell from the query point along x or y (the point sits inside its own cell), so
+// any point of a not-yet-visited segment is more than k·cell away (each segment is
+// listed in every cell it passes through, so a nearer point of it would have put it
+// in a visited cell). Its D therefore exceeds (k·cell)² > minD + tieTol: it is neither
+// nearer nor in the near-tie set, and pickSegment over the visited set equals the
+// reference. With every cell visited the search stops regardless.
+export function spineSegmentGrid(ring, r) {
+  const n = ring.length;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, tot = 0;
+  for (let i = 0; i < n; i++) {
+    const p = ring[i], q = ring[(i + 1) % n];
+    if (p[0] < minX) minX = p[0];
+    if (p[1] < minY) minY = p[1];
+    if (p[0] > maxX) maxX = p[0];
+    if (p[1] > maxY) maxY = p[1];
+    tot += Math.hypot(q[0] - p[0], q[1] - p[1]);
+  }
+  const cell = Math.max(r, tot / Math.max(n, 1), 1e-9 * Math.hypot(maxX - minX, maxY - minY), 1e-12);
+  const pad = 1e-6 * cell;
+  const cx = (x) => Math.floor((x - minX) / cell), cy = (y) => Math.floor((y - minY) / cell);
+  const lo = [cx(minX - pad), cy(minY - pad)], hi = [cx(maxX + pad), cy(maxY + pad)];
+  const W = hi[1] - lo[1] + 1;
+  const key = (i, j) => (i - lo[0]) * W + (j - lo[1]);
+  const cells = new Map();
+  for (let s = 0; s < n; s++) {
+    const p = ring[s], q = ring[(s + 1) % n];
+    const i0 = cx(Math.min(p[0], q[0]) - pad), i1 = cx(Math.max(p[0], q[0]) + pad);
+    const j0 = cy(Math.min(p[1], q[1]) - pad), j1 = cy(Math.max(p[1], q[1]) + pad);
+    for (let i = i0; i <= i1; i++)
+      for (let j = j0; j <= j1; j++) {
+        const kk = key(i, j);
+        const list = cells.get(kk);
+        if (list) list.push(s);
+        else cells.set(kk, [s]);
+      }
+  }
+  const stamp = new Int32Array(n).fill(-1);
+  const idx = new Int32Array(n), d2 = new Float64Array(n);
+  let query = 0;
+  return {
+    cell,
+    nearest(x, y, tieTol) {
+      const qx = cx(x), qy = cy(y), tag = query++;
+      let count = 0, minD = Infinity;
+      const visit = (i, j) => {
+        const list = cells.get(key(i, j));
+        if (!list) return;
+        for (const s of list) {
+          if (stamp[s] === tag) continue;
+          stamp[s] = tag;
+          const D = segD2(ring, s, x, y);
+          idx[count] = s;
+          d2[count++] = D;
+          if (D < minD) minD = D;
+        }
+      };
+      for (let k = 0; ; k++) {
+        const ia = Math.max(qx - k, lo[0]), ib = Math.min(qx + k, hi[0]);
+        const ja = Math.max(qy - k, lo[1]), jb = Math.min(qy + k, hi[1]);
+        if (k === 0) {
+          if (ia <= ib && ja <= jb) visit(qx, qy);
+        } else {
+          // the ring's rows (top and bottom) and its columns between them, clipped
+          if (qy - k >= lo[1]) for (let i = ia; i <= ib; i++) visit(i, qy - k);
+          if (qy + k <= hi[1]) for (let i = ia; i <= ib; i++) visit(i, qy + k);
+          const ja2 = Math.max(qy - k + 1, lo[1]), jb2 = Math.min(qy + k - 1, hi[1]);
+          if (qx - k >= lo[0]) for (let j = ja2; j <= jb2; j++) visit(qx - k, j);
+          if (qx + k <= hi[0]) for (let j = ja2; j <= jb2; j++) visit(qx + k, j);
+        }
+        const reach = k * cell;
+        if (minD + tieTol < reach * reach) break;
+        if (qx - k <= lo[0] && qx + k >= hi[0] && qy - k <= lo[1] && qy + k >= hi[1]) break; // all visited
+      }
+      return minD === Infinity ? 0 : pickSegment(ring, idx, d2, count, minD, x, y, tieTol);
+    },
+  };
+}

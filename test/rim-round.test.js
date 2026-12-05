@@ -3,7 +3,8 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import Module from "manifold-3d";
 import { blendSegs, rimProfile, TOL } from "../src/framework/geometry/mesh-fillet.js";
-import { bandStretches, rimRequest, stitchRimRound } from "../src/framework/geometry/rim-round.js";
+import { bandStretches, nearestSpineSegment, rimRequest, spineSegmentGrid, stitchRimRound } from "../src/framework/geometry/rim-round.js";
+import { bootManifoldKernel } from "../src/testing.js";
 
 describe("rimProfile", () => {
   it("fillet matches the sweep's cross-section", () => {
@@ -294,5 +295,68 @@ describe("bandStretches on a real inset ring", () => {
     const { stretches } = bandStretches(sq, 3);
     expect(stretches.length).toBe(4);
     for (const st of stretches) for (const p of st.pts) expect(Math.max(Math.abs(p[0]), Math.abs(p[1]))).toBeLessThan(15.5);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The band-triangle → spine segment assignment the backend makes (which stretch, so
+// which surface, owns a triangle) goes through spineSegmentGrid; nearestSpineSegment is
+// the brute-force reference. The grid must give the reference's segment for every band
+// triangle, near-ties in the mitre cones included.
+describe("spineSegmentGrid", () => {
+  function compare(contours, { r, h, mode = "fillet" }) {
+    const cs = new wasm.CrossSection(contours);
+    try {
+      const out = stitchRimRound(wasm, cs, {
+        z0: 0, h, top: true, bottom: false,
+        profile: rimProfile(mode, r, blendSegs(116, r, 1.5e-3)), arcSegs: blendSegs(116, r),
+      });
+      expect(out).toBeTruthy();
+      const P = out.positions, I = out.indices, tieTol = 1e-12 * r * r;
+      const grids = out.bandLoops.map((l) => spineSegmentGrid(l.spine, r));
+      let judged = 0, ties = 0, mismatches = 0;
+      for (let t = 0; t < out.triRun.length; t++) {
+        const lr = out.triRun[t];
+        if (lr === 0) continue;
+        const a = I[t * 3] * 3, b = I[t * 3 + 1] * 3, c = I[t * 3 + 2] * 3;
+        const gx = (P[a] + P[b] + P[c]) / 3, gy = (P[a + 1] + P[b + 1] + P[c + 1]) / 3;
+        const ring = out.bandLoops[lr - 1].spine;
+        const want = nearestSpineSegment(ring, gx, gy, tieTol);
+        // a genuine near-tie (a mitre cone): two segments within tieTol of the nearest
+        const D = ring.map((p, i) => {
+          const q = ring[(i + 1) % ring.length], ex = q[0] - p[0], ey = q[1] - p[1], L2 = ex * ex + ey * ey;
+          if (!(L2 > 0)) return Infinity;
+          const u = Math.max(0, Math.min(1, ((gx - p[0]) * ex + (gy - p[1]) * ey) / L2));
+          return (p[0] + u * ex - gx) ** 2 + (p[1] + u * ey - gy) ** 2;
+        });
+        const minD = Math.min(...D);
+        if (D.filter((d) => d <= minD + tieTol).length > 1) ties++;
+        if (grids[lr - 1].nearest(gx, gy, tieTol) !== want) mismatches++;
+        judged++;
+      }
+      return { judged, ties, mismatches, loops: out.bandLoops.length };
+    } finally {
+      cs.delete?.();
+    }
+  }
+
+  it("matches the brute force on the 45°-chamfered rectangle with short legs", () => {
+    for (const leg of [1.5, 1.2]) {
+      const prof = [[leg, 0], [20 - leg, 0], [20, leg], [20, 10 - leg], [20 - leg, 10], [leg, 10], [0, 10 - leg], [0, leg]];
+      const res = compare([prof], { r: 1, h: 5 });
+      expect(res.judged, `leg ${leg}`).toBeGreaterThan(100);
+      expect(res.mismatches, `leg ${leg}`).toBe(0);
+    }
+  });
+
+  it("matches the brute force on text", async () => {
+    const k = await bootManifoldKernel();
+    const contours = [];
+    for (const rg of k.text2d("Save the Butterflies!", { size: 25 }).toRegions()) contours.push(rg.outer, ...rg.holes);
+    const res = compare(contours, { r: 0.375, h: 3 });
+    expect(res.loops).toBeGreaterThan(20);
+    expect(res.judged).toBeGreaterThan(10000);
+    expect(res.ties).toBeGreaterThan(0); // near-ties (measured 1,007 of 112,767) are exercised
+    expect(res.mismatches).toBe(0);
   });
 });

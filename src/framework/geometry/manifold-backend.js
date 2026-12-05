@@ -29,7 +29,7 @@ import { meshToStl } from "./mesh-stl.js";
 import { creasedNormals } from "./creased-normals.js";
 import { loftShadingPolicy, BLEND, ORGANIC, CREASED_SKIN } from "./shading-policy.js";
 import { meshFillet, meshChamfer, UnsupportedEdgeError, BLEND_SAG_BY_TIER, blendSegs, rimProfile, TOL as RIM_TOL } from "./mesh-fillet.js";
-import { bandStretches, rimRequest, stitchRimRound } from "./rim-round.js";
+import { bandStretches, rimRequest, spineSegmentGrid, stitchRimRound } from "./rim-round.js";
 import { affineAt, IDENTITY, invertAffine, mapSurface } from "./blend-surfaces.js";
 import { flatFacePlanes, meshOffset, meshRoundAll, prismSection, roundAllSegs } from "./mesh-roundall.js";
 import { SEGS, circleSegs, doubleCurvatureSegs } from "./circle-segs.js";
@@ -652,7 +652,12 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
       const g0 = m.getMesh();
       let inId, inMat;
       try {
-        if (new Set(g0.runOriginalID).size !== 1) return null;
+        // Exactly ONE run (one id AND one transform: a union of a prism with a moved copy
+        // of itself is one id in two runs, and the stitch would give every triangle the
+        // first one's transform), and position-only vertices (the stitch writes numProp
+        // 3, so any extra properties, such as pose bindings, would be dropped).
+        if (g0.runOriginalID.length !== 1) return null;
+        if (g0.numProp !== 3) return null;
         inId = g0.runOriginalID[0];
         const rt = g0.runTransform;
         inMat = rt?.length >= 12 ? Array.from(rt.subarray(0, 12)) : Array.from(IDENTITY);
@@ -685,7 +690,7 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
       // band is one run per loop. A fillet band is one run per STRETCH of its loop
       // (bandStretches: split at sharp convex corners, so each side of a mitre shades
       // with its own cylinder); a band triangle belongs to the stretch owning the ring
-      // segment nearest its centroid.
+      // segment nearest its centroid (below).
       const P = out.positions, I = out.indices, nTri = out.triRun.length;
       const surfaces = []; // per band run: its descriptor, or null
       const loopFirst = []; // band loop → its first run index
@@ -698,6 +703,13 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
         for (const st of stretches) surfaces.push({ kind: "spine", pts: st.pts, closed: st.closed, r: magnitude });
         loopSeg.push(stretches.length > 1 ? segStretch : null);
       }
+      // Stretch assignment (rim-round.js nearestSpineSegment's rule: nearest segment,
+      // a near-tie to the side the centroid is deeper past, which is the mitre inside a
+      // sharp convex corner's normal cone) through a per-loop uniform grid, built on the
+      // loop's first triangle that needs it: brute force over every segment was a third
+      // of a stitched build on long text (measured 439 of ~1,170 ms).
+      const tieTol = 1e-12 * magnitude * magnitude;
+      const grids = [];
       for (let t = 0; t < nTri; t++) {
         const lr = out.triRun[t];
         if (lr === 0) continue;
@@ -705,25 +717,8 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
         if (!segStretch) { runOf[t] = loopFirst[lr - 1]; continue; }
         const a = I[t * 3] * 3, b = I[t * 3 + 1] * 3, c = I[t * 3 + 2] * 3;
         const gx = (P[a] + P[b] + P[c]) / 3, gy = (P[a + 1] + P[b + 1] + P[c + 1]) / 3;
-        // Nearest segment; a tie goes to the larger signed distance past the segment's
-        // LINE. Inside a sharp convex corner's normal cone both neighbouring segments
-        // are nearest at the corner itself, exactly tied, and the band there is the
-        // mitre: the side whose half-plane the point is deeper past (the rings run with
-        // the material on their left, so outward is the right-hand normal).
-        const ring = out.bandLoops[lr - 1].spine, n = ring.length;
-        const tieTol = 1e-12 * magnitude * magnitude;
-        let best = 0, bestD = Infinity, bestLine = -Infinity;
-        for (let i = 0; i < n; i++) {
-          const p = ring[i], q = ring[(i + 1) % n];
-          const ex = q[0] - p[0], ey = q[1] - p[1], L2 = ex * ex + ey * ey;
-          if (!(L2 > 0)) continue;
-          const u = Math.max(0, Math.min(1, ((gx - p[0]) * ex + (gy - p[1]) * ey) / L2));
-          const D = (p[0] + u * ex - gx) ** 2 + (p[1] + u * ey - gy) ** 2;
-          if (D > bestD + tieTol) continue;
-          const line = ((gx - p[0]) * ey - (gy - p[1]) * ex) / Math.sqrt(L2);
-          if (D < bestD - tieTol || line > bestLine) { bestD = Math.min(bestD, D); best = i; bestLine = line; }
-        }
-        runOf[t] = loopFirst[lr - 1] + segStretch[best];
+        const grid = (grids[lr - 1] ??= spineSegmentGrid(out.bandLoops[lr - 1].spine, magnitude));
+        runOf[t] = loopFirst[lr - 1] + segStretch[grid.nearest(gx, gy, tieTol)];
       }
       // triangles grouped by run, as MeshGL's runIndex needs
       const nRuns = 1 + surfaces.length;
@@ -967,9 +962,10 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
     // UN-rounded prism as a successful roundAll, which is silently wrong
     // geometry rather than a reported missing feature.
     // A rim-only request on a Z-extrusion is stitched directly (rimRoundFast); any
-    // doubt, or `stitch: false`, runs the swept mesh fillet exactly as before. Both
-    // answer under the same cache key: the inputs are the same, and one key pins one
-    // WASM object whichever path built it.
+    // doubt, or `stitch: false`, runs the swept mesh fillet exactly as before. The
+    // stitch and the sweep give DIFFERENT meshes under the same cache key. That is safe
+    // only because the one `stitch: false` caller (prismRoundAllFast) passes a hash
+    // unique to its roundAll, so a stitched and a swept answer never meet on one key.
     _filletRaw: (r, selector, { stitch = true } = {}) => {
       if (typeof selector === "function") throw new KernelCapabilityError("fillet: function selectors need the OCCT backend");
       if (r === 0) return wrap(m, hash); // contract: zero magnitude is the identity

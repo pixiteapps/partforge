@@ -22,10 +22,10 @@ const relErr = (a, b) => Math.abs(a - b) / Math.abs(b);
 const tris = (s) => s._m.numTri();
 // The kernel says which path built a result (k._rimStitched). Triangle counts cannot:
 // on a rectangle the swept result already simplifies to the minimal mesh (a 40×30×16
-// box's top-rim fillet is 212 triangles either way, measured).
+// box's top-rim fillet is 212 triangles either way, measured). `kSweep` cannot stitch
+// (rimStitch: false), so only `k`'s answer is asked.
 const ranStitch = (s, w) => {
   expect(k._rimStitched(s)).toBe(true);
-  expect(kSweep._rimStitched(w)).toBe(false);
   expect(tris(s)).toBeLessThanOrEqual(tris(w));
 };
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
@@ -212,6 +212,20 @@ describe("stitched rim round in the Manifold backend", () => {
       expect(relErr(s.volume(), w.volume()), name).toBeLessThan(1e-9);
       expect(tris(s), name).toBe(tris(w));
     }
+  });
+
+  it("one id in two runs (a prism unioned with a moved copy) is not stitched", () => {
+    // the single-run gate counts RUNS: both pieces carry the prism's one originalID, but
+    // each its own transform, and the stitch would give the copy the first one's
+    const make = (kk) => {
+      const p = kk.extrude({ profile: rect(0, 0, 10, 10), h: 4 });
+      return p.union(p.translate([20, 0, 0])).fillet(1, { inPlane: "XY", at: 4 });
+    };
+    const s = make(k), w = make(kSweep);
+    expect(new Set(s._runs().map((r) => r.id)).size).toBeGreaterThan(1); // filleted at all
+    expect(k._rimStitched(s)).toBe(false);
+    expect(relErr(s.volume(), w.volume())).toBeLessThan(1e-9);
+    expect(tris(s)).toBe(tris(w));
   });
 
   it("chamfer top rim", () => {
