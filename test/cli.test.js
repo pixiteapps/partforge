@@ -103,7 +103,7 @@ test("CLI measure prints 'near-misses: none' on a clean part", () => {
 test("CLI measure prints each limb's bone lengths and the body's size at each joint", () => {
   const out = run(["measure", "src/parts/cage-hand.js", "--no-verify"]);
   expect(out).toMatch(/\n {2}limbs:\n/);
-  expect(out).toMatch(/\n {4}index {2}mcp \d+\.\d mm {2}\(hand: \d+\.\d × \d+\.\d\) {3}pip \d+\.\d mm/);
+  expect(out).toMatch(/\n {4}index {2}mcp \d+\.\d mm {2}\(hand: \d+\.\d × \d+\.\d\) {3}close \d+\.\d mm {2}\(hand: \d+\.\d × \d+\.\d\) {3}pip \d+\.\d mm/);
   expect(out).toMatch(/\n {4}thumb {2}abduct /);
   expect(run(["measure", "src/parts/demo.js"])).not.toMatch(/limbs:/);
 });

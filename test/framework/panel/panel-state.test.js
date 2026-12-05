@@ -64,12 +64,11 @@ test("a section with at least one relevant control is not dimmed", () => {
   expect(st.get("s").dimmed).toBe(false);
 });
 
-test("a section with NO control keys dims under any relevance set", () => {
-  // Legacy parity, and it is genuinely what controls.js:25 does: `keys` is empty,
-  // so `[...keys].some(...)` is false and the section gets .section-hidden. Only a
-  // preset-only section can hit this. Do not "fix" it here — a behavior change in
-  // a phase whose whole claim is that nothing changed is how a refactor goes bad.
-  const t = buildTree([group({ id: "p", children: [{ kind: "preset", presets: { A: {} } }] })]);
+test("a section holding only a picker counts the keys its bundles write", () => {
+  // The hand parts put their Shape picker in a section of its own. With no control
+  // keys it used to dim under any relevance set, so the picker was never shown.
+  const t = buildTree([group({ id: "p", children: [{ kind: "preset", presets: { A: { od: 1 }, B: { h: 2 } } }] })]);
+  expect(computeState(t, { params: {}, relevant: new Set(["h"]) }).get("p").dimmed).toBe(false);
   expect(computeState(t, { params: {}, relevant: new Set(["anything"]) }).get("p").dimmed).toBe(true);
   expect(computeState(t, { params: {}, relevant: null }).get("p").dimmed).toBe(false);
 });
