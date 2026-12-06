@@ -2,7 +2,7 @@
 // k.implicit), found with the geometry-free probe — the ones a STEP export meshes on
 // Manifold instead of building on OCCT.
 import { expect, test } from "vitest";
-import { organicExportParts } from "../src/framework/backend-select.js";
+import { organicExportParts, exactExportParts } from "../src/framework/backend-select.js";
 
 const SPHERE = { root: { kind: "sphere", r: 5 } };
 const part = (parts) => ({
@@ -71,4 +71,27 @@ test("the k.implicit-only shell message is unchanged", () => {
   const p = part({ cup: { views: ["all"], build: (k) => k.implicit(SPHERE).union(k.box({ size: [4, 4, 4] }).shell({ thickness: 1 })) } });
   expect(() => organicExportParts(p, { view: "all", params: {} })).toThrow(
     'sub-part "cup" calls k.implicit and shell, which no backend can build together — for a hollow organic body use an onion node inside the k.implicit spec instead of shell');
+});
+
+// exactExportParts: the organic sub-parts a STEP export may try to write as exact solids —
+// those that call k.subdiv and not k.implicit (an implicit body has no exact form).
+test("exactExportParts names the k.subdiv-only sub-parts among the organic ones", () => {
+  const p = part({
+    a: { views: ["all"], build: cageBody },
+    b: { views: ["all"], build: (k) => k.implicit(SPHERE) },
+    c: { views: ["all"], build: (k) => cageBody(k).union(k.implicit(SPHERE)) },
+    d: { views: ["all"], build: (k) => k.box({ size: [4, 4, 4] }) },
+  });
+  expect(organicExportParts(p, { view: "all", params: {} })).toEqual(["a", "b", "c"]);
+  expect(exactExportParts(p, { view: "all", params: {} })).toEqual(["a"]);
+  expect(exactExportParts(p, { view: "all", params: {}, parts: ["b", "d"] })).toEqual([]);
+});
+
+test("a subdivided and shelled sub-part makes exactExportParts throw the same message", () => {
+  const p = part({ cup: { views: ["all"], build: (k) => cageBody(k).union(k.box({ size: [4, 4, 4] }).shell({ thickness: 1 })) } });
+  let organicErr, exactErr;
+  try { organicExportParts(p, { view: "all", params: {} }); } catch (e) { organicErr = e; }
+  try { exactExportParts(p, { view: "all", params: {} }); } catch (e) { exactErr = e; }
+  expect(organicErr?.message).toMatch(/"cup" calls k\.subdiv and shell/);
+  expect(exactErr?.message).toBe(organicErr.message);
 });

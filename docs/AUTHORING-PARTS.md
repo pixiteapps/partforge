@@ -4590,12 +4590,16 @@ returns instead:
   `exportParts` writes in this version, as fresh copies of `EXPORT_FORMATS`. `needsSheet`
   marks the one that needs a sheet part checked: `"bundle"`, the one-call cut & print kit
   (kept for one release; new hosts use `describeKit()` and `exportKit()` below).
-- `runtime.exportParts({ parts, format, quality?, onProgress, options? }) → Promise<void>` — build
+- `runtime.exportParts({ parts, format, quality?, onProgress, options? }) → Promise<{ notes: ExportNote[] }>` — build
   the given `parts` (sub-part names) in `format` (`"stl" | "step" | "3mf" | "bundle"`), streaming
   phase strings to `onProgress(phase)`. Resolves once the file is written (handed to your
   `onDownload` sink, or downloaded directly if you don't supply one); rejects on
   build/export failure or an empty selection. Placement uses the current
   view. STEP is routed to OCCT automatically. Only `"bundle"` reads `options`.
+  `notes` is `[]` except for a STEP file with `k.subdiv` sub-parts, where each note is
+  `{ part, kind, message }`: kind `"tessellated"` means that sub-part was written as its
+  mesh instead of an exact solid, and `"tolerance"` means it was written exactly but sits
+  further from the preview than usual; show `message` as is.
 - **The download kit.** Every forge downloads as a kit: a list of sections, each one kind of
   output. `runtime.describeKit()` reads them at the live params without building geometry:
   `{ sets: { range, default }, sections: [{ id, label, parts, options }] }`. The sections are
@@ -4610,8 +4614,8 @@ returns instead:
   as `{ group, label }`).
   `await runtime.exportKit({ sections, sets, quality?, onProgress })` builds it as ONE worker
   job; `sections` maps a section id to `{ parts, options }`, and a section left out is not
-  built. It resolves once the kit is delivered and rejects if the build or the delivery
-  fails. A kit whose 3D section is STEP runs on OCCT, laser and router drawings included.
+  built. It resolves `{ notes }` (as `exportParts`') once the kit is delivered and rejects
+  if the build or the delivery fails. A kit whose 3D section is STEP runs on OCCT, laser and router drawings included.
   The kit is a list of entries `{ path, kind, data }` (`data` a `Uint8Array`), handed to
   `mount({ onKit })` as `onKit({ entries, name })`. With no `onKit`, partforge delivers it
   through `onDownload` or the DOM: a kit holding one model file and nothing else but the

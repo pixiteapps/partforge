@@ -28,7 +28,7 @@ import { createGeometryService } from "./geometry-service.js";
 import { viewSubParts, resolveParams } from "./part-model.js";
 import { resolveDerived } from "./derive.js";
 import { withDeriveMemo } from "./derive-memo.js";
-import { createBackendPolicy, organicExportParts } from "./backend-select.js";
+import { createBackendPolicy, organicExportParts, exactExportParts } from "./backend-select.js";
 import { createDebugOverlay } from "./debug-overlay.js";
 import { createRegenLoop } from "./regen-loop.js";
 import { createPoseFastPath } from "./pose-fast-path.js";
@@ -284,10 +284,13 @@ export function makeHandle({ ready, dispose, viewer, setParams, whenSettled, lis
     // print kit ("bundle") needs a sheet part checked. A makeHandle caller that wires
     // no export (a test) lists none.
     listExportFormats: listExportFormats ?? (() => []),
+    // exportParts({ parts, format, onProgress }) → resolves { notes } once the file is
+    // handed to onDownload: a STEP file's per-sub-part notes (a subdivision body written
+    // as a mesh, or exact but off the preview), [] for every other export.
     exportParts,
     // The download kit: describeKit() → { sets, sections } at the live params (no
-    // geometry), and exportKit({ sections, sets, onProgress }) → resolves once the kit's
-    // entries are handed to onKit (or saved, with no onKit).
+    // geometry), and exportKit({ sections, sets, onProgress }) → resolves { notes } once
+    // the kit's entries are handed to onKit (or saved, with no onKit); notes as exportParts'.
     describeKit,
     exportKit,
     // Pay the exact kernel's cold boot ahead of an export. STEP is pinned to
@@ -432,14 +435,16 @@ function createCleanupStack() {
 //   runtime.listExportFormats();          // [{ id, label, ext, mime, needsSheet }] — what exportParts writes;
 //                                         // format "bundle" (the cut & print kit) also takes `options`
 //   await runtime.exportParts({ parts: ["base"], format: "stl", onProgress });
-//                                         // headless export of a chosen subset; resolves when the file is
-//                                         // written (handed to your onDownload sink, or downloaded directly
-//                                         // if you don't supply one), rejects on failure
+//                                         // headless export of a chosen subset; resolves { notes } when the file
+//                                         // is written (handed to your onDownload sink, or downloaded directly
+//                                         // if you don't supply one), rejects on failure. notes: [{ part, kind:
+//                                         // "tessellated" | "tolerance", message }], [] unless a STEP file has some
 //   runtime.describeKit();                // { sets, sections: [{ id, label, parts, options }] } — the
 //                                         // download kit's sections at the live params (no geometry)
 //   await runtime.exportKit({ sections: { "3d": { parts: ["base"], options: { format: "stl" } } }, sets: 1 });
 //                                         // the kit's entries go to your onKit({ entries, name }) sink;
-//                                         // with none, the bare model or a <name>-kit.zip is downloaded
+//                                         // with none, the bare model or a <name>-kit.zip is downloaded;
+//                                         // resolves { notes }, as exportParts
 //   runtime.setHostPane("rail");  // narrow layout only: show just the controls
 //                                 // rail ('stage' | 'rail'), suppressing the
 //                                 // built-in tab bar. null hands selection back.
@@ -2390,6 +2395,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       defaultBackend: () => backendFor(),
       currentParams: () => params,
       organicFor: ({ view: v, params: q, parts }) => organicExportParts(part, { view: v, params: q, parts }),
+      exactFor: ({ view: v, params: q, parts }) => exactExportParts(part, { view: v, params: q, parts }),
     });
     cleanup.defer(() => exportCtl.dispose("viewer disposed"));
 

@@ -54,6 +54,31 @@ const hollowAdvice = (ops) => (ops.length === 1
   ? `${HOLLOW_ADVICE[ops[0]]} instead of shell`
   : `instead of shell, ${ops.map((op) => HOLLOW_ADVICE[op]).join(", and ")}`);
 
+// Probe each sub-part the export writes (`parts`, else the view's — as jobs.js selects
+// them) and return the organic ones, each with the mesh-native ops it calls. A sub-part
+// that also calls `shell` cannot build on either backend, so it throws, naming it and the
+// ops it calls. The one probe behind organicExportParts and exactExportParts.
+function probeOrganicParts(part, { view, params = {}, parts } = {}) {
+  const p = { ...part.defaults, ...params };
+  let d = {};
+  try { d = resolveDerived(part, p); } catch { /* the export's own build reports a throwing derive */ }
+  const names = parts
+    ? exportablePartNames(part, p).filter((name) => parts.includes(name))
+    : exportSubParts(part, view, p);
+  const organic = [];
+  for (const name of names) {
+    const { kernel, used, cadCalls } = createProbeKernel();
+    try { part.parts[name].build(kernel, p, d); } catch { /* a probe miss: the OCCT build names it */ }
+    const ops = [...MESH_NATIVE_OPS].filter((op) => used.has(op));
+    if (ops.length === 0) continue;
+    if (cadCalls.some(({ op, args }) => !isZeroMagnitudeCadOp(op, args))) {
+      throw new Error(`sub-part "${name}" calls ${meshNativeOpsText(ops, "shell")}, which no backend can build together — ${hollowAdvice(ops)}`);
+    }
+    organic.push({ name, ops });
+  }
+  return organic;
+}
+
 /**
  * The organic sub-parts of an export: those whose build calls a mesh-native op
  * (MESH_NATIVE_OPS: k.implicit, k.subdiv), among the sub-parts the export writes
@@ -63,23 +88,20 @@ const hollowAdvice = (ops) => (ops.length === 1
  * it and the ops it calls. `meta.backend` does not change the answer: a STEP export
  * splits by sub-part whatever the pin says.
  */
-export function organicExportParts(part, { view, params = {}, parts } = {}) {
-  const p = { ...part.defaults, ...params };
-  let d = {};
-  try { d = resolveDerived(part, p); } catch { /* the export's own build reports a throwing derive */ }
-  const names = parts
-    ? exportablePartNames(part, p).filter((name) => parts.includes(name))
-    : exportSubParts(part, view, p);
-  return names.filter((name) => {
-    const { kernel, used, cadCalls } = createProbeKernel();
-    try { part.parts[name].build(kernel, p, d); } catch { /* a probe miss: the OCCT build names it */ }
-    const ops = [...MESH_NATIVE_OPS].filter((op) => used.has(op));
-    if (ops.length === 0) return false;
-    if (cadCalls.some(({ op, args }) => !isZeroMagnitudeCadOp(op, args))) {
-      throw new Error(`sub-part "${name}" calls ${meshNativeOpsText(ops, "shell")}, which no backend can build together — ${hollowAdvice(ops)}`);
-    }
-    return true;
-  });
+export function organicExportParts(part, options = {}) {
+  return probeOrganicParts(part, options).map(({ name }) => name);
+}
+
+/**
+ * The organic export sub-parts whose build calls k.subdiv and not k.implicit: the ones a
+ * STEP export tries to write as exact B-rep solids (an implicit body has no exact form),
+ * each falling back to its tessellated mesh. Same arguments and the same shell refusal
+ * as organicExportParts; always a subset of it.
+ */
+export function exactExportParts(part, options = {}) {
+  return probeOrganicParts(part, options)
+    .filter(({ ops }) => ops.includes("subdiv") && !ops.includes("implicit"))
+    .map(({ name }) => name);
 }
 
 // Whole-part detection: the max over detectBackends. This is the routing for

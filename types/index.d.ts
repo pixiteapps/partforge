@@ -106,6 +106,23 @@ export interface KitDescription {
   sections: KitSectionInfo[];
 }
 
+/**
+ * One note a STEP file's writer reports about one sub-part. `"tessellated"`: a
+ * subdivision (`k.subdiv`) sub-part could not be written as an exact solid, so it was
+ * written as its mesh. `"tolerance"`: it was written exactly, but its surface sits
+ * further from the preview mesh than usual. `message` is a sentence to show as is.
+ */
+export interface ExportNote {
+  part: string;
+  kind: "tessellated" | "tolerance";
+  message: string;
+}
+
+/** What `exportParts()` and `exportKit()` resolve: the writer's notes, `[]` when it has none. */
+export interface ExportResult {
+  notes: ExportNote[];
+}
+
 /** What `exportKit()` is asked for: per section the parts and options, and how many sets. A section left out is not built. */
 export interface KitRequest {
   sections: Partial<Record<KitSectionId, { parts: string[]; options?: Record<string, unknown> }>>;
@@ -999,11 +1016,12 @@ export interface PartRuntime {
   /** The formats `exportParts` writes in this version — fresh copies of `EXPORT_FORMATS`. */
   listExportFormats(): ExportFormatInfo[];
   /**
-   * Headless export of a chosen subset. Resolves once the file is written
+   * Headless export of a chosen subset. Resolves `{ notes }` once the file is written
    * (handed to your `onDownload` sink, or downloaded directly); rejects on
-   * build/export failure or an empty selection.
+   * build/export failure or an empty selection. `notes` is `[]` except for a STEP
+   * file with subdivision sub-parts (see `ExportNote`).
    */
-  exportParts(opts: ExportPartsOptions): Promise<void>;
+  exportParts(opts: ExportPartsOptions): Promise<ExportResult>;
   /**
    * The download kit's sections at the live params — which parts each holds, their
    * defaults and each section's options as plain data. Builds no geometry. A part is
@@ -1013,10 +1031,11 @@ export interface PartRuntime {
   describeKit(): KitDescription;
   /**
    * Build the kit in one worker job and deliver it to your `onKit` sink (or save it).
-   * Resolves once delivered; rejects on a build or delivery failure, or an option the
-   * kit cannot honour (message starts `"cut kit options:"`).
+   * Resolves `{ notes }` once delivered (notes as `exportParts`'; `[]` unless the 3D
+   * section is STEP and has some); rejects on a build or delivery failure, or an option
+   * the kit cannot honour (message starts `"cut kit options:"`).
    */
-  exportKit(request: KitRequest): Promise<void>;
+  exportKit(request: KitRequest): Promise<ExportResult>;
   /**
    * Pay the exact kernel's cold boot ahead of an export. STEP is pinned to
    * OCCT, whose ~11 MB WASM loads on its first job, so a Manifold-previewed

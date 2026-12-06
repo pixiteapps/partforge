@@ -127,7 +127,7 @@ test("warmKernel resolves on its own kernel-warm and is never claimed by an expo
   expect(legacy).not.toHaveBeenCalled(); // consumed by the controller, not mount's switch
 
   onMessage({ type: "download", data: new ArrayBuffer(2), filename: "t.step", mime: "application/step", jobId: exportJob.jobId });
-  await expect(exportDone).resolves.toBeUndefined();
+  await expect(exportDone).resolves.toEqual({ notes: [] });
 });
 
 test("a warm that dies with the worker resolves false rather than rejecting", async () => {
