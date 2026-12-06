@@ -9,7 +9,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { bootOcctKernel } from "../src/testing.js";
 import { handle } from "../src/framework/jobs.js";
 import { readStep, refsOf, reachable } from "./helpers/step-reader.js";
-import { skin, opsAfter, starCut, creased, mixed, whale } from "./fixtures/subdiv-step-parts.js";
+import { skin, small, opsAfter, starCut, creased, mixed, whale } from "./fixtures/subdiv-step-parts.js";
 
 let k;
 beforeAll(async () => { k = await bootOcctKernel(); }, 120000);
@@ -163,6 +163,25 @@ describe("export-step with exact subdivision sub-parts", () => {
     expect("notes" in dl).toBe(false);
   }, 60000);
 
+  it("a small body whose print mesh runs short of it by its tolerance stays exact", async () => {
+    const { dl, es } = await exportStep(small(), { view: "all", meshes: meshesOf("small"), exact: ["skin"] });
+    expect(productTypes(es)).toEqual({ skin: "ADVANCED_BREP_SHAPE_REPRESENTATION" });
+    expect("notes" in dl).toBe(false);
+  }, 60000);
+
+  it("a small body still falls back when its volume is clearly wrong", async () => {
+    const { dl, es } = await exportStep(small(), { view: "all", meshes: meshesOf("small", 1.1), exact: ["skin"] });
+    expect(productTypes(es)).toEqual({ skin: "TESSELLATED_SHAPE_REPRESENTATION" });
+    expect(dl.notes).toHaveLength(1);
+    expect(dl.notes[0].message).toMatch(/^Skin was written as a mesh: its volume is \d+\.\d% off the mesh's$/);
+  }, 60000);
+
+  it("the whale exports: exact, or with a note saying why not", async () => {
+    const { dl, es } = await exportStep(whale, { view: "whale", meshes: meshesOf("whale"), exact: ["whale"] });
+    const notes = dl.notes ?? [];
+    expect(productTypes(es).whale === "ADVANCED_BREP_SHAPE_REPRESENTATION" || notes.some((n) => n.part === "whale")).toBe(true);
+    console.log(`whale: ${productTypes(es).whale}${notes.length ? `, notes ${JSON.stringify(notes)}` : ""}`);
+  }, 120000);
 });
 
 describe("export-kit with exact subdivision sub-parts", () => {
@@ -185,16 +204,4 @@ describe("export-kit with exact subdivision sub-parts", () => {
     expect("notes" in msg).toBe(false);
     expect(decode(msg.entries.find((e) => e.kind === "model-step").data)).toContain("B_SPLINE_SURFACE_WITH_KNOTS");
   }, 60000);
-});
-
-// Last on purpose: in about one run in five, an export after the whale's exact export in
-// the same process faults with "memory access out of bounds" while constructing the STEP
-// writer (OCCT's heap is damaged by then; the export itself succeeds). See the task 5 report.
-describe("export-step of the whale", () => {
-  it("the whale exports: exact, or with a note saying why not", async () => {
-    const { dl, es } = await exportStep(whale, { view: "whale", meshes: meshesOf("whale"), exact: ["whale"] });
-    const notes = dl.notes ?? [];
-    expect(productTypes(es).whale === "ADVANCED_BREP_SHAPE_REPRESENTATION" || notes.some((n) => n.part === "whale")).toBe(true);
-    console.log(`whale: ${productTypes(es).whale}${notes.length ? `, notes ${JSON.stringify(notes)}` : ""}`);
-  }, 120000);
 });

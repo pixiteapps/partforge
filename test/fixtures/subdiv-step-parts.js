@@ -19,6 +19,10 @@ export const skin = ({ fail = false } = {}) => onePart("Skin", (kk) => {
   return body;
 });
 
+// A 10 mm box cage: its print mesh (768 triangles) lies inside the surface and is 1.7%
+// short of the exact solid's volume, so the volume gate must allow for that.
+export const small = () => onePart("Small", (kk) => kk.subdiv(kk.cage({ box: { size: [10, 10, 10] } })));
+
 // An ordinary boolean after the smoothing: a 6 mm hole through the middle.
 export const opsAfter = () => onePart("Holed", (kk) =>
   kk.subdiv(box20(kk)).cut(kk.cylinder({ r: 3, h: 40 }).translate([0, 0, -20])));
@@ -59,6 +63,7 @@ export { whale };
 // What the script meshes: case → { part, view, parts }.
 export const CASES = {
   skin: { part: skin(), view: "all", parts: ["skin"] },
+  small: { part: small(), view: "all", parts: ["skin"] },
   opsAfter: { part: opsAfter(), view: "all", parts: ["skin"] },
   starCut: { part: starCut(), view: "all", parts: ["skin"] },
   creased: { part: creased(), view: "all", parts: ["skin"] },

@@ -11,6 +11,7 @@
 import { meshTo3MF } from "./geometry/threemf.js";
 import { printColor } from "./materials/resolve.js";
 import { describeKernelThrow } from "./kernel-error.js";
+import { SUBDIV_TOLERANCE } from "./geometry/subdiv/surface.js";
 
 // The 3MF/STEP bed layout (export/bed-layout.js, which reads the DFM profile table).
 const loadBedLayout = () => import("./export/bed-layout.js");
@@ -97,9 +98,17 @@ function meshVolume({ positions: P, indices: I }) {
   return v / 6;
 }
 
-// How far an exact solid's volume may be from its mesh's before the mesh is written
-// instead: a missing or doubled piece of a boolean's compound shows up here.
-const EXACT_VOLUME_GATE = 0.005;
+// The surface area of a mesh.
+function meshArea({ positions: P, indices: I }) {
+  let area = 0;
+  for (let t = 0; t < I.length; t += 3) {
+    const a = 3 * I[t], b = 3 * I[t + 1], c = 3 * I[t + 2];
+    const u = [P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]];
+    const v = [P[c] - P[a], P[c + 1] - P[a + 1], P[c + 2] - P[a + 2]];
+    area += Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2;
+  }
+  return area;
+}
 
 // Every part in one STEP file. 3MF/STEP hold every selected piece in one file; printed
 // views-map pieces export as built, so they are laid out apart (export/bed-layout.js).
@@ -115,7 +124,7 @@ const EXACT_VOLUME_GATE = 0.005;
 // `ctx.exact` names the k.subdiv sub-parts (each also in `meshes`) to try as exact B-rep
 // solids first, with the OCCT kernel's STEP switch on (docs/superpowers/specs/
 // 2026-12-06-subdiv-step-brep-design.md). One that throws, is not a closed valid solid,
-// or is more than 0.5% off its mesh's volume is written as its mesh instead, with a
+// or is off its mesh's volume by more than the mesh's own error is written as its mesh instead, with a
 // `tessellated` note; an exact surface short of the STEP tolerance is kept, with a
 // `tolerance` note. `notes`: [{ part, kind: "tessellated" | "tolerance", message }].
 // A kernel without the switch (not OCCT) writes every exact name as its mesh, no note.
@@ -147,9 +156,17 @@ export async function buildStepFile(ctx, names, { sizes = false } = {}) {
       try {
         reason = kernel._solidProblem(solid);
         if (reason === null) {
+          // The volume gate. The print mesh may lie up to SUBDIV_TOLERANCE.print inside the
+          // surface, so its volume runs short by up to its area times that (1.7% on a 10 mm
+          // box cage); the gate allows that or 0.5%, whichever is more. It catches a missing
+          // or doubled piece of a boolean's compound, or a solid built from the wrong cage. It
+          // does not catch a missing piece smaller than area x 0.05 mm^3, which on a small
+          // body is a larger share of its volume than 0.5%.
           const target = meshVolume(meshes[name]);
-          const off = Math.abs(solid.volume() - target) / target;
-          if (off > EXACT_VOLUME_GATE) reason = `its volume is ${(off * 100).toFixed(1)}% off the mesh's`;
+          const diff = Math.abs(solid.volume() - target);
+          if (diff > Math.max(0.005 * target, meshArea(meshes[name]) * SUBDIV_TOLERANCE.print)) {
+            reason = `its volume is ${((diff / target) * 100).toFixed(1)}% off the mesh's`;
+          }
         }
       } catch (thrown) { reason = reasonOf(thrown); }
     }
