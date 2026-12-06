@@ -42,7 +42,8 @@ import { meshToStl } from "./mesh-stl.js";
 import { heightfieldMesh, hashGridData } from "./heightfield.js";
 import { writeStep } from "./occt-step.js";
 import { implicitFrames } from "./implicit/frame-report.js";
-import { createCage } from "./subdiv/index.js";
+import { createCage, isCage } from "./subdiv/index.js";
+import { subdivSolid, solidProblem } from "./occt-subdiv.js";
 // One literal on one line: test/organic-docs.test.js holds the guide's copy to it.
 const IMPLICIT_ON_OCCT = "implicit: OCCT cannot build k.implicit (it is mesh-native) — this part reached OCCT because meta.backend pins it there, because a fillet or chamfer in the part needs OCCT (a function selector, or an edge the mesh backend cannot blend — the CLI, STL and 3MF build the whole part on one backend), or because the geometry-free probe did not see the k.implicit call (one made only after reading a geometry query); set `meta.backend: \"manifold\"`, give that fillet or chamfer an object selector or a shape the mesh backend can blend, and make the k.implicit call unconditional";
 // k.subdiv is mesh-native for the same reasons, and reaches OCCT the same ways: the same
@@ -802,8 +803,54 @@ export function createOcctKernel(replicad) {
   const frameReport = (spec) => implicitFrames(spec, { images });
   // k.subdiv is mesh-native too (a subdivision surface is a triangle mesh); a cage is
   // plain data, so OCCT hands one out like Manifold does.
-  const subdiv = () => {
-    throw new Error(SUBDIV_ON_OCCT);
+  //
+  // The one exception is the STEP switch (`_exactSubdiv`), on only while buildStepFile
+  // builds a sub-part: then the cage's limit surface is built as exact bicubic faces sewn
+  // into a solid (occt-subdiv.js). Everywhere else (preview, STL, 3MF, the CLI, a
+  // `meta.backend: "occt"` pin) it throws SUBDIV_ON_OCCT as before. A boot path with no
+  // raw OCCT instance refuses the same way. The exact solid's key ("subdiv-exact") is one
+  // the switch-off path never makes; subdivSolid's warning lives beside the cached value
+  // and is recorded again on every hit, as Manifold's subdiv does.
+  let exactSubdiv = false;
+  const subdivWarnings = new WeakMap();   // cached solid -> its warning (string | null)
+  const subdiv = (cage) => {
+    if (!exactSubdiv || !occtInstance) throw new Error(SUBDIV_ON_OCCT);
+    if (!isCage(cage)) throw new Error("subdiv: expected a cage from k.cage(...)");
+    const snapshot = cage.snapshot();
+    const key = h("subdiv-exact", snapshot);
+    const solid = cached(key, () => {
+      const { shape, warning } = subdivSolid(occtInstance, snapshot);
+      const value = wrap(new replicad.Solid(shape), [], key);
+      subdivWarnings.set(value, warning);
+      return value;
+    });
+    const warning = subdivWarnings.get(solid);
+    if (warning) recordWarning(warning);
+    return solid;
+  };
+  // solidProblem judges one TopoDS_Solid, but replicad hands a boolean's result back as a
+  // Compound (a box cut from a box included). So a compound is judged by the solids in it:
+  // at least one, every one closed and valid, and no face lying outside them.
+  const solidProblemOf = (shape) => {
+    const oc = occtInstance;
+    if (!oc) return "not a valid solid";   // no raw instance: nothing exact was built to judge
+    const E = oc.TopAbs_ShapeEnum;
+    if (!shape || shape.IsNull() || shape.ShapeType() !== E.TopAbs_COMPOUND) return solidProblem(oc, shape);
+    const loose = new oc.TopExp_Explorer_2(shape, E.TopAbs_FACE, E.TopAbs_SOLID);
+    try { if (loose.More()) return "not a valid solid"; } finally { loose.delete(); }
+    const solids = new oc.TopExp_Explorer_2(shape, E.TopAbs_SOLID, E.TopAbs_SHAPE);
+    try {
+      let n = 0;
+      for (; solids.More(); solids.Next()) {
+        n++;
+        const one = solids.Current();
+        try {
+          const problem = solidProblem(oc, one);
+          if (problem) return problem;
+        } finally { one.delete(); }
+      }
+      return n === 0 ? "not a valid solid" : null;
+    } finally { solids.delete(); }
   };
 
   const kernel = finishKernel({
@@ -907,6 +954,13 @@ export function createOcctKernel(replicad) {
       for (const name of [...images.keys()]) if (!keep.has(name)) images.delete(name);
     },
     _acceptsStep: true,
+    // The STEP switch for k.subdiv (see `subdiv` above): buildStepFile turns it on around
+    // each sub-part build and off in a finally. Plain kernel state; nothing else sets it.
+    _exactSubdiv: (on) => { exactSubdiv = on === true; },
+    // Why a built solid would not make a valid STEP body: null for a closed valid solid,
+    // else a short reason (occt-subdiv.js solidProblem, on the materialized shape).
+    // A boolean's Compound is judged by its solids (solidProblemOf above).
+    _solidProblem: (solid) => solidProblemOf(solid._mat()._s.wrapped),
     beginSubPart: (name) => cache.begin(name),
     endSubPart: () => cache.end(),
     sweepCache: () => cache.sweep(),
