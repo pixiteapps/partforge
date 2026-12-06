@@ -104,7 +104,7 @@ describe("export-step with exact subdivision sub-parts", () => {
 
   it("a thrown value that is not an Error falls back with a plain reason", async () => {
     const part = skin();
-    part.parts.skin.build = (kk) => { kk.subdiv(kk.cage({ box: { size: [20, 20, 20] } })); throw 42; }; // eslint-disable-line no-throw-literal
+    part.parts.skin.build = (kk) => { kk.subdiv(kk.cage({ box: { size: [20, 20, 20] } })); throw 42; };
     const { dl } = await exportStep(part, { view: "all", meshes: meshesOf("skin"), exact: ["skin"] });
     expect(dl.notes).toEqual([{ part: "skin", kind: "tessellated", message: "Skin was written as a mesh: the exact build failed" }]);
   }, 60000);

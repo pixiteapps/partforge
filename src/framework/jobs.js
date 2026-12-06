@@ -637,7 +637,8 @@ async function runJob(kernel, part, msg, post, opts, retryable) {
     } else if (msg.type === "mesh-subparts") {
       // The Manifold half of a STEP export with organic sub-parts (export-controller.js):
       // each named sub-part built in its export pose and meshed at print quality, as
-      // JS-owned arrays the OCCT worker writes into the file as tessellated solids.
+      // JS-owned arrays the OCCT worker writes into the file as tessellated solids (an
+      // exact k.subdiv sub-part's mesh is only its fallback and its volume check).
       const meshes = {};
       for (const [i, name] of msg.parts.entries()) {
         onProgress(`meshing ${label(name)}`);

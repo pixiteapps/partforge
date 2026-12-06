@@ -83,9 +83,10 @@ function probeOrganicParts(part, { view, params = {}, parts } = {}) {
  * The organic sub-parts of an export: those whose build calls a mesh-native op
  * (MESH_NATIVE_OPS: k.implicit, k.subdiv), among the sub-parts the export writes
  * (`parts`, else the view's — as jobs.js selects them). A STEP export meshes these on
- * Manifold and writes them as tessellated solids, since OCCT cannot build them. A
- * sub-part that also calls `shell` cannot build on either backend, so it throws, naming
- * it and the ops it calls. `meta.backend` does not change the answer: a STEP export
+ * Manifold and writes them as tessellated solids, since OCCT cannot build them, except
+ * the exactExportParts ones, which it tries as exact solids first (the mesh is their
+ * fallback). A sub-part that also calls `shell` cannot build on either backend, so it
+ * throws, naming it and the ops it calls. `meta.backend` does not change the answer: a STEP export
  * splits by sub-part whatever the pin says.
  */
 export function organicExportParts(part, options = {}) {

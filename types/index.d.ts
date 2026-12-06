@@ -109,8 +109,10 @@ export interface KitDescription {
 /**
  * One note a STEP file's writer reports about one sub-part. `"tessellated"`: a
  * subdivision (`k.subdiv`) sub-part could not be written as an exact solid, so it was
- * written as its mesh. `"tolerance"`: it was written exactly, but its surface sits
- * further from the preview mesh than usual. `message` is a sentence to show as is.
+ * written as its mesh. `"tolerance"`: it was written exactly, but its surface misses
+ * the STEP tolerance (more than 0.05 mm from the true surface, or more than 1° of
+ * tangent break across a patch edge). `message` gives the numbers and the remedy; show
+ * it as is.
  */
 export interface ExportNote {
   part: string;
