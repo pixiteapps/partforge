@@ -684,6 +684,9 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
         z0, h: height, top: req.top, bottom: req.bottom,
         profile: rimProfile(mode, magnitude, blendSegs(segs, magnitude, blendSag)),
         arcSegs: blendSegs(segs, magnitude),
+        // rings thinned within simplify's own tolerance: the points it would collapse
+        // anyway are never stitched (about half the triangles on curved text)
+        thin: SIMPLIFY_EPS,
       });
       if (!out) return null;
       // Runs: the wall and caps (the input's), then one per band surface. A chamfer
