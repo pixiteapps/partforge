@@ -28,7 +28,8 @@ import { makeProfileWarner } from "./profile-warnings.js";
 import { meshToStl } from "./mesh-stl.js";
 import { creasedNormals } from "./creased-normals.js";
 import { loftShadingPolicy, BLEND, ORGANIC, CREASED_SKIN } from "./shading-policy.js";
-import { meshFillet, meshChamfer, UnsupportedEdgeError, BLEND_SAG_BY_TIER } from "./mesh-fillet.js";
+import { meshFillet, meshChamfer, UnsupportedEdgeError, BLEND_SAG_BY_TIER, blendSegs, rimProfile, TOL as RIM_TOL } from "./mesh-fillet.js";
+import { bandStretches, rimRequest, spineSegmentGrid, stitchRimRound } from "./rim-round.js";
 import { affineAt, IDENTITY, invertAffine, mapSurface } from "./blend-surfaces.js";
 import { flatFacePlanes, meshOffset, meshRoundAll, prismSection, roundAllSegs } from "./mesh-roundall.js";
 import { SEGS, circleSegs, doubleCurvatureSegs } from "./circle-segs.js";
@@ -84,7 +85,9 @@ function axisAngleMat4(axis, deg) {
 const BYTES_PER_TRI = 160, BYTES_PER_VERT = 24;
 
 // `meshFieldBudget` (bytes) bounds the mesh field memo; tests set a small one.
-export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudget = MESH_FIELD_BYTES } = {}) {
+// `rimStitch: false` turns off the stitched rim round (rimRoundFast below) for the
+// whole kernel, so a test can read the swept mesh fillet's own answer.
+export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudget = MESH_FIELD_BYTES, rimStitch = true } = {}) {
   const { Manifold, CrossSection } = wasm;
   const segs = SEGS[quality], tube = TUBE[quality];
   // Per-radius count for every site that facets a circle it knows the radius of; the
@@ -622,6 +625,145 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
     }
   };
 
+  // Stitched rim round (rim-round.js; docs/superpowers/specs/2026-12-04-stitched-rim-
+  // round-design.md). When `m` is a Z-extrusion and the request rounds exactly its top
+  // rim, bottom rim or both, the result is built as ONE stitched mesh with no boolean:
+  // the band's cross-section is the sweep's own (rimProfile at the tier's blend sag),
+  // so volume and facet placement match what the mesh fillet would give. Returns a
+  // tracked Manifold, or null to run the swept mesh fillet unchanged. It may only
+  // SUBSTITUTE: every doubt is null, and the bare catch keeps it from ever surfacing
+  // an error the sweep would not have.
+  //
+  // Identity follows the mesh fillet's output: the wall and caps keep the input's one
+  // run (its originalID and runTransform, so labels and policies carry over), and each
+  // band surface gets a fresh BLEND id with a spine descriptor (the ball-centre path, in
+  // the identity frame its run is built in), which is what draws the band's boundary
+  // lines and shades it with the rolling-ball normals. A fillet loop with sharp convex
+  // corners is one surface per stretch between them (rim-round.js bandStretches: one
+  // closed spine would shade each mitre as a sphere). A chamfer band is one BLEND id
+  // per loop with no descriptor (it is flat). new Manifold(mesh) keeps the run ids and
+  // transforms it is given (test/rim-round-backend.test.js pins it). The index buffer
+  // is passed as is: shared vertices are explicit, and a Float32 position merge could
+  // weld distinct, nearly coincident inset vertices.
+  const rimStitched = new WeakSet(); // the Manifolds rimRoundFast answered (tests read it)
+  const rimRoundFast = (mode, m, magnitude, selector) => {
+    let sect = null;
+    try {
+      const g0 = m.getMesh();
+      let inId, inMat;
+      try {
+        // Exactly ONE run (one id AND one transform: a union of a prism with a moved copy
+        // of itself is one id in two runs, and the stitch would give every triangle the
+        // first one's transform), and position-only vertices (the stitch writes numProp
+        // 3, so any extra properties, such as pose bindings, would be dropped).
+        if (g0.runOriginalID.length !== 1) return null;
+        if (g0.numProp !== 3) return null;
+        inId = g0.runOriginalID[0];
+        const rt = g0.runTransform;
+        inMat = rt?.length >= 12 ? Array.from(rt.subarray(0, 12)) : Array.from(IDENTITY);
+        // An EXACT prism only: every vertex on the bottom or the top plane. The stitch
+        // rebuilds the whole solid from one mid slice, and prismSection's three interior
+        // slices and volume check pass a NEARLY prismatic solid (an import is one run):
+        // a shallow top pocket or a small bottom chamfer would silently vanish.
+        const vp = g0.vertProperties, np = g0.numProp;
+        let zMin = Infinity, zMax = -Infinity;
+        for (let i = 2; i < vp.length; i += np) { zMin = Math.min(zMin, vp[i]); zMax = Math.max(zMax, vp[i]); }
+        for (let i = 2; i < vp.length; i += np)
+          if (Math.abs(vp[i] - zMin) > RIM_TOL && Math.abs(vp[i] - zMax) > RIM_TOL) return null;
+      } finally {
+        g0.delete?.();
+      }
+      sect = prismSection(wasm, m);
+      if (!sect) return null;
+      const { cs, z0, h: height } = sect;
+      // and its volume is the section's area times its height, tighter than prismSection's
+      if (Math.abs(m.volume() - cs.area() * height) > 1e-6 * cs.area() * height) return null;
+      const req = rimRequest(selector, { z0, h: height, cs, r: magnitude });
+      if (!req) return null;
+      const out = stitchRimRound(wasm, cs, {
+        z0, h: height, top: req.top, bottom: req.bottom,
+        profile: rimProfile(mode, magnitude, blendSegs(segs, magnitude, blendSag)),
+        arcSegs: blendSegs(segs, magnitude),
+      });
+      if (!out) return null;
+      // Runs: the wall and caps (the input's), then one per band surface. A chamfer
+      // band is one run per loop. A fillet band is one run per STRETCH of its loop
+      // (bandStretches: split at sharp convex corners, so each side of a mitre shades
+      // with its own cylinder); a band triangle belongs to the stretch owning the ring
+      // segment nearest its centroid (below).
+      const P = out.positions, I = out.indices, nTri = out.triRun.length;
+      const surfaces = []; // per band run: its descriptor, or null
+      const loopFirst = []; // band loop → its first run index
+      const runOf = new Uint32Array(nTri);
+      const loopSeg = [];
+      for (const loop of out.bandLoops) {
+        loopFirst.push(1 + surfaces.length);
+        if (mode !== "fillet") { surfaces.push(null); loopSeg.push(null); continue; }
+        const { stretches, segStretch } = bandStretches(loop.spine, magnitude);
+        for (const st of stretches) surfaces.push({ kind: "spine", pts: st.pts, closed: st.closed, r: magnitude });
+        loopSeg.push(stretches.length > 1 ? segStretch : null);
+      }
+      // Stretch assignment (rim-round.js nearestSpineSegment's rule: nearest segment,
+      // a near-tie to the side the centroid is deeper past, which is the mitre inside a
+      // sharp convex corner's normal cone) through a per-loop uniform grid, built on the
+      // loop's first triangle that needs it: brute force over every segment was a third
+      // of a stitched build on long text (measured 439 of ~1,170 ms).
+      const tieTol = 1e-12 * magnitude * magnitude;
+      const grids = [];
+      for (let t = 0; t < nTri; t++) {
+        const lr = out.triRun[t];
+        if (lr === 0) continue;
+        const segStretch = loopSeg[lr - 1];
+        if (!segStretch) { runOf[t] = loopFirst[lr - 1]; continue; }
+        const a = I[t * 3] * 3, b = I[t * 3 + 1] * 3, c = I[t * 3 + 2] * 3;
+        const gx = (P[a] + P[b] + P[c]) / 3, gy = (P[a + 1] + P[b + 1] + P[c + 1]) / 3;
+        const grid = (grids[lr - 1] ??= spineSegmentGrid(out.bandLoops[lr - 1].spine, magnitude));
+        runOf[t] = loopFirst[lr - 1] + segStretch[grid.nearest(gx, gy, tieTol)];
+      }
+      // triangles grouped by run, as MeshGL's runIndex needs
+      const nRuns = 1 + surfaces.length;
+      const runStart = new Uint32Array(nRuns + 1);
+      for (let t = 0; t < nTri; t++) runStart[runOf[t] + 1]++;
+      for (let r = 0; r < nRuns; r++) runStart[r + 1] += runStart[r];
+      const fill = runStart.slice(0, nRuns), triVerts = new Uint32Array(nTri * 3);
+      for (let t = 0; t < nTri; t++) {
+        const o = fill[runOf[t]]++ * 3;
+        triVerts[o] = I[t * 3];
+        triVerts[o + 1] = I[t * 3 + 1];
+        triVerts[o + 2] = I[t * 3 + 2];
+      }
+      const bandBase = surfaces.length ? Manifold.reserveIDs(surfaces.length) : 0;
+      const runOriginalID = Uint32Array.from({ length: nRuns }, (_, r) => (r === 0 ? inId : bandBase + r - 1));
+      const runTransform = new Float32Array(nRuns * 12);
+      runTransform.set(inMat, 0);
+      for (let r = 1; r < nRuns; r++) runTransform.set(IDENTITY, r * 12);
+      const mesh = new wasm.Mesh({
+        numProp: 3, vertProperties: Float32Array.from(P), triVerts,
+        runIndex: Uint32Array.from(runStart, (v) => v * 3), runOriginalID, runTransform,
+      });
+      let raw;
+      try {
+        raw = new Manifold(mesh);
+      } finally {
+        mesh.delete?.();
+      }
+      if (raw.status() !== "NoError") { raw.delete?.(); return null; }
+      T(raw);
+      surfaces.forEach((desc, i) => {
+        oidPolicies.set(bandBase + i, BLEND);
+        if (desc) blendSurfaces.set(bandBase + i, desc);
+      });
+      // the mesh fillet's finish (meshCadOp): simplify's slivers, then the debris sweep
+      const done = noteRuns(dropDebris(T(raw.simplify(SIMPLIFY_EPS))), meshRuns(raw));
+      rimStitched.add(done);
+      return done;
+    } catch {
+      return null;
+    } finally {
+      sect?.cs?.delete?.();
+    }
+  };
+
   // roundAll prism fast path. Ball close-then-open via native Minkowski is
   // seconds-per-thousand-triangles (a text-outline backing measured 30+ s), but on
   // a Z-prism the SAME morphology decomposes: the 2-D close-open of the
@@ -688,7 +830,10 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
         // Minkowski roundAll. The degrading public fillet would instead hand back
         // the un-rounded prism, and this function would emit it as a successful
         // roundAll — silently wrong geometry instead of a correct slow result.
-        const filleted = wrapped._filletRaw(r);
+        // `stitch: false`: the stitched rim round would take a smooth section's
+        // selector-free fillet here, and roundAll's answer must stay the reference
+        // chain's (its triangle count and lines are pinned against it).
+        const filleted = wrapped._filletRaw(r, undefined, { stitch: false });
         // Decouple from the fillet cache's pin: cached() will pin the object this
         // returns under the roundAll hash, and one WASM object must never sit
         // under two cache entries (double-dispose on eviction). The decouple is
@@ -816,18 +961,25 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
     // these, never the degrading public ops below: a skip there would emit an
     // UN-rounded prism as a successful roundAll, which is silently wrong
     // geometry rather than a reported missing feature.
-    _filletRaw: (r, selector) => {
+    // A rim-only request on a Z-extrusion is stitched directly (rimRoundFast); any
+    // doubt, or `stitch: false`, runs the swept mesh fillet exactly as before. The
+    // stitch and the sweep give DIFFERENT meshes under the same cache key. That is safe
+    // only because the one `stitch: false` caller (prismRoundAllFast) passes a hash
+    // unique to its roundAll, so a stitched and a swept answer never meet on one key.
+    _filletRaw: (r, selector, { stitch = true } = {}) => {
       if (typeof selector === "function") throw new KernelCapabilityError("fillet: function selectors need the OCCT backend");
       if (r === 0) return wrap(m, hash); // contract: zero magnitude is the identity
       S();
       return cached(h("fillet", hash, r, selector ?? null, segs), () =>
+        (stitch && rimStitch ? rimRoundFast("fillet", m, r, selector) : null) ??
         meshCadOp("fillet", m, () => meshFillet(kernel, wrap(m, hash), { r, edges: selector, segs, segsAt, blendSag })));
     },
-    _chamferRaw: (d, selector) => {
+    _chamferRaw: (d, selector, { stitch = true } = {}) => {
       if (typeof selector === "function") throw new KernelCapabilityError("chamfer: function selectors need the OCCT backend");
       if (d === 0) return wrap(m, hash);
       S();
       return cached(h("chamfer", hash, d, selector ?? null, segs), () =>
+        (stitch && rimStitch ? rimRoundFast("chamfer", m, d, selector) : null) ??
         meshCadOp("chamfer", m, () => meshChamfer(kernel, wrap(m, hash), { d, edges: selector, segs, segsAt, blendSag })));
     },
 
@@ -1496,6 +1648,8 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
     _imageDigest: (name) => images.get(name)?.digest,
     _subdivSource: (solid) => subdivSources.get(solid),   // provenance.js: a k.subdiv solid's limit mesh and cage faces
     _shadingPolicy: (oid) => oidPolicies.get(oid),   // tests: the policy an original ID shades with
+    _blendSurface: (oid) => blendSurfaces.get(oid),   // tests: the analytic descriptor an original ID shades with
+    _rimStitched: (solid) => rimStitched.has(solid._m), // tests: was this solid built by the stitched rim round?
     // Drop every registered name NOT in `keep` (a Set) — the images-map twin of
     // fonts' kernel._fonts prune in jobs.js. `images` is keyed on the part's
     // declared name (e.g. "relief"), not on content, so without this a name
