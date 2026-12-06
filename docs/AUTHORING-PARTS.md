@@ -4603,8 +4603,8 @@ returns instead:
   `{ part, kind, message }`: kind `"tessellated"` means that sub-part was written as its
   mesh instead of an exact solid, and `"tolerance"` means it was written exactly, but its
   surface misses the STEP tolerance (it is more than 0.05 mm from the true surface, or
-  breaks tangency by more than 1° across a patch edge). `message` gives the numbers and
-  the remedy; show it as is.
+  breaks tangency by more than 1° across a patch edge that is not a crease). `message`
+  names the sub-part and gives the numbers and the remedy; show it as is.
 - **The download kit.** Every forge downloads as a kit: a list of sections, each one kind of
   output. `runtime.describeKit()` reads them at the live params without building geometry:
   `{ sets: { range, default }, sections: [{ id, label, parts, options }] }`. The sections are

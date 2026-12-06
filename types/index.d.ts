@@ -111,8 +111,8 @@ export interface KitDescription {
  * subdivision (`k.subdiv`) sub-part could not be written as an exact solid, so it was
  * written as its mesh. `"tolerance"`: it was written exactly, but its surface misses
  * the STEP tolerance (more than 0.05 mm from the true surface, or more than 1° of
- * tangent break across a patch edge). `message` gives the numbers and the remedy; show
- * it as is.
+ * tangent break across a patch edge that is not a crease). `message` names the
+ * sub-part and gives the numbers and the remedy; show it as is.
  */
 export interface ExportNote {
   part: string;

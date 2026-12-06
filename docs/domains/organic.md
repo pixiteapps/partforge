@@ -104,7 +104,9 @@ implicit: OCCT cannot build k.implicit (it is mesh-native) — this part reached
   calls `k.subdiv` and not `k.implicit` is built on OCCT while the file is written: the
   limit surface becomes bicubic B-spline faces sewn into one solid, within 0.05 mm of
   the true surface and 1° of tangent break across each patch edge that is not a crease.
-  Creased cages are exact: a crease is a sharp edge of the solid. The cuts, unions and
+  Creased cages are exact: a crease is a sharp edge of the solid. The patches at points
+  where three, or five or more, faces meet are fitted: tangent-smooth within 1°, not
+  curvature-continuous. The cuts, unions and
   fillets after `k.subdiv` are ordinary OCCT ops on that solid. Outside a STEP file
   nothing changes: the preview, STL and 3MF use the Manifold mesh.
   - **Fallback.** When the exact build throws, the result is not a valid closed solid, or
@@ -112,12 +114,21 @@ implicit: OCCT cannot build k.implicit (it is mesh-native) — this part reached
     0.05 mm (whichever is more), that sub-part is written as its mesh, a tessellated
     solid, as an implicit one is. The export resolves a note
     `{ part, kind: "tessellated", message }`: the sub-part's label, then
-    `was written as a mesh:` and the reason.
+    `was written as a mesh:` and the reason. A fillet, chamfer or shell that OCCT skips
+    on the exact solid (the reason is its `feature skipped` warning) also makes that
+    sub-part fall back, since the exact solid would lack it.
   - **Tolerance note.** When the surface is written exactly but misses 0.05 mm or 1°,
-    the file keeps the exact solid and the export resolves a note of kind `"tolerance"`:
-    `the exact surface is within <n> mm and <n>° of smooth, not the 0.05 mm and 1° a STEP file asks for — split the cage into more faces (more segs, or more steps on an extrude)`.
-    The one known case is a crease that runs through or ends at a point where five
-    faces meet: more cage faces do not remove it there, so move the crease off that point.
+    the file keeps the exact solid and the export resolves a note of kind `"tolerance"`,
+    one per distinct message in each sub-part:
+    `<label>: the exact surface is within <n> mm and <n>° of smooth, not the 0.05 mm and 1° a STEP file asks for — <remedy>`.
+    The remedy follows the cause: `split the cage into more faces (more segs, or more steps on an extrude)`
+    when the distance or (on a cage with no creases) the tangent break is missed;
+    `move the crease off points where three, or five or more, faces meet` for a tangent
+    miss on a creased cage; `use fewer, larger cage faces` when refinement was stopped by
+    its memory or patch limit. The one known case is a crease that runs through or ends
+    at a point where five faces meet: more cage faces do not remove it there.
+  - **Large cages.** A cage of more than 732 faces is refined round its irregular points
+    to at most level 4 (level 5 for smaller cages), which bounds the export's memory.
   - A sub-part that calls both `k.subdiv` and `k.implicit` is one mesh body, as above.
   - Export STL or 3MF for printing.
 
