@@ -286,7 +286,7 @@ export function makeHandle({ ready, dispose, viewer, setParams, whenSettled, lis
     listExportFormats: listExportFormats ?? (() => []),
     // exportParts({ parts, format, onProgress }) → resolves { notes } once the file is
     // handed to onDownload: a STEP file's per-sub-part notes (a subdivision body written
-    // as a mesh, or exact but off the preview), [] for every other export.
+    // as a mesh, or exact but missing the STEP tolerance), [] for every other export.
     exportParts,
     // The download kit: describeKit() → { sets, sections } at the live params (no
     // geometry), and exportKit({ sections, sets, onProgress }) → resolves { notes } once

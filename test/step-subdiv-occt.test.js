@@ -79,13 +79,36 @@ describe("export-step with exact subdivision sub-parts", () => {
     expect("notes" in dl).toBe(false);
   }, 60000);
 
+  it("falls back to the mesh when OCCT skips a fillet on the exact body, saying so", async () => {
+    const part = opsAfter();
+    const build = part.parts.skin.build;
+    part.parts.skin.build = (kk) => build(kk).fillet(0.3, { near: [3, 0, 5.8] });
+    const { dl, es } = await exportStep(part, { view: "all", meshes: meshesOf("opsAfter"), exact: ["skin"] });
+    expect(productTypes(es)).toEqual({ skin: "TESSELLATED_SHAPE_REPRESENTATION" });
+    expect(dl.notes).toHaveLength(1);
+    expect(dl.notes[0]).toMatchObject({ part: "skin", kind: "tessellated" });
+    expect(dl.notes[0].message).toMatch(/^Skin was written as a mesh: .*feature skipped/);
+  }, 60000);
+
+  it("a heap trap during the exact build is an error, not a note", async () => {
+    const part = skin();
+    part.parts.skin.build = (kk) => { kk.subdiv(kk.cage({ box: { size: [20, 20, 20] } })); throw new WebAssembly.RuntimeError("memory access out of bounds"); };
+    const posts = [];
+    await handle(k, part, { type: "export-step", params: {}, jobId: 1, view: "all", meshes: meshesOf("skin"), exact: ["skin"] }, (m) => posts.push(m));
+    expect(posts.find((m) => m.type === "download")).toBeUndefined();
+    expect(posts.find((m) => m.type === "error")?.message).toMatch(/memory access out of bounds/);
+  }, 60000);
+
   it("a cut through a star point is exact, or one tessellated note", async () => {
-    const { dl, es } = await exportStep(starCut(), { view: "all", meshes: meshesOf("starCut"), exact: ["skin"] });
+    const { dl, text, es } = await exportStep(starCut(), { view: "all", meshes: meshesOf("starCut"), exact: ["skin"] });
     const notes = dl.notes ?? [];
     expect(notes.length).toBeLessThanOrEqual(1);
     expect(products(es).skin).toBeTruthy();
     if (notes.length) expect(notes[0]).toMatchObject({ part: "skin", kind: "tessellated" });
-    else expect(productTypes(es).skin).toBe("ADVANCED_BREP_SHAPE_REPRESENTATION");
+    else {
+      expect(productTypes(es).skin).toBe("ADVANCED_BREP_SHAPE_REPRESENTATION");
+      expect(text).toContain("CYLINDRICAL_SURFACE");
+    }
   }, 60000);
 
   it("falls back to the mesh when the build throws, saying so", async () => {
@@ -102,11 +125,13 @@ describe("export-step with exact subdivision sub-parts", () => {
     expect(dl.notes).toEqual([{ part: "skin", kind: "tessellated", message: "Skin was written as a mesh: exact STEP could not sew the surface (2 open edges)" }]);
   }, 60000);
 
-  it("a thrown value that is not an Error falls back with a plain reason", async () => {
+  it("a thrown value that is not an Error falls back with the kernel's description of it", async () => {
     const part = skin();
     part.parts.skin.build = (kk) => { kk.subdiv(kk.cage({ box: { size: [20, 20, 20] } })); throw 42; };
     const { dl } = await exportStep(part, { view: "all", meshes: meshesOf("skin"), exact: ["skin"] });
-    expect(dl.notes).toEqual([{ part: "skin", kind: "tessellated", message: "Skin was written as a mesh: the exact build failed" }]);
+    expect(dl.notes).toHaveLength(1);
+    expect(dl.notes[0]).toMatchObject({ part: "skin", kind: "tessellated" });
+    expect(dl.notes[0].message).toMatch(/^Skin was written as a mesh: the geometry kernel raised an internal error it could not describe \(/);
   }, 60000);
 
   it("falls back when the solid is not closed and valid", async () => {
@@ -148,7 +173,22 @@ describe("export-step with exact subdivision sub-parts", () => {
     expect(productTypes(es)).toEqual({ skin: "ADVANCED_BREP_SHAPE_REPRESENTATION" });
     expect(dl.notes).toHaveLength(1);
     expect(dl.notes[0]).toMatchObject({ part: "skin", kind: "tolerance" });
-    expect(dl.notes[0].message).toMatch(/^the exact surface is within /);
+    // The measured distance and angle, then the limits a STEP file asks for.
+    const m = dl.notes[0].message.match(/^Skin: the exact surface is within ([\d.]+) mm and ([\d.]+)° of smooth, not the 0\.05 mm and 1° a STEP file asks for — (.*)$/);
+    expect(m, dl.notes[0].message).toBeTruthy();
+    expect(Number(m[1])).toBeLessThanOrEqual(0.05);
+    expect(Number(m[2])).toBeGreaterThan(1);
+    // A tangent miss on a creased cage: the crease runs through valence-5 points.
+    expect(m[3]).toBe("move the crease off points where three, or five or more, faces meet");
+  }, 60000);
+
+  it("a sub-part calling k.subdiv twice on cages that miss alike gets one tolerance note", async () => {
+    const part = creased();
+    const build = part.parts.skin.build;
+    part.parts.skin.build = (kk) => { build(kk); return build(kk); };
+    const { dl } = await exportStep(part, { view: "all", meshes: meshesOf("creased"), exact: ["skin"] });
+    expect(dl.notes).toHaveLength(1);
+    expect(dl.notes[0]).toMatchObject({ part: "skin", kind: "tolerance" });
   }, 60000);
 
   it("turns the switch off after an attempt that threw", async () => {
@@ -176,11 +216,10 @@ describe("export-step with exact subdivision sub-parts", () => {
     expect(dl.notes[0].message).toMatch(/^Skin was written as a mesh: its volume is \d+\.\d% off the mesh's$/);
   }, 60000);
 
-  it("the whale exports: exact, or with a note saying why not", async () => {
+  it("the whale exports exactly, with no notes", async () => {
     const { dl, es } = await exportStep(whale, { view: "whale", meshes: meshesOf("whale"), exact: ["whale"] });
-    const notes = dl.notes ?? [];
-    expect(productTypes(es).whale === "ADVANCED_BREP_SHAPE_REPRESENTATION" || notes.some((n) => n.part === "whale")).toBe(true);
-    console.log(`whale: ${productTypes(es).whale}${notes.length ? `, notes ${JSON.stringify(notes)}` : ""}`);
+    expect(productTypes(es)).toEqual({ whale: "ADVANCED_BREP_SHAPE_REPRESENTATION" });
+    expect("notes" in dl).toBe(false);
   }, 120000);
 });
 

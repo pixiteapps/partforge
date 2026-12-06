@@ -18,7 +18,7 @@
 // crease's halves stay sharp), so a fitted patch always touches a cage point and borders
 // only patches of its own depth.
 
-import { fromSnapshot, step, subdivide, SUBDIV_TOLERANCE } from "./surface.js";
+import { fromSnapshot, step, subdivide, SUBDIV_TOLERANCE, SUBDIV_MAX_TRIANGLES } from "./surface.js";
 
 // The tangent break allowed across a patch edge that is not a crease: about what a CAD
 // tool treats as tangent (Rhino's default). Confirmed in the spec (2026-12-06).
@@ -26,14 +26,26 @@ export const EXACT_TANGENT_DEG = 1;
 // The deepest refinement round an irregular point. The cage hand at rest needs 4 for 1
 // degree (0.83 degrees, 2,149 patches); posed to a fist it needs 5 (0.73 degrees).
 export const MAX_EXACT_DEPTH = 5;
-// The most patches a depth may produce, a bound on the work and on the STEP file's face
-// count: each step adds three patches per fitted one (the cage hand: 2,149 at depth 4,
-// 2,653 at depth 5; OCCT sewed about 0.33 ms a patch in the spike).
+// The most patches a depth may produce: a bound on the faces written, so on the sewing
+// time and the STEP file's size, not on memory (deepestLevel below bounds that). Each
+// step adds three patches per fitted one (the cage hand: 2,149 at depth 4, 2,653 at depth
+// 5; OCCT sewed about 0.33 ms a patch in the spike).
 export const MAX_EXACT_PATCHES = 20_000;
 
 // The mesh distances are measured against: subdivide's finest level. Its own chord error
 // (about 0.02 mm on the cage hand) is the floor of the measured distance.
 const REFERENCE_LEVEL = 5;
+// The most quads a uniform level may hold, half the print triangle limit (750,000): the
+// bound on memory. The search builds every uniform level down to its depth and the
+// reference level besides, each F x 4^L quads for F cage faces; uncapped, a 1,944-face
+// cage peaked at 827 MB at depth 5, capped at 270 MB. Cages up to 732 faces keep level 5.
+const MAX_LEVEL_QUADS = SUBDIV_MAX_TRIANGLES.print / 2;
+// The deepest level (0 .. REFERENCE_LEVEL) whose F x 4^L quads stay within MAX_LEVEL_QUADS.
+function deepestLevel(F) {
+  let L = 0;
+  while (L < REFERENCE_LEVEL && F * 4 ** (L + 1) <= MAX_LEVEL_QUADS) L++;
+  return L;
+}
 // Samples per fitted patch for the distance (a 5 x 5 grid), and per level-`depth` edge
 // for the tangent break.
 const DISTANCE_GRID = 5;
@@ -471,8 +483,10 @@ const positive = (x) => typeof x === "number" && Number.isFinite(x) && x > 0;
  * points to the smallest depth (0 .. maxDepth) at which the patches are within `tolerance`
  * mm of the limit surface and `tangentDeg` degrees of tangent across every edge that is
  * not a crease. The search also stops at a depth whose next would make more than
- * MAX_EXACT_PATCHES patches. When no depth meets both, the deepest allowed is returned
- * with met: false (the caller warns; it is never an error).
+ * MAX_EXACT_PATCHES patches, and goes no deeper than the level whose uniform mesh holds
+ * at most 750,000 quads (level 4 for cages of 733 to 2,000 faces). When no depth meets
+ * both, the deepest allowed is returned with met: false (the caller warns; it is never an
+ * error).
  * @returns {{
  *   patches: { net: Float64Array, fitted: boolean, face: number, depth: number }[],
  *   distance: number,      // mm, largest distance of a fitted patch from the limit surface
@@ -480,6 +494,9 @@ const positive = (x) => typeof x === "number" && Number.isFinite(x) && x > 0;
  *   depth: number,         // refinement depth used
  *   met: boolean,          // distance <= tolerance && tangentDeg <= tangentDeg limit
  *   creases: boolean,      // the snapshot has creases
+ *   stopped: "depth" | "size" | "patches" | null,  // why refinement stopped unmet: maxDepth,
+ *                          // the memory cap, or MAX_EXACT_PATCHES; null when met
+ *   missed: { distance: boolean, tangent: boolean }, // which limit was not met
  * }}
  * net: 48 numbers, a 4 x 4 Bézier control net, row i along the face's first edge:
  * net[3 * (4 * i + j) + c]. Outward normal is du x dv. `face` is the cage face index;
@@ -493,23 +510,28 @@ export function subdivPatches(snapshot, { tolerance = SUBDIV_TOLERANCE.print, ta
   }
   const levels = [annotate(fromSnapshot(snapshot))];
   const creases = !!levels[0].sharp;
+  const deepest = deepestLevel(levels[0].F);
+  const depthLimit = Math.min(maxDepth, deepest);
   let ref = null;
-  const reference = () => (ref ??= subdivide(snapshot, REFERENCE_LEVEL));
+  const reference = () => (ref ??= subdivide(snapshot, Math.min(REFERENCE_LEVEL, deepest)));
   for (let depth = 0; ; depth++) {
     while (levels.length <= depth) levels.push(annotate(step(levels[levels.length - 1])));
     const patches = layout(levels, depth);
     for (const p of patches) p.face = p.f >> (2 * p.L);
     const fitted = patches.reduce((n, p) => n + (p.fitted ? 1 : 0), 0);
     // A fitted patch's four children are all patches one depth on.
-    const last = depth === maxDepth || patches.length + 3 * fitted > MAX_EXACT_PATCHES;
+    const atLimit = depth === depthLimit;
+    const last = atLimit || patches.length + 3 * fitted > MAX_EXACT_PATCHES;
     const tangent = tangentBreak(levels, depth, patches);
     // The distance is the costlier number: skip it at a depth the tangent already rules out.
     const distance = tangent <= tangentDeg || last ? fittedDistance(reference, patches) : NaN;
     const met = tangent <= tangentDeg && distance <= tolerance;
     if (met || last) {
+      const stopped = met ? null : !atLimit ? "patches" : depth < maxDepth ? "size" : "depth";
       return {
         patches: patches.map(({ net, fitted: f, face, L }) => ({ net, fitted: f, face, depth: L })),
-        distance, tangentDeg: tangent, depth, met, creases,
+        distance, tangentDeg: tangent, depth, met, creases, stopped,
+        missed: { distance: !(distance <= tolerance), tangent: !(tangent <= tangentDeg) },
       };
     }
   }

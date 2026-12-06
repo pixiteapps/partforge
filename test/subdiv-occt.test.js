@@ -57,6 +57,8 @@ test("with the STEP switch on, k.subdiv builds a solid that takes ordinary ops",
 });
 
 test("with the switch off again, k.subdiv refuses as before", () => {
+  k._exactSubdiv(true);
+  try { k.subdiv(k.cage({ box: { size: [20, 20, 20] } })); } finally { k._exactSubdiv(false); }
   expect(() => k.subdiv(k.cage({ box: { size: [20, 20, 20] } }))).toThrow(/^subdiv: OCCT cannot build k\.subdiv/);
 });
 
@@ -88,6 +90,17 @@ test("the switch's exact solid is cached by its own key, and its warning is reco
 // 0.05 mm of the limit), within the brief's 1 mm; and it must sit inside the cage's box.
 // OCCT's box can be looser than the surface (on x it reads the control poles: 8.0 against
 // 7.33), never tighter, hence the one-sided slack.
+// The signed volume of a closed triangle mesh.
+function signedVolume({ positions: P, indices: I }) {
+  let v = 0;
+  for (let t = 0; t < I.length; t += 3) {
+    const a = 3 * I[t], b = 3 * I[t + 1], c = 3 * I[t + 2];
+    v += P[a] * (P[b + 1] * P[c + 2] - P[b + 2] * P[c + 1])
+      - P[a + 1] * (P[b] * P[c + 2] - P[b + 2] * P[c])
+      + P[a + 2] * (P[b] * P[c + 1] - P[b + 1] * P[c]);
+  }
+  return v / 6;
+}
 test("a posed cage builds the posed shape", () => {
   const arm = limb("arm", {
     at: [0, 0, 0], toward: [0, 0, 1], bendToward: [0, -1, 0],
@@ -96,7 +109,8 @@ test("a posed cage builds the posed shape", () => {
   const cage = k.cage({ box: { size: [16, 16, 60], center: [0, 0, 30], segs: [1, 1, 6] } });
   cage.skin(arm.pose({ bend: { mcp: 60 } }));
   const posed = cage.bounds();
-  const { positions } = meshSubdiv(cage.snapshot(), "print");
+  const print = meshSubdiv(cage.snapshot(), "print");
+  const { positions } = print;
   const limit = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
   for (let i = 0; i < positions.length; i += 3) for (let a = 0; a < 3; a++) {
     limit.min[a] = Math.min(limit.min[a], positions[i + a]);
@@ -106,8 +120,15 @@ test("a posed cage builds the posed shape", () => {
   expect(limit.max[2]).toBeLessThan(40);
   expect(limit.min[1]).toBeLessThan(-45);
   k._exactSubdiv(true);
-  let box;
-  try { box = k.subdiv(cage).boundingBox(); } finally { k._exactSubdiv(false); }
+  let box, volume;
+  try {
+    const body = k.subdiv(cage);
+    box = body.boundingBox();
+    volume = body.volume();
+  } finally { k._exactSubdiv(false); }
+  // The volume of the posed shape: the print mesh's (within 0.05 mm of the limit), to 0.5%.
+  const meshVolume = signedVolume(print);
+  expect(Math.abs(volume - meshVolume) / meshVolume, `${volume} vs ${meshVolume}`).toBeLessThan(0.005);
   for (let a = 0; a < 3; a++) {
     expect(Math.abs(box.min[a] - limit.min[a]), `min[${a}]: ${box.min[a]} vs ${limit.min[a]}`).toBeLessThan(1);
     expect(Math.abs(box.max[a] - limit.max[a]), `max[${a}]: ${box.max[a]} vs ${limit.max[a]}`).toBeLessThan(1);

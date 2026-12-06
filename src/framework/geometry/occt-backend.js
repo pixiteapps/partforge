@@ -838,6 +838,8 @@ export function createOcctKernel(replicad) {
     if (!shape || shape.IsNull() || shape.ShapeType() !== E.TopAbs_COMPOUND) return solidProblem(oc, shape);
     const loose = new oc.TopExp_Explorer_2(shape, E.TopAbs_FACE, E.TopAbs_SOLID);
     try { if (loose.More()) return "not a valid solid"; } finally { loose.delete(); }
+    // Each solid is judged alone, so a compound of overlapping solids passes: the volume
+    // gate in export-models.js (buildStepFile) is the guard against that.
     const solids = new oc.TopExp_Explorer_2(shape, E.TopAbs_SOLID, E.TopAbs_SHAPE);
     try {
       let n = 0;

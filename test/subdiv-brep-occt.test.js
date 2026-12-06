@@ -42,7 +42,7 @@ function meshVolume({ positions: P, indices: I }) {
 }
 
 // Builds the snapshot and checks what every cage must give.
-function checkCage(label, snap, maxMs = Infinity) {
+function checkCage(snap, maxMs = Infinity) {
   const t0 = performance.now();
   const { shape, warning } = subdivSolid(oc, snap);
   const ms = performance.now() - t0;
@@ -50,7 +50,7 @@ function checkCage(label, snap, maxMs = Infinity) {
   expect(solidProblem(oc, shape)).toBeNull();
   // subdivide's level-5 mesh has its points on the limit surface, so it lies inside a
   // convex surface and runs short of its volume: on the 20 mm box by 0.105%, while level 4
-  // to 5 closes a quarter of the gap each level. Its Richardson extrapolation from levels 4
+  // to 5 closes three quarters of the gap each level. Its Richardson extrapolation from levels 4
   // and 5 is the reference; the solid must also hold more than the inscribed mesh.
   const v4 = meshVolume(subdivide(snap, 4)), v5 = meshVolume(subdivide(snap, 5));
   const ref = v5 + (v5 - v4) / 3;
@@ -63,11 +63,10 @@ function checkCage(label, snap, maxMs = Infinity) {
   expect(faces).toBe(subdivPatches(snap).patches.length);
   expect(warning).toBeNull();
   expect(ms).toBeLessThan(maxMs);
-  console.log(`${label}: ${faces} faces, volume ${vol.toFixed(2)}, vs level-5 mesh ${((vol / v5 - 1) * 100).toFixed(4)}%, vs extrapolated ${((vol / ref - 1) * 100).toFixed(4)}%, ${ms.toFixed(0)} ms`);
 }
 
 test("a box cage sews to a closed valid solid of its patches", () => {
-  checkCage("box", createCage({ box: { size: [20, 20, 20] } }).snapshot());
+  checkCage(createCage({ box: { size: [20, 20, 20] } }).snapshot());
 });
 
 test("a creased box cage sews to a closed valid solid like any other", () => {
@@ -75,15 +74,15 @@ test("a creased box cage sews to a closed valid solid like any other", () => {
   c.crease(c.snapshot().ids.filter((id) => id.startsWith("+z:")));
   const snap = c.snapshot();
   expect(subdivPatches(snap).creases).toBe(true);
-  checkCage("creased box", snap);
+  checkCage(snap);
 });
 
 test("the cage hand sews to a closed valid solid in under 10 s", () => {
-  checkCage("hand", cageHand(cage, null).snapshot(), 10000);
+  checkCage(cageHand(cage, null).snapshot(), 10000);
 }, 60000);
 
 test("the whale (a mirrored cage) sews to a closed valid solid", () => {
-  checkCage("whale", whaleCage({ cage }, whale.defaults).snapshot());
+  checkCage(whaleCage({ cage }, whale.defaults).snapshot());
 }, 60000);
 
 test("a surface short of the STEP tolerance still builds, with a warning", () => {
@@ -95,6 +94,14 @@ test("a surface short of the STEP tolerance still builds, with a warning", () =>
   // D and A are the measured distance and angle at two significant figures.
   const { distance, tangentDeg } = subdivPatches(snap, { maxDepth: 0 });
   expect(warning).toContain(`within ${Number(distance.toPrecision(2))} mm and ${Number(tangentDeg.toPrecision(2))}°`);
+}, 60000);
+
+test("a surface cut short by the memory cap asks for fewer faces, and names the limits in effect", () => {
+  // 1,944 faces stop at depth 4 (the memory cap); no depth meets a 0.0001° bar.
+  const snap = createCage({ box: { size: [20, 20, 20], segs: [18, 18, 18] } }).snapshot();
+  const { shape, warning } = subdivSolid(oc, snap, { tangentDeg: 1e-4, tolerance: 0.2 });
+  owned.push(shape);
+  expect(warning).toMatch(/^subdiv: the exact surface is within [\d.]+ mm and [\d.]+° of smooth, not the 0\.2 mm and 0\.0001° a STEP file asks for — use fewer, larger cage faces$/);
 }, 60000);
 
 test("solidProblem names what is wrong with a shape that is not a closed solid", () => {

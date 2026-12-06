@@ -349,6 +349,72 @@ test("the limits are the documented values", () => {
   expect(MAX_EXACT_PATCHES).toBe(20_000);
 });
 
+// A closed quad cage on which every face touches two irregular points: an icosphere whose
+// triangles are each split into three quads (a centre point of valence 3, the sphere's
+// points of valence 5 or 6, the edge midpoints of valence 4). Each depth keeps two fitted
+// patches per cage face and adds three patches per fitted one, so the patch count climbs
+// fast: 960 faces reach the patch cap after depth 3.
+function splitIcosphere(splits, r = 20) {
+  const t = (1 + Math.sqrt(5)) / 2;
+  let pts = [[-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t], [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1]];
+  let tris = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
+    [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]];
+  const onSphere = (p) => { const l = Math.hypot(...p); return p.map((x) => (x * r) / l); };
+  pts = pts.map(onSphere);
+  const midpointOf = (cache, a, b) => {
+    const key = Math.min(a, b) * 1e6 + Math.max(a, b);
+    if (!cache.has(key)) { cache.set(key, pts.length); pts.push(onSphere(pts[a].map((x, i) => (x + pts[b][i]) / 2))); }
+    return cache.get(key);
+  };
+  for (let s = 0; s < splits; s++) {
+    const cache = new Map();
+    tris = tris.flatMap(([a, b, c]) => {
+      const ab = midpointOf(cache, a, b), bc = midpointOf(cache, b, c), ca = midpointOf(cache, c, a);
+      return [[a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca]];
+    });
+  }
+  const cache = new Map(), faces = [];
+  for (const [a, b, c] of tris) {
+    const ab = midpointOf(cache, a, b), bc = midpointOf(cache, b, c), ca = midpointOf(cache, c, a);
+    const centre = pts.length;
+    pts.push(onSphere([0, 1, 2].map((i) => (pts[a][i] + pts[b][i] + pts[c][i]) / 3)));
+    faces.push([a, ab, centre, ca], [b, bc, centre, ab], [c, ca, centre, bc]);
+  }
+  return { points: pts, faces };
+}
+
+test("a large cage is refined no deeper than its memory allows", () => {
+  // 1,944 faces: level 5 would be 2 million quads, past 750,000 (half the print triangle
+  // limit), so the reference and the depth stop at level 4. An unmeetable tangent bar
+  // makes the search run to the deepest depth allowed.
+  const big = subdivPatches(box20([18, 18, 18]).snapshot(), { tangentDeg: 1e-4 });
+  expect(big.met).toBe(false);
+  expect(big.depth).toBe(4);
+  expect(big.stopped).toBe("size");
+  expect(big.missed).toEqual({ distance: false, tangent: true });
+  // 726 faces: level 5 is 743,424 quads, within the cap, so depth 5 is reached.
+  const under = subdivPatches(box20([11, 11, 11]).snapshot(), { tangentDeg: 1e-4 });
+  expect(under.depth).toBe(MAX_EXACT_DEPTH);
+  expect(under.stopped).toBe("depth");
+}, 120000);
+
+test("a depth limit, the patch cap and success each say why refinement stopped", () => {
+  const met = subdivPatches(createCage({ box: { size: [20, 20, 20] } }).snapshot());
+  expect(met.met).toBe(true);
+  expect(met.stopped).toBeNull();
+  expect(met.missed).toEqual({ distance: false, tangent: false });
+  const shallow = subdivPatches(handSnapshot(), { maxDepth: 0 });
+  expect(shallow.stopped).toBe("depth");
+  expect(shallow.missed.tangent).toBe(true);
+  const ico = splitIcosphere(2);
+  expect(ico.faces).toHaveLength(960);
+  const capped = subdivPatches(ico, { tangentDeg: 1e-4 });
+  expect(capped.met).toBe(false);
+  expect(capped.stopped).toBe("patches");
+  expect(capped.depth).toBeLessThan(MAX_EXACT_DEPTH - 1);   // 960 faces may go to depth 4
+  expect(capped.patches.length).toBeLessThanOrEqual(MAX_EXACT_PATCHES);
+}, 120000);
+
 test("bad options and bad snapshots throw subdiv: errors", () => {
   const snap = segBox();
   expect(() => subdivPatches(snap, { maxDepth: 6 })).toThrow(/^subdiv: /);

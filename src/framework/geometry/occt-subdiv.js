@@ -25,6 +25,22 @@ const FACE_TOLERANCE = 1e-7;
 
 const sig2 = (x) => Number(x.toPrecision(2));
 
+// The remedy for a surface that missed: from why refinement stopped and which limit it
+// missed (subdivPatches' `stopped` and `missed`). Refinement cut short by the memory cap
+// or the patch cap wants fewer faces; a miss at the deepest depth wants more, except a
+// tangent miss on a creased cage, which is a crease through an irregular point (the
+// fitted masks there are the smooth ones).
+const MORE_FACES = "split the cage into more faces (more segs, or more steps on an extrude)";
+const MOVE_CREASE = "move the crease off points where three, or five or more, faces meet";
+const FEWER_FACES = "use fewer, larger cage faces";
+function remedyFor({ stopped, missed, creases }) {
+  if (stopped === "size" || stopped === "patches") return FEWER_FACES;
+  const remedies = new Set();
+  if (missed.distance) remedies.add(MORE_FACES);
+  if (missed.tangent) remedies.add(creases ? MOVE_CREASE : MORE_FACES);
+  return [...remedies].join("; ") || MORE_FACES;
+}
+
 /**
  * A cage snapshot as a closed, valid OCCT solid of bicubic faces.
  * `options` is passed straight to subdivPatches ({ tolerance, tangentDeg, maxDepth }).
@@ -78,7 +94,7 @@ export function subdivSolid(oc, snapshot, options = {}) {
     }
     if (solidProblem(oc, solid) !== null) throw new Error("subdiv: exact STEP built a surface that is not a valid solid");
     const warning = out.met ? null
-      : `subdiv: the exact surface is within ${sig2(out.distance)} mm and ${sig2(out.tangentDeg)}° of smooth, not the ${SUBDIV_TOLERANCE.print} mm and ${EXACT_TANGENT_DEG}° a STEP file asks for — split the cage into more faces (more segs, or more steps on an extrude)`;
+      : `subdiv: the exact surface is within ${sig2(out.distance)} mm and ${sig2(out.tangentDeg)}° of smooth, not the ${options.tolerance ?? SUBDIV_TOLERANCE.print} mm and ${options.tangentDeg ?? EXACT_TANGENT_DEG}° a STEP file asks for — ${remedyFor(out)}`;
     const shape = solid;
     solid = null;
     return { shape, warning };
