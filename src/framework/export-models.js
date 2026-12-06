@@ -85,18 +85,45 @@ function shiftMesh({ positions, indices }, o) {
   return { positions: p, indices };
 }
 
+// The signed volume of a closed mesh (positive when its triangles wind outward).
+function meshVolume({ positions: P, indices: I }) {
+  let v = 0;
+  for (let t = 0; t < I.length; t += 3) {
+    const a = 3 * I[t], b = 3 * I[t + 1], c = 3 * I[t + 2];
+    v += P[a] * (P[b + 1] * P[c + 2] - P[b + 2] * P[c + 1])
+      - P[a + 1] * (P[b] * P[c + 2] - P[b + 2] * P[c])
+      + P[a + 2] * (P[b] * P[c + 1] - P[b + 1] * P[c]);
+  }
+  return v / 6;
+}
+
+// How far an exact solid's volume may be from its mesh's before the mesh is written
+// instead: a missing or doubled piece of a boolean's compound shows up here.
+const EXACT_VOLUME_GATE = 0.005;
+
 // Every part in one STEP file. 3MF/STEP hold every selected piece in one file; printed
 // views-map pieces export as built, so they are laid out apart (export/bed-layout.js).
-// Sheet pieces keep their assembled pose. Returns { data, sizes? } — sizes keyed by part.
+// Sheet pieces keep their assembled pose. Returns { data, sizes?, notes } — sizes keyed
+// by part.
 //
 // `ctx.meshes` (name → { positions, indices }) are organic sub-parts already built and
 // meshed in their export pose by the Manifold worker (export-controller.js): they are
 // not built here, they are laid out by their mesh's bounds, and each reaches toSTEP as a
 // small stand-in solid carrying its mesh, which the writer turns into a tessellated
 // solid. Without `meshes` this is the plain export.
+//
+// `ctx.exact` names the k.subdiv sub-parts (each also in `meshes`) to try as exact B-rep
+// solids first, with the OCCT kernel's STEP switch on (docs/superpowers/specs/
+// 2026-12-06-subdiv-step-brep-design.md). One that throws, is not a closed valid solid,
+// or is more than 0.5% off its mesh's volume is written as its mesh instead, with a
+// `tessellated` note; an exact surface short of the STEP tolerance is kept, with a
+// `tolerance` note. `notes`: [{ part, kind: "tessellated" | "tolerance", message }].
+// A kernel without the switch (not OCCT) writes every exact name as its mesh, no note.
 export async function buildStepFile(ctx, names, { sizes = false } = {}) {
   const { kernel, part, posed, label, exportName, onProgress } = ctx;
   const meshes = ctx.meshes ?? {};
+  const exact = new Set(kernel._exactSubdiv ? (ctx.exact ?? []).filter((name) => meshes[name]) : []);
+  const notes = [];
   const { layoutExportPieces, laidOutOnBed, exportLayoutOffsets } = await loadBedLayout();
   // A failed build names its sub-part, as STL and 3MF do — above all a k.implicit
   // call the probe did not see, which reaches OCCT and throws here.
@@ -105,27 +132,58 @@ export async function buildStepFile(ctx, names, { sizes = false } = {}) {
     try { return posed(name, "export", onProgress); }
     catch (thrown) { throw exportPieceError(thrown, { kernel, piece: label(name), index: i, count: names.length }); }
   };
+  // The exact attempt: the solid, or null when the piece falls back to its mesh (noted).
+  const reasonOf = (thrown) => (thrown instanceof Error && thrown.message
+    ? thrown.message.replace(/^subdiv: /, "") : "the exact build failed");
+  const buildExact = (name) => {
+    kernel.takeBuildWarnings?.();
+    onProgress(`building ${label(name)}`);
+    let reason = null, solid = null;
+    kernel._exactSubdiv(true);
+    try { solid = posed(name, "export", onProgress); }
+    catch (thrown) { reason = reasonOf(thrown); }
+    finally { kernel._exactSubdiv(false); }
+    if (reason === null) {
+      try {
+        reason = kernel._solidProblem(solid);
+        if (reason === null) {
+          const target = meshVolume(meshes[name]);
+          const off = Math.abs(solid.volume() - target) / target;
+          if (off > EXACT_VOLUME_GATE) reason = `its volume is ${(off * 100).toFixed(1)}% off the mesh's`;
+        }
+      } catch (thrown) { reason = reasonOf(thrown); }
+    }
+    const warnings = kernel.takeBuildWarnings?.() ?? [];
+    if (reason !== null) {
+      notes.push({ part: name, kind: "tessellated", message: `${label(name)} was written as a mesh: ${reason}` });
+      return null;
+    }
+    for (const message of warnings) {
+      if (message.startsWith("subdiv: the exact surface")) notes.push({ part: name, kind: "tolerance", message: message.slice("subdiv: ".length) });
+    }
+    return solid;
+  };
+  const pieces = names.map((name, i) => {
+    if (exact.has(name)) {
+      const solid = buildExact(name);
+      return solid ? { name, solid } : { name, mesh: meshes[name] };
+    }
+    if (meshes[name]) return { name, mesh: meshes[name] };
+    return { name, solid: buildPiece(name, i) };
+  });
   const extents = new Map();
   const colorOf = (name) => printColor(part.parts[name]?.display);
   let bodies;
-  if (!names.some((name) => meshes[name])) {
-    bodies = layoutExportPieces(part, names.map((name, i) => {
-      const solid = buildPiece(name, i);
+  if (!pieces.some((pc) => pc.mesh)) {
+    bodies = layoutExportPieces(part, pieces.map(({ name, solid }) => {
       if (sizes) extents.set(name, sizeOfBox(solid.boundingBox()));
       return { name, solid };
     })).map(({ name, solid }) => ({ name: exportName(name), solid, color: colorOf(name) }));
   } else {
-    const pieces = names.map((name, i) => {
-      if (meshes[name]) {
-        const box = meshBounds(meshes[name].positions);
-        if (sizes) extents.set(name, sizeOfBox(box));
-        return { name, mesh: meshes[name], box };
-      }
-      const solid = buildPiece(name, i);
-      const box = laidOutOnBed(part, name) || sizes ? solid.boundingBox() : null;
-      if (sizes) extents.set(name, sizeOfBox(box));
-      return { name, solid, box };
-    });
+    for (const pc of pieces) {
+      pc.box = pc.mesh ? meshBounds(pc.mesh.positions) : (laidOutOnBed(part, pc.name) || sizes ? pc.solid.boundingBox() : null);
+      if (sizes) extents.set(pc.name, sizeOfBox(pc.box));
+    }
     const offsets = exportLayoutOffsets(part, pieces.filter((pc) => laidOutOnBed(part, pc.name)));
     bodies = pieces.map(({ name, solid, mesh }) => {
       const o = offsets.get(name);
@@ -135,7 +193,7 @@ export async function buildStepFile(ctx, names, { sizes = false } = {}) {
   }
   onProgress("writing STEP file");
   const data = await kernel.toSTEP(bodies);
-  return { data, ...(sizes ? { sizes: extents } : {}) };
+  return { data, ...(sizes ? { sizes: extents } : {}), notes };
 }
 
 // Every part in one 3MF file. One piece in the kernel at a time, as STL: build, read the

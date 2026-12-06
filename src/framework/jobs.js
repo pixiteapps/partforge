@@ -626,11 +626,14 @@ async function runJob(kernel, part, msg, post, opts, retryable) {
     } else if (msg.type === "export-step") {
       // `msg.meshes` (name → { positions, indices }) are organic sub-parts the Manifold worker
       // already built and meshed in their export pose (export-controller.js); buildStepFile
-      // writes each as a tessellated solid instead of building it here.
+      // writes each as a tessellated solid instead of building it here. `msg.exact` names the
+      // k.subdiv ones among them to try as exact B-rep solids first; `notes` say which fell
+      // back to the mesh, or missed the STEP tolerance, and why (left off when empty).
       const names = selected();
       if (names.length === 0) throw new Error("no exportable parts selected");
-      const { data } = await buildStepFile({ ...modelCtx(), meshes: msg.meshes }, names);
-      post({ type: "download", data, filename: `${fileBase}.step`, mime: "application/step", jobId: msg.jobId }, [bufferOf(data)]);
+      const { data, notes } = await buildStepFile({ ...modelCtx(), meshes: msg.meshes, exact: msg.exact }, names);
+      post({ type: "download", data, filename: `${fileBase}.step`, mime: "application/step", jobId: msg.jobId,
+             ...(notes.length ? { notes } : {}) }, [bufferOf(data)]);
     } else if (msg.type === "mesh-subparts") {
       // The Manifold half of a STEP export with organic sub-parts (export-controller.js):
       // each named sub-part built in its export pose and meshed at print quality, as
@@ -665,10 +668,14 @@ async function runJob(kernel, part, msg, post, opts, retryable) {
       // The download kit as a list of entries; the main thread zips it, or hands it to
       // the host (export-controller.js deliverKit). Option problems throw "cut kit
       // options:" errors, posted by the catch below.
+      // `notes` collects the STEP model's notes (export-models.js buildStepFile), posted
+      // only when there are any.
       const { buildKit } = await loadKit();
-      const entries = await buildKit({ kernel, part, msg, p, d, posed, label, exportName, onProgress, fileBase,
+      const notes = [];
+      const entries = await buildKit({ kernel, part, msg, p, d, posed, label, exportName, onProgress, fileBase, notes,
         selectedFrom: (names) => selectExportable(part, p, names) }, { sections: msg.sections, sets: msg.sets });
-      post({ type: "kit", jobId: msg.jobId, name: fileBase, entries }, [...new Set(entries.map((e) => bufferOf(e.data)))]);
+      post({ type: "kit", jobId: msg.jobId, name: fileBase, entries, ...(notes.length ? { notes } : {}) },
+           [...new Set(entries.map((e) => bufferOf(e.data)))]);
     } else if (msg.type === "warm-kernel") {
       // Deliberately empty. worker.js awaits kernelFor() before calling handle(),
       // so REACHING this branch is the whole result: the backend this job was

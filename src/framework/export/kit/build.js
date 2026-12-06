@@ -109,6 +109,9 @@ export async function buildKit(ctx, request) {
   });
   const csv = renderPartsCsv([...cut.flatMap((c) => c.rows), ...(model?.rows ?? [])]);
 
+  // The model's notes (a STEP piece written as a mesh, or short of the tolerance) go up
+  // through the caller's `ctx.notes` when it gives one; the return stays the entries.
+  ctx.notes?.push(...(model?.notes ?? []));
   const entries = [...cut.flatMap((c) => c.entries), ...(model?.entries ?? []),
     makeEntry("README.txt", "text", strToU8(readme)), makeEntry("parts.csv", "table", strToU8(csv))];
   assertEntries(entries);
