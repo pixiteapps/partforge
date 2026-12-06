@@ -175,21 +175,65 @@ Outside a STEP export nothing changes: `SUBDIV_ON_OCCT` is still thrown.
 
 ## Risks
 
-- **Edges of different size meeting.** With refinement only round star points, a large
-  patch can border two small ones. The curves are the same, so the sewing should join
-  them (its cutting option splits the long edge). The spike refined everywhere and did
-  not test this. If sewing cannot do it reliably, refine one more ring so sizes change
-  only across regular patches that are split to match. Test this first.
+- **Edges of different size meeting. Spiked 2026-12-06: sewing closes them; no remedy
+  is needed.** `spike/subdiv-brep/tjunction.mjs` refines the cage hand only at faces
+  touching a star point (a face with four valence-4 corners is an exact patch at its
+  level, otherwise its four children, fitted at depth D), so large exact patches border
+  two small ones. Sewn with `BRepBuilderAPI_Sewing(1e-5, true, true, true, false)` as is:
+
+  | Depth | Patches (exact / fitted) | Free edges | Valid | Volume vs limit mesh | Sew | Cut at z = 50 through the palm | Largest distance | Worst tangent break | Seams over 1° |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | 1 | 637 (469 / 168) | 0 | yes | +0.020% | 0.25 s | valid, 1.3 s | 0.059 mm | 5.24° | 164 of 1,836 |
+  | 2 | 1,141 (973 / 168) | 0 | yes | +0.017% | 0.37 s | valid, 1.8 s | 0.022 mm | 2.56° | 84 of 4,344 |
+  | 3 | 1,645 (1,477 / 168) | 0 | yes | +0.017% | 0.55 s | valid, 2.4 s | 0.027 mm | 1.36° | 31 of 9,360 |
+  | 4 | 2,149 (1,981 / 168) | 0 | yes | +0.017% | 0.72 s | valid, 2.9 s | 0.023 mm | 0.86° | 0 of 19,392 |
+  | 5 | 2,653 (2,485 / 168) | 0 | yes | +0.017% | 0.89 s | valid, 3.5 s | 0.022 mm | 0.54° | 0 of 39,456 |
+
+  So the pass bar (0 free edges, valid, volume within 0.1%, cut valid) held at every
+  depth with the first setting; sewing tolerance 1e-4 and the de Casteljau split were
+  not needed and not tried. Later tasks use plain local refinement and sew the
+  T-junctions directly. The hand meets both tolerance numbers from depth 4 (0.023 mm,
+  0.86°); each depth adds 504 patches. The gap across every patch seam is under
+  2e-13 mm. The tangent break is 0.00° across every seam except those between two
+  fitted patches (the edges leaving a star point), T-junctions included, and it halves
+  with each depth. The distance stops falling near 0.02 mm because that is the level-5
+  reference mesh's own chord error.
 - **Booleans on real parts.** Three booleans on one hand is thin evidence. The fallback
   is what makes this safe to ship; the tests should include the whale (`src/parts/organic-whale.js`, a mirror cage) and a cut
   that passes through a star point.
-- **Creases are not spiked.** The spike's cages have none, and `surface.js` has its own
-  rules (a point on one sharp edge is smoothed, on three or more it is a corner). The
-  plan spikes creases first among the surface work. Until crease patches pass the
-  tolerance, a cage with creases takes the fallback.
-- **The join between a fitted patch and a regular one** also breaks tangency slightly, so
-  the 1° bar is measured on every non-crease edge, not only those at a star point. The
-  spike's numbers already count all edges.
+- **Creases. Spiked 2026-12-06: they pass, so creases are in Task 2.**
+  `spike/subdiv-brep/crease.mjs` treats a crease as a B-spline boundary. A face is
+  exact when its four corners have valence 4 and the sharp edges among the 12 edges
+  touching its corners form whole straight lines along its own rows or columns; the
+  missing row of its 4 x 4 net is `2 * onCrease - inside`. Every other face touching a
+  sharp edge (a crease end, a turn, three or more sharp edges at one point, a crease
+  point whose valence is not 4) is fitted and refined like a star point. A fitted
+  patch's corners use the crease limit (`(4 v + a + b) / 6` on two sharp edges, `v` on
+  three or more) and its edge points along a sharp edge are `(2 v + w) / 3`, so both
+  sides share the crease curve. Against `subdivide(snapshot, 5)`, with tangent counted
+  on non-crease seams only:
+
+  | Cage | Depth | Patches (regular / crease / fitted) | Free edges | Valid | Volume vs limit mesh | Largest distance | Worst tangent break |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | Box 3 x 3 x 3, top ring creased | 2 | 198 (134 / 40 / 24) | 0 | yes | +0.007% | 0.0055 mm | 1.16° |
+  | | 3 | 270 (190 / 56 / 24) | 0 | yes | +0.007% | 0.0014 mm | 0.50° |
+  | | 4 | 342 (246 / 72 / 24) | 0 | yes | +0.007% | 0.0014 mm | 0.21° |
+  | Box 5 x 3 x 3, open run of 3 edges on the top-front edge | 2 | 258 (216 / 10 / 32) | 0 | yes | +0.006% | 0.059 mm | 1.13° |
+  | | 3 | 354 (308 / 14 / 32) | 0 | yes | +0.007% | 0.020 mm | 0.49° |
+  | | 4 | 450 (400 / 18 / 32) | 0 | yes | +0.007% | 0.0073 mm | 0.21° |
+
+  Both cages sew to a valid solid with 0 free edges at every depth from 1 to 5, and
+  both meet 0.05 mm and 1° from depth 3. The gap across crease seams is under 1e-14 mm.
+  The same box with no crease gives the same tangent numbers (1.16°, 0.50°, 0.21°), so
+  the creases add no tangent break. The open run's ends (points on one sharp edge,
+  fitted with no crease rule) converge more slowly in distance: 0.18 mm at depth 1,
+  then falling two- to threefold per depth. A run across the flat top was tried first
+  and dropped: it changes the limit volume by under 0.01 mm³, so it tests nothing. A
+  creased cage does not take the fallback for its creases.
+- **The join between a fitted patch and a regular one** could break tangency, so the 1°
+  bar is measured on every non-crease edge, not only those at a star point. (Both spikes
+  measured 0.00° there: the Loop-Schaefer masks equal the exact B-spline net at regular
+  points, to 1e-13 mm on the hand.)
 - **Fillets on spline edges** are the op most likely to fail. That is a fallback, not a
   defect.
 - **Export time and memory.** The hand adds a few seconds. A part with several large
