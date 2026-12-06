@@ -48,7 +48,7 @@
 import { sweepSeedFrame } from "./sweep.js";
 import { segsForSagitta } from "./circle-segs.js";
 
-const TOL = 1e-4;            // selector / coplanarity tolerance (mm)
+export const TOL = 1e-4;            // selector / coplanarity tolerance (mm)
 const WELD = 1e6;            // vertex weld quantization (1/WELD mm grid)
 const COLLINEAR_DEG = 0.1;   // joints straighter than this extend a line run
 const SMOOTH_MAX_DEG = 30;   // joints turning more than this are corners (chain ends)
@@ -67,7 +67,7 @@ export class UnsupportedEdgeError extends Error {
 // the 0.02·r term keeps micro-blends sane, and the floor of 12 keeps every facet
 // angle (≤30°) under the viewer's 35° same-surface crease threshold.
 const BLEND_SAG = 1e-3; // mm — max chord sagitta of a blend cross-section
-function blendSegs(segs, r, sag = BLEND_SAG) {
+export function blendSegs(segs, r, sag = BLEND_SAG) {
   return segsForSagitta(r, Math.min(sag, 0.02 * r), 12, segs);
 }
 // The cross-section's sagitta per quality tier (apply's `blendSag`; the mesh backend
@@ -763,6 +763,17 @@ function profile2D({ P, n1, n2, magnitude, mode, convex, segs, ext = 0, nArc: nA
     pts.push([C[0] + sgn * ri * nv[0], C[1] + sgn * ri * nv[1]]);
   }
   return pts;
+}
+
+// The rim band's cross-section in (inset, drop) coordinates: `inset` runs inward along
+// the face from the edge, `drop` down the wall. Ordered from the wall tangent
+// (inset 0, drop magnitude) to the face tangent (inset magnitude, drop 0). The fillet
+// is profile2D's own section for a right-angle convex edge (corner point dropped), so
+// a stitched rim uses exactly the points the sweep does.
+export function rimProfile(mode, magnitude, pSegs) {
+  if (mode === "chamfer") return [{ inset: 0, drop: magnitude }, { inset: magnitude, drop: 0 }];
+  const pts = profile2D({ P: [0, 0], n1: [1, 0], n2: [0, 1], magnitude, mode: "fillet", convex: true, segs: pSegs });
+  return pts.slice(1).map(([u, v]) => ({ inset: -u, drop: -v }));
 }
 
 // ---------------------------------------------------------------------------
