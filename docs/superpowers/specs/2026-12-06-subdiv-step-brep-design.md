@@ -1,6 +1,6 @@
 # Exact STEP for subdivision bodies
 
-Date: 2026-12-06. Branch: `claude/subdiv-brep`, from `main` at 0.213.0 (`07bbadde`).
+Date: 2026-12-06. Approved by Scott the same day. Branch: `claude/subdiv-brep`, from `main` at 0.213.0 (`07bbadde`).
 Changes "Routing and tessellated STEP" for `k.subdiv` only
 (`2026-10-31-tessellated-step-design.md`). `k.implicit` is not touched.
 
@@ -113,8 +113,8 @@ series of ever smaller patches, which no finite set of spline patches equals.
   warning with the numbers and the same remedy `k.subdiv` gives today ("split the cage
   into more faces").
 
-The 1° is my proposal. It is about what a CAD tool treats as tangent (Fusion's default is
-looser, 5°; Rhino's is 1°). Scott has not confirmed the number.
+Scott confirmed 1° (2026-12-06). It is about what a CAD tool treats as tangent (Rhino's
+default; Fusion's is looser, 5°).
 
 **Checks kept.** The body passing through itself, and no volume, are refused exactly as
 `meshSubdiv` refuses them at print, with the same messages. The check runs on the limit
