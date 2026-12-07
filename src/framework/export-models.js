@@ -11,6 +11,7 @@
 import { meshTo3MF } from "./geometry/threemf.js";
 import { printColor } from "./materials/resolve.js";
 import { describeKernelThrow } from "./kernel-error.js";
+import { SUBDIV_TOLERANCE } from "./geometry/subdiv/surface.js";
 
 // The 3MF/STEP bed layout (export/bed-layout.js, which reads the DFM profile table).
 const loadBedLayout = () => import("./export/bed-layout.js");
@@ -85,18 +86,55 @@ function shiftMesh({ positions, indices }, o) {
   return { positions: p, indices };
 }
 
+// The signed volume of a closed mesh (positive when its triangles wind outward).
+function meshVolume({ positions: P, indices: I }) {
+  let v = 0;
+  for (let t = 0; t < I.length; t += 3) {
+    const a = 3 * I[t], b = 3 * I[t + 1], c = 3 * I[t + 2];
+    v += P[a] * (P[b + 1] * P[c + 2] - P[b + 2] * P[c + 1])
+      - P[a + 1] * (P[b] * P[c + 2] - P[b + 2] * P[c])
+      + P[a + 2] * (P[b] * P[c + 1] - P[b + 1] * P[c]);
+  }
+  return v / 6;
+}
+
+// The surface area of a mesh.
+function meshArea({ positions: P, indices: I }) {
+  let area = 0;
+  for (let t = 0; t < I.length; t += 3) {
+    const a = 3 * I[t], b = 3 * I[t + 1], c = 3 * I[t + 2];
+    const u = [P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]];
+    const v = [P[c] - P[a], P[c + 1] - P[a + 1], P[c + 2] - P[a + 2]];
+    area += Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2;
+  }
+  return area;
+}
+
 // Every part in one STEP file. 3MF/STEP hold every selected piece in one file; printed
 // views-map pieces export as built, so they are laid out apart (export/bed-layout.js).
-// Sheet pieces keep their assembled pose. Returns { data, sizes? } — sizes keyed by part.
+// Sheet pieces keep their assembled pose. Returns { data, sizes?, notes } — sizes keyed
+// by part.
 //
 // `ctx.meshes` (name → { positions, indices }) are organic sub-parts already built and
 // meshed in their export pose by the Manifold worker (export-controller.js): they are
 // not built here, they are laid out by their mesh's bounds, and each reaches toSTEP as a
 // small stand-in solid carrying its mesh, which the writer turns into a tessellated
 // solid. Without `meshes` this is the plain export.
+//
+// `ctx.exact` names the k.subdiv sub-parts (each also in `meshes`) to try as exact B-rep
+// solids first, with the OCCT kernel's STEP switch on (docs/superpowers/specs/
+// 2026-12-06-subdiv-step-brep-design.md). One that throws, is not a closed valid solid,
+// is off its mesh's volume by more than the mesh's own error, or had a feature skipped by
+// OCCT is written as its mesh instead, with a `tessellated` note; an exact surface short
+// of the STEP tolerance is kept, with a `tolerance` note naming the sub-part. A heap
+// trap is not a fallback: it stops the export, as a plain build's does.
+// `notes`: [{ part, kind: "tessellated" | "tolerance", message }].
+// A kernel without the switch (not OCCT) writes every exact name as its mesh, no note.
 export async function buildStepFile(ctx, names, { sizes = false } = {}) {
   const { kernel, part, posed, label, exportName, onProgress } = ctx;
   const meshes = ctx.meshes ?? {};
+  const exact = new Set(kernel._exactSubdiv ? (ctx.exact ?? []).filter((name) => meshes[name]) : []);
+  const notes = [];
   const { layoutExportPieces, laidOutOnBed, exportLayoutOffsets } = await loadBedLayout();
   // A failed build names its sub-part, as STL and 3MF do — above all a k.implicit
   // call the probe did not see, which reaches OCCT and throws here.
@@ -105,27 +143,87 @@ export async function buildStepFile(ctx, names, { sizes = false } = {}) {
     try { return posed(name, "export", onProgress); }
     catch (thrown) { throw exportPieceError(thrown, { kernel, piece: label(name), index: i, count: names.length }); }
   };
+  // The exact attempt: the solid, or null when the piece falls back to its mesh (noted).
+  // A heap trap is not a reason to fall back: the kernel's heap may be corrupt, so the
+  // export stops with the piece named, as a plain build does.
+  const heapTrap = (thrown, described) => thrown instanceof WebAssembly.RuntimeError
+    || HEAP_TRAP_RE.test(String(thrown?.message)) || HEAP_TRAP_RE.test(String(described?.message));
+  const reasonOf = (thrown, name, i) => {
+    const described = describeKernelThrow(thrown, { evidence: kernel._throwEvidence?.(thrown) });
+    if (heapTrap(thrown, described)) throw exportPieceError(thrown, { kernel, piece: label(name), index: i, count: names.length });
+    if (thrown instanceof Error && thrown.message) return thrown.message.replace(/^subdiv: /, "");
+    return described instanceof Error && described !== thrown && described.message ? described.message : "the exact build failed";
+  };
+  // What OCCT's repair path records when it leaves a feature out (occt-repair.js safeOp
+  // and validChamfer, occt-roundall.js) or makes a chamfer smaller: the exact solid is then
+  // not the shape the mesh is, so the piece falls back to its mesh.
+  const SKIPPED_RE = /feature skipped|roundall-skipped|over-ran the geometry — reduced to/;
+  const buildExact = (name, i) => {
+    kernel.takeBuildWarnings?.();
+    onProgress(`building ${label(name)}`);
+    let reason = null, solid = null;
+    kernel._exactSubdiv(true);
+    try { solid = posed(name, "export", onProgress); }
+    catch (thrown) { reason = reasonOf(thrown, name, i); }
+    finally { kernel._exactSubdiv(false); }
+    if (reason === null) {
+      try {
+        reason = kernel._solidProblem(solid);
+        if (reason === null) {
+          // The volume gate. The print mesh may lie up to SUBDIV_TOLERANCE.print inside the
+          // surface, so its volume runs short by up to its area times that (1.7% on a 10 mm
+          // box cage); the gate allows that or 0.5%, whichever is more. It catches a missing
+          // or doubled piece of a boolean's compound, or a solid built from the wrong cage. It
+          // does not catch a missing piece smaller than area x 0.05 mm^3, which on a small
+          // body is a larger share of its volume than 0.5%.
+          const target = meshVolume(meshes[name]);
+          const diff = Math.abs(solid.volume() - target);
+          if (diff > Math.max(0.005 * target, meshArea(meshes[name]) * SUBDIV_TOLERANCE.print)) {
+            reason = `its volume is ${((diff / target) * 100).toFixed(1)}% off the mesh's`;
+          }
+        }
+      } catch (thrown) { reason = reasonOf(thrown, name, i); }
+    }
+    const warnings = kernel.takeBuildWarnings?.() ?? [];
+    if (reason === null) {
+      const skipped = warnings.find((message) => SKIPPED_RE.test(message));
+      if (skipped) reason = skipped.replace(/^subdiv: /, "");
+    }
+    if (reason !== null) {
+      notes.push({ part: name, kind: "tessellated", message: `${label(name)} was written as a mesh: ${reason}` });
+      return null;
+    }
+    // One note per distinct message: a sub-part that calls k.subdiv twice on cages that
+    // miss alike gets one.
+    const seen = new Set();
+    for (const message of warnings) {
+      if (!message.startsWith("subdiv: the exact surface") || seen.has(message)) continue;
+      seen.add(message);
+      notes.push({ part: name, kind: "tolerance", message: `${label(name)}: ${message.slice("subdiv: ".length)}` });
+    }
+    return solid;
+  };
+  const pieces = names.map((name, i) => {
+    if (exact.has(name)) {
+      const solid = buildExact(name, i);
+      return solid ? { name, solid } : { name, mesh: meshes[name] };
+    }
+    if (meshes[name]) return { name, mesh: meshes[name] };
+    return { name, solid: buildPiece(name, i) };
+  });
   const extents = new Map();
   const colorOf = (name) => printColor(part.parts[name]?.display);
   let bodies;
-  if (!names.some((name) => meshes[name])) {
-    bodies = layoutExportPieces(part, names.map((name, i) => {
-      const solid = buildPiece(name, i);
+  if (!pieces.some((pc) => pc.mesh)) {
+    bodies = layoutExportPieces(part, pieces.map(({ name, solid }) => {
       if (sizes) extents.set(name, sizeOfBox(solid.boundingBox()));
       return { name, solid };
     })).map(({ name, solid }) => ({ name: exportName(name), solid, color: colorOf(name) }));
   } else {
-    const pieces = names.map((name, i) => {
-      if (meshes[name]) {
-        const box = meshBounds(meshes[name].positions);
-        if (sizes) extents.set(name, sizeOfBox(box));
-        return { name, mesh: meshes[name], box };
-      }
-      const solid = buildPiece(name, i);
-      const box = laidOutOnBed(part, name) || sizes ? solid.boundingBox() : null;
-      if (sizes) extents.set(name, sizeOfBox(box));
-      return { name, solid, box };
-    });
+    for (const pc of pieces) {
+      pc.box = pc.mesh ? meshBounds(pc.mesh.positions) : (laidOutOnBed(part, pc.name) || sizes ? pc.solid.boundingBox() : null);
+      if (sizes) extents.set(pc.name, sizeOfBox(pc.box));
+    }
     const offsets = exportLayoutOffsets(part, pieces.filter((pc) => laidOutOnBed(part, pc.name)));
     bodies = pieces.map(({ name, solid, mesh }) => {
       const o = offsets.get(name);
@@ -135,7 +233,7 @@ export async function buildStepFile(ctx, names, { sizes = false } = {}) {
   }
   onProgress("writing STEP file");
   const data = await kernel.toSTEP(bodies);
-  return { data, ...(sizes ? { sizes: extents } : {}) };
+  return { data, ...(sizes ? { sizes: extents } : {}), notes };
 }
 
 // Every part in one 3MF file. One piece in the kernel at a time, as STL: build, read the

@@ -11,6 +11,8 @@ import type {
   PreviewRuntime,
   ExportableSheetInfo,
   ExportFormatInfo,
+  ExportNote,
+  ExportResult,
   KitOptions,
   AnimationRuntime,
   AnimationSpec,
@@ -328,11 +330,15 @@ encodePreviewGlb({ view: "main" });
 expectType<Array<{ name: string; label: string; sheet?: ExportableSheetInfo }>>(runtime.listExportableParts());
 // @ts-expect-error - a sheet's thickness is a number, not a string (fails if `sheet` widens to any)
 runtime.listExportableParts()[0]?.sheet?.thickness.toUpperCase();
-expectType<Promise<void>>(runtime.exportParts({ parts: ["spacer"], format: "stl", onProgress: (phase) => void phase }));
+expectType<Promise<ExportResult>>(runtime.exportParts({ parts: ["spacer"], format: "stl", onProgress: (phase) => void phase }));
+// A STEP export's notes: one per sub-part, its kind one of two strings.
+expectType<Promise<ExportNote[]>>(runtime.exportParts({ parts: ["spacer"], format: "step" }).then((r) => r.notes));
+expectType<"tessellated" | "tolerance">(({} as ExportNote).kind);
+expectType<Promise<ExportResult>>(runtime.exportKit({ sections: { "3d": { parts: ["spacer"], options: { format: "step" } } } }));
 // The cut & print kit: its format, its options, and the two lists an export UI reads.
 expectType<ExportFormatInfo[]>(runtime.listExportFormats());
 expectType<ExportableSheetInfo | undefined>(runtime.listExportableParts()[0]?.sheet);
-expectType<Promise<void>>(runtime.exportParts({
+expectType<Promise<ExportResult>>(runtime.exportParts({
   parts: ["spacer"], format: "bundle",
   options: { destination: "service", kerf: 0.15, stock: [{ group: "*", size: [300, 300] }], sets: 2 },
 }));

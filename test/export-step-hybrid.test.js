@@ -5,7 +5,7 @@
 import { expect, test, vi } from "vitest";
 import { createExportController } from "../src/framework/export-controller.js";
 
-function setup(organic = ["grip"]) {
+function setup(organic = ["grip"], extra = {}) {
   const sent = [];
   const sink = vi.fn();
   const ctl = createExportController({
@@ -15,6 +15,7 @@ function setup(organic = ["grip"]) {
     defaultBackend: () => "manifold",
     currentParams: () => ({ r: 5 }),
     organicFor: () => organic,
+    ...extra,
   });
   return { ctl, sent, reply: (m) => ctl.handleMessage(m, sink), sink };
 }
@@ -39,7 +40,7 @@ test("organic sub-parts are meshed on Manifold first, then the file is written o
 
   reply({ type: "progress", phase: "writing STEP file", jobId: sent[1].msg.jobId });
   reply({ type: "download", data: new ArrayBuffer(4), filename: "hybrid.step", mime: "application/step", jobId: sent[1].msg.jobId });
-  await expect(done).resolves.toBeUndefined();
+  await expect(done).resolves.toEqual({ notes: [] });
   expect(progress.mock.calls.map((c) => c[0])).toEqual(["meshing Grip", "writing STEP file"]);
 });
 
@@ -77,4 +78,78 @@ test("other formats never mesh first", () => {
   ctl.exportParts({ format: "stl" });
   ctl.exportParts({ format: "3mf" });
   expect(sent.map((s) => s.msg.type)).toEqual(["export-stl", "export-3mf"]);
+});
+
+// The exact leg: sub-parts exactFor names (k.subdiv, not k.implicit) ride the export-step
+// message as `exact`, beside their meshes, so the writer can try each as a B-rep solid.
+const NOTE = { part: "grip", kind: "tessellated", message: "Grip was written as a mesh" };
+
+async function stepTwoLegs(extra) {
+  const { ctl, sent, reply } = setup(["grip"], extra);
+  const done = ctl.exportParts({ format: "step" });
+  reply({ type: "subpart-meshes", jobId: sent[0].msg.jobId, meshes: { grip: MESH } });
+  await flush();
+  return { done, sent, reply };
+}
+
+test("exactFor's names ride the export-step message as exact", async () => {
+  const exactFor = vi.fn(() => ["grip"]);
+  const { sent } = await stepTwoLegs({ exactFor });
+  expect(sent[1].msg.exact).toEqual(["grip"]);
+  expect(exactFor).toHaveBeenCalledWith({ view: "all", params: { r: 5 }, parts: undefined });
+});
+
+test("with the default exactFor the export-step message has no exact key", async () => {
+  const { sent } = await stepTwoLegs({});
+  expect("exact" in sent[1].msg).toBe(false);
+});
+
+test("a name exactFor returns that is not organic is dropped", async () => {
+  const { sent } = await stepTwoLegs({ exactFor: () => ["grip", "plate"] });
+  expect(sent[1].msg.exact).toEqual(["grip"]);
+  const { sent: none } = await stepTwoLegs({ exactFor: () => ["plate"] });
+  expect("exact" in none[1].msg).toBe(false);
+});
+
+test("exactFor is not called when nothing is organic", () => {
+  const exactFor = vi.fn(() => ["grip"]);
+  const { ctl, sent } = setup([], { exactFor });
+  ctl.exportParts({ format: "step" });
+  expect(exactFor).not.toHaveBeenCalled();
+  expect("exact" in sent[0].msg).toBe(false);
+});
+
+test("a throwing exactFor rejects before anything is sent", async () => {
+  const { ctl, sent } = setup(["grip"], { exactFor: () => { throw new Error("probe failed"); } });
+  await expect(ctl.exportParts({ format: "step" })).rejects.toThrow("probe failed");
+  expect(sent).toEqual([]);
+});
+
+test("a download reply's notes resolve the export", async () => {
+  const { done, sent, reply } = await stepTwoLegs({ exactFor: () => ["grip"] });
+  reply({ type: "download", data: new ArrayBuffer(4), filename: "hybrid.step", mime: "application/step", jobId: sent[1].msg.jobId, notes: [NOTE] });
+  await expect(done).resolves.toEqual({ notes: [NOTE] });
+});
+
+test("a download reply without notes resolves { notes: [] }", async () => {
+  const { done, sent, reply } = await stepTwoLegs({ exactFor: () => ["grip"] });
+  reply({ type: "download", data: new ArrayBuffer(4), filename: "hybrid.step", mime: "application/step", jobId: sent[1].msg.jobId });
+  await expect(done).resolves.toEqual({ notes: [] });
+});
+
+test("an STL export resolves { notes: [] } and never carries exact", async () => {
+  const exactFor = vi.fn(() => ["grip"]);
+  const { ctl, sent, reply } = setup(["grip"], { exactFor });
+  const done = ctl.exportParts({ format: "stl" });
+  expect("exact" in sent[0].msg).toBe(false);
+  expect(exactFor).not.toHaveBeenCalled();
+  reply({ type: "download", data: new ArrayBuffer(4), filename: "hybrid.stl", mime: "model/stl", jobId: sent[0].msg.jobId });
+  await expect(done).resolves.toEqual({ notes: [] });
+});
+
+test("a cut kit bundle never carries exact", () => {
+  const { ctl, sent } = setup(["grip"], { exactFor: () => ["grip"] });
+  ctl.exportParts({ format: "bundle", options: {} });
+  expect(sent[0].msg.type).toBe("export-bundle");
+  expect("exact" in sent[0].msg).toBe(false);
 });

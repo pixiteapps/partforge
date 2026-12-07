@@ -16,7 +16,7 @@
 //
 // Everything else — the XCAF document, naming, the writer's modes and statics,
 // the FS round trip, and which native objects are handed to GC — is replicad's
-// own, so this writes the same file replicad did apart from the colours and the
+// own (but for the work session, below), so this writes the same file replicad did apart from the colours and the
 // first file in a process, whose header replicad left saying AP214. The
 // document handle passed to Transfer is deliberately never freed: the document
 // itself is owned by its WrappingObj (as replicad's AssemblyExporter owns it),
@@ -58,7 +58,11 @@ export function writeStep(replicad, bodies) {
   }
   shapeTool.UpdateAssemblies();
 
-  const session = r(new oc.XSControl_WorkSession());
+  // The work session is owned by its Handle (a reference count, shared with the writer),
+  // so only the Handle goes to GC. replicad hands the raw session to GC as well, which
+  // freed it twice once both finalizers ran: OCCT's heap was then corrupt, and a later
+  // export failed with "memory access out of bounds" (test/step-writer-gc-occt.test.js).
+  const session = new oc.XSControl_WorkSession();
   const sessionHandle = r(new oc.Handle_XSControl_WorkSession_2(session));
   const writer = r(new oc.STEPCAFControl_Writer_2(sessionHandle, false));
   oc.Interface_Static.SetIVal("write.surfacecurve.mode", true);

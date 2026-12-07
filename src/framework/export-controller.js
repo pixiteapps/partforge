@@ -35,7 +35,15 @@ const CONTROLLER_JOB_ID = /^(?:export|warm|mesh)-\d+-\d+$/;
 // (mesh-subparts), then the OCCT worker builds the rest and writes the file with those
 // meshes as tessellated solids (export-step's `meshes`). With none, a STEP export is the
 // single OCCT job it always was.
-export function createExportController({ send, currentView, title, defaultBackend = () => "manifold", currentParams = () => ({}), organicFor = () => [] }) {
+// `exactFor({ view, params, parts })` names the organic sub-parts to try as exact B-rep
+// solids (k.subdiv and not k.implicit; backend-select.js exactExportParts). It is asked
+// only once organicFor named some, with the same arguments; a name it returns that is not
+// organic is dropped, since only an organic sub-part has a mesh to fall back to. The
+// export-step / STEP export-kit message carries the rest as `exact`, beside `meshes`, and
+// only when the list is non-empty. Never on export-bundle: the cut kit has no notes path.
+// exportParts and exportKit resolve `{ notes }`: the writer's per-sub-part notes
+// ({ part, kind: "tessellated" | "tolerance", message }), [] when the reply carried none.
+export function createExportController({ send, currentView, title, defaultBackend = () => "manifold", currentParams = () => ({}), organicFor = () => [], exactFor = () => [] }) {
   const pending = new Map(); // jobId -> { resolve, reject, onProgress }
   const controller = ++controllers;
   let nextId = 1;
@@ -60,15 +68,7 @@ export function createExportController({ send, currentView, title, defaultBacken
       });
     };
     if (format !== "step") return job({});
-    let organic;
-    try { organic = organicFor({ view, params, parts }); } catch (e) { return Promise.reject(e); }
-    if (organic.length === 0) return job({});
-    const jobId = `mesh-${controller}-${nextId++}`;
-    const meshed = new Promise((resolve, reject) => {
-      pending.set(jobId, { resolve, reject, onProgress });
-      send({ type: "mesh-subparts", jobId, parts: organic, view, params, quality: "print" }, "manifold");
-    });
-    return meshed.then((meshes) => job({ meshes }));
+    return organicLegs({ view, params, parts, onProgress }, job);
   }
 
   // The download kit (export/kit/build.js): one `export-kit` job whose `kit` reply is
@@ -90,15 +90,26 @@ export function createExportController({ send, currentView, title, defaultBacken
       });
     };
     if (!step) return job({});
-    let organic;
-    try { organic = organicFor({ view, params, parts: sections["3d"].parts }); } catch (e) { return Promise.reject(e); }
-    if (organic.length === 0) return job({});
+    return organicLegs({ view, params, parts: sections["3d"].parts, onProgress }, job);
+  }
+
+  // A STEP write's organic leg, shared by exportParts and exportKit: name the organic
+  // sub-parts (none: the single job), mesh them on Manifold, then run `job` with the
+  // meshes and, when any, the exact names. A throwing organicFor or exactFor rejects
+  // before anything is sent.
+  function organicLegs({ view, params, parts, onProgress }, job) {
+    let organic, exact;
+    try {
+      organic = organicFor({ view, params, parts });
+      if (organic.length === 0) return job({});
+      exact = exactFor({ view, params, parts }).filter((name) => organic.includes(name));
+    } catch (e) { return Promise.reject(e); }
     const jobId = `mesh-${controller}-${nextId++}`;
     const meshed = new Promise((resolve, reject) => {
       pending.set(jobId, { resolve, reject, onProgress });
       send({ type: "mesh-subparts", jobId, parts: organic, view, params, quality: "print" }, "manifold");
     });
-    return meshed.then((meshes) => job({ meshes }));
+    return meshed.then((meshes) => job({ meshes, ...(exact.length ? { exact } : {}) }));
   }
 
   // Pay a backend's cold boot on purpose, before anything needs it. STEP is
@@ -137,21 +148,21 @@ export function createExportController({ send, currentView, title, defaultBacken
     if (m.type === "download") {
       pending.delete(m.jobId);
       triggerDownload(m.data, m.filename, m.mime, sink);
-      entry.resolve();
+      entry.resolve({ notes: m.notes ?? [] });
       return true;
     }
     if (m.type === "download-parts") {
       pending.delete(m.jobId);
       const zipName = `${safeName(title(), "parts")}.zip`; // title() is the part's meta.title — untrusted
       downloadParts(m, zipName, sink);
-      entry.resolve();
+      entry.resolve({ notes: m.notes ?? [] });
       return true;
     }
     if (m.type === "kit") {
       pending.delete(m.jobId);
       // A sink that throws, or a zip that fails, must settle the export, not strand it.
       try { deliverKit({ entries: m.entries, name: m.name }, kitSink, sink); } catch (err) { entry.reject(err); return true; }
-      entry.resolve();
+      entry.resolve({ notes: m.notes ?? [] });
       return true;
     }
     if (m.type === "error") { pending.delete(m.jobId); entry.reject(new Error(m.message)); return true; }

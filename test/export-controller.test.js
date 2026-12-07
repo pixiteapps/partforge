@@ -63,7 +63,7 @@ test("progress is routed to onProgress; download resolves + hits the sink", asyn
   expect(ctl.handleMessage({ type: "progress", phase: "building A", jobId }, sink)).toBe(true);
   expect(onProgress).toHaveBeenCalledWith("building A");
   ctl.handleMessage({ type: "download-parts", parts: [{ name: "a", data: new Uint8Array([1]).buffer }], ext: "stl", mime: "model/stl", jobId }, sink);
-  await expect(done).resolves.toBeUndefined();
+  await expect(done).resolves.toEqual({ notes: [] });
   expect(sink).toHaveBeenCalledTimes(1);
 });
 

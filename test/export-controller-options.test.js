@@ -46,7 +46,7 @@ test("the kit's zip reaches the sink and settles the export", async () => {
   const data = new Uint8Array([80, 75, 3, 4]);
   expect(ctl.handleMessage({ type: "download", data, filename: "box-kit.zip", mime: "application/zip", jobId }, sink)).toBe(true);
   expect(sink).toHaveBeenCalledWith({ data, filename: "box-kit.zip", mime: "application/zip" });
-  await expect(done).resolves.toBeUndefined();
+  await expect(done).resolves.toEqual({ notes: [] });
 });
 
 test("a cut kit options error rejects with the worker's message verbatim", async () => {
