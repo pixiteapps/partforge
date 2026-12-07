@@ -82,25 +82,55 @@ implicit: OCCT cannot build k.implicit (it is mesh-native) — this part reached
   cannot see that, and `partforge measure` then names the fillet that stopped the
   Manifold build. Change its radius or edges, or `chamfer` instead.
 - **STEP export writes a hybrid file.** The ordinary sub-parts are exact B-rep solids,
-  as always. Each sub-part whose build calls `k.implicit` is meshed on Manifold at the
-  print grid (`resolution`) in its export pose and written as a tessellated solid
-  (AP242's `TESSELLATED_SOLID`), with its name and colour, so the file carries a closed
-  mesh body beside the exact ones. A sub-part that calls `k.implicit` anywhere is one mesh
-  body, including any ordinary ops in it. The pin does not change this split. Expect
-  about 40 bytes per triangle: the reference hand (`src/parts/organic-hand.js`, ~590k triangles
-  at its print grid) adds about 22 MB. A sub-part that calls both
-  `k.implicit` and `shell` cannot export; use an `onion` node for a hollow organic body.
+  as always, and a `k.subdiv` sub-part is exact too (see the last rule below). Each
+  sub-part whose build calls `k.implicit` is meshed on Manifold at the print grid
+  (`resolution`) in its export pose and written as a tessellated solid (AP242's
+  `TESSELLATED_SOLID`), with its name and colour, so the file carries a closed mesh body
+  beside the exact ones. A sub-part that calls `k.implicit` anywhere is one mesh body,
+  including any ordinary ops in it. The pin does not change this split. Expect about 40
+  bytes per triangle: the reference hand (`src/parts/organic-hand.js`, ~590k triangles at
+  its print grid) adds about 22 MB. A sub-part that calls both `k.implicit` and `shell`
+  cannot export; use an `onion` node for a hollow organic body.
 - A kernel with no implicit engine at all (a host's own kernel) throws
   `implicit: this kernel has no implicit engine — build the part on the Manifold backend`.
 - `k.implicitFrames` meshes nothing, so it works on both backends.
 - **`k.subdiv` follows every rule above.** OCCT throws the same message with `k.subdiv`
   in place of `k.implicit`; it starts
   `subdiv: OCCT cannot build k.subdiv (it is mesh-native)`. Pin the part to Manifold and
-  keep its fillets and chamfers mesh-buildable. A STEP export writes a `k.subdiv`
-  sub-part as a tessellated solid, as it does an implicit one. A kernel with no
-  subdivision engine throws
+  keep its fillets and chamfers mesh-buildable. A kernel with no subdivision engine throws
   `subdiv: this kernel has no subdivision engine — build the part on the Manifold backend`.
   `k.cage` is plain data, so it works on both backends.
+- **A STEP export writes a `k.subdiv` body as an exact solid.** A sub-part whose build
+  calls `k.subdiv` and not `k.implicit` is built on OCCT while the file is written: the
+  limit surface becomes bicubic B-spline faces sewn into one solid, within 0.05 mm of
+  the true surface and 1° of tangent break across each patch edge that is not a crease.
+  Creased cages are exact: a crease is a sharp edge of the solid. The patches at points
+  where three, or five or more, faces meet are fitted: tangent-smooth within 1°, not
+  curvature-continuous. The cuts, unions and
+  fillets after `k.subdiv` are ordinary OCCT ops on that solid. Outside a STEP file
+  nothing changes: the preview, STL and 3MF use the Manifold mesh.
+  - **Fallback.** When the exact build throws, the result is not a valid closed solid, or
+    its volume differs from the Manifold mesh by more than 0.5% or the mesh's area ×
+    0.05 mm (whichever is more), that sub-part is written as its mesh, a tessellated
+    solid, as an implicit one is. The export resolves a note
+    `{ part, kind: "tessellated", message }`: the sub-part's label, then
+    `was written as a mesh:` and the reason. A fillet, chamfer or shell that OCCT skips
+    on the exact solid (the reason is its `feature skipped` warning) also makes that
+    sub-part fall back, since the exact solid would lack it.
+  - **Tolerance note.** When the surface is written exactly but misses 0.05 mm or 1°,
+    the file keeps the exact solid and the export resolves a note of kind `"tolerance"`,
+    one per distinct message in each sub-part:
+    `<label>: the exact surface is within <n> mm and <n>° of smooth, not the 0.05 mm and 1° a STEP file asks for — <remedy>`.
+    The remedy follows the cause: `split the cage into more faces (more segs, or more steps on an extrude)`
+    when the distance or (on a cage with no creases) the tangent break is missed;
+    `move the crease off points where three, or five or more, faces meet` for a tangent
+    miss on a creased cage; `use fewer, larger cage faces` when refinement was stopped by
+    its memory or patch limit. The one known case is a crease that runs through or ends
+    at a point where five faces meet: more cage faces do not remove it there.
+  - **Large cages.** A cage of more than 732 faces is refined round its irregular points
+    to at most level 4 (level 5 for smaller cages), which bounds the export's memory.
+  - A sub-part that calls both `k.subdiv` and `k.implicit` is one mesh body, as above.
+  - Export STL or 3MF for printing.
 
 ## The spec
 
@@ -627,8 +657,11 @@ other reference part, `src/parts/organic-whale.js`, also lints clean and passes 
 - **A probe returns the frame set, not its `report()`.** Calling `report()` in a probe
   fails lint.
 - **Contact is root-only.** Put the other shapes inside it, or build them separately.
-- **No exact STEP.** Pin `meta.backend: "manifold"`. A STEP export writes an organic
-  sub-part as a tessellated (mesh) solid; export STL or 3MF for printing.
+- **No exact STEP for an implicit body.** Pin `meta.backend: "manifold"`. A STEP export
+  writes a `k.implicit` sub-part as a tessellated (mesh) solid. A `k.subdiv` sub-part is
+  written as exact spline faces, the cuts and unions after it included, and falls back to
+  its mesh, with a note, when the exact build fails (see "Backend: Manifold only"). Export
+  STL or 3MF for printing.
 - **Build flats and holes after meshing**, with ordinary booleans on the returned solid.
   Keep them more than `k` from a blended joint, because the blend fills in around the
   joint. See "Worked example: a wall hook".

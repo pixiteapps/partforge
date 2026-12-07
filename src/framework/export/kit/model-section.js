@@ -16,17 +16,20 @@ export function prepareModelSection(names, options) {
   return { names, format: options.format };
 }
 
-// The section's entries plus its PRINTED PARTS rows; `quantity` is how many of each to
-// print (the kit's sets when a cut section is in it, else 1).
+// The section's entries plus its PRINTED PARTS rows, and a STEP file's notes
+// (export-models.js buildStepFile); `quantity` is how many of each to print (the kit's
+// sets when a cut section is in it, else 1).
 export async function buildModelSection(ctx, plan, { quantity }) {
   const { part, label } = ctx;
   const { names, format } = plan;
   const mctx = {
     kernel: ctx.kernel, part, posed: ctx.posed, label, exportName: ctx.exportName,
     onProgress: (phase) => ctx.onProgress(clipPhase(phase)), quality: ctx.msg?.quality ?? "print",
-    // Organic sub-parts already meshed on Manifold (export-controller.js's exportKit), for STEP.
-    meshes: ctx.msg?.meshes,
+    // Organic sub-parts already meshed on Manifold (export-controller.js's exportKit), for
+    // STEP, and the k.subdiv ones among them to try as exact solids first.
+    meshes: ctx.msg?.meshes, exact: ctx.msg?.exact,
   };
+  let notes = [];
   const entries = [];
   const files = new Map(); // part name → { file, size }
   const { claim, renamed } = namer();
@@ -39,7 +42,9 @@ export async function buildModelSection(ctx, plan, { quantity }) {
     }
   } else {
     const build = format === "3mf" ? build3mfFile : buildStepFile;
-    const { data, sizes } = await build(mctx, names, { sizes: true });
+    const built = await build(mctx, names, { sizes: true });
+    const { data, sizes } = built;
+    notes = built.notes ?? [];
     const file = `print/${kitName(ctx.fileBase)}.${format}`;
     entries.push(makeEntry(file, `model-${format}`, bytesOf(data)));
     for (const name of names) files.set(name, { file, size: sizes.get(name) });
@@ -51,7 +56,7 @@ export async function buildModelSection(ctx, plan, { quantity }) {
       material: typeof display?.material === "string" ? display.material : "", size };
   });
   return {
-    entries, renamed,
+    entries, renamed, notes,
     printed: rows.map(({ file, labels, quantity: q }) => ({ file, labels, quantity: q })),
     rows: rows.map((r) => ({ file: r.file, kind: "print", labels: r.labels, material: r.material, thickness: null,
       width: r.size[0], height: r.size[1], quantity: r.quantity })),

@@ -872,7 +872,7 @@ test("a tessellate-imports request never collides with a pending export's jobId"
   workers.occt.onmessage({
     data: { type: "download", jobId: exportJobId, data: new ArrayBuffer(4), filename: "body.step", mime: "application/step" },
   });
-  await expect(exportPromise).resolves.toBeUndefined();
+  await expect(exportPromise).resolves.toEqual({ notes: [] });
 });
 
 // The STEP button on a part with an organic (k.implicit) sub-part: the organic sub-part
@@ -899,11 +899,35 @@ test("the STEP button meshes organic sub-parts on Manifold, then writes on OCCT"
   await new Promise((r) => setTimeout(r, 0));
   const stepMsg = workers.occt.postMessage.mock.calls.map(([m]) => m).find((m) => m.type === "export-step");
   expect(stepMsg.meshes).toEqual({ grip: mesh });
+  expect("exact" in stepMsg).toBe(false); // a k.implicit body has no exact form
 
   workers.occt.onmessage({ data: { type: "download", jobId: stepMsg.jobId, data: new ArrayBuffer(4), filename: "test-part.step", mime: "application/step" } });
   await new Promise((r) => setTimeout(r, 0));
   expect(onDownload).toHaveBeenCalledTimes(1);
   expect(els.status.status.textContent).toBe("STEP downloaded");
+});
+
+// mount wires exactFor: a k.subdiv (and not k.implicit) sub-part rides export-step as
+// `exact` beside its mesh, and the download's notes resolve exportParts.
+test("exportParts names a subdivision sub-part as exact and resolves the STEP file's notes", async () => {
+  const { workers, createWorker } = makeWorkers();
+  const part = makePart();
+  part.parts.whale = { label: "Whale", views: ["main"], build: (k) => k.subdiv(k.cage({ box: { size: [10, 10, 10] } })) };
+  const runtime = mount(part, { createWorker, elements: makeElements(), onDownload: vi.fn() });
+  finishFirstBuild(workers);
+
+  const done = runtime.exportParts({ parts: ["whale"], format: "step" });
+  const meshMsg = workers.manifold.postMessage.mock.calls.map(([m]) => m).find((m) => m.type === "mesh-subparts");
+  expect(meshMsg.parts).toEqual(["whale"]);
+  const mesh = { positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0), indices: Uint32Array.of(0, 1, 2) };
+  workers.manifold.onmessage({ data: { type: "subpart-meshes", jobId: meshMsg.jobId, meshes: { whale: mesh } } });
+  await new Promise((r) => setTimeout(r, 0));
+  const stepMsg = workers.occt.postMessage.mock.calls.map(([m]) => m).find((m) => m.type === "export-step");
+  expect(stepMsg.exact).toEqual(["whale"]);
+
+  const notes = [{ part: "whale", kind: "tessellated", message: "Whale was written as a mesh" }];
+  workers.occt.onmessage({ data: { type: "download", jobId: stepMsg.jobId, data: new ArrayBuffer(4), filename: "test-part.step", mime: "application/step", notes } });
+  await expect(done).resolves.toEqual({ notes });
 });
 
 // A host that keeps one worker across mounts (partforge-cloud's pool rebinds
@@ -3724,7 +3748,7 @@ test("describeKit reads the kit's sections at the live params; exportKit's reply
   expect(msg).toMatchObject({ sections, sets: 2, quality: "print", params: expect.objectContaining({ t: 4 }) });
   const entries = [{ path: "README.txt", kind: "text", data: new Uint8Array([1]) }];
   workers.occt.onmessage({ data: { type: "kit", jobId: msg.jobId, name: "part", entries } });
-  await expect(done).resolves.toBeUndefined();
+  await expect(done).resolves.toEqual({ notes: [] });
   expect(onKit).toHaveBeenCalledWith({ entries, name: "part" });
   expect(onDownload).not.toHaveBeenCalled();
   runtime.dispose();

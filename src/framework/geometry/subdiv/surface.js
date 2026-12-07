@@ -42,8 +42,8 @@ function checkLevel(levels) {
 //
 // A level's mesh. pos: 3V coordinates. faceVerts / faceEdges: 4F; edge k of a face joins
 // its corners k and k+1. edgeVerts / edgeFaces: 2E (the cage is closed, so every edge has
-// exactly two faces).
-function fromSnapshot(snapshot) {
+// exactly two faces). Exported for patches.js, which walks each level's topology.
+export function fromSnapshot(snapshot) {
   const { points, faces, creases } = snapshot ?? {};
   if (!Array.isArray(points) || !Array.isArray(faces) || faces.length === 0) {
     fail("expected a cage snapshot { points, faces }");
@@ -106,8 +106,9 @@ function edgeFacesOf({ F, E, faceEdges }, check) {
   return edgeFaces;
 }
 
-// One Catmull-Clark step: the next level's mesh, positions and topology.
-function step(m) {
+// One Catmull-Clark step: the next level's mesh, positions and topology. Exported for
+// patches.js.
+export function step(m) {
   return { ...stepTopology(m), pos: stepPositions(m, m.pos) };
 }
 

@@ -50,7 +50,7 @@ test("a kit reply calls the sink once and resolves; progress reaches onProgress"
   expect(ctl.handleMessage({ type: "progress", phase: "building A", jobId }, onDownload, onKit)).toBe(true);
   expect(onProgress).toHaveBeenCalledWith("building A");
   expect(ctl.handleMessage({ type: "kit", jobId, name: "my-part", entries }, onDownload, onKit)).toBe(true);
-  await expect(done).resolves.toBeUndefined();
+  await expect(done).resolves.toEqual({ notes: [] });
   expect(onKit).toHaveBeenCalledTimes(1);
   expect(onKit).toHaveBeenCalledWith({ entries, name: "my-part" });
   expect(onDownload).not.toHaveBeenCalled();
@@ -83,4 +83,46 @@ test("a kit that cannot be delivered rejects the export instead of hanging", asy
   const onKit = vi.fn(() => { throw new Error("sink failed"); });
   expect(ctl.handleMessage({ type: "kit", jobId: sent[0].msg.jobId, name: "x", entries }, vi.fn(), onKit)).toBe(true);
   await expect(done).rejects.toThrow("sink failed");
+});
+
+// A STEP 3D section with exact sub-parts: the kit message carries `exact` beside `meshes`,
+// and the kit reply's notes resolve the export.
+const MESH = { positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0), indices: Uint32Array.of(0, 1, 2) };
+const NOTE = { part: "whale", kind: "tolerance", message: "Whale is within 0.05 mm of the preview" };
+const flush = () => new Promise((r) => setTimeout(r, 0));
+const STEP_SECTIONS = { "3d": { parts: ["whale"], options: { format: "step" } } };
+
+async function stepKit(overrides) {
+  const { ctl, sent } = setup({ organicFor: () => ["whale"], ...overrides });
+  const done = ctl.exportKit({ sections: STEP_SECTIONS });
+  ctl.handleMessage({ type: "subpart-meshes", jobId: sent[0].msg.jobId, meshes: { whale: MESH } }, vi.fn(), vi.fn());
+  await flush();
+  return { ctl, sent, done };
+}
+
+test("a STEP kit carries exactFor's names as exact; the default carries no exact key", async () => {
+  const exactFor = vi.fn(() => ["whale"]);
+  const { sent } = await stepKit({ exactFor });
+  expect(sent[1].msg).toMatchObject({ type: "export-kit", meshes: { whale: MESH }, exact: ["whale"] });
+  expect(exactFor).toHaveBeenCalledWith({ view: "all", params: { t: 3 }, parts: ["whale"] });
+  const { sent: plain } = await stepKit({});
+  expect(plain[1].msg.type).toBe("export-kit");
+  expect("exact" in plain[1].msg).toBe(false);
+});
+
+test("a kit reply's notes resolve the kit; without notes it resolves { notes: [] }", async () => {
+  const { ctl, sent, done } = await stepKit({ exactFor: () => ["whale"] });
+  ctl.handleMessage({ type: "kit", jobId: sent[1].msg.jobId, name: "x", entries, notes: [NOTE] }, vi.fn(), vi.fn());
+  await expect(done).resolves.toEqual({ notes: [NOTE] });
+  const second = await stepKit({ exactFor: () => ["whale"] });
+  second.ctl.handleMessage({ type: "kit", jobId: second.sent[1].msg.jobId, name: "x", entries }, vi.fn(), vi.fn());
+  await expect(second.done).resolves.toEqual({ notes: [] });
+});
+
+test("a non-STEP kit never asks exactFor and never carries exact", () => {
+  const exactFor = vi.fn(() => ["whale"]);
+  const { ctl, sent } = setup({ organicFor: () => ["whale"], exactFor });
+  ctl.exportKit({ sections: { "3d": { parts: ["whale"], options: { format: "stl" } } } });
+  expect(exactFor).not.toHaveBeenCalled();
+  expect("exact" in sent[0].msg).toBe(false);
 });
