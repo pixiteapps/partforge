@@ -325,7 +325,12 @@ both builds, with `?backend=occt` to force the exact kernel.
    downloaded, on both builds (see "iPhone check"). The forced-OCCT screw does not finish on
    the phone with either build, so it does not block the upgrade; it is tracked separately.
    Optional: the worker heap measured in Web Inspector.
-2. A Firefox and Safari smoke run of an OCCT-routed page and a STEP export.
+2. A Firefox and Safari smoke run of an OCCT-routed page and a STEP export. Done for
+   Chromium 149 and WebKit 26.5 (Playwright, 2026-12-07, on the migration branch): on
+   `filleted-box.html?backend=occt` and `planter.html?backend=occt` each booted OCCT 8,
+   exported an AP242 STEP with one solid, rebuilt after a slider change (the second STEP
+   differs), and logged no errors. Playwright's Firefox would not launch on the test Mac
+   (a graphics crash at start-up), so Firefox is still a manual check.
 3. A cloud bump in a branch, green.
 4. File the two replicad issues (the `importSTL` compound, the freeform-boolean growth).
    Keep `occt-coincidence.js` and `boolean-gate.js` as they are: nothing here makes them
