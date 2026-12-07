@@ -1816,13 +1816,14 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
         partialView = null;
         if (frame && partialCameraKept) { frame = false; framedView = view(); cameraRestored = true; }
       }
-      viewer.showAssembly(needed, { frame });
-      // The first show and every view switch draw the view's lines (with a sub-part on
-      // screen, so the scene can attach beside it); a param change draws them itself.
+      // The first show and every view switch draw the view's lines (only with a sub-part
+      // to show; a param change draws them itself) BEFORE the assembly is shown, so its
+      // framing, floor and contact shadow see this view's lines, not none or the last view's.
       if (lineScene && needed.length && lineView !== view()) {
         lineView = view();
         updateLines();
       }
+      viewer.showAssembly(needed, { frame });
       if (frame) {
         framedView = view();
         // Not on the first show: a restored camera wins over any refit.
@@ -2796,18 +2797,20 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
         .filter((l) => l.mesh && l.mesh.positions.length > 0)
         .map((l) => ({ name: l.name, line: l.line, ...l.mesh, triangles: l.mesh.indices.length / 3, edges: new Float32Array(0), display: l.display }));
     }
-    const captureLinePayloads = (target) => linePayloads(target, params);
     const captureView = async (viewName, opts = {}) => {
       try {
         const target = (viewName && part.views?.[viewName]) ? viewName : resolveDefaultView(part);
-        const subparts = viewSubParts(part, target, params);
+        // The live params are written in place and the build is awaited: the lines are
+        // solved at this copy, the params the pieces were built at.
+        const at = { ...params };
+        const subparts = viewSubParts(part, target, at);
         if (!subparts.length) return null;
-        const meshes = await captureBuild.request({ subparts, view: target, params, backend: backendFor() });
+        const meshes = await captureBuild.request({ subparts, view: target, params: at, backend: backendFor() });
         if (!meshes || !meshes.length) return null; // 4A resolves null on a worker build failure
         // The view's declared lines ride along as display meshes with their own
         // `display` (as `partforge render` draws them); a part with no lines derives
         // nothing extra, and a line that cannot be read is left out.
-        const payloads = normalizeLines(part).length ? [...meshes, ...captureLinePayloads(target)] : meshes;
+        const payloads = normalizeLines(part).length ? [...meshes, ...linePayloads(target, at)] : meshes;
         return viewer.renderMeshPayloads(payloads, { size: 640, quality: 0.8, angle: "iso", ...opts });
       } catch {
         return null; // best-effort: a failed thumbnail never breaks the caller

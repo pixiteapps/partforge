@@ -104,6 +104,15 @@ test("display must be an object with a 0xRRGGBB colour", () => {
   expect(rules({ color: 0xff0000 })).toEqual([]);
 });
 
+test("a line whose mesh name is a sub-part's is a line-bad-source error", () => {
+  const part = swept({ ...concentricCapstan, parts: { ...concentricCapstan.parts, "line:rope": { ...concentricCapstan.parts.drum } } });
+  const f = lineFindings(part);
+  expect(f.map((x) => x.rule)).toEqual(["line-bad-source"]);
+  expect(f[0].severity).toBe("error");
+  expect(f[0].path).toBe("lines.rope");
+  expect(f[0].message).toBe('lines.rope is drawn as a mesh named "line:rope", the name of a sub-part');
+});
+
 test("a part with no lines block yields nothing", () => {
   const { lines: _l, ...noLines } = concentricCapstan;
   expect(lineFindings(noLines)).toEqual([]);

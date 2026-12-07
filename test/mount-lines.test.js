@@ -398,6 +398,38 @@ describe("mount draws a part's declared lines", () => {
     runtime.dispose();
   });
 
+  test("the first show draws the view's lines before the assembly is shown and framed", async () => {
+    const { runtime, v } = await setup(capstanPart(), "assembly");
+    const [scene] = scenes;
+    const firstFramed = v.showAssembly.mock.calls.findIndex(([, o]) => o?.frame);
+    expect(firstFramed).toBeGreaterThanOrEqual(0);
+    expect(scene.update.mock.invocationCallOrder[0]).toBeLessThan(v.showAssembly.mock.invocationCallOrder[firstFramed]);
+    runtime.dispose();
+  });
+
+  test("captureView solves the rope at the params its pieces were built at", async () => {
+    const part = capstanPart();
+    const { runtime, v, w } = await setup(part, "assembly");
+    v.renderMeshPayloads = vi.fn(() => "data:image/jpeg;base64,");
+    const shot = runtime.captureView("assembly");
+    const job = w.postMessage.mock.calls.map(([m]) => m).findLast((m) => m.type === "capture-generate");
+    expect(job.params.motorAngle).toBe(0);
+    // the live params move while the capture's build is out
+    runtime.setParams({ motorAngle: 90 });
+    vi.useRealTimers();
+    const meshes = await gen(part, "assembly", { ...part.defaults });
+    vi.useFakeTimers();
+    w.onmessage({ data: { type: "capture-meshes", jobId: job.jobId, meshes } });
+    await shot;
+    const [payloads] = v.renderMeshPayloads.mock.calls[0];
+    const rope = payloads.find((m) => m.name === "line:rope");
+    const [at0] = lineMeshes(part, "assembly", resolveDerived(part, { ...part.defaults, motorAngle: 0 }));
+    const [at90] = lineMeshes(part, "assembly", resolveDerived(part, { ...part.defaults, motorAngle: 90 }));
+    expect(Array.from(at90.mesh.positions)).not.toEqual(Array.from(at0.mesh.positions));
+    expect(Array.from(rope.positions)).toEqual(Array.from(at0.mesh.positions));
+    runtime.dispose();
+  });
+
   test("a part with no lines creates no line scene and never reaches lineMeshes", async () => {
     lineMeshes.mockImplementation(() => { throw new Error("lineMeshes must not be called"); });
     const part = withBackend(demo);
