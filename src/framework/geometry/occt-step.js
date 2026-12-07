@@ -42,30 +42,30 @@ function srgbChannels(color) {
 export function writeStep(replicad, bodies) {
   const oc = replicad.getOC();
   const r = replicad.GCWithScope();
-  const text = (s) => r(new oc.TCollection_ExtendedString_2(s, true));
+  const text = (s) => r(new oc.TCollection_ExtendedString(s, true));
 
   const doc = new replicad.WrappingObj(new oc.TDocStd_Document(text("XmlOcaf")));
   oc.XCAFDoc_ShapeTool.SetAutoNaming(false);
   const mainLabel = r(doc.wrapped.Main());
-  const shapeTool = oc.XCAFDoc_DocumentTool.ShapeTool(mainLabel).get();
-  const colorTool = oc.XCAFDoc_DocumentTool.ColorTool(mainLabel).get();
+  const shapeTool = oc.XCAFDoc_DocumentTool.ShapeTool(mainLabel);
+  const colorTool = oc.XCAFDoc_DocumentTool.ColorTool(mainLabel);
   for (const { name, shape, color } of bodies) {
     const node = r(shapeTool.NewShape());
     shapeTool.SetShape(node, shape.wrapped);
-    oc.TDataStd_Name.Set_1(node, text(name));
-    const [red, green, blue] = srgbChannels(color).map((v) => oc.Quantity_Color.Convert_sRGB_To_LinearRGB_1(v));
-    colorTool.SetColor_3(node, r(new oc.Quantity_ColorRGBA_5(red, green, blue, 1)), oc.XCAFDoc_ColorType.XCAFDoc_ColorSurf);
+    oc.TDataStd_Name.Set(node, text(name));
+    const [red, green, blue] = srgbChannels(color).map((v) => oc.Quantity_Color.Convert_sRGB_To_LinearRGB(v));
+    colorTool.SetColor(node, r(new oc.Quantity_ColorRGBA(red, green, blue, 1)), oc.XCAFDoc_ColorType.XCAFDoc_ColorSurf);
   }
   shapeTool.UpdateAssemblies();
 
-  // The work session is owned by its Handle (a reference count, shared with the writer),
-  // so only the Handle goes to GC. replicad hands the raw session to GC as well, which
-  // freed it twice once both finalizers ran: OCCT's heap was then corrupt, and a later
-  // export failed with "memory access out of bounds" (test/step-writer-gc-occt.test.js).
+  // The work session is owned by the writer (OCCT 8's binding wraps it in the writer's
+  // Handle, a shared reference count), so it is never handed to GC itself. replicad hands
+  // the raw session to GC as well, which freed it twice once both finalizers ran: OCCT's
+  // heap was then corrupt, and a later export failed with "memory access out of bounds"
+  // (test/step-writer-gc-occt.test.js).
   const session = new oc.XSControl_WorkSession();
-  const sessionHandle = r(new oc.Handle_XSControl_WorkSession_2(session));
-  const writer = r(new oc.STEPCAFControl_Writer_2(sessionHandle, false));
-  oc.Interface_Static.SetIVal("write.surfacecurve.mode", true);
+  const writer = r(new oc.STEPCAFControl_Writer(session, false));
+  oc.Interface_Static.SetIVal("write.surfacecurve.mode", 1);
   oc.Interface_Static.SetIVal("write.precision.mode", 0);
   oc.Interface_Static.SetIVal("write.step.assembly", 2);
   oc.Interface_Static.SetIVal("write.step.schema", 5);
@@ -75,15 +75,16 @@ export function writeStep(replicad, bodies) {
   // SetIVal is a silent no-op. So the first file in a process said AP214 (OCCT's
   // default) over an AP242 body. Re-initialising with a fresh model now stamps
   // the header with the schema the body is written in, on every export.
-  writer.Init(sessionHandle, true);
+  writer.Init(session, true);
   writer.SetColorMode(true);
   writer.SetLayerMode(true);
   writer.SetNameMode(true);
-  const progress = r(new oc.Message_ProgressRange_1());
-  writer.Transfer_1(new oc.Handle_TDocStd_Document_2(doc.wrapped), oc.STEPControl_StepModelType.STEPControl_AsIs, null, progress);
-
+  const progress = r(new oc.Message_ProgressRange());
+  // OCCT 8's binding takes Transfer's multi-file name as a std::string, so the
+  // null that meant "one file" cannot be passed; Perform is Transfer(AsIs, no
+  // multi-file) + Write, which is what this did.
   const filename = "partforge-export.step";
-  if (writer.Write(filename) !== oc.IFSelect_ReturnStatus.IFSelect_RetDone) throw new Error("STEP write failed");
+  if (!writer.Perform(doc.wrapped, filename, progress)) throw new Error("STEP write failed");
   const file = oc.FS.readFile(`/${filename}`);
   oc.FS.unlink(`/${filename}`);
   // OCCT writes the bodies in the order it was given them, which is how the splice finds

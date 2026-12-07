@@ -41,8 +41,8 @@ const EXPORT_JOBS = new Set(["export-stl", "export-step", "export-3mf", "export-
 
 async function occtKernel() {
   const [{ default: opencascade }, wasmUrlMod, replicad, { createOcctKernel }] = await Promise.all([
-    import("replicad-opencascadejs/src/replicad_single.js"),
-    import("replicad-opencascadejs/src/replicad_single.wasm?url"),
+    import("replicad-opencascadejs"),
+    import("replicad-opencascadejs/wasm?url"),
     import("replicad"),
     import("./geometry/occt-backend.js"),
   ]);

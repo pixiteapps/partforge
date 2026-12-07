@@ -44,8 +44,10 @@ const TYPE_OFFSET_IN_HEADER = 4;
 const NAME_OFFSET_IN_TYPE_INFO = 4;
 const MAX_MANGLED_NAME = 128;
 
-// getHeapMax() in the replicad_single glue: the wasm32 build's memory ceiling.
-export const WASM32_HEAP_CEILING_BYTES = 2 ** 31;
+// The replicad_single build's memory ceiling: 2 GB in 0.23 (OCCT 7.6), 4 GB
+// (65536 pages, the wasm32 maximum) in 1.x (OCCT 8) — read off the module's
+// memory section; its initial memory also rose, from 16 MB to 100 MB.
+export const WASM32_HEAP_CEILING_BYTES = 2 ** 32;
 // At or past this share of the ceiling, a throw with no readable type is still
 // called out of memory: nothing else grows a heap to the top of its range.
 const HEAP_CEILING_SHARE = 0.9;
@@ -98,6 +100,22 @@ function readCString(u8, ptr, cap) {
 // without heap views, and never throws.
 export function emscriptenThrowEvidence(module, value) {
   const evidence = {};
+  // OCCT 8 / replicad-opencascadejs 1.x: built with native wasm exceptions
+  // (-fwasm-exceptions). An exception nothing in the WASM catches reaches
+  // JavaScript as a WebAssembly.Exception (no message of its own), and the
+  // glue's getExceptionMessage reads the C++ type AND what() off it — no heap
+  // layout to pin. The HEAP views are not exported by that glue; wasmMemory is.
+  if (typeof WebAssembly !== "undefined" && WebAssembly.Exception && value instanceof WebAssembly.Exception) {
+    const bytes = module?.wasmMemory?.buffer?.byteLength;
+    if (Number.isFinite(bytes)) evidence.heapBytes = bytes;
+    try {
+      const [type, what] = module?.getExceptionMessage?.(value) ?? [];
+      const typeName = demangleClassName(type) ?? (typeof type === "string" && /^[A-Za-z_][A-Za-z0-9_:]{0,127}$/.test(type) ? type : null);
+      if (typeName) evidence.typeName = typeName;
+      if (typeof what === "string" && what.trim()) evidence.message = what.trim().slice(0, 300);
+    } catch { /* not a C++ exception this glue can read */ }
+    return evidence;
+  }
   const u8 = module?.HEAPU8;
   const u32 = module?.HEAPU32;
   if (!(u8 instanceof Uint8Array) || !(u32 instanceof Uint32Array)) return evidence;
@@ -131,11 +149,11 @@ const describeRaw = (err) => {
 // `emscriptenThrowEvidence`'s answer, or nothing.
 export function describeKernelThrow(err, { operation, subject = "the part", evidence = {} } = {}) {
   if (!isOpaqueThrow(err)) return err;
-  const { typeName, heapBytes } = evidence ?? {};
-  let message = "the geometry kernel raised an internal error it could not describe";
+  const { typeName, heapBytes, message: what } = evidence ?? {};
+  let message = what ? "the geometry kernel raised an internal error" : "the geometry kernel raised an internal error it could not describe";
   if (operation) message += ` during ${operation}`;
   const detail = [];
-  if (typeName) detail.push(`C++ exception ${typeName}`);
+  if (typeName) detail.push(`C++ exception ${typeName}${what ? `: ${what}` : ""}`);
   if (Number.isFinite(heapBytes)) detail.push(`kernel heap ${formatBytes(heapBytes)}`);
   message += detail.length ? ` (${detail.join(", ")})` : ` (${describeRaw(err)})`;
   const outOfMemory = typeName

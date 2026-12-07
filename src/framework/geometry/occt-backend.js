@@ -90,7 +90,16 @@ function stlBufferToShape(replicad, arrayBuffer) {
     const reader = r(new oc.StlAPI_Reader());
     const readShape = r(new oc.TopoDS_Shell());
     if (!reader.Read(readShape, fileName)) throw new Error("StlAPI_Reader rejected the mesh");
-    const shapeUpgrader = r(new oc.ShapeUpgrade_UnifySameDomain_2(readShape, true, true, false));
+    // OCCT 8's StlAPI_Reader returns a COMPOUND of unconnected triangle faces where
+    // 7.6 returned one shell with shared edges, so the free-edge gate below saw every
+    // edge as free. Sewing at a tolerance far below the float32 grid the STL carries
+    // restores the shared edges (an open mesh still sews to a shell with free edges,
+    // which the gate refuses as before); the shell is then pulled out of the compound.
+    const sewing = r(new oc.BRepBuilderAPI_Sewing(1e-6, true, true, true, false));
+    sewing.Add(readShape);
+    sewing.Perform(r(new oc.Message_ProgressRange()));
+    const sewn = r(sewing.SewedShape());
+    const shapeUpgrader = r(new oc.ShapeUpgrade_UnifySameDomain(sewn, true, true, false));
     shapeUpgrader.Build();
     const upgradedShape = r(shapeUpgrader.Shape());
     // Watertightness gate. MakeSolid will happily build a "solid" from an OPEN
@@ -108,12 +117,17 @@ function stlBufferToShape(replicad, arrayBuffer) {
     // falls through to a never-set Closed() flag and answers false even when the
     // shape is watertight. Throwing here lands in heightfield's catch, so the
     // author gets the triangle-count-and-`pitch` message, not a raw OCCT error.
-    if (!oc.BRep_Tool.IsClosed_1(upgradedShape)) throw new Error("the sewn shell is not watertight (it has free edges)");
-    const solidSTL = r(new oc.BRepBuilderAPI_MakeSolid_1());
+    if (!oc.BRep_Tool.IsClosed(upgradedShape)) throw new Error("the sewn shell is not watertight (it has free edges)");
+    const solidSTL = r(new oc.BRepBuilderAPI_MakeSolid());
     // Shell_1 returns a distinct embind handle with its own .delete(), so it is
     // registered like every other intermediate. Safe: Add() copies the shell into
     // the builder before gc() runs.
-    solidSTL.Add(r(oc.TopoDS.Shell_1(upgradedShape)));
+    const shells = r(new oc.TopExp_Explorer(upgradedShape, oc.TopAbs_ShapeEnum.TopAbs_SHELL, oc.TopAbs_ShapeEnum.TopAbs_SHAPE));
+    if (!shells.More()) throw new Error("the sewn mesh has no shell");
+    const shell = r(oc.TopoDS.Shell(shells.Current()));
+    shells.Next();
+    if (shells.More()) throw new Error("the mesh sews into more than one shell");
+    solidSTL.Add(shell);
     const asSolid = r(solidSTL.Solid());
     return replicad.cast(asSolid);
   } finally {
@@ -836,11 +850,11 @@ export function createOcctKernel(replicad) {
     if (!oc) return "not a valid solid";   // no raw instance: nothing exact was built to judge
     const E = oc.TopAbs_ShapeEnum;
     if (!shape || shape.IsNull() || shape.ShapeType() !== E.TopAbs_COMPOUND) return solidProblem(oc, shape);
-    const loose = new oc.TopExp_Explorer_2(shape, E.TopAbs_FACE, E.TopAbs_SOLID);
+    const loose = new oc.TopExp_Explorer(shape, E.TopAbs_FACE, E.TopAbs_SOLID);
     try { if (loose.More()) return "not a valid solid"; } finally { loose.delete(); }
     // Each solid is judged alone, so a compound of overlapping solids passes: the volume
     // gate in export-models.js (buildStepFile) is the guard against that.
-    const solids = new oc.TopExp_Explorer_2(shape, E.TopAbs_SOLID, E.TopAbs_SHAPE);
+    const solids = new oc.TopExp_Explorer(shape, E.TopAbs_SOLID, E.TopAbs_SHAPE);
     try {
       let n = 0;
       for (; solids.More(); solids.Next()) {

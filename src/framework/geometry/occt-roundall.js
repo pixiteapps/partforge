@@ -41,7 +41,7 @@ const ARC_VARIANTS = VARIANTS.filter((v) => v.join === "arc");
 function offsetStep(replicad, topoOwner, off, vol, variants = VARIANTS) {
   const oc = replicad.getOC();
   const tryOffset = (topo, offset, v) => {
-    const progress = new oc.Message_ProgressRange_1();
+    const progress = new oc.Message_ProgressRange();
     const mk = new oc.BRepOffsetAPI_MakeOffsetShape();
     try {
       mk.PerformByJoin(topo, offset, 1e-6,

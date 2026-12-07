@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 let failures = 0;
 let boots = 0;
-vi.mock("replicad-opencascadejs/src/replicad_single.js", () => ({
+vi.mock("replicad-opencascadejs", () => ({
   default: async () => {
     boots++;
     if (failures > 0) {
@@ -15,7 +15,7 @@ vi.mock("replicad-opencascadejs/src/replicad_single.js", () => ({
     return {};
   },
 }));
-vi.mock("replicad-opencascadejs/src/replicad_single.wasm?url", () => ({ default: "occt.wasm" }));
+vi.mock("replicad-opencascadejs/wasm?url", () => ({ default: "occt.wasm" }));
 vi.mock("replicad", () => ({ setOC: () => {} }));
 vi.mock("../src/framework/geometry/occt-backend.js", () => ({ createOcctKernel: () => ({}) }));
 
