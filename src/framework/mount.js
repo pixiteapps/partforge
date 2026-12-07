@@ -294,7 +294,7 @@ export function makeHandle({ ready, dispose, viewer, setParams, whenSettled, lis
     describeKit,
     exportKit,
     // Pay the exact kernel's cold boot ahead of an export. STEP is pinned to
-    // OCCT, whose ~11 MB WASM loads on its first job, so a Manifold-previewed
+    // OCCT, whose ~23 MB WASM loads on its first job, so a Manifold-previewed
     // part's STEP export otherwise pays that boot inside the export itself.
     // Call this when an export becomes likely (a download dialog opening) to
     // move the wait off the moment the user asked for a file. Best-effort:

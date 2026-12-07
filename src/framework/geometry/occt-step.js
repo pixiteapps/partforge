@@ -1,5 +1,6 @@
-// STEP writer for the OCCT backend: replicad 0.23.1's `exportSTEP` (and the
-// `createAssembly` it calls), changed in how each body's colour is made and in
+// STEP writer for the OCCT backend: replicad's `exportSTEP` (taken from 0.23.1, on
+// OCCT 8's bindings since replicad 1.2.1) and the
+// `createAssembly` it calls, changed in how each body's colour is made and in
 // when the writer's model is made (so every file's header names AP242; below).
 //
 // replicad gets colour wrong twice. A body with no colour is painted its default
@@ -23,7 +24,9 @@
 // and freeing the handle too would destroy it twice.
 //
 // A body may instead carry a `mesh` ({ positions, indices }: an organic sub-part Manifold
-// meshed). OCCT 7.6 cannot write tessellated geometry, so its `shape` is a small
+// meshed). OCCT 8 can write tessellated geometry, but only from a face that carries a
+// triangulation, and this build binds neither BRep_Builder nor RWStl to make one from
+// JavaScript (docs/research/occt8-spike.md). So its `shape` is a small
 // stand-in that OCCT writes with the body's name and colour, and step-tessellated.js then
 // turns the stand-in into an AP242 tessellated solid in the written text.
 import { NO_MATERIAL_COLOR } from "../materials/resolve.js";

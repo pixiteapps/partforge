@@ -1,0 +1,25 @@
+{
+  "date": "2026-12-06T21:36:57.858Z",
+  "node": "v24.16.0",
+  "platform": "darwin-arm64",
+  "results": {
+    "coincidentReplicad": {
+      "runs": 1,
+      "ok": 1,
+      "timedOut": false,
+      "case": "coincidentReplicad",
+      "versions": {
+        "replicad": "0.23.1",
+        "oc": "0.23.0"
+      },
+      "ms": 65084.663959,
+      "heapBefore": 16777216,
+      "heapAfter": 539820032,
+      "volume": 2615.366588493226,
+      "rss": 682852352,
+      "msAll": [
+        65085
+      ]
+    }
+  }
+}

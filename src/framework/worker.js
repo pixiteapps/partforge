@@ -1,6 +1,6 @@
 // Worker runtime shared by every part. The host spawns this entry twice, named
 // "manifold" (preview + STL) and "occt" (STEP), via the Worker `name` option.
-// Each instance lazily imports only its own backend, so OCCT's ~11 MB WASM loads
+// Each instance lazily imports only its own backend, so OCCT's ~23 MB WASM loads
 // only in the worker that needs it, and only on first use.
 //
 // runWorker() returns a rebind handle — { setPart(newPart) } — so a host that
@@ -91,7 +91,7 @@ export function runWorker(part, opts = {}) {
       () => postMessage({ type: "ready" }),
     );
   } else {
-    // OCCT boots lazily (its ~11 MB WASM loads on the first job), but the worker can
+    // OCCT boots lazily (its ~23 MB WASM loads on the first job), but the worker can
     // accept jobs as soon as its module graph is up — messages queue in the port.
     // EVERY worker must post ready: mount gates the first generate on it, so if only
     // the manifold worker signalled, boot would silently depend on the manifold
@@ -115,7 +115,7 @@ export function runWorker(part, opts = {}) {
     if (!occt) {
       // Feedback during cold boot — and CORRELATED, because for a Manifold-previewed
       // part this boot IS the STEP export: backendForFormat pins STEP to OCCT, so the
-      // export is the session's first OCCT job and pays the whole ~11 MB WASM load.
+      // export is the session's first OCCT job and pays the whole ~23 MB WASM load.
       // export-controller claims replies by jobId, so an unstamped message here is
       // dropped and a headless exportParts() caller shows no progress at all for the
       // one phase that can outlast its timeout. Jobs with no jobId (the in-page export
@@ -174,8 +174,8 @@ export function runWorker(part, opts = {}) {
           // Carry the job's jobId when it has one (capture/export are correlated by it):
           // a boot failure hitting kernelFor here must reach the right controller, or a
           // correlated caller (captureView, exportParts) would hang instead of settling.
-          // A bare number (an uncaught C++ exception out of the kernel) is given
-          // words here too, exactly as jobs.js does for a build.
+          // An uncaught C++ exception out of the kernel (a WebAssembly.Exception with
+          // no message) is given words here too, exactly as jobs.js does for a build.
           const err = describeKernelThrow(thrown, { evidence: kernel?._throwEvidence?.(thrown) });
           const jobId = job.data?.jobId;
           postMessage({ type: "error", message: String(err?.message || err), ...(jobId != null ? { jobId } : {}) });
@@ -198,7 +198,7 @@ export function runWorker(part, opts = {}) {
     // Lint is geometry-free by construction, so answer it before touching — or
     // booting — a kernel. handle() in jobs.js takes an already-booted kernel, and
     // the pump awaits that boot, so routing lint through the queue would drag in
-    // OCCT's ~11 MB WASM to run a check that never calls the kernel at all.
+    // OCCT's ~23 MB WASM to run a check that never calls the kernel at all.
     if (e.data?.type === "lint") {
       // `vectorDocs` is what the two document-dependent vector rules need —
       // vector-size-missing (does this file's `units` require a size?) and

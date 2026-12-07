@@ -71,7 +71,8 @@ let stlSeq = 0;
 // Binary STL ArrayBuffer -> replicad Solid, SYNCHRONOUSLY. This is replicad's own
 // `importSTL` body with the `await blob.arrayBuffer()` removed (we already hold an
 // ArrayBuffer from meshToStl) — verified against replicad 0.23.1 by the plan's
-// Task 1 probe at every grid size up to 81,590 triangles. Synchronous matters:
+// Task 1 probe at every grid size up to 81,590 triangles, plus the sewing step OCCT 8
+// needs (below). Synchronous matters:
 // `build(k, p, d)` is a synchronous pure function, so a part author cannot await,
 // and the Manifold backend's `heightfield` is synchronous too.
 //
@@ -943,8 +944,8 @@ export function createOcctKernel(replicad) {
       if (error) { imports.set(name, { error, digest }); return; }
       // A STEP the reader refuses, or an OCCT exception out of its transfer,
       // leaves here labelled with the import's name and size. The latter
-      // reaches JavaScript as a bare number from this exception-less build
-      // (kernel-error.js), and the heap is read for its C++ type BEFORE
+      // reaches JavaScript as a WebAssembly.Exception with no message
+      // (kernel-error.js), and its C++ type and what() are read BEFORE
       // anything else runs on the kernel.
       let shape;
       try { shape = await importSTEP(new Blob([step])); }
