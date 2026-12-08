@@ -4386,7 +4386,11 @@ or whose `views: []` shows it in no view —
 moves with a slider or number param and no sweep moves it in a view the line shows in; the
 hint gives the sweep and a `lineDrift` gate —
 [line-unswept](ERROR-PATTERNS.md#line-unswept)). An unswept line is only a warning: it never
-withholds `verify.ok`.
+withholds `verify.ok`. A line may also name `clearance` (mm, at least 0) and `allow` (the
+sub-parts it runs on, keys of `parts`), which `line-bad-source` checks too, and `line-unchecked-contacts`
+(a warning: the line shows among other pieces, the part declares sweeps and no
+`verify.expect._view.lineContacts` gates them —
+[line-unchecked-contacts](ERROR-PATTERNS.md#line-unchecked-contacts)) points at the gate.
 
 **Drawing.** A readable line is drawn as a tube: 12 sides, the rope's diameter. Set its colour
 with `display: { color: 0xc8a96e }` on the entry (a 0xRRGGBB integer, the same as a sub-part's

@@ -4,7 +4,7 @@
 // block: what cannot be read is reported, or skipped.
 import { err, warn } from "./finding.js";
 import { normalizeLines, readLine } from "../lines/read.js";
-import { resolveParams } from "../part-model.js";
+import { exportSubParts, resolveParams } from "../part-model.js";
 import { rangesOf } from "../pose/param-solve.js";
 import { continuousKeys, coveredParams, readSweeps } from "../collide/motion-coverage.js";
 
@@ -72,6 +72,22 @@ function badSource({ part, d, deriveError }) {
     if (isPlainObject(part?.parts) && Object.hasOwn(part.parts, `line:${name}`)) {
       out.push(err("line-bad-source", `lines.${name} is drawn as a mesh named "line:${name}", the name of a sub-part`,
         `Rename the line or the sub-part "line:${name}": a line's tube takes the name \`line:<its name>\` in the viewer and in a preview file, where a second mesh of that name makes \`exportPreview()\` throw.`, path));
+    }
+    if (e.clearance !== undefined && !(isNum(e.clearance) && e.clearance >= 0)) {
+      out.push(err("line-bad-source", `lines.${name}.clearance is ${show(e.clearance)}, not a number of at least 0`,
+        "`clearance` (optional, mm) is how close the rope may come to a piece before it counts as touching: a finite number from 0 up, e.g. `clearance: 0.5`; leave it out for 0.", path));
+    }
+    if (e.allow !== undefined) {
+      if (!Array.isArray(e.allow) || e.allow.some((a) => typeof a !== "string")) {
+        out.push(err("line-bad-source", `lines.${name}.allow is not an array of sub-part names`,
+          "`allow` (optional) lists the sub-parts the line may touch, by their keys of `parts`: `allow: [\"drum\", \"pulley\"]`.", path));
+      } else if (isPlainObject(part?.parts)) {
+        for (const a of e.allow) {
+          if (Object.hasOwn(part.parts, a)) continue;
+          out.push(err("line-bad-source", `lines.${name}.allow names ${show(a)}, which is not a sub-part of the part`,
+            `Every name in a line's \`allow\` must be a key of \`parts\` (${Object.keys(part.parts).map((x) => JSON.stringify(x)).join(", ") || "none declared"}); fix the spelling or remove it.`, path));
+        }
+      }
     }
     // a derive that throws is derive-throws' to report: d is then {} and every source reads as missing
     if (deriveError) continue;
@@ -146,8 +162,36 @@ function unswept({ part, p, d, deriveError }) {
   return out;
 }
 
+function unchecked({ part, p }) {
+  if (!isPlainObject(part?.views) || !isPlainObject(part?.parts)) return [];
+  const lines = normalizeLines(part);
+  if (!lines.length) return [];
+  const sweeps = part.verify?.sweeps;
+  if (!isPlainObject(sweeps) || !Object.keys(sweeps).length) return [];
+  const expect = part.verify?.expect;
+  if (isPlainObject(expect) && isPlainObject(expect._view) && expect._view.lineContacts !== undefined) return [];
+  const out = [];
+  for (const decl of lines) {
+    const others = [];
+    for (const view of Object.keys(part.views)) {
+      if (decl.views != null && !decl.views.includes(view)) continue;
+      let names = [];
+      try { names = exportSubParts(part, view, p); } catch { /* skipped */ }
+      for (const n of names) if (!decl.allow.includes(n) && !others.includes(n)) others.push(n);
+    }
+    if (!others.length) continue;
+    out.push(warn("line-unchecked-contacts",
+      `line "${decl.name}" runs among ${others.map((n) => JSON.stringify(n)).join(", ")} and no \`lineContacts\` expectation checks that it clears them`,
+      "Add verify.expect._view: { lineContacts: 0 } so a rope that touches a piece it does not run on fails verify. List the pieces the line runs on (a drum, a pulley) in the line's `allow` so they do not count.",
+      "verify.expect._view"));
+  }
+  return out;
+}
+
 export const LINE_RULES = [
   { id: "line-bad-source", run: badSource },
   // A warning, never an error: a moving line with no sweep is unchecked, not broken.
   { id: "line-unswept", run: unswept },
+  // Also a warning: a line among other pieces with sweeps declared, but nothing gating its contacts.
+  { id: "line-unchecked-contacts", run: unchecked },
 ];

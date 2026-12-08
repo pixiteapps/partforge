@@ -110,6 +110,7 @@ const BASELINE_IDS = [
   "line-contacts",
   "line-bad-source",
   "line-unswept",
+  "line-unchecked-contacts",
 ];
 
 const entries = parsePatterns(doc);

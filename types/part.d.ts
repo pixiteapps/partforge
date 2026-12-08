@@ -1123,6 +1123,10 @@ export interface LineDecl {
   on: string;
   line?: string;
   views?: string[];
+  /** How close (mm, at least 0, default 0) the line may come to a piece before it counts as touching. */
+  clearance?: number;
+  /** Sub-parts the line may touch (the pieces it runs on), by their keys of `parts`. */
+  allow?: string[];
   /** How the line is drawn. `color` is a 0xRRGGBB integer, like a sub-part's `display.color`. */
   display?: { color?: number };
 }

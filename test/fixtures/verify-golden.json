@@ -327,6 +327,17 @@
             "status": "pass",
             "pass": true,
             "message": "0 == 0"
+          },
+          {
+            "scope": "view",
+            "subpart": null,
+            "metric": "lineContacts",
+            "kind": "gate",
+            "expr": "0",
+            "actual": 0,
+            "status": "pass",
+            "pass": true,
+            "message": "0 == 0"
           }
         ]
       }
@@ -335,8 +346,8 @@
     "warnings": [],
     "costs": [],
     "unevaluated": [],
-    "declared": 2,
-    "evaluated": 2
+    "declared": 3,
+    "evaluated": 3
   },
   "demo.js#spacer": {
     "ok": true,

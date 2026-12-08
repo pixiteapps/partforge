@@ -64,13 +64,14 @@ export default {
   },
   views: { assembly: { label: "Assembly" } },
   // The rope, read off derive().drive.lineInfo(): measure().lines, and each sweep row's `lines`.
-  lines: { rope: { on: "drive" } },
+  // `allow` lists the pieces the rope runs on, so only a third piece it touches would count.
+  lines: { rope: { on: "drive", allow: ["drum", "pulley"] } },
   probes: { rope: (k, p, d) => d.drive.report() },
   // Over the motor's whole range: the flanges never touch (1 mm apart across the axis), and
   // the rope's length moves by less than 0.2 mm.
   verify: {
     sweeps: { drive: { param: "motorAngle" } },
-    expect: { _view: { lineDrift: "<=0.2", sweepContacts: 0 } },
+    expect: { _view: { lineDrift: "<=0.2", sweepContacts: 0, lineContacts: 0 } },
   },
   handles: {
     drum: { on: "drive", at: "drum.rim", params: ["motorAngle"], drag: "rotary", label: "Motor drum", showOn: "drum" },
