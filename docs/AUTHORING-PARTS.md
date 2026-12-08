@@ -404,6 +404,11 @@ Rules (all lint-enforced):
   declares a `camera` cue will sweep the camera away from the user's
   persisted framing on every page load, so choose cues for autoplay
   deliberately — the shipped example's `cycle` animation has none.
+  The opening view's autoplay animation also decides the pose the part is
+  first BUILT in: its first frame's params are written before the first build,
+  so the part appears in the pose the animation starts from, not in its saved
+  values (Reset and Stop put those back). Make the first frame a pose you are
+  happy to show while the part loads.
 - A cached preview (partforge/gltf) bakes the view's `autoplay` animation by
   default, but a host may bake any animation of the view by name
   (`samplePreviewAnimation(part, view, params, { buildReads, animation: "open" })`,
