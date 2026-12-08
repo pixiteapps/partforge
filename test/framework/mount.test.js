@@ -2210,6 +2210,44 @@ test("autoplay still fires on first show when the first build errored", () => {
   handle.dispose();
 });
 
+// A cached preview is drawn at the opening autoplay's first frame
+// (openingParams), and autoplay itself starts from that frame. The first live
+// build must be made there too: built at the saved params instead, every piece
+// jumped from the preview's pose to the saved one as it landed, then jumped
+// back when autoplay started.
+test("the first build is made at the opening autoplay's first frame", () => {
+  const part = makeAnimatedPart();
+  part.views.main.animations.grow.autoplay = true;
+  part.views.main.animations.grow.tracks = { h: [[0, 7], [1, 10]] }; // saved h is 4
+  const { workers, createWorker } = makeWorkers();
+  const handle = mount(part, { createWorker, elements: makeElements() });
+  const generates = () => workers.manifold.postMessage.mock.calls.map((c) => c[0]).filter((m) => m?.type === "generate");
+
+  workers.manifold.onmessage({ data: { type: "ready" } });
+  expect(generates()).toHaveLength(1);
+  expect(generates()[0].params.h).toBe(7);
+  // An ordinary first build: the two-stage delivery is not turned off as if
+  // playback were already running.
+  expect(generates()[0].provisional).toBeUndefined();
+
+  workers.manifold.onmessage({ data: { type: "meshes", meshes: [{ name: "body" }], ms: 5 } });
+  expect(handle.animation.state()).toMatchObject({ status: "playing", t: 0 });
+  handle.animation.stop(); // Reset puts the saved value back
+  expect(generates().at(-1).params.h).toBe(4);
+  handle.dispose();
+});
+
+test("with no autoplay the first build is made at the saved params", () => {
+  const part = makeAnimatedPart();
+  part.views.main.animations.grow.tracks = { h: [[0, 7], [1, 10]] };
+  const { workers, createWorker } = makeWorkers();
+  const handle = mount(part, { createWorker, elements: makeElements() });
+  workers.manifold.onmessage({ data: { type: "ready" } });
+  const generate = workers.manifold.postMessage.mock.calls.map((c) => c[0]).find((m) => m?.type === "generate");
+  expect(generate.params.h).toBe(4);
+  handle.dispose();
+});
+
 // Animations are view-owned, so mount's tab onChange has to hand the outgoing
 // view's animation back — animCtl.viewChanged() — BEFORE anything reads params
 // again. Deleting that one call left the whole suite green: the driver kept

@@ -10,7 +10,7 @@
 // itself in a view that declares none, and every view switch resets the
 // outgoing animation first (see viewChanged). The host owns which view is
 // active — getView() is the driver's only window onto it.
-import { viewAnimations, createPlayback, stepIndexAt, cameraPoseAt } from "./animation.js";
+import { viewAnimations, createPlayback, stepIndexAt, cameraPoseAt, evaluate } from "./animation.js";
 import { createInfoPopover, attachInfo } from "./controls.js";
 import { stageClearFor } from "./stage-clear.js";
 
@@ -186,6 +186,10 @@ function textSetter(element) {
 
 export function attachAnimationControls(viewer, part, {
   container, applyValues, getParamValues, getView,
+  // primeOpening's write: the opening frame's params before the first build, as a
+  // plain param change rather than a playback frame (mount does not stamp it as
+  // playback, so the first build stays an ordinary one). Defaults to applyValues.
+  primeValues = applyValues,
   // Called with `true` when the bar has run out of room beside the bottom-right
   // cluster and has started capping its own width (see isCrowded below), and
   // with `false` when it has not — on CHANGE only. mount uses it to stand the
@@ -908,6 +912,31 @@ export function attachAnimationControls(viewer, part, {
       syncStructure();
       invalidateUi();
       if (current) syncUi();
+    },
+    // Mount calls this once, before the first build: when the opening view's
+    // autoplay is still to come, its FIRST FRAME's params are written now, so
+    // the first build is made in the pose playback will start from — the pose a
+    // cached preview is drawn in too (preview-pose.js's openingParams). Built
+    // at the saved params instead, each piece jumped to the saved pose as it
+    // landed and back again when autoplay started. Only params: no camera cue
+    // (the opening camera is mount's), no opacity, no floor hold. The values
+    // the prime replaced are the snapshot, so Reset, Stop and a view switch
+    // give them back; playback stays idle at t = 0 for autoplayKick to start.
+    primeOpening() {
+      if (opening !== "waiting" || !autoplayArmed) return;
+      const target = autoplayFor(getView());
+      if (!target) return;
+      if (current !== target) selectAnimation(target.name);
+      if (current !== target) return;
+      try {
+        const { values } = evaluate(current, 0);
+        if (!Object.keys(values).length) return;
+        if (snapshot == null) snapshot = getParamValues(current.trackedKeys);
+        primeValues(values);
+        syncUi();
+      } catch (err) {
+        warnFrameFailure(err);
+      }
     },
     // Mount calls this on first ready and on every view/tab switch — it plays
     // the ACTIVE view's autoplay animation, if that view declares one.
