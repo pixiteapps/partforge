@@ -843,7 +843,10 @@ the installed package, so let the publish finish before bumping the dep there.
   `oracle/line-contacts.js` reads the tube against the view's pieces (every in-view sub-part
   with a mesh, `reference` and `exportable: false` included, less `allow`) through
   `collide/world.js`, at the pose (`measure().lines[i].clearance`, `contact`) and at the 33
-  sweep samples (`minClearance`, `contacts`, `clearanceSamples`); it is imported only from
+  sweep samples (`minClearance`, `contacts`, `clearanceSamples`; `runSweeps` runs these
+  clearance walks after every row's length readings, on their own `LINE_CLEARANCE_BUDGET_MS`
+  with the length budget's end, so they never starve a length reading, and frees the pieces
+  kept for them in its `finally`); it is imported only from
   `oracle/measure.js` and `oracle/sweep.js`, never from lint or the worker's eager closure.
   The core `lineContacts` gate counts the (line, piece) pairs in contact (`lineContacts: 0`,
   a bare value: the assertion DSL has no `"==0"`); a `clearanceError` withholds it unless a

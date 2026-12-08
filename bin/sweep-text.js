@@ -15,7 +15,8 @@ const moreText = (n) => (n > 0 ? ` (+${n} more)` : "");
  * sweep) the contact-free range; or why it stopped short. Then each declared line's drift
  * along the motion (`, rope drift 0.03mm`, or `, rope unreadable`).
  */
-// The first piece a line touched along the motion, with the motion value: `, rope touches post at 41.5`.
+// The nearest piece a line touched along the motion (contacts are nearest first), with the motion
+// value where it came nearest: `, rope touches post at 41.5`.
 const touchText = (l) => (l.contacts?.length ? `, ${l.name} touches ${l.contacts[0].b} at ${+l.contacts[0].value.toFixed(2)}` : "");
 export function sweepText(s) {
   const lines = (s.lines ?? []).map((l) => (l.error ? `, ${l.name} unreadable` : `, ${l.name} drift ${mm(l.drift)}${touchText(l)}`));

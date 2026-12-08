@@ -4,7 +4,7 @@
 // block: what cannot be read is reported, or skipped.
 import { err, warn } from "./finding.js";
 import { normalizeLines, readLine } from "../lines/read.js";
-import { exportSubParts, resolveParams } from "../part-model.js";
+import { viewSubParts, resolveParams } from "../part-model.js";
 import { rangesOf } from "../pose/param-solve.js";
 import { continuousKeys, coveredParams, readSweeps } from "../collide/motion-coverage.js";
 
@@ -16,7 +16,7 @@ const POINT_EPS = 1e-6;
 // Where along each continuous control's range a param is sampled (fractions of the range).
 const SAMPLES = [0, 0.5, 1];
 
-const BLOCK_SHAPE = "Declare each line as `lines: { rope: { on: \"drive\" } }`: `on` names a key of `derive`'s output whose value has `lineInfo()` (a `capstan` from `partforge/mechanisms`), `line` picks one of its lines (default: the entry's own name), `views` (optional) lists the views it shows in, and `display: { color: 0xRRGGBB }` (optional) sets its colour.";
+const BLOCK_SHAPE = "Declare each line as `lines: { rope: { on: \"drive\" } }`: `on` names a key of `derive`'s output whose value has `lineInfo()` (a `capstan` from `partforge/mechanisms`, or a `line()` from `partforge/lines`), `line` picks one of its lines (default: the entry's own name), `views` (optional) lists the views it shows in, `display: { color: 0xRRGGBB }` (optional) sets its colour, `clearance` (optional, mm, default 0) is how close it may come to a piece, and `allow` (optional) lists the sub-parts it runs on (a drum, a pulley), which its clearance ignores.";
 
 const show = (v) => (typeof v === "string" ? JSON.stringify(v) : JSON.stringify(v) ?? String(v));
 
@@ -176,7 +176,8 @@ function unchecked({ part, p }) {
     for (const view of Object.keys(part.views)) {
       if (decl.views != null && !decl.views.includes(view)) continue;
       let names = [];
-      try { names = exportSubParts(part, view, p); } catch { /* skipped */ }
+      // every in-view sub-part, reference and non-exportable ones too, as the oracle reads
+      try { names = viewSubParts(part, view, p); } catch { /* skipped */ }
       for (const n of names) if (!decl.allow.includes(n) && !others.includes(n)) others.push(n);
     }
     if (!others.length) continue;

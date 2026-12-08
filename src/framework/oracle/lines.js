@@ -29,6 +29,14 @@ export const LINE_SWEEP_SAMPLES = 33;
  */
 export const LINE_SWEEP_BUDGET_MS = 2000;
 /**
+ * The clearance walks' own time budget per measure() call (ms): the time spent reading each
+ * line's clearance to the pieces along every sweep (sweep.js lineClearances). The walks run
+ * after every row's length readings, on this budget, never on LINE_SWEEP_BUDGET_MS, so they
+ * cannot starve a length reading; a walk it stops is `clearanceError: "timeout"`, which can
+ * only withhold lineContacts. Made by lineBudget, with the same hard `end` as the length budget.
+ */
+export const LINE_CLEARANCE_BUDGET_MS = 2000;
+/**
  * How far past the sweeps' deadline a line pass may run (ms). measure() and verify's other
  * views each end their line pass at `deadline + LINE_GRACE_MS`, one instant for both, so
  * an inspect's line readings finish inside REPORT_SHARE_MS plus this (6 + 1 s, under
@@ -74,7 +82,8 @@ class LineTimeout extends Error {}
  * the BVH): `minClearance` (`{ distance, b, at, value }` or null), `contacts` (`[{ b,
  * distance, at, value }]`, one per piece in contact, at most LINE_CONTACTS_MAX, with
  * `contactsCapped: true` past it), `clearanceSamples`, and `clearanceError` when the
- * reading stopped ("timeout" for this budget).
+ * reading stopped ("timeout" for the clearance walks' own budget, LINE_CLEARANCE_BUDGET_MS:
+ * they run after every row's length readings, so they never spend this one).
  */
 export function sweepLines(part, view, motion, decls = linesInView(part, view), { budget = lineBudget() } = {}) {
   return budget.run((over) => {

@@ -47,7 +47,11 @@ export function readLine(d, decl) {
   if (info?.kind !== "partforge.lines") fail(`derive().${decl.on}.lineInfo() is not a partforge.lines description`);
   const lines = info.lines;
   const l = isObj(lines) && Object.hasOwn(lines, decl.line) ? lines[decl.line] : null;
-  if (!isObj(l)) fail(`derive().${decl.on} has no line "${decl.line}"`);
+  if (!isObj(l)) {
+    // name what the source does hold: line() defaults its name to "line", an entry its `line` to the entry's name
+    const names = isObj(lines) ? Object.keys(lines) : [];
+    fail(`derive().${decl.on} has no line "${decl.line}" (${names.length ? `it has: ${names.map((n) => JSON.stringify(n)).join(", ")}` : "it has none"})`);
+  }
   const length = num(l.length);
   if (length == null) fail(`derive().${decl.on} line "${decl.line}" has no length`);
   return {

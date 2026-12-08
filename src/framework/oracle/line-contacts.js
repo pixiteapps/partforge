@@ -1,7 +1,8 @@
 // How close a declared line comes to the part's pieces (spec
 // 2026-11-20-lines-rope-and-cable-design.md, phase 3c): the line's tube (radius d / 2) against
 // each piece's mesh, placed by the caller's matrices. Read at the measured pose by measure()
-// and at each line sample of a sweep by sweep.js.
+// and at each line sample of a sweep by sweep.js, whose clearance walks run after every row's
+// length readings, on their own budget (oracle/lines.js LINE_CLEARANCE_BUDGET_MS).
 //
 // Reaches the BVH through collide/world.js, so it is imported only from oracle/sweep.js and
 // oracle/measure.js (both loaded lazily by the worker), never from oracle/lines.js, lint or

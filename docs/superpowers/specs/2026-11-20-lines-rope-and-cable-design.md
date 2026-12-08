@@ -380,9 +380,10 @@ eight decisions, as built:
    refinement between samples. The pose reading keeps the nearest piece only. A tube
    wholly inside a piece reads a positive gap (the distance is between surfaces). A sweep that
    rebuilds geometry checks the line against the rebuilt meshes at its rebuild steps.
-7. **Budget.** Contact queries charge the line pass's budget, `LINE_SWEEP_BUDGET_MS`, after the
-   length readings. A reading the budget stops carries `clearanceError: "timeout"` (what it
-   read stays). `clearanceError` withholds `lineContacts` unless a contact was already found,
+7. **Budget.** The clearance walks run after every sweep row's length readings, in a second
+   pass, on their own budget, `LINE_CLEARANCE_BUDGET_MS` (2000 ms), with the same hard end as
+   the length budget (`LINE_SWEEP_BUDGET_MS`), so clearance work never times a length reading
+   out. A walk the budget stops carries `clearanceError: "timeout"` (what it read stays). `clearanceError` withholds `lineContacts` unless a contact was already found,
    which then fails the gate.
 8. **Closed loops that are not flat.** `tubeMesh` spreads the parallel-transport holonomy
    over the rings of a closed loop, so the last ring meets the first without a twist.
@@ -400,7 +401,7 @@ Deviations from the plan, and details:
   WHOLE line (spans plus wraps) is shortest, which a per-span choice cannot see. It is
   stateless. A `lead` couples spans only through the next drum's entry, so an open line is
   exact in one pass and a loop sweeps until no angle moves more than `TAUT_TOL_DEG`;
-  `TAUT_MAX_ITER` now only bounds a leaded closed loop's sweeps.
+  `TAUT_MAX_ITER` bounds every closed loop's sweeps; only a lead makes more than two.
 - **Known limits (the solver's header comment).** A window of reachable angles narrower than
   a scan step can be missed when the sampled shortfall does not point to it. The shortest
   line is genuinely discontinuous where a pair's spans are born (a fold), where a window

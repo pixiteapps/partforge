@@ -68,7 +68,9 @@ export default {
   lines: { rope: { on: "drive", allow: ["drum", "pulley"] } },
   probes: { rope: (k, p, d) => d.drive.report() },
   // Over the motor's whole range: the flanges never touch (1 mm apart across the axis), and
-  // the rope's length moves by less than 0.2 mm.
+  // the rope's length moves by less than 0.2 mm. `lineContacts: 0` queries nothing here (both
+  // pieces are in `allow`): it documents the declaration, and a third piece added later would be
+  // gated; test/fixtures/line-contacts-fixture.js is what exercises a real reading.
   verify: {
     sweeps: { drive: { param: "motorAngle" } },
     expect: { _view: { lineDrift: "<=0.2", sweepContacts: 0, lineContacts: 0 } },

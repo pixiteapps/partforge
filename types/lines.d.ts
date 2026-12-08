@@ -22,12 +22,14 @@ export interface LineRope {
 export interface LineAnchor {
   kind: "anchor";
   at: Point3;
+  /** Keys the handle point `<name>`: no ".", and used by one element of `through` only. */
   name?: string;
 }
 
 /** A cylinder the line wraps. Radii are the groove radii the rope sits on. */
 export interface LineDrum {
   kind: "drum";
+  /** Keys the handle point `<name>.center` and the axis `<name>`: no ".", and used by one element of `through` only. */
   name?: string;
   center: Point3;
   /** Default [0, 0, 1]. Drums may sit on different axes. */
@@ -35,18 +37,22 @@ export interface LineDrum {
   radius: number;
   /** The way the rope goes round, seen from the tip of the axis. */
   side: "ccw" | "cw";
-  /** Axial advance per turn. */
+  /** Whole extra turns of rope on a drum in the middle of the line, 0 or more (default 0). */
+  turns?: number;
+  /** The helix's axial advance per turn, signed along the axis in the direction of travel (default 0). */
   lead?: number;
-  /** Axial position along the drum's axis. */
+  /** The axial position where the rope first meets the drum (a terminated drum: where its termination sits); default the centre's. */
   w?: number;
-  [key: string]: unknown;
+  /** A drum at either end of an open line holds the rope's termination: the degrees of rope on it at this pose. */
+  fixed?: { wrap: number };
 }
 
 export type LineElement = LineAnchor | LineDrum;
 
 export interface LineSpan {
-  from: string | number | null;
-  to: string | number | null;
+  /** The element's name, or null for an unnamed one. */
+  from: string | null;
+  to: string | null;
   length: number;
   /** The larger of the two end angles off the plane across each drum's axis, degrees. */
   fleet: number;
@@ -80,7 +86,10 @@ export interface Line {
   handleInfo(): MechanismPoints;
 }
 
-/** Lays a taut line over `through`. Throws a SpecError starting `line:` on a bad declaration. */
+/**
+ * Lays a taut line over `through`. Throws a SpecError starting `line:` on a bad declaration,
+ * among them an element name holding "." or naming two elements (field `through[i].name`).
+ */
 export function line(def: {
   rope: LineRope;
   through: LineElement[];

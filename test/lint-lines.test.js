@@ -161,6 +161,14 @@ test("no warning when the part declares no sweep", () => {
   expect(lineFindings({ ...part, verify }).map((x) => x.rule)).toEqual(["line-unswept"]);
 });
 
+test("a non-exportable third piece still warns: the oracle checks every in-view piece", () => {
+  const part = lineContactsPart();
+  const parts = { ...part.parts, post: { ...part.parts.post, exportable: false } };
+  const f = lineFindings({ ...part, parts });
+  expect(f.map((x) => x.rule)).toEqual(["line-unchecked-contacts"]);
+  expect(f[0].message).toContain('"post"');
+});
+
 test("no warning when every in-view piece is allowed", () => {
   expect(lineFindings(lineContactsPart({ allow: ["drum", "pulley", "post"] }))).toEqual([]);
 });

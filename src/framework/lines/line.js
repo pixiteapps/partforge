@@ -15,7 +15,8 @@ const fail = (field, msg) => { throw new SpecError(`line: ${field ? `${field}: `
 /**
  * `rope`: `{ d, material?, mu?, EA?, minBendRatio? }` (mm; EA in N), as `capstan`'s.
  * `through`: the elements in order, as `solveTaut`'s: `{ kind: "anchor", at, name? }` and
- *   `{ kind: "drum", name?, center, axis?, radius, side, ... }`. Radii are groove radii.
+ *   `{ kind: "drum", name?, center, axis?, radius, side, ... }`. Radii are groove radii. An
+ *   element's `name` holds no "." and is used by one element only (a SpecError otherwise).
  * `closed`: a loop. `name`: the line's key in `lineInfo()` (default "line").
  */
 export function line(def) {
@@ -25,6 +26,16 @@ export function line(def) {
   const name = def.name ?? "line";
   if (typeof name !== "string" || !name) fail("name", `must be a non-empty string, got ${JSON.stringify(def.name)}`);
   if (!Array.isArray(through)) fail("through", "must be an array of anchors and drums");
+  // An element's name keys its handle points (`<drum>.center`, `<anchor>`) and its axis (a
+  // handle source reads the prefix before the first dot), so it may hold no dot and is used once.
+  const seen = new Set();
+  through.forEach((e, i) => {
+    const n = e?.name;
+    if (typeof n !== "string" || !n) return;
+    if (n.includes(".")) fail(`through[${i}].name`, `${JSON.stringify(n)} may not contain "."`);
+    if (seen.has(n)) fail(`through[${i}].name`, `${JSON.stringify(n)} names two elements; each name is used once`);
+    seen.add(n);
+  });
   const solved = solveTaut({ d: rope.d, through, closed: !!closed });
 
   const bends = solved.wraps.map((w) => w.bendRatio);

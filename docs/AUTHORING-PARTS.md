@@ -4354,7 +4354,8 @@ sample serves every line in the view. They have their own time budget, 2000 ms p
 (`LINE_SWEEP_BUDGET_MS`), apart from the sweeps' deadline, so a sweep the deadline stops (or
 whose contact pass throws) still gets its lines, but never past the deadline plus 1000 ms
 (`LINE_GRACE_MS`), so an inspect report still finishes in time; a reading the budget stops is
-`{ name, error: "timeout", at }`. A row's `ms` leaves the line pass out. The CLI adds them to the sweep's
+`{ name, error: "timeout", at }`. Only length readings spend this budget: the clearance readings
+below have their own. A row's `ms` leaves the line pass out. The CLI adds them to the sweep's
 line: `sweeps: drive clear (min 1.00mm drum×pulley), rope drift 0.03mm`.
 
 A sweep that moves no piece in the view has no sweep row (there is nothing to collide), but a
@@ -4416,10 +4417,12 @@ bend 10.0, clear 3.20mm of post`. If the query throws, the entry has `clearanceE
 place. On a sweep row each line gains `minClearance` (`{ distance, b, at, value }`: the nearest
 approach and the swept value where it happens), `contacts` (one entry per piece in contact, at
 the value where it came nearest, nearest first; at most 8, then `contactsCapped: true`),
-`clearanceSamples`, and `clearanceError` (`"timeout"` when the line's budget ran out; what was
+`clearanceSamples`, and `clearanceError` (`"timeout"` when the clearance budget ran out; what was
 read before stays). A sweep that rebuilds geometry checks the line against the rebuilt pieces at
-its rebuild steps only. The sweep's contact reading shares the line budget described above
-and runs after the length readings.
+its rebuild steps only. These clearance readings run after every sweep's length readings, on
+their own budget, 2000 ms per measure (`LINE_CLEARANCE_BUDGET_MS`), with the same end as the
+length budget, so clearance work never times a length reading out; a clearance the budget
+stops can only withhold `lineContacts`.
 
 `lineContacts` counts the (line, piece) pairs in contact, at the pose and at any sampled value.
 A line the source cannot read, or a reading with `clearanceError`, withholds the gate, unless a
@@ -4455,7 +4458,12 @@ lines: { rope: { on: "rope", allow: ["spool", "idler"] } },
 Here the idler's axis is at right angles to the spool's. `through` takes anchors
 (`{ kind: "anchor", at }`) and drums (`{ kind: "drum", name, center, axis, radius, side, turns?,
 lead?, w?, fixed? }`, radii are groove radii; `closed: true` makes a loop of drums). `line()`
-returns `{ lineInfo, report, handleInfo }`: `report()` has `length`, `spans`
+returns `{ lineInfo, report, handleInfo }`. Its one line is named `name` (default `"line"`),
+and a `lines` entry reads the line named after the entry, so give `name` the entry's name (as
+above), or set the entry's `line: "line"`. An element's `name` keys its handle points
+(`<drum>.center`, `<anchor>`) and a drum's axis: it may not contain `"."`, and no two elements
+share one (`line()` throws a `line:` SpecError on `through[i].name`); unnamed elements are fine.
+`report()` has `length`, `spans`
 (`from`, `to`, `length`, `fleet`, `fleetFrom`, `fleetTo`), `wraps` and `bend`, as plain JSON a
 probe can return. It places nothing and drives nothing: the pieces it lies over move by their
 own `place`. The solver throws a `line:` error naming the pair when no span can sit in both
@@ -4471,8 +4479,9 @@ How a skew line is solved, and what to expect from it:
   a wrap passes a whole turn. A sweep across one reads as `lineDrift` the size of the jump; that
   is the rope changing which way round it lies, not noise.
 - A very narrow window of reachable exit angles can be missed (the solver says the pair has no span), and
-  the search over combinations grows with the number of multi-root spans. A skew span costs
-  about half a millisecond a solve; a sweep samples each line 33 times.
+  the search over combinations grows with the number of multi-root spans. A skew solve costs
+  about a millisecond a span (1–1.5 ms for a two-drum line, a few ms for a leaded or closed line
+  of three or four drums); a sweep samples each line 33 times.
 - `capstan()` still requires parallel axes.
 
 **Drawing.** A readable line is drawn as a tube: 12 sides, the rope's diameter. Set its colour

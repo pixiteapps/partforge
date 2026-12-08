@@ -139,22 +139,48 @@ describe("sweep rows' line clearance", () => {
     expect(l.contacts).toHaveLength(LINE_CONTACTS_MAX);
     expect(l.contactsCapped).toBe(true);
   });
-  it("a spent budget: the clearance reading is \"timeout\"", () => {
+  it("a spent clearance budget: the clearance reading is \"timeout\", the lengths still read", () => {
     let t = 0;
     const base = lineContactsPart({ postIn: 1 });
     const slow = { ...base, derive: (p) => { t += 10; return base.derive(p); } };
-    const [row] = runSweeps(k, slow, "assembly", {}, { now: () => t, lineBudget: lineBudget({ now: () => t, ms: 0 }) });
+    const [row] = runSweeps(k, slow, "assembly", {}, { now: () => t, clearanceBudget: lineBudget({ now: () => t, ms: 0 }) });
     const l = row.lines[0];
-    expect(l.clearanceError === "timeout" || l.error === "timeout").toBe(true);
+    expect(l.error).toBeUndefined();
+    expect(l.drift).toBeTypeOf("number");
+    expect(l.clearanceError).toBe("timeout");
   });
-  it("a budget spent by the length pass stops the clearance walk", () => {
-    // the length pass runs in full; the clearance walk's own run finds the budget spent
-    let runs = 0;
-    const budget = { run: (fn) => fn(runs++ === 0 ? () => false : () => true) };
-    const l = runSweeps(k, lineContactsPart({ postIn: 1 }), "assembly", {}, { lineBudget: budget })[0].lines[0];
+  it("the clearance walk runs on its own budget, never the length one", () => {
+    // a length budget that never stops, a clearance budget already spent
+    const lengths = { run: (fn) => fn(() => false) };
+    const spent = { run: (fn) => fn(() => true) };
+    const l = runSweeps(k, lineContactsPart({ postIn: 1 }), "assembly", {}, { lineBudget: lengths, clearanceBudget: spent })[0].lines[0];
     expect(l.drift).toBeTypeOf("number");
     expect(l.clearanceError).toBe("timeout");
     expect(l.clearanceSamples).toBe(0);
+  });
+  it("the clearance walks run after every row's lengths: heavy clearance work starves no length reading", () => {
+    // A clock that only a placement moves (10 ms a call): the length pass is derive only and
+    // costs nothing on it, while each clearance walk places the pieces at every sample and so
+    // costs about a second of it. Under the old order (each row's walk right after its lengths,
+    // on one budget) row 2's lengths timed out. Eight sweeps, a third piece the rope
+    // is checked against; under the default budgets every row's lengths read, and the
+    // clearance budget runs out a row or two in.
+    let t = 0;
+    const base = lineContactsPart({ postIn: 0, allow: ["drum", "pulley"] });
+    const parts = Object.fromEntries(Object.entries(base.parts).map(([name, sp]) => [name, { ...sp, views: {
+      assembly: (...a) => { t += 10; return sp.views.assembly(...a); },
+    } }]));
+    const sweeps = {};
+    for (let i = 0; i < 8; i++) sweeps[`s${i}`] = { param: "motorAngle" };
+    const part = { ...base, parts, verify: { sweeps, expect: { _view: { lineDrift: "<=1" } } } };
+    const rows = runSweeps(k, part, "assembly", {}, { now: () => t });
+    expect(rows).toHaveLength(8);
+    for (const r of rows) {
+      expect(r.lines[0].error).toBeUndefined();
+      expect(r.lines[0].drift).toBeTypeOf("number");
+    }
+    expect(rows[0].lines[0].clearanceError).toBeUndefined();
+    expect(rows[7].lines[0].clearanceError).toBe("timeout");
   });
   it("a line that allows every piece reads nothing and errs nothing", () => {
     const l = rowOf(lineContactsPart({ postIn: 1, allow: ["drum", "pulley", "post"] })).lines[0];

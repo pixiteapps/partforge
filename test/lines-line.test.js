@@ -54,6 +54,18 @@ describe("line()", () => {
     expect(() => line({ rope: { d: 1 }, through: [] })).toThrow(/line/);
   });
 
+  it("refuses a dotted element name and a name used twice; unnamed elements are fine", () => {
+    const dotted = through(); dotted[1].name = "p.x";
+    expect(() => line({ rope: { d: 1 }, through: dotted })).toThrow(/^line: through\[1\]\.name: "p\.x" may not contain "\."/);
+    const twice = through(); twice[2].name = "p";
+    expect(() => line({ rope: { d: 1 }, through: twice })).toThrow(/^line: through\[2\]\.name: "p" names two elements/);
+    const anchorTwice = through(); anchorTwice[0].name = "q";
+    expect(() => line({ rope: { d: 1 }, through: anchorTwice })).toThrow(/^line: through\[2\]\.name/);
+    try { line({ rope: { d: 1 }, through: twice }); } catch (e) { expect(e.field).toBe("through[2].name"); }
+    const unnamed = through(); delete unnamed[1].name; delete unnamed[2].name;
+    expect(() => line({ rope: { d: 1 }, through: unnamed })).not.toThrow();
+  });
+
   it("accepts a preset and lists the preset names", () => {
     expect(() => line({ rope: { d: 1, material: "uhmwpe" }, through: through() })).not.toThrow();
     expect(LINE_ROPE_MATERIALS).toEqual(Object.keys(ROPE_MATERIALS));

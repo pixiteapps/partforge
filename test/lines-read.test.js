@@ -46,7 +46,7 @@ describe("readLine", () => {
   it("throws a named error", () => {
     const decl = { name: "rope", on: "drive", line: "rope", views: null };
     expect(() => readLine({}, decl)).toThrow(/line "rope": derive\(\)\.drive is not a line source/);
-    expect(() => readLine({ drive: source({ a }) }, { ...decl, line: "x" })).toThrow(/has no line "x"/);
+    expect(() => readLine({ drive: source({ a }) }, { ...decl, line: "x" })).toThrow(/has no line "x" \(it has: "a"\)$/);
     expect(() => readLine({ drive: source({ rope: { mode: "taut", d: 1, points: [] } }) }, decl)).toThrow(/line "rope": .* has no length/);
   });
   it("reads only the source's own lines, never a prototype key", () => {

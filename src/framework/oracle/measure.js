@@ -20,7 +20,7 @@ import { partBedContact, partFootprint, partGatesMinWall, partHasBed, partOverha
 import { summarizeContours } from "./shape-probe.js";
 import { DOMAINS } from "../domains/registry.js";
 import { handlesReport } from "./handles.js";
-import { LINE_GRACE_MS, lineBudget, measureLines } from "./lines.js";
+import { LINE_GRACE_MS, LINE_CLEARANCE_BUDGET_MS, lineBudget, measureLines } from "./lines.js";
 import { linesInView, readLine } from "../lines/read.js";
 import { lineClearance, queriedPieces, inContact } from "./line-contacts.js";
 import { buildIndex, disposeIndexes } from "../collide/world.js";
@@ -749,7 +749,9 @@ export function measure(kernel, part, view = Object.keys(part.views)[0], params 
   //
   // In a view with declared lines each row also reads them (sweep.js), on the line pass's
   // own LINE_SWEEP_BUDGET_MS, one budget for this whole call on the sweeps' clock, and never
-  // past the sweep deadline plus LINE_GRACE_MS (the same end verify's other views get). A sweep
+  // past the sweep deadline plus LINE_GRACE_MS (the same end verify's other views get). The
+  // lines' clearance walks run after every row's length readings, on their own
+  // LINE_CLEARANCE_BUDGET_MS with the same end, so they never starve a length reading. A sweep
   // that moves no piece here gives no row but is still read for lines (a line changes
   // through derive alone): `lineSweeps`, `{ name, lines, linesSampled }` per such sweep,
   // present only when there is one, so `sweeps` (and the sweepContacts gate on it) is
@@ -757,7 +759,11 @@ export function measure(kernel, part, view = Object.keys(part.views)[0], params 
   opts.beforeSweeps?.({ subparts });
   const stillRows = [];
   const sweeps = opts.sweeps !== false && part.verify?.sweeps
-    ? runSweeps(kernel, part, view, params, { deadline: sweepDeadline, now: sweepNow, lineBudget: lineBudget({ now: sweepNow, end: sweepDeadline + LINE_GRACE_MS }), stillRows })
+    ? runSweeps(kernel, part, view, params, {
+      deadline: sweepDeadline, now: sweepNow, stillRows,
+      lineBudget: lineBudget({ now: sweepNow, end: sweepDeadline + LINE_GRACE_MS }),
+      clearanceBudget: lineBudget({ now: sweepNow, ms: LINE_CLEARANCE_BUDGET_MS, end: sweepDeadline + LINE_GRACE_MS }),
+    })
     : undefined;
   if (sweeps) kernel.cleanup?.();
 
