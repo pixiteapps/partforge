@@ -14,17 +14,17 @@
 // a block, the face and edge counts are the same with and without the face merge.
 // Operands with analytic faces only still go through replicad, face merge included.
 
-const ALGO = { cut: "BRepAlgoAPI_Cut_3", fuse: "BRepAlgoAPI_Fuse_3", intersect: "BRepAlgoAPI_Common_3" };
+const ALGO = { cut: "BRepAlgoAPI_Cut", fuse: "BRepAlgoAPI_Fuse", intersect: "BRepAlgoAPI_Common" };
 const ANALYTIC = ["GeomAbs_Plane", "GeomAbs_Cylinder", "GeomAbs_Cone", "GeomAbs_Sphere", "GeomAbs_Torus"];
 
 // True when any face of the shape is not a plane, cylinder, cone, sphere or torus.
 export function hasFreeformFace(oc, topo) {
   const analytic = ANALYTIC.map((name) => oc.GeomAbs_SurfaceType[name]);
   const isAnalytic = (type) => analytic.some((a) => a === type || (a?.value !== undefined && a.value === type?.value));
-  const explorer = new oc.TopExp_Explorer_2(topo, oc.TopAbs_ShapeEnum.TopAbs_FACE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
+  const explorer = new oc.TopExp_Explorer(topo, oc.TopAbs_ShapeEnum.TopAbs_FACE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
   let found = false;
   for (; explorer.More() && !found; explorer.Next()) {
-    const adaptor = new oc.BRepAdaptor_Surface_2(oc.TopoDS.Face_1(explorer.Current()), true);
+    const adaptor = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(explorer.Current()), true);
     found = !isAnalytic(adaptor.GetType());
     adaptor.delete();
   }
@@ -39,7 +39,7 @@ export function edgeMergedBoolean(replicad, kind, a, b) {
   try {
     // Clones, because the algorithm may adjust its inputs' tolerances.
     const left = r(a.clone()), right = r(b.clone());
-    const progress = r(new oc.Message_ProgressRange_1());
+    const progress = r(new oc.Message_ProgressRange());
     const op = r(new oc[ALGO[kind]](left.wrapped, right.wrapped, progress));
     op.Build(progress);
     op.SimplifyResult(true, false, 1e-3);

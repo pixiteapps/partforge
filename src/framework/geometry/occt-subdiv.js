@@ -1,7 +1,7 @@
 // A k.subdiv cage as an exact OCCT solid, for STEP export
 // (docs/superpowers/specs/2026-12-06-subdiv-step-brep-design.md). subdivPatches gives the
 // limit surface as bicubic Bézier nets; each becomes one face on a degree-3 B-spline
-// surface (this OCCT build binds no Geom_BezierSurface: a Bézier is the B-spline with
+// surface (the OCCT build binds no Geom_BezierSurface: a Bézier is the B-spline with
 // knots [0, 1] at multiplicity 4), and the faces are sewn into one shell and made a solid.
 // This is the only file that names OCCT's sewing classes.
 //
@@ -11,8 +11,8 @@
 //
 // Lifetimes: every OCCT object made here is deleted before return or throw, through the
 // same register-then-free-in-finally pattern as replicad's localGC (this module is handed
-// `oc`, not replicad). A Geom surface is owned by its Handle once wrapped (as replicad
-// does it), so the Handle is what is freed, never the raw surface. The returned solid is
+// `oc`, not replicad). OCCT 8's binding holds a Geom surface by reference count, so its JS
+// object is freed like any other once the face holding it is made (as replicad does it). The returned solid is
 // the caller's to delete.
 
 import { subdivPatches, EXACT_TANGENT_DEG } from "./subdiv/patches.js";
@@ -53,9 +53,9 @@ export function subdivSolid(oc, snapshot, options = {}) {
   const r = (v) => { temps.push(v); return v; };
   let solid = null;
   try {
-    const knots = r(new oc.TColStd_Array1OfReal_2(1, 2));
+    const knots = r(new oc.NCollection_Array1_double(1, 2));
     knots.SetValue(1, 0); knots.SetValue(2, 1);
-    const mults = r(new oc.TColStd_Array1OfInteger_2(1, 2));
+    const mults = r(new oc.NCollection_Array1_int(1, 2));
     mults.SetValue(1, 4); mults.SetValue(2, 4);
     const sew = r(new oc.BRepBuilderAPI_Sewing(SEW_TOLERANCE, true, true, true, false));
     for (const { net } of out.patches) {
@@ -63,34 +63,33 @@ export function subdivSolid(oc, snapshot, options = {}) {
       const local = [];
       const l = (v) => { local.push(v); return v; };
       try {
-        const poles = l(new oc.TColgp_Array2OfPnt_2(1, 4, 1, 4));
+        const poles = l(new oc.NCollection_Array2_gp_Pnt(1, 4, 1, 4));
         for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
           const k = 3 * (4 * i + j);
-          poles.SetValue(i + 1, j + 1, l(new oc.gp_Pnt_3(net[k], net[k + 1], net[k + 2])));
+          poles.SetValue(i + 1, j + 1, l(new oc.gp_Pnt(net[k], net[k + 1], net[k + 2])));
         }
-        const surface = new oc.Geom_BSplineSurface_1(poles, knots, knots, mults, mults, 3, 3, false, false);
-        const handle = l(new oc.Handle_Geom_Surface_2(surface));
-        const maker = l(new oc.BRepBuilderAPI_MakeFace_8(handle, FACE_TOLERANCE));
+        const surface = l(new oc.Geom_BSplineSurface(poles, knots, knots, mults, mults, 3, 3, false, false));
+        const maker = l(new oc.BRepBuilderAPI_MakeFace(surface, FACE_TOLERANCE));
         sew.Add(l(maker.Face()));
       } finally {
         for (const v of local.reverse()) v.delete();
       }
     }
-    sew.Perform(r(new oc.Message_ProgressRange_1()));
+    sew.Perform(r(new oc.Message_ProgressRange()));
     const sewn = r(sew.SewedShape());
     const free = sew.NbFreeEdges();
     if (free > 0) throw new Error(`subdiv: exact STEP could not sew the surface (${free} open edges)`);
     if (sewn.IsNull() || sewn.ShapeType() !== oc.TopAbs_ShapeEnum.TopAbs_SHELL) {
       throw new Error("subdiv: exact STEP built a surface that is not a valid solid");
     }
-    const shell = r(oc.TopoDS.Shell_1(sewn));
-    solid = r(new oc.BRepBuilderAPI_MakeSolid_3(shell)).Solid();
+    const shell = r(oc.TopoDS.Shell(sewn));
+    solid = r(new oc.BRepBuilderAPI_MakeSolid(shell)).Solid();
     if (volumeOf(oc, solid) < 0) {
       const inward = solid;
       solid = null;
       const reversed = r(inward.Reversed());
       inward.delete();
-      solid = oc.TopoDS.Solid_1(reversed);
+      solid = oc.TopoDS.Solid(reversed);
     }
     if (solidProblem(oc, solid) !== null) throw new Error("subdiv: exact STEP built a surface that is not a valid solid");
     const warning = out.met ? null
@@ -113,23 +112,23 @@ export function subdivSolid(oc, snapshot, options = {}) {
  */
 export function solidProblem(oc, shape) {
   if (!shape || shape.IsNull() || shape.ShapeType() !== oc.TopAbs_ShapeEnum.TopAbs_SOLID) return "not a valid solid";
-  const shells = new oc.TopExp_Explorer_2(shape, oc.TopAbs_ShapeEnum.TopAbs_SHELL, oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
+  const shells = new oc.TopExp_Explorer(shape, oc.TopAbs_ShapeEnum.TopAbs_SHELL, oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
   try {
     let n = 0;
     for (; shells.More(); shells.Next()) {
       n++;
       const shell = shells.Current();
-      const closed = oc.BRep_Tool.IsClosed_1(shell);
+      const closed = oc.BRep_Tool.IsClosed(shell);
       shell.delete();
       if (!closed) return "not closed";
     }
     if (n === 0) return "not closed";
   } finally { shells.delete(); }
   const analyzer = new oc.BRepCheck_Analyzer(shape, true, false);
-  try { return analyzer.IsValid_2() ? null : "not a valid solid"; } finally { analyzer.delete(); }
+  try { return analyzer.IsValid() ? null : "not a valid solid"; } finally { analyzer.delete(); }
 }
 
 function volumeOf(oc, shape) {
-  const props = new oc.GProp_GProps_1();
-  try { oc.BRepGProp.VolumeProperties_1(shape, props, false, false, false); return props.Mass(); } finally { props.delete(); }
+  const props = new oc.GProp_GProps();
+  try { oc.BRepGProp.VolumeProperties(shape, props, false, false, false); return props.Mass(); } finally { props.delete(); }
 }

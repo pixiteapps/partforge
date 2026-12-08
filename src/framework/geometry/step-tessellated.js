@@ -1,5 +1,7 @@
-// Tessellated bodies in a STEP file OCCT wrote. OCCT 7.6 (the replicad build) cannot write
-// AP242's tessellated geometry, so a mesh body reaches the file as a stand-in: OCCT writes a
+// Tessellated bodies in a STEP file OCCT wrote. The replicad build cannot write AP242's
+// tessellated geometry from a mesh (OCCT 7.6 could not at all; OCCT 8 can, but the build
+// binds nothing that puts a triangulation on a face), so a mesh body reaches the file as a
+// stand-in: OCCT writes a
 // small B-rep solid with the body's name and colour, and this rewrites it in place.
 //
 // OCCT writes each body as its own product, ending in

@@ -1,6 +1,6 @@
 {
   "name": "partforge",
-  "version": "0.217.0",
+  "version": "0.219.0",
   "description": "Turn a declarative part definition into a parametric-CAD web app (three.js + Manifold/Replicad). Requires a Vite-based consumer.",
   "type": "module",
   "license": "MIT",
@@ -174,8 +174,8 @@
     "opentype.js": "^2.0.0",
     "paper": "^0.12.18",
     "pngjs": "^7.0.0",
-    "replicad": "^0.23.1",
-    "replicad-opencascadejs": "^0.23.0",
+    "replicad": "1.2.1",
+    "replicad-opencascadejs": "1.2.1",
     "three": "^0.184.0"
   },
   "devDependencies": {

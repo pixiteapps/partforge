@@ -98,8 +98,8 @@ beforeAll(async () => {
   const require = createRequire(import.meta.url);
   globalThis.require = globalThis.require ?? require;
   globalThis.__dirname = globalThis.__dirname ?? path.dirname(fileURLToPath(import.meta.url));
-  const { default: init } = await import("replicad-opencascadejs/src/replicad_single.js");
-  const OC = await init({ wasmBinary: fs.readFileSync(require.resolve("replicad-opencascadejs/src/replicad_single.wasm")) });
+  const { default: init } = await import("replicad-opencascadejs");
+  const OC = await init({ wasmBinary: fs.readFileSync(require.resolve("replicad-opencascadejs/wasm")) });
   replicad = await import("replicad");
   replicad.setOC(OC);
 }, 60_000);

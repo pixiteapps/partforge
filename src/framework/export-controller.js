@@ -113,7 +113,7 @@ export function createExportController({ send, currentView, title, defaultBacken
   }
 
   // Pay a backend's cold boot on purpose, before anything needs it. STEP is
-  // pinned to OCCT (backendForFormat), whose ~11 MB WASM loads lazily on its
+  // pinned to OCCT (backendForFormat), whose ~23 MB WASM loads lazily on its
   // first job — so for a Manifold-previewed part the STEP export IS that boot,
   // and the user waits for it having just asked for a file. A host that knows an
   // export is likely (its download dialog just opened) can spend that time

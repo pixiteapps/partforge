@@ -11,17 +11,20 @@ import { describeKernelThrow } from "../src/framework/kernel-error.js";
 let k;
 beforeAll(async () => { k = await bootOcctKernel(); }, 120000);
 
-describe("kernel throws out of the exception-less OCCT build", () => {
-  it("an uncaught OCCT exception arrives as a number, and the heap names its type", () => {
+describe("kernel throws out of the OCCT build", () => {
+  // replicad-opencascadejs 1.x (OCCT 8) uses native wasm exceptions: the throw
+  // arrives as a WebAssembly.Exception, and the glue names its type and message.
+  it("an uncaught OCCT exception arrives as a WebAssembly.Exception, and the glue names its type and message", () => {
     const oc = replicad.getOC();
     let thrown;
-    try { new oc.gp_Dir_4(0, 0, 0); } catch (e) { thrown = e; }
-    expect(typeof thrown).toBe("number");
+    try { new oc.gp_Dir(0, 0, 0); } catch (e) { thrown = e; }
+    expect(thrown).toBeInstanceOf(WebAssembly.Exception);
     const evidence = k._throwEvidence(thrown);
     expect(evidence.typeName).toBe("Standard_ConstructionError");
+    expect(evidence.message).toMatch(/zero norm/);
     expect(evidence.heapBytes).toBeGreaterThan(0);
     const err = describeKernelThrow(thrown, { evidence });
-    expect(err.message).toMatch(/^the geometry kernel raised an internal error it could not describe \(C\+\+ exception Standard_ConstructionError, kernel heap [\d.]+ MB\)$/);
+    expect(err.message).toMatch(/^the geometry kernel raised an internal error \(C\+\+ exception Standard_ConstructionError: .*zero norm.*, kernel heap [\d.]+ MB\)$/);
   });
 
   it("a STEP the reader parses but cannot transfer fails labelled with the import's name and size", async () => {

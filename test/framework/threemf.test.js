@@ -89,28 +89,98 @@ test("meshTo3MF without colours is byte-for-byte unchanged", () => {
   const a = meshTo3MF([{ name: "a", ...tri() }]);
   const b = meshTo3MF([{ name: "a", ...tri(), color: null }]);
   expect(modelOf(b)).toBe(modelOf(a));
-  expect(modelOf(a)).not.toContain("basematerials");
+  expect(modelOf(a)).not.toContain("colorgroup");
+  expect(modelOf(a)).not.toContain("xmlns:m");
+  expect(Object.keys(unzipSync(new Uint8Array(a)))).toEqual(["[Content_Types].xml", "_rels/.rels", "3D/3dmodel.model"]);
 });
 
-test("meshTo3MF writes one base material per distinct colour and points each object at it", () => {
+// OrcaSlicer matches the literal tag names "m:colorgroup" and "m:color", keeps
+// ONE colour per group and ignores pindex, so each distinct colour is its own
+// group and every object cites pindex 0. Bambu Studio reads the same tags.
+test("meshTo3MF writes one m:colorgroup per distinct colour and points each object at its group", () => {
   const model = modelOf(meshTo3MF([
     { name: "body", ...tri(), color: 0xb3261e },
     { name: "lid", ...tri(), color: 0xffffff },
     { name: "pin", ...tri(), color: 0xb3261e },
   ]));
-  expect(model).toContain('<basematerials id="1000">');
-  expect((model.match(/<base /g) || []).length).toBe(2);
-  expect(model).toContain('displaycolor="#B3261EFF"');
-  expect(model).toContain('displaycolor="#FFFFFFFF"');
+  expect(model).toContain('xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02"');
+  expect(model).toContain('<m:colorgroup id="1000"><m:color color="#B3261EFF"/></m:colorgroup>');
+  expect(model).toContain('<m:colorgroup id="1001"><m:color color="#FFFFFFFF"/></m:colorgroup>');
+  expect((model.match(/<m:colorgroup /g) || []).length).toBe(2);
+  expect(model).not.toContain("basematerials");
   expect(model).toMatch(/<object id="1" type="model" name="body" pid="1000" pindex="0">/);
-  expect(model).toMatch(/<object id="2" type="model" name="lid" pid="1000" pindex="1">/);
+  expect(model).toMatch(/<object id="2" type="model" name="lid" pid="1001" pindex="0">/);
   expect(model).toMatch(/<object id="3" type="model" name="pin" pid="1000" pindex="0">/);
+  // Resources a slicer resolves by id must come before the objects that cite them.
+  expect(model.indexOf("<m:colorgroup")).toBeLessThan(model.indexOf("<object "));
 });
 
-test("in a mixed export, an uncoloured object gets the viewer's default colour", () => {
-  const model = modelOf(meshTo3MF([{ name: "a", ...tri(), color: 0x123456 }, { name: "b", ...tri() }]));
-  expect(model).toContain('displaycolor="#9FB4CCFF"');
-  expect(model).toMatch(/name="b" pid="1000" pindex="1"/);
+test("colour group ids stay clear of the object ids however many objects there are", () => {
+  const parts = Array.from({ length: 1200 }, (_, i) => ({ name: `p${i}`, ...tri(), color: i % 2 ? 0x111111 : 0x222222 }));
+  const model = modelOf(meshTo3MF(parts));
+  const groupIds = [...model.matchAll(/<m:colorgroup id="(\d+)"/g)].map((m) => +m[1]);
+  expect(groupIds).toEqual([1201, 1202]);
+});
+
+test("in a mixed export, an uncoloured object shares the first colour, so it takes filament slot 1", () => {
+  const model = modelOf(meshTo3MF([{ name: "plain", ...tri() }, { name: "a", ...tri(), color: 0x123456 }, { name: "b", ...tri(), color: 0xabcdef }]));
+  expect((model.match(/<m:colorgroup /g) || []).length).toBe(2);
+  expect(model).toContain('<m:colorgroup id="1000"><m:color color="#123456FF"/></m:colorgroup>');
+  expect(model).toMatch(/name="plain" pid="1000" pindex="0"/);
+  expect(model).toMatch(/name="a" pid="1000" pindex="0"/);
+  expect(model).toMatch(/name="b" pid="1001" pindex="0"/);
+});
+
+// PrusaSlicer reads no standard 3MF colour. It reads its own model config, and
+// takes an object's volumes from it, so every object listed there needs a
+// <volume> spanning all of its triangles (the count AFTER the weld).
+test("a coloured export carries a PrusaSlicer model config with a filament slot per object", () => {
+  const sliver = { positions: new Float32Array([0, 0, 0, 1, 0, 0, 0.000001, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2, 0, 1, 3]) };
+  const files = unzipSync(new Uint8Array(meshTo3MF([
+    { name: "body", ...tri(), color: 0xb3261e },
+    { name: 'lid "A" & <B>', ...sliver, color: 0xffffff },
+    { name: "plain", ...tri() },
+  ])));
+  expect(Object.keys(files)).toEqual(["[Content_Types].xml", "_rels/.rels", "3D/3dmodel.model", "Metadata/Slic3r_PE_model.config"]);
+  expect(strFromU8(files["Metadata/Slic3r_PE_model.config"])).toBe(
+    '<?xml version="1.0" encoding="UTF-8"?>\n<config>\n' +
+    ' <object id="1" instances_count="1">\n' +
+    '  <metadata type="object" key="name" value="body"/>\n' +
+    '  <metadata type="object" key="extruder" value="1"/>\n' +
+    '  <volume firstid="0" lastid="3">\n' +
+    '   <metadata type="volume" key="name" value="body"/>\n' +
+    '   <metadata type="volume" key="volume_type" value="ModelPart"/>\n' +
+    '  </volume>\n' +
+    ' </object>\n' +
+    ' <object id="2" instances_count="1">\n' +
+    '  <metadata type="object" key="name" value="lid &quot;A&quot; &amp; &lt;B&gt;"/>\n' +
+    '  <metadata type="object" key="extruder" value="2"/>\n' +
+    '  <volume firstid="0" lastid="0">\n' + // one of its two triangles welds away
+    '   <metadata type="volume" key="name" value="lid &quot;A&quot; &amp; &lt;B&gt;"/>\n' +
+    '   <metadata type="volume" key="volume_type" value="ModelPart"/>\n' +
+    '  </volume>\n' +
+    ' </object>\n' +
+    ' <object id="3" instances_count="1">\n' +
+    '  <metadata type="object" key="name" value="plain"/>\n' +
+    '  <metadata type="object" key="extruder" value="1"/>\n' +
+    '  <volume firstid="0" lastid="3">\n' +
+    '   <metadata type="volume" key="name" value="plain"/>\n' +
+    '   <metadata type="volume" key="volume_type" value="ModelPart"/>\n' +
+    '  </volume>\n' +
+    ' </object>\n' +
+    '</config>\n'
+  );
+});
+
+// PrusaSlicer refuses the whole file on a config volume with no triangles
+// ("An empty triangle mesh found"); an object left out of the config loads the
+// way it does from any other 3MF.
+test("an object with no surviving triangles is left out of the PrusaSlicer config", () => {
+  const empty = { positions: new Float32Array([0, 0, 0, 1, 0, 0, 0.000001, 0, 0]), indices: new Uint32Array([0, 1, 2]) };
+  const config = strFromU8(unzipSync(new Uint8Array(meshTo3MF([{ name: "gone", ...empty, color: 0x111111 }, { name: "kept", ...tri(), color: 0x222222 }])))["Metadata/Slic3r_PE_model.config"]);
+  expect(config).not.toContain('<object id="1"');
+  expect(config).toContain('<object id="2" instances_count="1">');
+  expect(config).toContain('key="extruder" value="2"');
 });
 
 // Feedback #244: the model used to be one joined string, and a ~7.7M-triangle
