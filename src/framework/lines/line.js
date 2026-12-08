@@ -1,0 +1,73 @@
+// line(): the taut-rope solver as a line source of its own. A rope (or belt, or cord) laid
+// over named anchors and drums, solved by `solveTaut`; the result is the three plain-data
+// faces a part's derive hands on: lineInfo() (the path, read by a part's `lines` block),
+// report() (what a designer asks of it) and handleInfo() (its elements as handle points).
+// No drive and no placement: a `line` does not move anything, it only lies over what does.
+// Pure and worker-safe; imports the solver, the rope presets and the error type only.
+// Spec 2026-11-20-lines-rope-and-cable-design.md.
+import { SpecError } from "../geometry/errors.js";
+import { solveTaut } from "./taut.js";
+import { resolveRope } from "./materials.js";
+
+const r3 = (v) => { const x = Math.round(v * 1000) / 1000; return x === 0 ? 0 : x; };
+const fail = (field, msg) => { throw new SpecError(`line: ${field ? `${field}: ` : ""}${msg}`, { field }); };
+
+/**
+ * `rope`: `{ d, material?, mu?, EA?, minBendRatio? }` (mm; EA in N), as `capstan`'s.
+ * `through`: the elements in order, as `solveTaut`'s: `{ kind: "anchor", at, name? }` and
+ *   `{ kind: "drum", name?, center, axis?, radius, side, ... }`. Radii are groove radii.
+ * `closed`: a loop. `name`: the line's key in `lineInfo()` (default "line").
+ */
+export function line(def) {
+  if (!def || typeof def !== "object") fail("", "takes { rope, through }");
+  const rope = resolveRope(fail, def.rope);
+  const { through, closed = false } = def;
+  const name = def.name ?? "line";
+  if (typeof name !== "string" || !name) fail("name", `must be a non-empty string, got ${JSON.stringify(def.name)}`);
+  if (!Array.isArray(through)) fail("through", "must be an array of anchors and drums");
+  const solved = solveTaut({ d: rope.d, through, closed: !!closed });
+
+  const bends = solved.wraps.map((w) => w.bendRatio);
+  const bendRatio = bends.length ? Math.min(...bends) : null;
+  const pts = solved.points.map((q) => q.map(r3));
+
+  const json3 = (v) => [r3(v[0]), r3(v[1]), r3(v[2])];
+
+  return {
+    /** The line's centreline at its elements, plain JSON, under `name`. */
+    lineInfo() {
+      return { kind: "partforge.lines", lines: { [name]: { mode: "taut", d: rope.d, closed: !!closed, length: solved.length, bendRatio, minBendRatio: rope.minBendRatio ?? null, points: pts } } };
+    },
+    /** What the line is doing, plain JSON (a probe can return it unchanged). */
+    report() {
+      const bend = { min: bendRatio == null ? null : r3(bendRatio) };
+      if (rope.minBendRatio != null) {
+        bend.required = rope.minBendRatio;
+        bend.ok = bendRatio == null ? true : bendRatio >= rope.minBendRatio;
+      }
+      return {
+        length: r3(solved.length),
+        spans: solved.spans.map((s) => ({ from: s.from, to: s.to, length: r3(s.length), fleet: r3(s.fleet), fleetFrom: r3(s.fleetFrom), fleetTo: r3(s.fleetTo) })),
+        wraps: solved.wraps.map((w) => ({ on: w.on, angle: r3(w.angle), turns: r3(w.turns), bendRatio: r3(w.bendRatio), runOff: !!w.runOff })),
+        bend,
+      };
+    },
+    /** `<drum>.center` and `<anchor>` for the named elements, an axis per named drum. */
+    handleInfo() {
+      const points = {}, axes = {};
+      let k = 0;
+      for (const e of through) {
+        if (e?.kind === "drum") {
+          const w = solved.wraps[k++];
+          if (typeof e.name === "string" && e.name) {
+            points[`${e.name}.center`] = json3(e.center);
+            axes[e.name] = { origin: json3(e.center), direction: json3(w.axis) };
+          }
+        } else if (e?.kind === "anchor" && typeof e.name === "string" && e.name) {
+          points[e.name] = json3(e.at);
+        }
+      }
+      return { kind: "partforge.points", points, axes, lines: [] };
+    },
+  };
+}

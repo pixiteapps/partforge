@@ -15,7 +15,9 @@ export function normalizeLines(part) {
     const line = typeof e.line === "string" && e.line ? e.line : name;
     const views = Array.isArray(e.views) ? e.views.filter((v) => typeof v === "string") : null;
     const display = isObj(e.display) && Number.isInteger(e.display.color) ? { color: e.display.color } : null;
-    out.push({ name, on: e.on, line, views, display });
+    const clearance = typeof e.clearance === "number" && Number.isFinite(e.clearance) && e.clearance >= 0 ? e.clearance : 0;
+    const allow = Array.isArray(e.allow) ? e.allow.filter((v) => typeof v === "string") : [];
+    out.push({ name, on: e.on, line, views, display, clearance, allow });
   }
   return out;
 }
