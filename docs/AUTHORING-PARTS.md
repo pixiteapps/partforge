@@ -4325,7 +4325,7 @@ A rope drive works only if the rope keeps its length as the joint turns: a rope 
 goes slack, and one that shrinks pulls itself tight. A top-level `lines` block names the
 ropes so measure reads them at the pose and along every declared sweep. Each entry names a
 key of `derive`'s output that is a line source (anything with a plain-data `lineInfo()`,
-today a `capstan` from `partforge/mechanisms`, [docs/domains/mechanisms.md](domains/mechanisms.md)):
+a `capstan` from `partforge/mechanisms`, [docs/domains/mechanisms.md](domains/mechanisms.md), or a `line()` from `partforge/lines`, below):
 
 ```js
 derive: (p) => ({ drive: capstan({ rope: { d: 1.2, material: "uhmwpe" }, … , drive: { member: "drum", angle: p.motorAngle } }) }),
@@ -4391,6 +4391,89 @@ sub-parts it runs on, keys of `parts`), which `line-bad-source` checks too, and 
 (a warning: the line shows among other pieces, the part declares sweeps and no
 `verify.expect._view.lineContacts` gates them —
 [line-unchecked-contacts](ERROR-PATTERNS.md#line-unchecked-contacts)) points at the gate.
+
+**Where a line may touch.** An entry may also say how close its tube may come to the part's
+other pieces:
+
+```js
+lines: { rope: { on: "drive", clearance: 1, allow: ["drum", "pulley"] } },
+verify: { sweeps: { drive: { param: "motorAngle" } }, expect: { _view: { lineContacts: 0 } } },
+```
+
+- `allow`: the sub-parts the line runs on (its drums and termination blocks), keys of `parts`.
+  Each is left out of the check. A drum or pulley the rope sits in is inside the tube by
+  construction, so a wheel left out of `allow` reads as a contact; the gate's hint says to list it.
+- `clearance` (mm, at least 0, default 0): the line is in contact with a piece when the tube's
+  surface comes within `clearance` of it. At 0 that means touching (the distance is under
+  0.001 mm).
+- Every other sub-part of the view that has a mesh is checked, `reference` and
+  `exportable: false` ones included. Leave one out with `allow`.
+
+At the pose, a line with something to check gains `clearance: { b, distance, at }` (the nearest
+piece, the gap in mm between the tube and it, and the nearest point on the piece; `null` when
+`allow` covers every piece) and `contact: true | false`. The CLI prints `lines: rope 286.51mm,
+bend 10.0, clear 3.20mm of post`. If the query throws, the entry has `clearanceError` in its
+place. On a sweep row each line gains `minClearance` (`{ distance, b, at, value }`: the nearest
+approach and the swept value where it happens), `contacts` (one entry per piece in contact, at
+the value where it came nearest, nearest first; at most 8, then `contactsCapped: true`),
+`clearanceSamples`, and `clearanceError` (`"timeout"` when the line's budget ran out; what was
+read before stays). A sweep that rebuilds geometry checks the line against the rebuilt pieces at
+its rebuild steps only. The sweep's contact reading shares the line budget described above
+and runs after the length readings.
+
+`lineContacts` counts the (line, piece) pairs in contact, at the pose and at any sampled value.
+A line the source cannot read, or a reading with `clearanceError`, withholds the gate, unless a
+contact is already known, in which case it fails. What it does not see: the pose reading keeps
+only the nearest piece; a tube wholly inside a piece reads a positive gap (the distance is
+between surfaces), so it is not a contact; and nothing is read between the 33 samples. A drag
+in Pose mode does not stop at a line, and the viewer draws no contact tint.
+
+**`line()`: a rope over any drums.** `capstan` is one rope on parallel axes. For any other
+layout, `line()` from `partforge/lines` lays a taut rope over named anchors and drums, in
+order, whatever their axes, and is a line source like `capstan`. The rope sits in each drum's
+groove, so a span leaves a drum tangent to its circle as seen along that drum's own axis, and may lean
+out of the drum's plane (the span's `fleet` at each end):
+
+```js
+import { line } from "partforge/lines";
+
+derive: () => ({
+  rope: line({
+    rope: { d: 1.2, material: "uhmwpe" },
+    name: "rope",
+    through: [
+      { kind: "anchor", at: [-40, -10, 0] },
+      { kind: "drum", name: "spool", center: [0, 0, 0], axis: [0, 0, 1], radius: 8, side: "ccw" },
+      { kind: "drum", name: "idler", center: [30, 20, 15], axis: [1, 0, 0], radius: 6, side: "cw" },
+      { kind: "anchor", at: [30, 60, 40] },
+    ],
+  }),
+}),
+lines: { rope: { on: "rope", allow: ["spool", "idler"] } },
+```
+
+Here the idler's axis is at right angles to the spool's. `through` takes anchors
+(`{ kind: "anchor", at }`) and drums (`{ kind: "drum", name, center, axis, radius, side, turns?,
+lead?, w?, fixed? }`, radii are groove radii; `closed: true` makes a loop of drums). `line()`
+returns `{ lineInfo, report, handleInfo }`: `report()` has `length`, `spans`
+(`from`, `to`, `length`, `fleet`, `fleetFrom`, `fleetTo`), `wraps` and `bend`, as plain JSON a
+probe can return. It places nothing and drives nothing: the pieces it lies over move by their
+own `place`. The solver throws a `line:` error naming the pair when no span can sit in both
+grooves (one drum inside the other's shadow along its axis, an anchor inside a drum's circle).
+
+How a skew line is solved, and what to expect from it:
+
+- On a line with any non-parallel pair, a drum's `w` is measured along its own axis (along the
+  first drum's otherwise). Axes within about 4.5e-5 rad of parallel are solved as parallel.
+- A pair of drums can have several groove-tangent spans. The solver keeps the combination whose whole line, spans and wraps together,
+  is shortest, as a taut rope would settle. That choice is not continuous: the length can jump
+  where a pair's spans are born (a fold), where a window of reachable angles opens, and where
+  a wrap passes a whole turn. A sweep across one reads as `lineDrift` the size of the jump; that
+  is the rope changing which way round it lies, not noise.
+- A very narrow window of reachable exit angles can be missed (the solver says the pair has no span), and
+  the search over combinations grows with the number of multi-root spans. A skew span costs
+  about half a millisecond a solve; a sweep samples each line 33 times.
+- `capstan()` still requires parallel axes.
 
 **Drawing.** A readable line is drawn as a tube: 12 sides, the rope's diameter. Set its colour
 with `display: { color: 0xc8a96e }` on the entry (a 0xRRGGBB integer, the same as a sub-part's

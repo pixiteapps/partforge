@@ -70,6 +70,28 @@ describe("line()", () => {
   });
 });
 
+describe("the authoring guide's line() example", () => {
+  // docs/AUTHORING-PARTS.md, "Lines": a rope over a spool and an idler on an axis at right
+  // angles to it. Keep the two in step.
+  const guideThrough = [
+    { kind: "anchor", at: [-40, -10, 0] },
+    { kind: "drum", name: "spool", center: [0, 0, 0], axis: [0, 0, 1], radius: 8, side: "ccw" },
+    { kind: "drum", name: "idler", center: [30, 20, 15], axis: [1, 0, 0], radius: 6, side: "cw" },
+    { kind: "anchor", at: [30, 60, 40] },
+  ];
+
+  it("solves, leans each span off its drum's plane and reads through a lines block", () => {
+    const rope = line({ rope: { d: 1.2, material: "uhmwpe" }, through: guideThrough, name: "rope" });
+    const rep = rope.report();
+    expect(rep.length).toBeGreaterThan(0);
+    expect(rep.spans[1].fleetFrom).not.toBe(rep.spans[1].fleetTo);
+    expect(rep.wraps.map((w) => w.on)).toEqual(["spool", "idler"]);
+    const r = readLine({ rope }, { name: "rope", on: "rope", line: "rope", views: null });
+    expect(r.mode).toBe("taut");
+    expect(r.length).toBe(rope.lineInfo().lines.rope.length);
+  });
+});
+
 describe("partforge/lines entry", () => {
   it("imports nothing outside src/framework/lines/ and geometry/errors.js", async () => {
     const { walk } = await import("./helpers/import-graph.js");
