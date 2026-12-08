@@ -241,6 +241,48 @@ describe("skew axes", () => {
       { kind: "anchor", at: [30, 60, 40] }] }))
       .toThrow(/through\[0\] to through\[1\]: no tangent between these two elements \(seen along the drum's axis, the anchor lies inside/);
   });
+  // The expected lengths below come from an independent brute force, not from solveTaut:
+  // its own tangent and wrap geometry, p's exit angle scanned at 0.001 degrees or finer
+  // and bisected, the WHOLE line (spans and both wraps) totalled for every root.
+  it("of a pair's groove-tangent spans, the one making the shortest whole line wins, continuously", () => {
+    const dir = [0.76705, 0.06041, 0.63874];
+    const at = (t) => solveTaut({ d: 1, through: [
+      { kind: "anchor", at: [-66.903, -31.077, -29.106] },
+      { kind: "drum", name: "p", center: [0, 0, 0], axis: [-0.65269, -0.59527, 0.46868], radius: 10.892, side: "ccw" },
+      { kind: "drum", name: "q", center: [35.716, 18.296, -19.081].map((c, k) => c + t * dir[k]), axis: [0.65109, 0.62363, -0.43263], radius: 11.341, side: "cw" },
+      { kind: "anchor", at: [85.2, 15.458, 0.527] }] }).length;
+    // at t = 7.9, p -> q has three: free spans 47.87, 45.43 and 44.66 mm, whole lines
+    // 243.540, 184.426 and 220.565 mm. The SHORTEST SPAN is not the shortest line.
+    expect(at(7.9)).toBeCloseTo(184.42580456263815, 6);
+    let prev = at(7.3);
+    for (let k = 1; k <= 22; k++) {
+      const len = at(7.3 + 0.05 * k);
+      expect(Math.abs(len - prev)).toBeLessThan(1);
+      prev = len;
+    }
+  });
+  it("two groove-tangent spans closer together than a scan step are found", () => {
+    // just after the fold that makes them, the pair leaves p at 15.008 and 15.450 degrees,
+    // between one pair of the scan's samples (15.0, 15.5); it holds the shortest line,
+    // 188.452 mm against 190.893 for the pair's other span
+    const r = solveTaut({ d: 1, through: [
+      { kind: "anchor", at: [-48.58469009399414, -24.64557647705078, -3.1788522005081177] },
+      { kind: "drum", name: "p", center: [0, 0, 0], axis: [0.6515806752881425, -0.7449683293963012, 0.14305527528732562], radius: 8.150824308395386, side: "ccw" },
+      { kind: "drum", name: "q", center: [28.75428229524372, -4.572747328171211, 1.0207338401198105], axis: [-0.6478685664075133, 0.28540200490592554, -0.7062662502603048], radius: 13.63094687461853, side: "cw" },
+      { kind: "anchor", at: [90.09189128875732, 16.053266525268555, 17.011864185333252] }] });
+    expect(r.length).toBeCloseTo(188.4516435979585, 6);
+  });
+  it("a range of reachable exit angles narrower than a scan step is searched", () => {
+    // p's exit angles that reach q and back are a window under 0.08 degrees wide around
+    // -143.92, between two scan samples that both miss; its span makes the shortest line,
+    // 214.855 mm against 216.922 for the next
+    const r = solveTaut({ d: 1, through: [
+      { kind: "anchor", at: [-71.76459312438965, 32.02814340591431, 28.10483694076538] },
+      { kind: "drum", name: "p", center: [0, 0, 0], axis: [0.913526745427211, 0.3896940710932249, -0.11665083087554994], radius: 947725 / 2 ** 16, side: "ccw" },
+      { kind: "drum", name: "q", center: [29.86743506107421, -0.8653512165851862, -7.861422560002506], axis: [-0.8869755231914214, -0.42760619586934073, 0.17443440748159525], radius: 6.224803924560547, side: "cw" },
+      { kind: "anchor", at: [68.24940204620361, -39.75977659225464, -5.510012106969953] }] });
+    expect(r.length).toBeCloseTo(214.8547885175067, 6);
+  });
   it("a closed loop over three drums, one tilted, closes, every span groove-tangent", () => {
     const through = [
       { kind: "drum", name: "a", center: [0, 0, 0], axis: [0, 0, 1], radius: 8, side: "ccw" },

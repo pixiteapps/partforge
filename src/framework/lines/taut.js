@@ -50,6 +50,7 @@ export const TAUT_MAX_ITER = 60;
 export const TAUT_TOL_DEG = 1e-10;
 const SPAN_SCAN = 720; // exit angles tried round a drum for a skew span, half a degree apart
 const ROOT_TOL_DEG = 1e-6; // a bisected skew span closes to within this, or it was a jump
+const GOLD = (Math.sqrt(5) - 1) / 2; // the golden-section step
 
 const fail = (field, msg) => { throw new SpecError(`line: ${field ? `${field}: ` : ""}${msg}`, { field }); };
 
@@ -229,15 +230,30 @@ export function solveTaut({ d, through, closed = false }) {
   return { length, spans, wraps, points };
 }
 
-// A line with a skew pair of axes, solved span by span. An anchor's span touches its drum
-// at the point-to-circle tangent from the anchor, in the drum's own plane. A span between
-// two drums has one unknown, x, the angle it leaves drum a at: from P(x) the tangent lands
-// on drum b at Q, and the tangent from Q back onto a must leave at x again. That residual
-// is scanned once round a (SPAN_SCAN steps), each sign change bisected to TAUT_TOL_DEG, and
-// the shortest such span is the taut rope's. A drum's `lead` couples a span to the drum's
-// wrap, which the span before it sets; the spans are swept in line order (once on an open
-// line; a loop until no angle moves more than TAUT_TOL_DEG). A span that could only run
-// straight along a drum's axis (fleet 90 degrees) has left the groove and is no answer.
+// A line with a skew pair of axes. An anchor's span touches its drum at the point-to-circle
+// tangent from the anchor, in the drum's own plane. A span between two drums has one
+// unknown, x, the angle it leaves drum a at: from P(x) the tangent lands on drum b at Q,
+// and the tangent from Q back onto a must leave at x again. That residual is scanned round
+// a (SPAN_SCAN steps): each sign change is bisected to TAUT_TOL_DEG, each dip of the
+// residual toward zero between samples is searched, so two roots closer than a step are
+// found too, and where samples that cannot reach round come nearest to reaching, the gap
+// between their neighbours is searched for a window of angles that can, narrower than a
+// step. A pair can have several groove-tangent spans, which put different wraps on
+// its drums; of every combination of the pairs' roots the taut rope is the one whose WHOLE
+// line (spans and wraps) is shortest. A drum's `lead` couples a span to the drum's wrap,
+// which the span before it sets; the spans are taken in line order (once on an open line;
+// a loop is solved again until no angle moves more than TAUT_TOL_DEG). A span that could
+// only run straight along a drum's axis (fleet 90 degrees) has left the groove and is no
+// answer.
+//
+// The shortest line is not continuous everywhere, and should not be: where a pair's spans
+// are born (at a fold, or as a window of reach opens) or a wrap passes a whole turn, the
+// answer moves to another root at once.
+//
+// Known limit: the search for a narrow window follows the samples' shortfall, which is
+// measured against b's circle and then against a's; a window the sampled shortfall does
+// not point to (where the measure changes circle inside one step) is not seen, and a root
+// in it is missed: such a pair can be refused, or answered by another of its roots.
 function solveSkew(els, d, closed) {
   const n = els.length, links = closed ? n : n - 1;
   const onDrum = (e, angle, w) => {
@@ -255,15 +271,33 @@ function solveSkew(els, d, closed) {
     if (!(Math.hypot(point.c[0] - e.c[0], point.c[1] - e.c[1]) > e.R)) return NaN;
     return radialAngle(e, (leaving ? tangent(e, point, "") : tangent(point, e, "")).q);
   };
+  // how far Q, seen along drum e's axis, lies outside the rope's circle on e (mm)
+  const slack = (e, Q) => Math.hypot(dot(Q, e.basis.x) - e.c[0], dot(Q, e.basis.y) - e.c[1]) - e.R;
+  // after `residual` answers NaN: how far (mm, 0 or less) its span fell short of reaching
+  let reach = 0;
   // span i -> j between drums, leaving i at x: how far the tangent back from where it
-  // lands on j moves x (0 for a groove-tangent span); leaves both drums settled at x
+  // lands on j moves x (0 for a groove-tangent span); leaves both drums settled at x. NaN
+  // when the span cannot reach round: its far end lies inside a rope's circle, by `reach`.
   const residual = (i, j, x) => {
     const a = els[i], b = els[j];
     a.exit = x; settle(i);
-    b.entry = touch(b, leaves(a), false);
-    if (Number.isNaN(b.entry)) return NaN;
+    const P = leaves(a);
+    if (!((reach = slack(b, P)) > 0)) return NaN;
+    b.entry = touch(b, P, false);
     settle(j);
-    return mod360(touch(a, meets(b), true) - x + 180) - 180;
+    const Q = meets(b);
+    if (!((reach = slack(a, Q)) > 0)) return NaN;
+    return mod360(touch(a, Q, true) - x + 180) - 180;
+  };
+  // golden-section search of [lo, hi] for the least f, stopped as soon as f is not above 0
+  // (NaN included): [x, f(x)] at the better of the last two points
+  const golden = (lo, hi, f) => {
+    let x1 = hi - GOLD * (hi - lo), x2 = lo + GOLD * (hi - lo), f1 = f(x1), f2 = f(x2);
+    while (hi - lo > TAUT_TOL_DEG && f1 > 0 && f2 > 0) {
+      if (f1 < f2) { hi = x2; x2 = x1; f2 = f1; x1 = hi - GOLD * (hi - lo); f1 = f(x1); }
+      else { lo = x1; x1 = x2; f1 = f2; x2 = lo + GOLD * (hi - lo); f2 = f(x2); }
+    }
+    return f1 < f2 || Number.isNaN(f2) ? [x1, f1] : [x2, f2];
   };
   // bisects a sign change of the residual; null when it closes on a jump, not a root (a
   // wrap passing a whole turn moves a leaded drum's rope a lead along it)
@@ -276,50 +310,106 @@ function solveSkew(els, d, closed) {
     const x = (lo + hi) / 2;
     return Math.abs(residual(i, j, x)) < ROOT_TOL_DEG ? x : null;
   };
-  const solveSpan = (i) => {
+  // every groove-tangent span from drum i to drum j, as exit angles on i
+  const rootsOf = (i, j) => {
+    const roots = [];
+    const add = (x) => { if (x !== null && !roots.some((r) => Math.abs(r - x) < ROOT_TOL_DEG)) roots.push(x); };
+    // NaN fails both tests; a jump of half a turn is the residual wrapping, not a root
+    const bracket = (x0, h0, x1, h1) => {
+      if (h0 * h1 <= 0 && Math.abs(h1 - h0) < 180) add(h0 === 0 ? x0 : refine(i, j, x0, h0, x1));
+    };
+    // the edge of reach between xOut (out of reach) and xIn (in reach), its in-reach side
+    const edge = (xOut, xIn) => {
+      while (Math.abs(xIn - xOut) > TAUT_TOL_DEG) {
+        const mid = (xOut + xIn) / 2;
+        if (Number.isNaN(residual(i, j, mid))) xOut = mid; else xIn = mid;
+      }
+      return xIn;
+    };
+    // a sample nearer zero than both neighbours, all of one sign: the dip between the
+    // neighbours, reaching zero, holds two roots (touching it, a double one)
+    const dip = (xa, ha, xc, hc, sgn) => {
+      const [xm, fm] = golden(xa, xc, (x) => sgn * residual(i, j, x));
+      if (Number.isNaN(fm)) return;
+      if (fm <= 0) { bracket(xa, ha, xm, sgn * fm); bracket(xm, sgn * fm, xc, hc); }
+      else if (fm < ROOT_TOL_DEG) add(xm);
+    };
+    // a sample out of reach, but nearer reaching than both neighbours (also out of reach):
+    // the angles in reach may be a window narrower than a step between the neighbours.
+    // Search for a point in it; from there find its edges and test both halves for roots.
+    const peek = (xa, xc) => {
+      const [xm] = golden(xa, xc, (x) => (Number.isNaN(residual(i, j, x)) ? -reach : -1));
+      const hm = residual(i, j, xm);
+      if (Number.isNaN(hm)) return;
+      const lo = edge(xa, xm), hi = edge(xc, xm);
+      bracket(lo, residual(i, j, lo), xm, hm);
+      bracket(xm, hm, hi, residual(i, j, hi));
+    };
+    let xp = NaN, hp = NaN, rp = NaN, x0 = -180, h0 = residual(i, j, x0), r0 = reach;
+    for (let k = 1; k <= SPAN_SCAN; k++) {
+      const x1 = -180 + (360 * k) / SPAN_SCAN, h1 = residual(i, j, x1), r1 = reach;
+      // at the edge of reach the residual runs steeply, so a root can sit between the edge
+      // and the sample: find the edge, test from there
+      if (Number.isNaN(h0) && !Number.isNaN(h1)) { const e = edge(x0, x1); bracket(e, residual(i, j, e), x1, h1); }
+      else if (!Number.isNaN(h0) && Number.isNaN(h1)) { const e = edge(x1, x0); bracket(x0, h0, e, residual(i, j, e)); }
+      else bracket(x0, h0, x1, h1);
+      if (hp * h0 > 0 && h0 * h1 > 0 && Math.abs(h0) < Math.abs(hp) && Math.abs(h0) <= Math.abs(h1) && Math.abs(h0) < 90) {
+        dip(xp, hp, x1, h1, Math.sign(h0));
+      }
+      if (Number.isNaN(hp) && Number.isNaN(h0) && Number.isNaN(h1) && r0 > rp && r0 >= r1) peek(xp, x1);
+      xp = x0; hp = h0; rp = r0; x0 = x1; h0 = h1; r0 = r1;
+    }
+    return roots;
+  };
+  const anchorSpan = (i) => {
     const j = (i + 1) % n, a = els[i], b = els[j];
     if (a.kind === "anchor" && b.kind === "anchor") return;
-    if (a.kind === "anchor" || b.kind === "anchor") {
-      const angle = a.kind === "anchor" ? touch(b, a.p, false) : touch(a, b.p, true);
-      if (Number.isNaN(angle)) fail(pairAt(i, n), "no tangent between these two elements (seen along the drum's axis, the anchor lies inside the rope's circle on it)");
-      if (a.kind === "anchor") { b.entry = angle; settle(j); } else { a.exit = angle; settle(i); }
+    const angle = a.kind === "anchor" ? touch(b, a.p, false) : touch(a, b.p, true);
+    if (Number.isNaN(angle)) fail(pairAt(i, n), "no tangent between these two elements (seen along the drum's axis, the anchor lies inside the rope's circle on it)");
+    if (a.kind === "anchor") { b.entry = angle; settle(j); } else { a.exit = angle; settle(i); }
+  };
+  const lineLength = () => {
+    let L = 0;
+    for (let i = 0; i < n; i++) {
+      const e = els[i];
+      if (e.kind === "drum") L += Math.hypot(e.R * e.wrap * RAD, (e.lead * e.wrap) / 360);
+      if (i < links) {
+        const P = leaves(e), Q = meets(els[(i + 1) % n]);
+        L += Math.hypot(Q[0] - P[0], Q[1] - P[1], Q[2] - P[2]);
+      }
+    }
+    return L;
+  };
+  // tries every combination of the drum-to-drum spans' roots, in line order, and keeps the
+  // shortest line. A span's roots depend on the choices before it only through its first
+  // drum's lead, so without one they are found once.
+  const found = new Map(), choice = [];
+  let best = null, dead = 0;
+  const search = (i) => {
+    if (i === links) {
+      const L = lineLength();
+      if (!best || L < best.L) best = { L, choice: choice.slice() };
       return;
     }
-    let best = null;
-    const bracket = (x0, h0, x1, h1) => {
-      // NaN fails both tests; a jump of half a turn is the residual wrapping, not a root
-      if (!(h0 * h1 <= 0 && Math.abs(h1 - h0) < 180)) return;
-      const x = h0 === 0 ? x0 : refine(i, j, x0, h0, x1);
-      if (x === null) return;
-      residual(i, j, x);
-      const P = leaves(a), Q = meets(b), len = Math.hypot(Q[0] - P[0], Q[1] - P[1], Q[2] - P[2]);
-      if (!best || len < best.len) best = { x, len };
-    };
-    let x0 = -180, h0 = residual(i, j, x0);
-    for (let k = 1; k <= SPAN_SCAN; k++) {
-      const x1 = -180 + (360 * k) / SPAN_SCAN, h1 = residual(i, j, x1);
-      if (Number.isNaN(h0) !== Number.isNaN(h1)) {
-        // the edge of the angles a span can leave from: the residual runs steeply to it, so
-        // a root can sit between the edge and the sample; find the edge, test from there
-        let lo = x0, hi = x1; // lo stays on h0's side
-        while (hi - lo > TAUT_TOL_DEG) {
-          const mid = (lo + hi) / 2;
-          if (Number.isNaN(residual(i, j, mid)) === Number.isNaN(h0)) lo = mid; else hi = mid;
-        }
-        if (Number.isNaN(h0)) bracket(hi, residual(i, j, hi), x1, h1);
-        else bracket(x0, h0, lo, residual(i, j, lo));
-      } else bracket(x0, h0, x1, h1);
-      x0 = x1; h0 = h1;
-    }
-    if (!best) fail(pairAt(i, n), "no tangent between these two elements (no span leaves one drum's groove tangent to the other's)");
-    residual(i, j, best.x);
+    const j = (i + 1) % n, a = els[i];
+    if (a.kind === "anchor" || els[j].kind === "anchor") { choice[i] = null; anchorSpan(i); search(i + 1); return; }
+    let roots = found.get(i);
+    if (!roots) { roots = rootsOf(i, j); if (!a.lead || a.fixed) found.set(i, roots); }
+    if (!roots.length) { dead = i; return; }
+    for (const x of roots) { choice[i] = x; residual(i, j, x); search(i + 1); }
   };
 
   for (let i = 0; i < n; i++) if (els[i].kind === "drum") { els[i].entry = els[i].exit = 0; settle(i); }
   let settled = false, worst = 0;
   for (let sweep = 0; sweep < TAUT_MAX_ITER && !settled; sweep++) {
     const before = els.map((e) => [e.entry, e.exit]);
-    for (let i = 0; i < links; i++) solveSpan(i);
+    best = null;
+    search(0);
+    if (!best) fail(pairAt(dead, n), "no tangent between these two elements (no span leaves one drum's groove tangent to the other's)");
+    for (let i = 0; i < links; i++) {
+      if (best.choice[i] === null) anchorSpan(i);
+      else residual(i, (i + 1) % n, best.choice[i]);
+    }
     let moved = 0;
     els.forEach((e, i) => {
       if (e.kind !== "drum") return;
