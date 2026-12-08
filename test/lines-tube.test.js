@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { tubeMesh, LINE_COLOR, LINE_TUBE_SIDES } from "../src/framework/lines/tube.js";
+import { tubeMesh, seamTwist, LINE_COLOR, LINE_TUBE_SIDES } from "../src/framework/lines/tube.js";
 import { lineMeshes } from "../src/framework/lines/meshes.js";
 import { measureLines } from "../src/framework/oracle/lines.js";
 import { resolveParams } from "../src/framework/part-model.js";
@@ -94,6 +94,28 @@ describe("tubeMesh", () => {
       const cos = (pa[0] * pb[0] + pa[1] * pb[1] + pa[2] * pb[2]) / (Math.hypot(...pa) * Math.hypot(...pb));
       expect(Math.acos(Math.min(1, cos)) * 180 / Math.PI).toBeLessThan(30);
     }
+  });
+});
+
+describe("a closed loop that is not flat", () => {
+  const n = 48, pts = [];
+  for (let i = 0; i <= n; i++) { const a = (2 * Math.PI * i) / n; pts.push([30 * Math.cos(a), 30 * Math.sin(a), 8 * Math.sin(2 * a)]); }
+  it("closes without a twist", () => {
+    const m = tubeMesh(pts, { radius: 1, closed: true });
+    const sides = LINE_TUBE_SIDES;
+    // the repeated last point is dropped, so the loop has n rings, ring i at i * sides
+    expect(m.positions.length / 3).toBe(n * sides);
+    // the seam band's edges are short: no vertex jumps round the ring
+    for (let j = 0; j < sides; j++) {
+      const a = 3 * ((n - 1) * sides + j), b = 3 * j;
+      const d = Math.hypot(m.positions[a] - m.positions[b], m.positions[a + 1] - m.positions[b + 1], m.positions[a + 2] - m.positions[b + 2]);
+      expect(d).toBeLessThan(6);
+    }
+    expect(Math.abs(seamTwist(pts, { closed: true }))).toBeLessThan(1e-6);
+  });
+  it("a planar loop has no twist to correct", () => {
+    const flat = pts.map((q) => [q[0], q[1], 0]);
+    expect(Math.abs(seamTwist(flat, { closed: true }))).toBeLessThan(1e-9);
   });
 });
 
