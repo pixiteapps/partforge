@@ -570,6 +570,9 @@ button.action:focus-visible, .adv-toggle:focus-visible, .sec-title:focus-visible
   background: transparent; color: var(--pf-text-2);
   font-family: var(--pf-mono); font-size: 11px; letter-spacing: 0.02em;
   cursor: pointer; appearance: none; text-overflow: ellipsis;
+  /* Size to the SELECTED option, not the longest one. view-tabs.js's fitSelect
+     sets the same width inline for browsers without field-sizing. */
+  field-sizing: content;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='7'%3E%3Cpolygon points='0,0 8,0 4,7' fill='%238b8b94'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 9px center;
