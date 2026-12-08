@@ -538,10 +538,20 @@ on oak shrinks the grain to a 0.2 mm tile, i.e. invisible noise):
 Presets without a pattern ignore it.
 
 **3MF and STEP export** carry each sub-part's colour (its `color`, else its
-preset's colour), so a multi-colour print opens in a slicer already split and
-coloured, and each STEP body opens in a CAD tool in its own colour. A part with
-no `color` or `material` exports a 3MF exactly as before; its STEP bodies take
-the viewer's blue-grey.
+preset's colour), so a multi-colour print opens in a slicer already split, and
+each STEP body opens in a CAD tool in its own colour. A part with no `color` or
+`material` exports a 3MF exactly as before; its STEP bodies take the viewer's
+blue-grey.
+
+In a 3MF, each distinct colour is one filament slot, numbered from 1 in the
+order the sub-parts first use it. Bambu Studio, OrcaSlicer and PrusaSlicer each
+open the file with every piece already on its slot. The colour a slicer shows
+for a slot is the filament loaded there, not the part's `color` (Bambu Studio
+can also take the colours from the file). Two things follow:
+
+- Colours that differ at all are different slots, so give pieces meant for one
+  filament exactly the same `color`.
+- A sub-part with no colour, beside others that have one, prints from slot 1.
 
 | Preset | Name | Tintable | Use |
 | --- | --- | --- | --- |
