@@ -20,11 +20,11 @@ beforeAll(async () => {
 afterAll(() => { for (const s of owned) s.delete(); });
 
 const volumeOf = (s) => {
-  const g = new oc.GProp_GProps_1();
-  try { oc.BRepGProp.VolumeProperties_1(s, g, false, false, false); return g.Mass(); } finally { g.delete(); }
+  const g = new oc.GProp_GProps();
+  try { oc.BRepGProp.VolumeProperties(s, g, false, false, false); return g.Mass(); } finally { g.delete(); }
 };
 const faceCount = (s) => {
-  const e = new oc.TopExp_Explorer_2(s, oc.TopAbs_ShapeEnum.TopAbs_FACE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
+  const e = new oc.TopExp_Explorer(s, oc.TopAbs_ShapeEnum.TopAbs_FACE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
   let n = 0;
   try { for (; e.More(); e.Next()) n++; } finally { e.delete(); }
   return n;
@@ -105,11 +105,11 @@ test("a surface cut short by the memory cap asks for fewer faces, and names the 
 }, 60000);
 
 test("solidProblem names what is wrong with a shape that is not a closed solid", () => {
-  const box = new oc.BRepPrimAPI_MakeBox_2(10, 10, 10);
+  const box = new oc.BRepPrimAPI_MakeBox(10, 10, 10);
   const solid = box.Solid();
   expect(solidProblem(oc, solid)).toBeNull();
   // A single face: not a solid at all.
-  const e = new oc.TopExp_Explorer_2(solid, oc.TopAbs_ShapeEnum.TopAbs_FACE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
+  const e = new oc.TopExp_Explorer(solid, oc.TopAbs_ShapeEnum.TopAbs_FACE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
   const face = e.Current();
   expect(typeof solidProblem(oc, face)).toBe("string");
   expect(solidProblem(oc, face)).toMatch(/^not /);
@@ -117,11 +117,11 @@ test("solidProblem names what is wrong with a shape that is not a closed solid",
   const sew = new oc.BRepBuilderAPI_Sewing(1e-6, true, true, true, false);
   e.Next();
   for (; e.More(); e.Next()) { const f = e.Current(); sew.Add(f); f.delete(); }
-  const progress = new oc.Message_ProgressRange_1();
+  const progress = new oc.Message_ProgressRange();
   sew.Perform(progress);
   const sewn = sew.SewedShape();
-  const shell = oc.TopoDS.Shell_1(sewn);
-  const maker = new oc.BRepBuilderAPI_MakeSolid_3(shell);
+  const shell = oc.TopoDS.Shell(sewn);
+  const maker = new oc.BRepBuilderAPI_MakeSolid(shell);
   const open = maker.Solid();
   expect(solidProblem(oc, open)).toBe("not closed");
   for (const o of [open, maker, shell, sewn, progress, sew, face, e, solid, box]) o.delete();

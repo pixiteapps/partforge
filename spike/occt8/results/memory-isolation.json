@@ -1,0 +1,21 @@
+{
+  "note": "Heap = WebAssembly memory buffer size (grows in chunks, never shrinks), after gc() and kernel.dropCache() per op. 2026-12-06, M1 Max, Node 24.16.0.",
+  "leakRaw_box_minus_cylinder_5000_ops": {
+    "occt76": { "heapMB": [16, 540], "KBperOp": 105 },
+    "occt801": { "heapMB": [100, 100], "KBperOp": 0 }
+  },
+  "leakThread_kernel_cylinder_minus_thread": {
+    "occt76_100_ops": { "heapMB": [16, 144], "KBperOp": 688 },
+    "occt801_400_ops": { "heapMB": [100, 299], "KBperOp": 530 }
+  },
+  "isolation_150_ops (spike/occt8/scripts/leakiso.mjs)": {
+    "occt76": { "sweepOnly": 707, "kernelCut": 1067, "rawReplicadCut": "WASM Aborted() (replicad cut with face merge)" },
+    "occt801": { "sweepOnly": 137, "kernelCut": 497, "rawEdgeMerged": 497, "rawReplicadCut": 497 }
+  },
+  "js_caught_exceptions_2M_throws_occt801": { "KBperThrow": 0 },
+  "coincidentReplicad (guard bypassed, replicad face-merge path, 1 run)": {
+    "occt76": { "ms": 65085, "volume": 2615.3666 },
+    "occt801": { "ms": 46081, "volume": 2616.2209 }
+  },
+  "heightfield_24870_triangles_build (spike/occt8/scripts/hf.mjs)": { "occt76_ms": 9006, "occt801_ms_with_sewing": 4141 }
+}

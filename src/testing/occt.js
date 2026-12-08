@@ -16,8 +16,8 @@ export async function bootOcctKernel({ fonts, imports, importMeshes, images, vec
   const require = createRequire(import.meta.url);
   globalThis.require = globalThis.require ?? require;
   globalThis.__dirname = globalThis.__dirname ?? path.dirname(fileURLToPath(import.meta.url));
-  const { default: init } = await import("replicad-opencascadejs/src/replicad_single.js");
-  const OC = await init({ wasmBinary: fs.readFileSync(require.resolve("replicad-opencascadejs/src/replicad_single.wasm")) });
+  const { default: init } = await import("replicad-opencascadejs");
+  const OC = await init({ wasmBinary: fs.readFileSync(require.resolve("replicad-opencascadejs/wasm")) });
   const replicad = await import("replicad");
   replicad.setOC(OC);
   const kernel = createOcctKernel(replicad);

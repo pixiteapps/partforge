@@ -167,8 +167,8 @@
     "opentype.js": "^2.0.0",
     "paper": "^0.12.18",
     "pngjs": "^7.0.0",
-    "replicad": "^0.23.1",
-    "replicad-opencascadejs": "^0.23.0",
+    "replicad": "1.2.1",
+    "replicad-opencascadejs": "1.2.1",
     "three": "^0.184.0"
   },
   "devDependencies": {
