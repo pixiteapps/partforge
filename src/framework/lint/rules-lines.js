@@ -67,6 +67,12 @@ function badSource({ part, d, deriveError }) {
       out.push(err("line-bad-source", `lines.${name}.display is not \`{ color: 0xRRGGBB }\``,
         "`display` (optional) is an object whose `color` is an integer from 0 to 0xffffff, e.g. `display: { color: 0xff0000 }`; leave it out for the default rope colour.", path));
     }
+    // a line's mesh is named `line:<name>` beside the sub-parts': a sub-part of that name
+    // gives a preview file two meshes of one name, which the encoder refuses
+    if (isPlainObject(part?.parts) && Object.hasOwn(part.parts, `line:${name}`)) {
+      out.push(err("line-bad-source", `lines.${name} is drawn as a mesh named "line:${name}", the name of a sub-part`,
+        `Rename the line or the sub-part "line:${name}": a line's tube takes the name \`line:<its name>\` in the viewer and in a preview file, where a second mesh of that name makes \`exportPreview()\` throw.`, path));
+    }
     // a derive that throws is derive-throws' to report: d is then {} and every source reads as missing
     if (deriveError) continue;
     const decl = read.get(name);
