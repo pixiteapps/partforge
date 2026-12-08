@@ -148,13 +148,22 @@ describe("skew axes", () => {
     expect(s.fleet).toBe(Math.max(s.fleetFrom, s.fleetTo));
     expect(Number.isFinite(r.length)).toBe(true);
   });
+  const nearlyParallel = (tilt) => solveTaut({ d: 1, through: [
+    { kind: "anchor", at: [-40, -10, 0] },
+    { kind: "drum", name: "p", center: [0, 0, 0], axis: [0, 0, 1], radius: 8, side: "ccw" },
+    { kind: "drum", name: "q", center: [30, 5, 0], axis: [0, Math.sin(tilt), Math.cos(tilt)], radius: 6, side: "cw" },
+    { kind: "anchor", at: [70, -10, 0] }] });
   it("nearly parallel axes agree with the closed form", () => {
-    const mk = (tilt) => solveTaut({ d: 1, through: [
-      { kind: "anchor", at: [-40, -10, 0] },
-      { kind: "drum", name: "p", center: [0, 0, 0], axis: [0, 0, 1], radius: 8, side: "ccw" },
-      { kind: "drum", name: "q", center: [30, 5, 0], axis: [0, Math.sin(tilt), Math.cos(tilt)], radius: 6, side: "cw" },
-      { kind: "anchor", at: [70, -10, 0] }] });
-    expect(mk(1e-6).length).toBeCloseTo(mk(0).length, 4);
+    // by design this runs the PARALLEL path: a 1e-6 tilt is inside the solver's parallel
+    // threshold (|cos| within 1e-9 of 1), which keeps parallel results bit for bit
+    expect(nearlyParallel(1e-6).length).toBeCloseTo(nearlyParallel(0).length, 4);
+  });
+  it("the skew solve, nearly parallel, agrees with the closed form", () => {
+    const r = nearlyParallel(1e-4);
+    // a 1e-4 tilt is past the parallel threshold: the span between the drums reads a
+    // different fleet at each end, which the parallel path never does
+    expect(r.spans[1].fleetFrom).not.toBe(r.spans[1].fleetTo);
+    expect(Math.abs(r.length - nearlyParallel(0).length)).toBeLessThan(1e-6);
   });
   it("a pair no groove-tangent span joins throws a SpecError naming the pair", () => {
     expect(() => solveTaut({ d: 1, through: [
