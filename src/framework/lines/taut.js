@@ -3,8 +3,14 @@
 // on a drum the rope lies on a circle (a helix when the drum has a `lead`).
 //
 // Closed form, for drums whose axes are all parallel. Everything is worked in the plane
-// across that axis (u, v) with the axial coordinate w carried beside it. A skew pair of
-// axes is not solved here and throws.
+// across that axis (u, v) with the axial coordinate w carried beside it.
+//
+// Drums on skew axes are solved by iteration (`solveSkew`). The rope sits in each drum's
+// groove, so a span leaves a drum tangent to the drum's circle seen along THAT drum's axis,
+// and may lean out of the drum's plane (its fleet at that end): at a contact point P with
+// radial r, the span's other end Q satisfies (Q - P) . r = 0. Each span end is set to the
+// point-to-circle tangent from the other end's current contact point, drum by drum, until
+// no angle moves more than TAUT_TOL_DEG (at most TAUT_MAX_ITER sweeps).
 //
 // An element is one of
 //   { kind: "anchor", at: [x, y, z] }                       a point the rope is fixed at
@@ -17,8 +23,9 @@
 // drum that turns changes it; the caller works that out, the solver knows no motion).
 // `lead` is the helix's axial advance per turn, signed along the axis in the direction of
 // travel; `w` the axial position where the rope first meets the drum (a terminated drum:
-// where its termination sits), default the drum centre's. `w` is measured along the FIRST
-// drum's axis, also for a drum whose own axis is given the other way round.
+// where its termination sits), default the drum centre's. On a line whose axes are all
+// parallel `w` is measured along the FIRST drum's axis, also for a drum whose own axis is
+// given the other way round; on a line with a skew pair, along each drum's OWN axis.
 //
 // `closed: true` is a loop (a belt): every element is a drum, none holds a termination,
 // and the last one's tangent runs back to the first.
@@ -36,6 +43,10 @@ const mod360 = (a) => ((a % 360) + 360) % 360;
 /** The most degrees of arc between two sampled points of a wrap. */
 export const ARC_STEP_DEG = 10;
 const GRAZE_DEG = 1e-9; // a wrap this close to a whole turn is a tangent rope with rounding in it
+/** The most sweeps the skew solve makes before it gives up. */
+export const TAUT_MAX_ITER = 60;
+/** The skew solve has settled when no tangent angle moved more than this in a sweep. */
+export const TAUT_TOL_DEG = 1e-10;
 
 const fail = (field, msg) => { throw new SpecError(`line: ${field ? `${field}: ` : ""}${msg}`, { field }); };
 
@@ -52,7 +63,7 @@ function basisFor(z) {
 function readElements(d, through, closed) {
   if (!Number.isFinite(d) || !(d > 0)) fail("d", `must be a positive number, got ${JSON.stringify(d)}`);
   if (!Array.isArray(through) || through.length < 2) fail("through", "must list at least two elements");
-  let axis = null;
+  let axis = null, skew = false;
   const els = through.map((e, i) => {
     const at = `through[${i}]`;
     if (e?.kind === "anchor") {
@@ -69,14 +80,15 @@ function readElements(d, through, closed) {
     const unit = [a[0] / l, a[1] / l, a[2] / l];
     if (!Number.isFinite(e.radius) || !(e.radius > 0)) fail(`${at}.radius`, `must be a positive number, got ${JSON.stringify(e.radius)}`);
     if (e.side !== "ccw" && e.side !== "cw") fail(`${at}.side`, `must be "ccw" or "cw", got ${JSON.stringify(e.side)}`);
-    let s = e.side === "ccw" ? 1 : -1;
-    let lead = e.lead ?? 0;
+    const s = e.side === "ccw" ? 1 : -1;
+    const lead = e.lead ?? 0;
     if (!Number.isFinite(lead)) fail(`${at}.lead`, `must be a number, got ${JSON.stringify(e.lead)}`);
+    let flip = false;
     if (!axis) axis = unit;
     else {
       const c = dot(axis, unit);
-      if (Math.abs(Math.abs(c) - 1) > 1e-9) fail(`${at}.axis`, "is not parallel to the first drum's axis; a skew pair is not solved yet");
-      if (c < 0) { s = -s; lead = -lead; } // the same drum, described from its other end
+      if (Math.abs(Math.abs(c) - 1) > 1e-9) skew = true;
+      flip = c < 0; // on a parallel line: the same drum, described from its other end
     }
     const ends = !closed && (i === 0 || i === through.length - 1);
     let fixed = null;
@@ -87,14 +99,25 @@ function readElements(d, through, closed) {
     const turns = e.turns ?? 0;
     if (!Number.isInteger(turns) || turns < 0) fail(`${at}.turns`, `must be a whole number of turns, 0 or more, got ${JSON.stringify(e.turns)}`);
     if (e.w != null && !Number.isFinite(e.w)) fail(`${at}.w`, `must be a number, got ${JSON.stringify(e.w)}`);
-    return { kind: "drum", name: e.name ?? null, p: e.center, R: e.radius + d / 2, s, radius: e.radius, lead, turns, fixed, wGiven: e.w ?? null };
+    return { kind: "drum", name: e.name ?? null, p: e.center, R: e.radius + d / 2, s, radius: e.radius, lead, turns, fixed, wGiven: e.w ?? null, unit, flip };
   });
+  if (skew) {
+    // every drum is worked in its own plane, side and lead as given, w along its own axis
+    for (const e of els) {
+      if (e.kind !== "drum") continue;
+      e.basis = basisFor(e.unit);
+      e.c = [dot(e.p, e.basis.x), dot(e.p, e.basis.y)];
+      e.w = e.wGiven ?? dot(e.p, e.basis.z);
+    }
+    return { els, basis: null, skew };
+  }
+  for (const e of els) if (e.flip) { e.s = -e.s; e.lead = -e.lead; }
   const basis = basisFor(axis ?? [0, 0, 1]);
   for (const e of els) {
     e.c = [dot(e.p, basis.x), dot(e.p, basis.y)];
     e.w = e.wGiven ?? dot(e.p, basis.z);
   }
-  return { els, basis };
+  return { els, basis, skew };
 }
 
 // The tangent from element i to element j in the plane: the unit normal q (the travel
@@ -112,24 +135,62 @@ function tangent(a, b, at) {
   return { q, planar: D[0] * t[0] + D[1] * t[1] };
 }
 const radialAngle = (e, q) => Math.atan2(e.s * q[1], e.s * q[0]) / RAD;
+const planeToWorld = (basis, u, v, w) => [0, 1, 2].map((j) => u * basis.x[j] + v * basis.y[j] + w * basis.z[j]);
+const pairAt = (i, n) => `through[${i}] to through[${(i + 1) % n}]`;
+
+// A drum's wrap and the axial positions where the rope meets and leaves it, once its free
+// tangent angles (exit at the line's first element, entry at its last, else both) are set.
+function settleDrum(e, first, last) {
+  if (e.fixed) {
+    e.runOff = e.fixed.wrap < 0;
+    e.wrap = Math.max(0, e.fixed.wrap);
+    if (first) { e.entry = e.exit - e.s * e.wrap; e.wIn = e.w; e.wOut = e.w + (e.lead * e.wrap) / 360; }
+    else { e.exit = e.entry + e.s * e.wrap; e.wOut = e.w; e.wIn = e.w - (e.lead * e.wrap) / 360; }
+  } else {
+    e.runOff = false;
+    // a rope that only grazes the drum leaves where it lands; rounding can put the exit a
+    // hair BEFORE the entry, which is no wrap, not a whole turn
+    const swept = mod360(e.s * (e.exit - e.entry));
+    e.wrap = (swept > 360 - GRAZE_DEG ? 0 : swept) + 360 * e.turns;
+    e.wIn = e.w; e.wOut = e.w + (e.lead * e.wrap) / 360;
+  }
+}
+
+// Samples a settled drum's arc into `points` (through `world(u, v, w)` in its plane) and
+// returns its wrap record.
+function wrapOf(e, d, world, points) {
+  const steps = Math.max(1, Math.ceil(e.wrap / ARC_STEP_DEG));
+  for (let j = 0; j <= steps; j++) {
+    const f = j / steps, a = (e.entry + e.s * e.wrap * f) * RAD;
+    points.push(world(e.c[0] + e.R * Math.cos(a), e.c[1] + e.R * Math.sin(a), e.wIn + (e.wOut - e.wIn) * f));
+  }
+  const theta = e.wrap * RAD;
+  const len = Math.hypot(e.R * theta, (e.lead * e.wrap) / 360);
+  return { on: e.name, angle: e.wrap, turns: e.wrap / 360, radius: e.R, bendRatio: (2 * e.radius) / d, length: len,
+    entry: e.entry, exit: e.exit, w: [e.wIn, e.wOut], runOff: e.runOff, axis: e.unit };
+}
 
 /**
  * Solves a taut line (`closed: true` for a loop). Returns
  *   length   the centreline's length, mm
- *   spans    [{ from, to, length, fleet }]: each free span; `fleet` is its angle off the
- *            plane across the axis, degrees (0 when the two ends sit at one axial position)
- *   wraps    [{ on, angle, turns, radius, bendRatio, length, entry, exit, w: [in, out], runOff }]
+ *   spans    [{ from, to, length, fleet, fleetFrom, fleetTo }]: each free span; `fleetFrom`
+ *            and `fleetTo` are its angle off the plane across each end's drum axis, degrees
+ *            (0 at an anchor, and when the two ends sit at one axial position), `fleet` the
+ *            larger. On a line whose axes are all parallel the three are equal.
+ *   wraps    [{ on, angle, turns, radius, bendRatio, length, entry, exit, w: [in, out], runOff, axis }]
  *            per drum, in line order: degrees of rope on it, the pitch radius, drum diameter
- *            over rope diameter, the tangent angles about the axis, and `runOff: true` when a
- *            terminated drum has less than no rope left on it (its wrap is then read as 0)
+ *            over rope diameter, the tangent angles about the axis, `runOff: true` when a
+ *            terminated drum has less than no rope left on it (its wrap is then read as 0),
+ *            and the drum's unit axis as given
  *   points   the centreline as [x, y, z] points, arcs sampled every ARC_STEP_DEG
  */
 export function solveTaut({ d, through, closed = false }) {
-  const { els, basis } = readElements(d, through, closed);
+  const { els, basis, skew } = readElements(d, through, closed);
+  if (skew) return solveSkew(els, d, closed);
   const n = els.length;
   const tans = [];
   const links = closed ? n : n - 1; // tans[i] runs from element i to element (i + 1) % n
-  for (let i = 0; i < links; i++) tans.push(tangent(els[i], els[(i + 1) % n], `through[${i}] to through[${(i + 1) % n}]`));
+  for (let i = 0; i < links; i++) tans.push(tangent(els[i], els[(i + 1) % n], pairAt(i, n)));
 
   // wraps, then the axial position the rope has where it meets and leaves each element
   for (let i = 0; i < n; i++) {
@@ -138,48 +199,101 @@ export function solveTaut({ d, through, closed = false }) {
     const first = !closed && i === 0, last = !closed && i === n - 1;
     e.exit = last ? null : radialAngle(e, tans[i].q);
     e.entry = first ? null : radialAngle(e, tans[(i - 1 + n) % n].q);
-    if (e.fixed) {
-      e.runOff = e.fixed.wrap < 0;
-      e.wrap = Math.max(0, e.fixed.wrap);
-      if (first) { e.entry = e.exit - e.s * e.wrap; e.wIn = e.w; e.wOut = e.w + (e.lead * e.wrap) / 360; }
-      else { e.exit = e.entry + e.s * e.wrap; e.wOut = e.w; e.wIn = e.w - (e.lead * e.wrap) / 360; }
-    } else {
-      e.runOff = false;
-      // a rope that only grazes the drum leaves where it lands; rounding can put the exit a
-      // hair BEFORE the entry, which is no wrap, not a whole turn
-      const swept = mod360(e.s * (e.exit - e.entry));
-      e.wrap = (swept > 360 - GRAZE_DEG ? 0 : swept) + 360 * e.turns;
-      e.wIn = e.w; e.wOut = e.w + (e.lead * e.wrap) / 360;
-    }
+    settleDrum(e, first, last);
   }
 
-  const world = (u, v, w) => [0, 1, 2].map((j) => u * basis.x[j] + v * basis.y[j] + w * basis.z[j]);
+  const world = (u, v, w) => planeToWorld(basis, u, v, w);
   const points = [], spans = [], wraps = [];
   let length = 0;
-  const arc = (e) => {
-    const steps = Math.max(1, Math.ceil(e.wrap / ARC_STEP_DEG));
-    for (let j = 0; j <= steps; j++) {
-      const f = j / steps, a = (e.entry + e.s * e.wrap * f) * RAD;
-      points.push(world(e.c[0] + e.R * Math.cos(a), e.c[1] + e.R * Math.sin(a), e.wIn + (e.wOut - e.wIn) * f));
-    }
-  };
   for (let i = 0; i < n; i++) {
     const e = els[i];
     if (e.kind === "anchor") points.push(world(e.c[0], e.c[1], e.w));
     else {
-      arc(e);
-      const theta = e.wrap * RAD;
-      const len = Math.hypot(e.R * theta, (e.lead * e.wrap) / 360);
-      length += len;
-      wraps.push({ on: e.name, angle: e.wrap, turns: e.wrap / 360, radius: e.R, bendRatio: (2 * e.radius) / d, length: len,
-        entry: e.entry, exit: e.exit, w: [e.wIn, e.wOut], runOff: e.runOff });
+      const wrap = wrapOf(e, d, world, points);
+      length += wrap.length;
+      wraps.push(wrap);
     }
     if (i < links) {
       const next = els[(i + 1) % n];
       const dw = next.wIn - e.wOut;
       const len = Math.hypot(tans[i].planar, dw);
       length += len;
-      spans.push({ from: e.name, to: next.name, length: len, fleet: Math.atan2(Math.abs(dw), tans[i].planar) / RAD });
+      const fleet = Math.atan2(Math.abs(dw), tans[i].planar) / RAD;
+      spans.push({ from: e.name, to: next.name, length: len, fleet, fleetFrom: fleet, fleetTo: fleet });
+    }
+  }
+  if (closed) points.push(points[0].slice());
+  return { length, spans, wraps, points };
+}
+
+// A line with a skew pair of axes. The unknowns are each drum's free tangent angles; each
+// sweep sets every one to the tangent, in that drum's own plane, from the span's other end
+// as it stands (an anchor, or the other drum's current contact point), then re-settles the
+// drum's wrap and axial positions. Gauss-Seidel: a later drum sees an earlier one's update.
+function solveSkew(els, d, closed) {
+  const n = els.length, links = closed ? n : n - 1;
+  const onDrum = (e, angle, w) => {
+    const a = angle * RAD;
+    return planeToWorld(e.basis, e.c[0] + e.R * Math.cos(a), e.c[1] + e.R * Math.sin(a), w);
+  };
+  const leaves = (e) => (e.kind === "anchor" ? e.p : onDrum(e, e.exit, e.wOut));
+  const meets = (e) => (e.kind === "anchor" ? e.p : onDrum(e, e.entry, e.wIn));
+  // the radial angle at which a span leaving drum e toward Q (or arriving from Q) touches it
+  const touch = (e, Q, leaving, at) => {
+    const point = { c: [dot(Q, e.basis.x), dot(Q, e.basis.y)], R: 0, s: 1 };
+    return radialAngle(e, (leaving ? tangent(e, point, at) : tangent(point, e, at)).q);
+  };
+  const ends = (i) => [!closed && i === 0, !closed && i === n - 1];
+
+  // start from the tangents toward each neighbour's centre
+  for (let i = 0; i < n; i++) {
+    const e = els[i];
+    if (e.kind !== "drum") continue;
+    const [first, last] = ends(i), prev = (i - 1 + n) % n;
+    if (!last) e.exit = touch(e, els[(i + 1) % n].p, true, pairAt(i, n));
+    if (!first) e.entry = touch(e, els[prev].p, false, pairAt(prev, n));
+    settleDrum(e, first, last);
+  }
+
+  let settled = false, worst = 0;
+  for (let sweep = 0; sweep < TAUT_MAX_ITER && !settled; sweep++) {
+    let moved = 0;
+    const step = (old, angle, link) => {
+      const m = Math.abs(mod360(angle - old + 180) - 180);
+      if (m > moved) { moved = m; worst = link; }
+      return angle;
+    };
+    for (let i = 0; i < n; i++) {
+      const e = els[i];
+      if (e.kind !== "drum") continue;
+      const [first, last] = ends(i), prev = (i - 1 + n) % n;
+      if (!first) e.entry = step(e.entry, touch(e, leaves(els[prev]), false, pairAt(prev, n)), prev);
+      if (!last) e.exit = step(e.exit, touch(e, meets(els[(i + 1) % n]), true, pairAt(i, n)), i);
+      settleDrum(e, first, last);
+    }
+    settled = moved <= TAUT_TOL_DEG;
+  }
+  if (!settled) fail(pairAt(worst, n), "no tangent between these two elements (the rope does not settle in both grooves)");
+
+  const points = [], spans = [], wraps = [];
+  let length = 0;
+  const fleetAt = (e, u, len) => (e.kind === "drum" && len > 0 ? Math.asin(Math.min(1, Math.abs(dot(u, e.unit)) / len)) / RAD : 0);
+  for (let i = 0; i < n; i++) {
+    const e = els[i];
+    if (e.kind === "anchor") points.push(e.p.slice());
+    else {
+      const wrap = wrapOf(e, d, (u, v, w) => planeToWorld(e.basis, u, v, w), points);
+      length += wrap.length;
+      wraps.push(wrap);
+    }
+    if (i < links) {
+      const next = els[(i + 1) % n];
+      const P = leaves(e), Q = meets(next);
+      const D = [Q[0] - P[0], Q[1] - P[1], Q[2] - P[2]];
+      const len = Math.hypot(D[0], D[1], D[2]);
+      length += len;
+      const fleetFrom = fleetAt(e, D, len), fleetTo = fleetAt(next, D, len);
+      spans.push({ from: e.name, to: next.name, length: len, fleet: Math.max(fleetFrom, fleetTo), fleetFrom, fleetTo });
     }
   }
   if (closed) points.push(points[0].slice());

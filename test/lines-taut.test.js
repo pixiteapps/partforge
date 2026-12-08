@@ -119,9 +119,55 @@ describe("solveTaut: refusals", () => {
     bad({ d: 1, through: [{ kind: "anchor", at: [0, 0, 0] }, drum("a", [9, 0, 0], 5, "ccw", { fixed: { wrap: 1 } }), { kind: "anchor", at: [20, 0, 0] }] }, /only a drum at the end/);
     bad({ d: 1, closed: true, through: [{ kind: "anchor", at: [0, 0, 0] }, drum("a", [9, 0, 0], 5, "ccw")] }, /a closed line runs over drums only/);
   });
-  it("refuses a skew pair of axes and overlapping drums", () => {
-    bad({ d: 1, closed: true, through: [drum("a", [0, 0, 0], 5, "ccw"), drum("b", [30, 0, 0], 5, "ccw", { axis: [0, 1, 0] })] }, /not parallel to the first drum's axis/);
+  it("refuses overlapping drums", () => {
     bad({ d: 1, closed: true, through: [drum("a", [0, 0, 0], 5, "ccw"), drum("b", [3, 0, 0], 5, "cw")] }, /no tangent between/);
+  });
+});
+
+describe("skew axes", () => {
+  const a = { kind: "anchor", at: [-50, 0, 0] }, b = { kind: "anchor", at: [0, 60, 40] };
+  it("one drum between two anchors, axis tilted: both spans are groove-tangent", () => {
+    const axis = [0, Math.sin(0.3), Math.cos(0.3)];
+    const r = solveTaut({ d: 2, through: [a, { kind: "drum", name: "idler", center: [0, 0, 0], axis, radius: 9, side: "ccw" }, b] });
+    // each span is perpendicular to the drum's radial at its contact point
+    const pts = r.points, first = pts[1], last = pts[pts.length - 2];
+    const radial = (p) => { const w = p[1] * axis[1] + p[2] * axis[2]; return [p[0], p[1] - w * axis[1], p[2] - w * axis[2]]; };
+    const dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    expect(Math.abs(dot(radial(first), [first[0] - a.at[0], first[1] - a.at[1], first[2] - a.at[2]]))).toBeLessThan(1e-6);
+    expect(Math.abs(dot(radial(last), [b.at[0] - last[0], b.at[1] - last[1], b.at[2] - last[2]]))).toBeLessThan(1e-6);
+    expect(r.wraps[0].angle).toBeGreaterThan(0);
+    expect(r.length).toBeCloseTo(r.spans[0].length + r.spans[1].length + r.wraps[0].length, 9);
+  });
+  it("two drums on perpendicular axes: tangent at both ends, fleet reported per end", () => {
+    const r = solveTaut({ d: 1, through: [
+      { kind: "anchor", at: [-40, -10, 0] },
+      { kind: "drum", name: "p", center: [0, 0, 0], axis: [0, 0, 1], radius: 8, side: "ccw" },
+      { kind: "drum", name: "q", center: [30, 20, 15], axis: [1, 0, 0], radius: 6, side: "cw" },
+      { kind: "anchor", at: [30, 60, 40] }] });
+    const s = r.spans[1];
+    expect(s.fleet).toBe(Math.max(s.fleetFrom, s.fleetTo));
+    expect(Number.isFinite(r.length)).toBe(true);
+  });
+  it("nearly parallel axes agree with the closed form", () => {
+    const mk = (tilt) => solveTaut({ d: 1, through: [
+      { kind: "anchor", at: [-40, -10, 0] },
+      { kind: "drum", name: "p", center: [0, 0, 0], axis: [0, 0, 1], radius: 8, side: "ccw" },
+      { kind: "drum", name: "q", center: [30, 5, 0], axis: [0, Math.sin(tilt), Math.cos(tilt)], radius: 6, side: "cw" },
+      { kind: "anchor", at: [70, -10, 0] }] });
+    expect(mk(1e-6).length).toBeCloseTo(mk(0).length, 4);
+  });
+  it("a pair no groove-tangent span joins throws a SpecError naming the pair", () => {
+    expect(() => solveTaut({ d: 1, through: [
+      { kind: "drum", name: "p", center: [0, 0, 0], axis: [0, 0, 1], radius: 8, side: "ccw", fixed: { wrap: 10 } },
+      { kind: "drum", name: "q", center: [0, 0, 3], axis: [1, 0, 0], radius: 6, side: "cw", fixed: { wrap: 10 } }] }))
+      .toThrow(/through\[0\] to through\[1\]/);
+  });
+  it("a closed loop over three drums, one tilted, closes", () => {
+    const r = solveTaut({ d: 1, closed: true, through: [
+      { kind: "drum", name: "a", center: [0, 0, 0], axis: [0, 0, 1], radius: 8, side: "ccw" },
+      { kind: "drum", name: "b", center: [50, 0, 0], axis: [0, 0, 1], radius: 8, side: "ccw" },
+      { kind: "drum", name: "c", center: [25, 40, 5], axis: [0.2, 0, 0.98], radius: 8, side: "ccw" }] });
+    expect(r.points[0]).toEqual(r.points[r.points.length - 1]);
   });
 });
 
