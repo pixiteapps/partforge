@@ -162,14 +162,16 @@ function unswept({ part, p, d, deriveError }) {
   return out;
 }
 
-function unchecked({ part, p }) {
+function unchecked({ part, p, resolveExpectOnce }) {
   if (!isPlainObject(part?.views) || !isPlainObject(part?.parts)) return [];
   const lines = normalizeLines(part);
   if (!lines.length) return [];
   const sweeps = part.verify?.sweeps;
   if (!isPlainObject(sweeps) || !Object.keys(sweeps).length) return [];
-  const expect = part.verify?.expect;
-  if (isPlainObject(expect) && isPlainObject(expect._view) && expect._view.lineContacts !== undefined) return [];
+  // a function-form expect is resolved as verify resolves it (a throw is verify-expect-throws');
+  // a null or undefined lineContacts gates nothing
+  const { expect } = resolveExpectOnce?.() ?? { expect: part.verify?.expect };
+  if (isPlainObject(expect) && isPlainObject(expect._view) && expect._view.lineContacts != null) return [];
   const out = [];
   for (const decl of lines) {
     const others = [];

@@ -330,15 +330,22 @@ function lineContactPairs(r) {
 // The first line whose clearance could not be read, at the pose or along a sweep.
 const clearanceUnread = (r) => (r.lines ?? []).find((l) => l.clearanceError != null)
   ?? lineReadings(r).map(({ reading }) => reading).find((l) => l.clearanceError != null) ?? null;
+// The first readable line whose pose clearance was never read: measure() skips the reading on
+// the quick lap (`gaps: false`) and leaves the line with no `clearance` (not even null, which
+// says no piece was left to query) and no `clearanceError`.
+const clearanceSkipped = (r) => (r.lines ?? [])
+  .find((l) => l.error == null && l.clearance === undefined && l.clearanceError == null) ?? null;
 // A known contact wins over an unread line or clearance: the gate fails on what is known,
 // as sweepContacts does with an unread depth.
 function lineContacts(r) {
   if (!r.lines) return null;
   const n = lineContactPairs(r).length;
   if (n) return n;
-  if (poseLineUnread(r) || sweepLineUnread(r) || clearanceUnread(r)) return null;
+  if (poseLineUnread(r) || sweepLineUnread(r) || clearanceUnread(r) || clearanceSkipped(r)) return null;
   return 0;
 }
+// Only the quick lap's skip is unread: nothing else is wrong with the lines.
+const onlySkipped = (r) => !unreadText(r, { pose: true }) && !clearanceUnread(r) && !!clearanceSkipped(r);
 
 export const VIEW_METRICS = {
   bbox: { kind: "gate", form: "vector", extract: (r) => r.aggregate.bbox,
@@ -401,19 +408,21 @@ export const VIEW_METRICS = {
     pattern: "line-bend" },
   // The number of distinct (line, piece) pairs where a declared line comes within its
   // `clearance` of a piece it does not `allow`: at the measured pose and at every sampled
-  // value along the declared sweeps (oracle/line-contacts.js). From the pose alone on a quick
-  // lap, as lineBend is. A line, or a clearance, that could not be read withholds the gate
-  // unless a contact is already known, which fails it with the count found. The note names
-  // the first contact's line and piece.
+  // value along the declared sweeps (oracle/line-contacts.js). From the pose alone on a case
+  // measured without sweeps. The quick lap reads no clearance at all, so there the gate is
+  // withheld ("not measured (quick check)"). A line, or a clearance, that could not be read
+  // (a "timeout" included) withholds the gate unless a contact is already known, which fails
+  // it with the count found. The note names the first contact's line and piece.
   lineContacts: { kind: "gate", extract: lineContacts,
     withheld: (r) => {
       if (!r.lines || lineContacts(r) !== null) return null;
+      if (onlySkipped(r)) return "not measured (quick check)";
       const bad = unreadText(r, { pose: true });
       if (bad) return `not evaluated — ${bad}`;
       const c = clearanceUnread(r);
       return `not evaluated — a line's clearance could not be read: ${c?.clearanceError ?? "unknown"}`;
     },
-    withheldHint: LINE_UNREAD_HINT,
+    withheldHint: (r) => (onlySkipped(r) ? "re-run this check without `quick` to read the lines' clearance" : LINE_UNREAD_HINT),
     note: (r) => {
       const c = lineContactPairs(r)[0];
       return c ? `line "${c.line}" touches piece "${c.piece}"` : null;

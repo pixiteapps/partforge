@@ -22,14 +22,14 @@ export interface LineRope {
 export interface LineAnchor {
   kind: "anchor";
   at: Point3;
-  /** Keys the handle point `<name>`: no ".", and used by one element of `through` only. */
+  /** Keys the handle point `<name>`: a string (a non-string is a SpecError), no ".", and used by one element of `through` only. */
   name?: string;
 }
 
 /** A cylinder the line wraps. Radii are the groove radii the rope sits on. */
 export interface LineDrum {
   kind: "drum";
-  /** Keys the handle point `<name>.center` and the axis `<name>`: no ".", and used by one element of `through` only. */
+  /** Keys the handle point `<name>.center` and the axis `<name>`: a string (a non-string is a SpecError), no ".", and used by one element of `through` only. */
   name?: string;
   center: Point3;
   /** Default [0, 0, 1]. Drums may sit on different axes. */
@@ -41,7 +41,14 @@ export interface LineDrum {
   turns?: number;
   /** The helix's axial advance per turn, signed along the axis in the direction of travel (default 0). */
   lead?: number;
-  /** The axial position where the rope first meets the drum (a terminated drum: where its termination sits); default the centre's. */
+  /**
+   * The axial position where the rope first meets the drum (a terminated drum: where its
+   * termination sits); default the centre's. On a line whose axes are all parallel it is
+   * measured along the FIRST drum's axis; on a line with a skew pair, along each drum's OWN
+   * axis. A drum whose axis is reversed and nearly parallel (within about 4.5e-5 rad) changes
+   * meaning across that threshold and the length jumps: give an explicit `w` only with axes
+   * pointing the same way, or keep such drums clearly skew.
+   */
   w?: number;
   /** A drum at either end of an open line holds the rope's termination: the degrees of rope on it at this pose. */
   fixed?: { wrap: number };
@@ -78,21 +85,28 @@ export interface LineReport {
 }
 
 export interface Line {
-  /** The centreline, under the line's name. */
+  /** The centreline, under the line's name; fresh arrays on every call. */
   lineInfo(): MechanismLines;
   /** What the line is doing; a probe can return it unchanged. */
   report(): LineReport;
-  /** `<drum>.center` and `<anchor>` for the named elements, an axis per named drum. */
+  /**
+   * `<drum>.center` and `<anchor>` for the named elements, an axis per named drum: the
+   * elements as solved (read when `line()` ran, so editing `through` afterwards moves no
+   * handle), fresh arrays on every call.
+   */
   handleInfo(): MechanismPoints;
 }
 
 /**
  * Lays a taut line over `through`. Throws a SpecError starting `line:` on a bad declaration,
- * among them an element name holding "." or naming two elements (field `through[i].name`).
+ * among them: an entry that is not an object, or a hole in a sparse array (field
+ * `through[i]`); an element name that is not a string, holds "." or names two elements
+ * (field `through[i].name`); a `closed` that is not a boolean (field `closed`).
  */
 export function line(def: {
   rope: LineRope;
   through: LineElement[];
+  /** A loop; true or false when given (default false). */
   closed?: boolean;
   /** The line's key in `lineInfo()`, default "line". */
   name?: string;

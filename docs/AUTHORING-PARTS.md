@@ -4428,8 +4428,11 @@ verify: { sweeps: { drive: { param: "motorAngle" } }, expect: { _view: { lineCon
 At the pose, a line with something to check gains `clearance: { b, distance, at }` (the nearest
 piece, the gap in mm between the tube and it, and the nearest point on the piece; `null` when
 `allow` covers every piece) and `contact: true | false`. The CLI prints `lines: rope 286.51mm,
-bend 10.0, clear 3.20mm of post`. If the query throws, the entry has `clearanceError` in its
-place. On a sweep row each line gains `minClearance` (`{ distance, b, at, value }`: the nearest
+bend 10.0, clear 3.20mm of post` (`touches post` for a contact). If the query throws, the entry
+has `clearanceError` in its place (`"timeout"` when the pose reading's own budget,
+`LINE_CLEARANCE_BUDGET_MS`, ran out; the CLI prints `clearance unread: timeout`). The quick
+lap reads no pose clearance at all: the entry has neither, and `lineContacts` reads `not
+measured (quick check)`. On a sweep row each line gains `minClearance` (`{ distance, b, at, value }`: the nearest
 approach and the swept value where it happens), `contacts` (one entry per piece in contact, at
 the value where it came nearest, nearest first; at most 8, then `contactsCapped: true`),
 `clearanceSamples`, and `clearanceError` (`"timeout"` when the clearance budget ran out; what was
@@ -4493,6 +4496,11 @@ How a skew line is solved, and what to expect from it:
   where a pair's spans are born (a fold), where a window of reachable angles opens, and where
   a wrap passes a whole turn. A sweep across one reads as `lineDrift` the size of the jump; that
   is the rope changing which way round it lies, not noise.
+- An explicit `w` on a drum whose axis is reversed (pointing against the first drum's) changes
+  meaning across the parallel threshold: on the parallel path it is along the first drum's
+  axis, on the skew path along the drum's own, so as such a drum tilts through about 4.5e-5 rad
+  the rope moves to the other side of its centre and the length jumps. Give an explicit `w`
+  only with axes pointing the same way, or keep such drums clearly skew.
 - A very narrow window of reachable exit angles can be missed (the solver says the pair has no span), and
   the search over combinations grows with the number of multi-root spans. A skew solve costs
   about a millisecond a span (1–1.5 ms for a two-drum line, a few ms for a leaded or closed line

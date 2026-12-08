@@ -219,7 +219,9 @@ describe("lineContacts", () => {
     const row = { lines: [{ name: "rope" }], sweeps: [{ name: "d", lines: [{ name: "rope", contacts: [{ b: "post", at: [0, 0, 0], value: 3 }, { b: "post", at: [0, 0, 1], value: 4 }, { b: "drum", at: [0, 0, 2], value: 5 }], clearanceError: "timeout" }] }] };
     expect(m.extract(row)).toBe(2);
   });
-  it("is evaluated on a quick lap from the pose alone", () => {
+  // (the seed here is measured with pair distances: jobs.js's real quick lap, gaps: false,
+  // reads no clearance and withholds the gate — test/measure-line-clearance.test.js)
+  it("is evaluated from the pose alone on a seed measured without sweeps", () => {
     const part = lineContactsPart({ postIn: 1 });
     const c = gateOf(run({ ...part, verify: { ...part.verify, expect: { _view: { lineContacts: "0" } } } }, true), "lineContacts");
     expect(c).toMatchObject({ status: "fail", actual: 1 });

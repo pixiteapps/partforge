@@ -46,8 +46,20 @@ describe("lineText", () => {
   it("words the nearest piece's clearance", () => {
     expect(lineText({ name: "rope", length: 286.51, bendRatio: 10, clearance: { distance: 3.2, b: "post" } })).toContain("clear 3.20mm of post");
   });
+  it("words a contact at the pose as a contact, not a clearance", () => {
+    const t = lineText({ name: "rope", length: 286.51, bendRatio: 10, clearance: { distance: 0, b: "post" }, contact: true });
+    expect(t).toBe("rope 286.51mm, bend 10.0, touches post");
+    expect(t).not.toContain("clear");
+  });
+  it("words a pose clearance that could not be read", () => {
+    expect(lineText({ name: "rope", length: 286.51, bendRatio: 10, clearanceError: "timeout" })).toBe("rope 286.51mm, bend 10.0, clearance unread: timeout");
+  });
   it("words the first contact on a sweep row", () => {
     expect(sweepText({ name: "drive", clear: true, contacts: [], lines: [{ name: "rope", drift: 0.03, contacts: [{ b: "post", value: 41.5 }] }] })).toContain(", rope touches post at 41.5");
+  });
+  it("words a sweep row's unread clearance", () => {
+    expect(sweepText({ name: "drive", clear: true, contacts: [], lines: [{ name: "rope", drift: 0.03, contacts: [], clearanceError: "timeout" }] }))
+      .toBe("drive clear, rope drift 0.03mm, rope clearance unread: timeout");
   });
   it("leaves the bend off when there is none", () => {
     expect(lineText({ name: "rope", length: 5, bendRatio: null, minBendRatio: null })).toBe("rope 5.00mm");

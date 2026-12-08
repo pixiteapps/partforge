@@ -155,6 +155,18 @@ test("the lineContacts expectation clears the warning", () => {
   expect(lineFindings(lineContactsPart({ verify: { expect: { _view: { lineContacts: 0 } } } }))).toEqual([]);
 });
 
+test("a function-form expect that gates lineContacts clears the warning too", () => {
+  expect(lineFindings(lineContactsPart({ verify: { expect: () => ({ _view: { lineContacts: 0 } }) } }))).toEqual([]);
+});
+
+test("lineContacts: null or undefined does not count as a gate", () => {
+  for (const v of [null, undefined]) {
+    for (const expect_ of [{ _view: { lineContacts: v } }, () => ({ _view: { lineContacts: v } })]) {
+      expect(lineFindings(lineContactsPart({ verify: { expect: expect_ } })).map((x) => x.rule)).toEqual(["line-unchecked-contacts"]);
+    }
+  }
+});
+
 test("no warning when the part declares no sweep", () => {
   const part = lineContactsPart();
   const { sweeps: _s, ...verify } = part.verify;

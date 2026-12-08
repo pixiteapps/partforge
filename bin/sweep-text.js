@@ -18,8 +18,10 @@ const moreText = (n) => (n > 0 ? ` (+${n} more)` : "");
 // The nearest piece a line touched along the motion (contacts are nearest first), with the motion
 // value where it came nearest: `, rope touches post at 41.5`.
 const touchText = (l) => (l.contacts?.length ? `, ${l.name} touches ${l.contacts[0].b} at ${+l.contacts[0].value.toFixed(2)}` : "");
+// A clearance walk that stopped short (its budget): `, rope clearance unread: timeout`.
+const unreadClearance = (l) => (l.clearanceError != null ? `, ${l.name} clearance unread: ${l.clearanceError}` : "");
 export function sweepText(s) {
-  const lines = (s.lines ?? []).map((l) => (l.error ? `, ${l.name} unreadable` : `, ${l.name} drift ${mm(l.drift)}${touchText(l)}`));
+  const lines = (s.lines ?? []).map((l) => (l.error ? `, ${l.name} unreadable` : `, ${l.name} drift ${mm(l.drift)}${touchText(l)}${unreadClearance(l)}`));
   return rowText(s) + lines.join("");
 }
 
@@ -51,12 +53,19 @@ function rowText(s) {
   return `${s.name} CONTACT at ${fmtV(c.from)} ${pairKey(c.a, c.b)}${deep}${c.unresolved ? " (unresolved)" : ""} driven by ${c.driver ?? "?"}${free}${more}${capped}`;
 }
 
-/** One declared line's reading: `rope 212.40mm, bend 10.0 (min 8)`, or why it could not be read. */
+/**
+ * One declared line's reading: `rope 212.40mm, bend 10.0 (min 8)`, then its nearest piece
+ * (`, clear 3.20mm of post`, or `, touches post` for a contact, as the sweep rows word one, or
+ * `, clearance unread: timeout`), or why the line could not be read.
+ */
 export function lineText(l) {
   if (l.error) return `${l.name} unreadable: ${lineErrorWhy(l)}`;
   const bend = l.bendRatio != null
     ? `, bend ${l.bendRatio.toFixed(1)}${l.minBendRatio != null ? ` (min ${l.minBendRatio})` : ""}`
     : "";
-  const clear = l.clearance ? `, clear ${mm(l.clearance.distance)} of ${l.clearance.b}` : "";
+  const clear = l.clearanceError != null ? `, clearance unread: ${l.clearanceError}`
+    : !l.clearance ? ""
+      : l.contact ? `, touches ${l.clearance.b}`
+        : `, clear ${mm(l.clearance.distance)} of ${l.clearance.b}`;
   return `${l.name} ${mm(l.length)}${bend}${clear}`;
 }

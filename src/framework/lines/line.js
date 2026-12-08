@@ -25,18 +25,26 @@ export function line(def) {
   const { through, closed = false } = def;
   const name = def.name ?? "line";
   if (typeof name !== "string" || !name) fail("name", `must be a non-empty string, got ${JSON.stringify(def.name)}`);
+  if (typeof closed !== "boolean") fail("closed", `must be true or false, got ${JSON.stringify(closed)}`);
   if (!Array.isArray(through)) fail("through", "must be an array of anchors and drums");
   // An element's name keys its handle points (`<drum>.center`, `<anchor>`) and its axis (a
-  // handle source reads the prefix before the first dot), so it may hold no dot and is used once.
+  // handle source reads the prefix before the first dot), so it is a string, holds no dot and
+  // is used once. Every entry is an object (a hole in a sparse array is not).
   const seen = new Set();
-  through.forEach((e, i) => {
-    const n = e?.name;
-    if (typeof n !== "string" || !n) return;
+  for (let i = 0; i < through.length; i++) {
+    const e = through[i];
+    if (!e || typeof e !== "object" || Array.isArray(e)) {
+      fail(`through[${i}]`, `must be an anchor or drum object, got ${i in through ? JSON.stringify(e) ?? String(e) : "nothing (a hole in the array)"}`);
+    }
+    if (e.name === undefined) continue;
+    const n = e.name;
+    if (typeof n !== "string") fail(`through[${i}].name`, `must be a string, got ${JSON.stringify(n) ?? String(n)}`);
+    if (!n) continue;
     if (n.includes(".")) fail(`through[${i}].name`, `${JSON.stringify(n)} may not contain "."`);
     if (seen.has(n)) fail(`through[${i}].name`, `${JSON.stringify(n)} names two elements; each name is used once`);
     seen.add(n);
-  });
-  const solved = solveTaut({ d: rope.d, through, closed: !!closed });
+  }
+  const solved = solveTaut({ d: rope.d, through, closed });
 
   const bends = solved.wraps.map((w) => w.bendRatio);
   const bendRatio = bends.length ? Math.min(...bends) : null;
@@ -44,10 +52,26 @@ export function line(def) {
 
   const json3 = (v) => [r3(v[0]), r3(v[1]), r3(v[2])];
 
+  // The handle points and axes of the elements as solved, read once here: a caller that edits
+  // its `through` afterwards cannot move a handle away from the line it lies on.
+  const handlePoints = [], handleAxes = [];
+  let k = 0;
+  for (const e of through) {
+    if (e.kind === "drum") {
+      const w = solved.wraps[k++];
+      if (typeof e.name === "string" && e.name) {
+        handlePoints.push([`${e.name}.center`, json3(e.center)]);
+        handleAxes.push([e.name, json3(e.center), json3(w.axis)]);
+      }
+    } else if (e.kind === "anchor" && typeof e.name === "string" && e.name) {
+      handlePoints.push([e.name, json3(e.at)]);
+    }
+  }
+
   return {
-    /** The line's centreline at its elements, plain JSON, under `name`. */
+    /** The line's centreline at its elements, plain JSON, under `name`; fresh arrays each call. */
     lineInfo() {
-      return { kind: "partforge.lines", lines: { [name]: { mode: "taut", d: rope.d, closed: !!closed, length: solved.length, bendRatio, minBendRatio: rope.minBendRatio ?? null, points: pts } } };
+      return { kind: "partforge.lines", lines: { [name]: { mode: "taut", d: rope.d, closed, length: solved.length, bendRatio, minBendRatio: rope.minBendRatio ?? null, points: pts.map((q) => q.slice()) } } };
     },
     /** What the line is doing, plain JSON (a probe can return it unchanged). */
     report() {
@@ -63,21 +87,14 @@ export function line(def) {
         bend,
       };
     },
-    /** `<drum>.center` and `<anchor>` for the named elements, an axis per named drum. */
+    /**
+     * `<drum>.center` and `<anchor>` for the named elements, an axis per named drum: the
+     * elements as solved (read at construction), fresh arrays each call.
+     */
     handleInfo() {
       const points = {}, axes = {};
-      let k = 0;
-      for (const e of through) {
-        if (e?.kind === "drum") {
-          const w = solved.wraps[k++];
-          if (typeof e.name === "string" && e.name) {
-            points[`${e.name}.center`] = json3(e.center);
-            axes[e.name] = { origin: json3(e.center), direction: json3(w.axis) };
-          }
-        } else if (e?.kind === "anchor" && typeof e.name === "string" && e.name) {
-          points[e.name] = json3(e.at);
-        }
-      }
+      for (const [key, at] of handlePoints) points[key] = at.slice();
+      for (const [key, origin, direction] of handleAxes) axes[key] = { origin: origin.slice(), direction: direction.slice() };
       return { kind: "partforge.points", points, axes, lines: [] };
     },
   };

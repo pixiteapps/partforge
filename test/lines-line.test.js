@@ -66,6 +66,68 @@ describe("line()", () => {
     expect(() => line({ rope: { d: 1 }, through: unnamed })).not.toThrow();
   });
 
+  it("hands out fresh arrays from lineInfo() on every call", () => {
+    const src = line({ rope: { d: 1 }, through: through() });
+    const a = src.lineInfo().lines.line;
+    const before = a.points[0][0];
+    a.points[0][0] = 999;
+    a.points.push([1, 2, 3]);
+    const b = src.lineInfo().lines.line;
+    expect(b.points[0][0]).toBe(before);
+    expect(b.points).not.toBe(a.points);
+    expect(b.points.length).toBe(a.points.length - 1);
+  });
+
+  it("handleInfo() describes the elements as solved, whatever the caller does to through later", () => {
+    const t = through();
+    t[0].name = "start";
+    const src = line({ rope: { d: 1 }, through: t });
+    const before = src.handleInfo();
+    t[1].center[1] = 50;
+    t[2].center = [0, 0, 0];
+    t[0].at = [5, 5, 5];
+    t[1].name = "moved";
+    t.push({ kind: "anchor", name: "late", at: [0, 0, 0] });
+    expect(src.handleInfo()).toEqual(before);
+    // and fresh copies each call
+    src.handleInfo().points["p.center"][0] = 77;
+    expect(src.handleInfo().points["p.center"]).toEqual([0, 0, 0]);
+  });
+
+  it("refuses a non-string element name", () => {
+    for (const name of [5, null, {}, true]) {
+      const t = through(); t[1].name = name;
+      let err;
+      try { line({ rope: { d: 1 }, through: t }); } catch (e) { err = e; }
+      expect(err?.name).toBe("SpecError");
+      expect(err.field).toBe("through[1].name");
+      expect(err.message).toMatch(/^line: through\[1\]\.name: must be a string/);
+    }
+  });
+
+  it("refuses a missing or non-object element with a SpecError on through[i]", () => {
+    const sparse = through(); delete sparse[1];
+    const cases = [sparse, [...through().slice(0, 2), 7, ...through().slice(3)], [null, ...through().slice(1)], [[1, 2, 3], ...through().slice(1)]];
+    const idx = [1, 2, 0, 0];
+    cases.forEach((t, c) => {
+      let err;
+      try { line({ rope: { d: 1 }, through: t }); } catch (e) { err = e; }
+      expect(err?.name).toBe("SpecError");
+      expect(err.field).toBe(`through[${idx[c]}]`);
+      expect(err.message).toMatch(new RegExp(`^line: through\\[${idx[c]}\\]: `));
+    });
+  });
+
+  it("refuses a closed that is not a boolean", () => {
+    for (const closed of ["false", 1, 0, null]) {
+      let err;
+      try { line({ rope: { d: 1 }, closed, through: through() }); } catch (e) { err = e; }
+      expect(err?.name).toBe("SpecError");
+      expect(err.field).toBe("closed");
+    }
+    expect(() => line({ rope: { d: 1 }, closed: false, through: through() })).not.toThrow();
+  });
+
   it("accepts a preset and lists the preset names", () => {
     expect(() => line({ rope: { d: 1, material: "uhmwpe" }, through: through() })).not.toThrow();
     expect(LINE_ROPE_MATERIALS).toEqual(Object.keys(ROPE_MATERIALS));

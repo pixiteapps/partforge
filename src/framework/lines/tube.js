@@ -41,20 +41,21 @@ export function tubeMesh(points, { radius, sides = LINE_TUBE_SIDES, closed = fal
 }
 
 /**
- * The twist left at the seam of a closed tube, in radians: the angle between the first ring's
- * frame and the last ring's frame carried once more round to the first point, with the seam
- * correction applied. A tube that closes cleanly reads 0; 0 for anything that is not a loop.
+ * The twist left at the seam of the closed tube `tubeMesh` draws, in radians: how far the seam
+ * step (the last ring carried to the first point) differs from every other step. Each step of
+ * the drawn frames is parallel transport plus the spread turn `holonomy / n`, so the seam step
+ * should be that too. A tube that closes cleanly reads 0; 0 for anything that is not a loop.
  */
 export function seamTwist(points, { closed = false } = {}) {
   const pts = cleanPoints(points, closed);
   const n = pts.length;
   if (!(closed && n >= 3)) return 0;
   const { tan, frames, holonomy } = frameSet(pts, true);
-  // the correction turns frame i by holonomy * i / n, so the ring that would follow the last
-  // is the last carried to point 0 and turned by the whole holonomy; it should be frame 0
+  // frames[n - 1] already carries holonomy * (n - 1) / n of the spread turn; one more ordinary
+  // step (carry, then turn by holonomy / n) should land exactly on frame 0
   const next = carry(frames[n - 1], tan[n - 1], tan[0]);
-  const c = Math.cos(holonomy), s = Math.sin(holonomy);
-  return signedAngle(rotate(next, tan[0], c, s), frames[0], tan[0]);
+  const a = holonomy / n;
+  return signedAngle(rotate(next, tan[0], Math.cos(a), Math.sin(a)), frames[0], tan[0]);
 }
 
 function cleanPoints(points, closed) {

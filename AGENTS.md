@@ -851,8 +851,15 @@ the installed package, so let the publish finish before bumping the dep there.
   `oracle/measure.js` and `oracle/sweep.js`, never from lint or the worker's eager closure.
   The core `lineContacts` gate counts the (line, piece) pairs in contact (`lineContacts: 0`,
   a bare value: the assertion DSL has no `"==0"`); a `clearanceError` withholds it unless a
-  contact is already known; lint `line-unchecked-contacts` warns when a line shares a view
-  with other pieces and nothing gates it. The contact tube is the
+  contact is already known. The pose reading is skipped on the quick lap (`gaps: false`: the
+  line keeps no `clearance` and no `clearanceError`, and the gate is withheld) and otherwise
+  runs on its own `LINE_CLEARANCE_BUDGET_MS` on measure's clock, each piece indexed once per
+  call (JS BVHs) and freed on every path; a spent budget is `clearanceError: "timeout"`. The
+  budget is checked between samples and between pieces, so one heavy sample can overrun it,
+  and a `lineContacts` verdict near the budget can differ with machine load (withheld, never
+  wrongly passed). Lint `line-unchecked-contacts` warns when the part declares `verify.sweeps`,
+  a line shares a view with a piece it does not `allow`, and no `verify.expect._view.lineContacts`
+  (function-form `expect` resolved) gates it. The contact tube is the
   12-flat tube at `contactRadius(d)`, its flats on the rope's surface, so a gap reads at most
   3.5% of the rope's radius too small and never too large. Known limits: the pose reading keeps the nearest
   piece only, a tube wholly inside a piece reads a positive gap, nothing is read between

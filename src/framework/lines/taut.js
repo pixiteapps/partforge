@@ -254,6 +254,14 @@ export function solveTaut({ d, through, closed = false }) {
 // measured against b's circle and then against a's; a window the sampled shortfall does
 // not point to (where the measure changes circle inside one step) is not seen, and a root
 // in it is missed: such a pair can be refused, or answered by another of its roots.
+//
+// Known limit: an explicit `w` changes meaning across the parallel threshold (axes within
+// about 4.5e-5 rad of parallel are solved as parallel). On the parallel path `w` is along the
+// FIRST drum's axis; on the skew path, along each drum's OWN axis. For a drum whose axis is
+// given reversed (nearly antiparallel to the first's) those are opposite directions, so the
+// same `w` puts the rope on opposite sides of the drum's centre and the length jumps as the
+// tilt crosses the threshold. Give an explicit `w` only with axes pointing the same way, or
+// keep such drums clearly skew.
 function solveSkew(els, d, closed) {
   const n = els.length, links = closed ? n : n - 1;
   const onDrum = (e, angle, w) => {

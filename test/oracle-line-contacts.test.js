@@ -215,10 +215,13 @@ describe("sweep rows' line clearance", () => {
     expect(l.clearanceSamples).toBe(LINE_SWEEP_SAMPLES);
   });
   it("a sweep that rebuilds reads the line at its rebuild steps", () => {
-    const base = lineContactsPart({ postIn: 1 });
+    // the post stands POST_AWAY_MM off the rope and grows: it reaches the rope only once its
+    // radius passes about POST_AWAY_MM - ROPE_D / 2, so the start mesh (postR 2) never touches
+    const base = lineContactsPart({ postIn: 0 });
+    const reach = POST_AWAY_MM - ROPE_D / 2;
     const part = {
       ...base,
-      parameters: [{ ...base.parameters[0], controls: [...base.parameters[0].controls, { key: "postR", label: "Post r", min: 1, max: 3, step: 0.1, description: "Post radius." }] }],
+      parameters: [{ ...base.parameters[0], controls: [...base.parameters[0].controls, { key: "postR", label: "Post r", min: 1, max: 25, step: 0.1, description: "Post radius." }] }],
       defaults: { ...base.defaults, postR: 2 },
       parts: { ...base.parts, post: { ...base.parts.post, build: (kk, p) => kk.cylinder({ r: p.postR, h: 20, center: true }) } },
       verify: { sweeps: { grow: { param: "postR" } } },
@@ -227,6 +230,14 @@ describe("sweep rows' line clearance", () => {
     expect(row.rebuilds).toBe(true);
     const l = row.lines[0];
     expect(l.clearanceSamples).toBe(SWEEP_REBUILD_STEPS);
+    expect(l.contacts).toHaveLength(1);
     expect(l.contacts[0].b).toBe("post");
+    // the first rebuild step in contact, read on that step's mesh: past the reach, and within
+    // one step of it (the steps are (25 - 1) / (SWEEP_REBUILD_STEPS - 1) apart)
+    const step = 24 / (SWEEP_REBUILD_STEPS - 1);
+    expect(l.contacts[0].value).toBeGreaterThan(reach - 0.1);
+    expect(l.contacts[0].value).toBeLessThan(reach + step + 0.1);
+    // the nearest approach is at the largest post, and the start mesh's gap is the clear one
+    expect(l.minClearance.value).toBeGreaterThan(reach);
   });
 });
