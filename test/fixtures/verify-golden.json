@@ -33009,7 +33009,7 @@
     "evaluated": 16
   },
   "scott-label.js#backing": {
-    "ok": true,
+    "ok": false,
     "view": "backing",
     "cases": [
       {
@@ -33123,10 +33123,18 @@
             "metric": "watertight",
             "kind": "gate",
             "expr": "true",
-            "actual": true,
-            "status": "pass",
-            "pass": true,
-            "message": "true == true"
+            "actual": false,
+            "status": "fail",
+            "pass": false,
+            "message": "false != true",
+            "note": "the exported mesh has 1 non-manifold edge — what a slicer counts on import",
+            "hint": "the exported mesh is not a clean closed surface — slicers will report non-manifold or open edges at the reported location. Usual causes: two pieces that touch along only an edge or a point (overlap them by 0.1 mm or more, or move them apart), faces left exactly flush by a union or cut (overlap or overcut by 0.1 mm or more), or a cut that exactly grazes a surface",
+            "pattern": "boolean-not-watertight",
+            "location": [
+              -1.7988407,
+              7.94464588,
+              2.20306349
+            ]
           },
           {
             "scope": "subpart",
@@ -33146,7 +33154,28 @@
         ]
       }
     ],
-    "failures": [],
+    "failures": [
+      {
+        "case": "defaults",
+        "scope": "subpart",
+        "subpart": "backing",
+        "metric": "watertight",
+        "kind": "gate",
+        "expr": "true",
+        "actual": false,
+        "status": "fail",
+        "pass": false,
+        "message": "false != true",
+        "note": "the exported mesh has 1 non-manifold edge — what a slicer counts on import",
+        "hint": "the exported mesh is not a clean closed surface — slicers will report non-manifold or open edges at the reported location. Usual causes: two pieces that touch along only an edge or a point (overlap them by 0.1 mm or more, or move them apart), faces left exactly flush by a union or cut (overlap or overcut by 0.1 mm or more), or a cut that exactly grazes a surface",
+        "pattern": "boolean-not-watertight",
+        "location": [
+          -1.7988407,
+          7.94464588,
+          2.20306349
+        ]
+      }
+    ],
     "warnings": [
       {
         "case": "defaults",
@@ -33311,7 +33340,7 @@
     "evaluated": 8
   },
   "scott-label.js#assembly": {
-    "ok": true,
+    "ok": false,
     "view": "assembly",
     "cases": [
       {
@@ -33425,10 +33454,18 @@
             "metric": "watertight",
             "kind": "gate",
             "expr": "true",
-            "actual": true,
-            "status": "pass",
-            "pass": true,
-            "message": "true == true"
+            "actual": false,
+            "status": "fail",
+            "pass": false,
+            "message": "false != true",
+            "note": "the exported mesh has 1 non-manifold edge — what a slicer counts on import",
+            "hint": "the exported mesh is not a clean closed surface — slicers will report non-manifold or open edges at the reported location. Usual causes: two pieces that touch along only an edge or a point (overlap them by 0.1 mm or more, or move them apart), faces left exactly flush by a union or cut (overlap or overcut by 0.1 mm or more), or a cut that exactly grazes a surface",
+            "pattern": "boolean-not-watertight",
+            "location": [
+              -1.7988407,
+              7.94464588,
+              2.20306349
+            ]
           },
           {
             "scope": "subpart",
@@ -33520,7 +33557,28 @@
         ]
       }
     ],
-    "failures": [],
+    "failures": [
+      {
+        "case": "defaults",
+        "scope": "subpart",
+        "subpart": "backing",
+        "metric": "watertight",
+        "kind": "gate",
+        "expr": "true",
+        "actual": false,
+        "status": "fail",
+        "pass": false,
+        "message": "false != true",
+        "note": "the exported mesh has 1 non-manifold edge — what a slicer counts on import",
+        "hint": "the exported mesh is not a clean closed surface — slicers will report non-manifold or open edges at the reported location. Usual causes: two pieces that touch along only an edge or a point (overlap them by 0.1 mm or more, or move them apart), faces left exactly flush by a union or cut (overlap or overcut by 0.1 mm or more), or a cut that exactly grazes a surface",
+        "pattern": "boolean-not-watertight",
+        "location": [
+          -1.7988407,
+          7.94464588,
+          2.20306349
+        ]
+      }
+    ],
     "warnings": [
       {
         "case": "defaults",

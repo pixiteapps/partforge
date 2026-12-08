@@ -117,9 +117,21 @@ function withDomainMetrics(base) {
 export const SUBPART_METRICS = withDomainMetrics({
   holes: { kind: "gate", manifoldOnly: true, extract: (s) => s.holes,
     hint: "genus is wrong — an unintended tunnel exists or an intended bore is blocked; make cut tools pierce fully (overcut past the faces)" },
+  // Judged on the exported mesh (oracle/export-edges.js), not the solid alone: an edge
+  // the file shares three or more ways is what a slicer reports as "non-manifold
+  // edges", even when the solid itself is valid.
   watertight: { kind: "gate", manifoldOnly: true, extract: (s) => s.watertight,
-    hint: "a boolean produced an open shell — check for coplanar faces or a cut that exactly grazes a surface",
-    pattern: "boolean-not-watertight" },
+    hint: "the exported mesh is not a clean closed surface — slicers will report non-manifold or open edges at the reported location. Usual causes: two pieces that touch along only an edge or a point (overlap them by 0.1 mm or more, or move them apart), faces left exactly flush by a union or cut (overlap or overcut by 0.1 mm or more), or a cut that exactly grazes a surface",
+    pattern: "boolean-not-watertight",
+    locate: (s) => s.exportEdges?.at ?? null,
+    note: (s) => {
+      const e = s.exportEdges;
+      if (!e || (e.open === 0 && e.nonManifold === 0)) return null;
+      const parts = [];
+      if (e.nonManifold) parts.push(`${e.nonManifold} non-manifold edge${e.nonManifold === 1 ? "" : "s"}`);
+      if (e.open) parts.push(`${e.open} open edge${e.open === 1 ? "" : "s"}`);
+      return `the exported mesh has ${parts.join(" and ")} — what a slicer counts on import`;
+    } },
   volume: { kind: "gate", extract: (s) => s.volume,
     hint: "solid volume is out of range — a feature is missing, doubled, or a governing parameter is mis-scaled" },
   surfaceArea: { kind: "gate", extract: (s) => s.surfaceArea,
