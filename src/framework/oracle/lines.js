@@ -68,6 +68,13 @@ class LineTimeout extends Error {}
  * The first reading that throws ends that line as `{ name, error, at }` (a derive that throws
  * ends every line still reading). `budget` (lineBudget's, default a fresh one) stops a line
  * not yet finished as `{ name, error: "timeout", at }`. Never throws.
+ *
+ * On a sweep row (sweep.js runSweeps), a reading without an error then gains its clearance
+ * to the pieces, read by oracle/line-contacts.js (which this file never imports: it reaches
+ * the BVH): `minClearance` (`{ distance, b, at, value }` or null), `contacts` (`[{ b,
+ * distance, at, value }]`, one per piece in contact, at most LINE_CONTACTS_MAX, with
+ * `contactsCapped: true` past it), `clearanceSamples`, and `clearanceError` when the
+ * reading stopped ("timeout" for this budget).
  */
 export function sweepLines(part, view, motion, decls = linesInView(part, view), { budget = lineBudget() } = {}) {
   return budget.run((over) => {
