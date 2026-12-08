@@ -852,7 +852,9 @@ the installed package, so let the publish finish before bumping the dep there.
   The core `lineContacts` gate counts the (line, piece) pairs in contact (`lineContacts: 0`,
   a bare value: the assertion DSL has no `"==0"`); a `clearanceError` withholds it unless a
   contact is already known; lint `line-unchecked-contacts` warns when a line shares a view
-  with other pieces and nothing gates it. Known limits: the pose reading keeps the nearest
+  with other pieces and nothing gates it. The contact tube is the
+  12-flat tube at `contactRadius(d)`, its flats on the rope's surface, so a gap reads at most
+  3.5% of the rope's radius too small and never too large. Known limits: the pose reading keeps the nearest
   piece only, a tube wholly inside a piece reads a positive gap, nothing is read between
   samples, a drag does not stop at a line and the viewer draws no contact tint. Still to
   come: phase 4 (`partforge/wiring`, slack lines) and phase 5.

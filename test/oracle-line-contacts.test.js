@@ -47,6 +47,20 @@ describe("lineClearance", () => {
       expect(lineClearance(reading, decl, pieces, new Map([["far", m]]), ["far"]).distance).toBeLessThan(1.6);
     } finally { disposeIndexes(pieces.values()); }
   });
+  it("never reads a gap larger than the round rope's, whichever way the piece faces the tube's flats", () => {
+    // a wide plate whose near face is 0.2 mm off the rope's surface, turned about the rope
+    const r = reading.d / 2, gap = 0.2;
+    const pieces = new Map([["plate", buildIndex(box([0, r + gap, -5], [10, r + gap + 1, 5]))]]);
+    try {
+      for (let deg = 0; deg < 360; deg += 7.5) {
+        const c = Math.cos((deg * Math.PI) / 180), s = Math.sin((deg * Math.PI) / 180);
+        const m = [1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1];
+        const { distance } = lineClearance(reading, { ...decl, allow: [] }, pieces, new Map([["plate", m]]), ["plate"]);
+        expect(distance).toBeLessThanOrEqual(gap + 1e-6);
+        expect(distance).toBeGreaterThan(gap - 0.036 * r);
+      }
+    } finally { disposeIndexes(pieces.values()); }
+  });
   it("inContact: within the line's clearance, or CONTACT_EPS at 0", () => {
     expect(inContact(null, decl)).toBe(false);
     expect(inContact({ distance: CONTACT_EPS }, decl)).toBe(true);

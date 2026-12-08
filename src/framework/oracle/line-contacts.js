@@ -1,5 +1,5 @@
 // How close a declared line comes to the part's pieces (spec
-// 2026-11-20-lines-rope-and-cable-design.md, phase 3c): the line's tube (radius d / 2) against
+// 2026-11-20-lines-rope-and-cable-design.md, phase 3c): the line's tube (contactRadius) against
 // each piece's mesh, placed by the caller's matrices. Read at the measured pose by measure()
 // and at each line sample of a sweep by sweep.js, whose clearance walks run after every row's
 // length readings, on their own budget (oracle/lines.js LINE_CLEARANCE_BUDGET_MS).
@@ -11,10 +11,19 @@
 // per call and freed before it returns. JS BVHs throughout: no answer depends on the native core.
 import { createCollisionWorld, buildIndex, disposeIndexes } from "../collide/world.js";
 import { CONTACT_EPS } from "../collide/pairs.js";
-import { tubeMesh } from "../lines/tube.js";
+import { tubeMesh, LINE_TUBE_SIDES } from "../lines/tube.js";
 
 /** The most contacts one line's sweep reading carries; past it, `contactsCapped: true`. */
 export const LINE_CONTACTS_MAX = 8;
+
+/**
+ * The radius of the tube a line of diameter `d` is checked with. The tube is a prism of
+ * LINE_TUBE_SIDES flats; drawn at d / 2 (the display tube) its flats sit inside the round rope
+ * by up to 3.4% of the radius, and a rope grazing a piece reads as clear. At this radius the
+ * flats touch the rope's surface and the corners stand outside it, so a reading is never too
+ * large: it is too small by at most 3.5% of the radius (0.1 mm on a 6 mm rope).
+ */
+export const contactRadius = (d) => d / 2 / Math.cos(Math.PI / LINE_TUBE_SIDES);
 
 /** The names a line is checked against: `names` less the line's `allow` (unknown names ignored). */
 export function queriedPieces(decl, names) {
@@ -35,7 +44,7 @@ export function lineDistances(reading, decl, pieces, mats, names) {
   if (!queried.length) return null;
   if (!(Number.isFinite(reading.d) && reading.d > 0)) throw new Error(`line "${decl.name}" has no diameter`);
   const tubeName = `line:${decl.name}`;
-  const tube = buildIndex(tubeMesh(reading.points, { radius: reading.d / 2, closed: reading.closed }));
+  const tube = buildIndex(tubeMesh(reading.points, { radius: contactRadius(reading.d), closed: reading.closed }));
   try {
     const indexes = new Map([[tubeName, tube], ...queried.map((n) => [n, pieces.get(n)])]);
     // every piece is borrowed and the tube is first, so each pair reads (tube, piece)
