@@ -1,0 +1,796 @@
+{
+  "date": "2026-12-06T21:21:09.900Z",
+  "node": "v24.16.0",
+  "platform": "darwin-arm64",
+  "results": {
+    "cold": {
+      "runs": 5,
+      "ok": 5,
+      "timedOut": false,
+      "case": "cold",
+      "versions": {
+        "replicad": "1.2.1",
+        "oc": "1.2.1"
+      },
+      "ms": 396.578167,
+      "heapAfter": 104857600,
+      "readMs": 3.2646250000000023,
+      "compileOnlyMs": 50.40370800000001,
+      "initMs": 213.48429099999998,
+      "kernelMs": 100.39029199999999,
+      "firstPrimitiveMs": 16.518541000000027,
+      "totalMs": 396.43154200000004,
+      "volume": 999.9999999999998,
+      "triangles": 12,
+      "wasmBytes": 22942327,
+      "rss": 260505600,
+      "msAll": [
+        397,
+        314,
+        313,
+        404,
+        425
+      ]
+    },
+    "plateHoles": {
+      "runs": 5,
+      "ok": 5,
+      "timedOut": false,
+      "case": "plateHoles",
+      "versions": {
+        "replicad": "1.2.1",
+        "oc": "1.2.1"
+      },
+      "ms": 2040.9553750000002,
+      "heapBefore": 104857600,
+      "heapAfter": 104857600,
+      "volume": 46362.833058846074,
+      "expected": 46362.833058845936,
+      "rss": 429752320,
+      "msAll": [
+        2080,
+        1863,
+        2075,
+        2041,
+        2005
+      ]
+    },
+    "unionChain": {
+      "runs": 5,
+      "ok": 5,
+      "timedOut": false,
+      "case": "unionChain",
+      "versions": {
+        "replicad": "1.2.1",
+        "oc": "1.2.1"
+      },
+      "ms": 9396.643084,
+      "heapBefore": 104857600,
+      "heapAfter": 104857600,
+      "volume": 3399.7846961520386,
+      "rss": 393396224,
+      "msAll": [
+        9593,
+        9397,
+        9091,
+        9465,
+        9025
+      ]
+    },
+    "threadClearance": {
+      "runs": 5,
+      "ok": 5,
+      "timedOut": false,
+      "case": "threadClearance",
+      "versions": {
+        "replicad": "1.2.1",
+        "oc": "1.2.1"
+      },
+      "ms": 4703.433792,
+      "heapBefore": 104857600,
+      "heapAfter": 150994944,
+      "volume": 1911.8436840182094,
+      "rss": 409829376,
+      "msAll": [
+        4703,
+        4870,
+        4613,
+        4643,
+        4711
+      ]
+    },
+    "tappedBore": {
+      "runs": 5,
+      "ok": 5,
+      "timedOut": false,
+      "case": "tappedBore",
+      "versions": {
+        "replicad": "1.2.1",
+        "oc": "1.2.1"
+      },
+      "ms": 4993.490791,
+      "heapBefore": 104857600,
+      "heapAfter": 150994944,
+      "volume": 2073.1843087711923,
+      "rss": 429916160,
+      "msAll": [
+        4619,
+        4724,
+        5086,
+        4993,
+        5473
+      ]
+    },
+    "coincidentRaw": {
+      "runs": 1,
+      "ok": 1,
+      "timedOut": false,
+      "case": "coincidentRaw",
+      "versions": {
+        "replicad": "1.2.1",
+        "oc": "1.2.1"
+      },
+      "ms": 64375.540417000004,
+      "heapBefore": 104857600,
+      "heapAfter": 649527296,
+      "volume": 2615.5088441119356,
+      "rss": 803831808,
+      "msAll": [
+        64376
+      ]
+    },
+    "partScrew": {
+      "runs": 5,
+      "ok": 5,
+      "timedOut": false,
+      "case": "partScrew",
+      "versions": {
+        "replicad": "1.2.1",
+        "oc": "1.2.1"
+      },
+      "ms": 29215.709792,
+      "heapBefore": 104857600,
+      "heapAfter": 313196544,
+      "view": "screw",
+      "subparts": 1,
+      "triangles": 751798,
+      "volume": 3551.377901876145,
+      "rss": 928006144,
+      "msAll": [
+        29216,
+        32022,
+        29903,
+        21927,
+        21904
+      ]
+    },
+    "partPlanter": {
+      "runs": 5,
+      "ok": 5,
+      "timedOut": false,
+      "case": "partPlanter",
+      "versions": {
+        "replicad": "1.2.1",
+        "oc": "1.2.1"
+      },
+      "ms": 572.7327089999999,
+      "heapBefore": 104857600,
+      "heapAfter": 104857600,
+      "view": "planter",
+      "subparts": 1,
+      "triangles": 1722,
+      "volume": 40934.41816553145,
+      "rss": 345833472,
+      "msAll": [
+        574,
+        573,
+        573,
+        568,
+        562
+      ]
+    },
+    "partGasket": {
+      "runs": 5,
+      "ok": 5,
+      "timedOut": false,
+      "case": "partGasket",
+      "versions": {
+        "replicad": "1.2.1",
+        "oc": "1.2.1"
+      },
+      "ms": 81.93370799999997,
+      "heapBefore": 104857600,
+      "heapAfter": 104857600,
+      "view": "gasket",
+      "subparts": 1,
+      "triangles": 1352,
+      "volume": 4069.2328069390346,
+      "rss": 271335424,
+      "msAll": [
+        82,
+        82,
+        82,
+        82,
+        82
+      ]
+    },
+    "partFilletedBox": {
+      "runs": 5,
+      "ok": 5,
+      "timedOut": false,
+      "case": "partFilletedBox",
+      "versions": {
+        "replicad": "1.2.1",
+        "oc": "1.2.1"
+      },
+      "ms": 148.285042,
+      "heapBefore": 104857600,
+      "heapAfter": 104857600,
+      "view": "box",
+      "subparts": 1,
+      "triangles": 1500,
+      "volume": 18158.795257778253,
+      "rss": 311050240,
+      "msAll": [
+        150,
+        148,
+        144,
+        149,
+        147
+      ]
+    },
+    "fillet12": {
+      "runs": 5,
+      "ok": 5,
+      "timedOut": false,
+      "case": "fillet12",
+      "versions": {
+        "replicad": "1.2.1",
+        "oc": "1.2.1"
+      },
+      "ms": 75.02787499999997,
+      "heapBefore": 104857600,
+      "heapAfter": 104857600,
+      "edges": 12,
+      "volume": 7994.893295993076,
+      "base": 8000,
+      "warnings": [],
+      "rss": 257867776,
+      "msAll": [
+        75,
+        75,
+        74,
+        74,
+        76
+      ]
+    },
+    "chamfer12": {
+      "runs": 5,
+      "ok": 5,
+      "timedOut": false,
+      "case": "chamfer12",
+      "versions": {
+        "replicad": "1.2.1",
+        "oc": "1.2.1"
+      },
+      "ms": 82.65070900000003,
+      "heapBefore": 104857600,
+      "heapAfter": 104857600,
+      "edges": 12,
+      "volume": 7988.161662350914,
+      "base": 8000,
+      "warnings": [],
+      "rss": 258932736,
+      "msAll": [
+        80,
+        83,
+        83,
+        83,
+        82
+      ]
+    },
+    "fillet48": {
+      "runs": 5,
+      "ok": 5,
+      "timedOut": false,
+      "case": "fillet48",
+      "versions": {
+        "replicad": "1.2.1",
+        "oc": "1.2.1"
+      },
+      "ms": 218.04545800000002,
+      "heapBefore": 104857600,
+      "heapAfter": 104857600,
+      "edges": 48,
+      "volume": 12241.02709676864,
+      "base": 12245.869835682875,
+      "warnings": [],
+      "rss": 259063808,
+      "msAll": [
+        218,
+        217,
+        218,
+        216,
+        220
+      ]
+    },
+    "chamfer48": {
+      "runs": 5,
+      "ok": 5,
+      "timedOut": false,
+      "case": "chamfer48",
+      "versions": {
+        "replicad": "1.2.1",
+        "oc": "1.2.1"
+      },
+      "ms": 236.489709,
+      "heapBefore": 104857600,
+      "heapAfter": 104857600,
+      "edges": 48,
+      "volume": 12231.965302877923,
+      "base": 12245.869835682875,
+      "warnings": [],
+      "rss": 269549568,
+      "msAll": [
+        238,
+        236,
+        236,
+        237,
+        236
+      ]
+    },
+    "fillet198": {
+      "runs": 5,
+      "ok": 5,
+      "timedOut": false,
+      "case": "fillet198",
+      "versions": {
+        "replicad": "1.2.1",
+        "oc": "1.2.1"
+      },
+      "ms": 316.37266600000004,
+      "heapBefore": 104857600,
+      "heapAfter": 104857600,
+      "edges": 198,
+      "volume": 12606.970947484384,
+      "base": 12547.397716152114,
+      "warnings": [],
+      "rss": 273186816,
+      "msAll": [
+        317,
+        316,
+        328,
+        316,
+        316
+      ]
+    },
+    "chamfer198": {
+      "runs": 5,
+      "ok": 5,
+      "timedOut": false,
+      "case": "chamfer198",
+      "versions": {
+        "replicad": "1.2.1",
+        "oc": "1.2.1"
+      },
+      "ms": 323.24883300000005,
+      "heapBefore": 104857600,
+      "heapAfter": 104857600,
+      "edges": 198,
+      "volume": 12602.668869572972,
+      "base": 12547.397716152114,
+      "warnings": [],
+      "rss": 292814848,
+      "msAll": [
+        323,
+        324,
+        323,
+        323,
+        324
+      ]
+    },
+    "shellBox": {
+      "runs": 5,
+      "ok": 5,
+      "timedOut": false,
+      "case": "shellBox",
+      "versions": {
+        "replicad": "1.2.1",
+        "oc": "1.2.1"
+      },
+      "ms": 57.05337500000002,
+      "heapBefore": 104857600,
+      "heapAfter": 104857600,
+      "volume": 7152,
+      "expected": 7152,
+      "warnings": [],
+      "rss": 236732416,
+      "msAll": [
+        60,
+        57,
+        57,
+        57,
+        58
+      ]
+    },
+    "shellFilleted": {
+      "runs": 5,
+      "ok": 5,
+      "timedOut": false,
+      "case": "shellFilleted",
+      "versions": {
+        "replicad": "1.2.1",
+        "oc": "1.2.1"
+      },
+      "ms": 91.28754199999997,
+      "heapBefore": 104857600,
+      "heapAfter": 104857600,
+      "volume": 5928.247598741573,
+      "warnings": [],
+      "rss": 275349504,
+      "msAll": [
+        91,
+        92,
+        85,
+        90,
+        91
+      ]
+    },
+    "offsetGrow": {
+      "runs": 5,
+      "ok": 5,
+      "timedOut": false,
+      "case": "offsetGrow",
+      "versions": {
+        "replicad": "1.2.1",
+        "oc": "1.2.1"
+      },
+      "ms": 60.17875000000001,
+      "heapBefore": 104857600,
+      "heapAfter": 104857600,
+      "volume": 11187.49255833411,
+      "rss": 247758848,
+      "msAll": [
+        59,
+        61,
+        59,
+        60,
+        60
+      ]
+    },
+    "offsetShrinkSphere": {
+      "runs": 5,
+      "ok": 5,
+      "timedOut": false,
+      "case": "offsetShrinkSphere",
+      "versions": {
+        "replicad": "1.2.1",
+        "oc": "1.2.1"
+      },
+      "ms": 76.26541599999996,
+      "heapBefore": 104857600,
+      "heapAfter": 104857600,
+      "volume": 9081.297163976906,
+      "expected": 9081.297163976895,
+      "rss": 242892800,
+      "msAll": [
+        76,
+        76,
+        75,
+        76,
+        75
+      ]
+    },
+    "offsetFails": {
+      "runs": 5,
+      "ok": 5,
+      "timedOut": false,
+      "case": "offsetFails",
+      "versions": {
+        "replicad": "1.2.1",
+        "oc": "1.2.1"
+      },
+      "ms": 53.076458,
+      "heapBefore": 104857600,
+      "heapAfter": 104857600,
+      "threw": true,
+      "message": "offset-failed: offset(-6) produced no valid solid on the OCCT backend — |d| is likely at/above half the thinnest wall, o",
+      "rss": 245694464,
+      "msAll": [
+        51,
+        55,
+        53,
+        52,
+        54
+      ]
+    },
+    "roundAllBox": {
+      "runs": 5,
+      "ok": 5,
+      "timedOut": false,
+      "case": "roundAllBox",
+      "versions": {
+        "replicad": "1.2.1",
+        "oc": "1.2.1"
+      },
+      "ms": 110.59816700000002,
+      "heapBefore": 104857600,
+      "heapAfter": 104857600,
+      "volume": 5804.696110985235,
+      "warnings": [],
+      "rss": 300564480,
+      "msAll": [
+        110,
+        110,
+        111,
+        113,
+        111
+      ]
+    },
+    "meshThreaded": {
+      "runs": 5,
+      "ok": 5,
+      "timedOut": false,
+      "case": "meshThreaded",
+      "versions": {
+        "replicad": "1.2.1",
+        "oc": "1.2.1"
+      },
+      "ms": 41638.384708,
+      "heapBefore": 104857600,
+      "heapAfter": 260964352,
+      "meshMs": 38040.097583999996,
+      "triangles": 3042250,
+      "edges": 256848,
+      "rss": 1788706816,
+      "msAll": [
+        42793,
+        42914,
+        41638,
+        41401,
+        40940
+      ]
+    },
+    "meshFilleted": {
+      "runs": 5,
+      "ok": 5,
+      "timedOut": false,
+      "case": "meshFilleted",
+      "versions": {
+        "replicad": "1.2.1",
+        "oc": "1.2.1"
+      },
+      "ms": 392.10279099999997,
+      "heapBefore": 104857600,
+      "heapAfter": 104857600,
+      "meshMs": 90.86045900000005,
+      "triangles": 12888,
+      "edges": 1512,
+      "rss": 385990656,
+      "msAll": [
+        392,
+        394,
+        391,
+        391,
+        394
+      ]
+    },
+    "stepRoundTrip": {
+      "runs": 5,
+      "ok": 5,
+      "timedOut": false,
+      "case": "stepRoundTrip",
+      "versions": {
+        "replicad": "1.2.1",
+        "oc": "1.2.1"
+      },
+      "ms": 4664.4352499999995,
+      "heapBefore": 104857600,
+      "heapAfter": 150994944,
+      "exportMs": 112.7352090000004,
+      "importMs": 204.84916599999997,
+      "bytes": 1311545,
+      "schema": "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF {1 0 10303 442 1 1 4 }",
+      "entities": 19391,
+      "volumeIn": 12093.732310453293,
+      "volumeOut": 12093.732310453133,
+      "rss": 878379008,
+      "msAll": [
+        4667,
+        4664,
+        4670,
+        4660,
+        4653
+      ]
+    },
+    "leakRaw": {
+      "runs": 1,
+      "ok": 1,
+      "timedOut": false,
+      "case": "leakRaw",
+      "versions": {
+        "replicad": "1.2.1",
+        "oc": "1.2.1"
+      },
+      "ms": 1969.062375,
+      "heapBefore": 104857600,
+      "heapAfter": 104857600,
+      "samples": [
+        [
+          0,
+          104857600
+        ],
+        [
+          50,
+          104857600
+        ],
+        [
+          100,
+          104857600
+        ],
+        [
+          150,
+          104857600
+        ],
+        [
+          200,
+          104857600
+        ],
+        [
+          250,
+          104857600
+        ],
+        [
+          300,
+          104857600
+        ],
+        [
+          350,
+          104857600
+        ],
+        [
+          400,
+          104857600
+        ],
+        [
+          450,
+          104857600
+        ],
+        [
+          500,
+          104857600
+        ]
+      ],
+      "rss": 401653760,
+      "msAll": [
+        1969
+      ]
+    },
+    "leakKernel": {
+      "runs": 1,
+      "ok": 1,
+      "timedOut": false,
+      "case": "leakKernel",
+      "versions": {
+        "replicad": "1.2.1",
+        "oc": "1.2.1"
+      },
+      "ms": 2373.132,
+      "heapBefore": 104857600,
+      "heapAfter": 104857600,
+      "samples": [
+        [
+          0,
+          104857600
+        ],
+        [
+          50,
+          104857600
+        ],
+        [
+          100,
+          104857600
+        ],
+        [
+          150,
+          104857600
+        ],
+        [
+          200,
+          104857600
+        ],
+        [
+          250,
+          104857600
+        ],
+        [
+          300,
+          104857600
+        ],
+        [
+          350,
+          104857600
+        ],
+        [
+          400,
+          104857600
+        ],
+        [
+          450,
+          104857600
+        ],
+        [
+          500,
+          104857600
+        ]
+      ],
+      "rss": 399409152,
+      "msAll": [
+        2373
+      ]
+    },
+    "leakThread": {
+      "runs": 1,
+      "ok": 1,
+      "timedOut": false,
+      "case": "leakThread",
+      "versions": {
+        "replicad": "1.2.1",
+        "oc": "1.2.1"
+      },
+      "ms": 107744.342916,
+      "heapBefore": 104857600,
+      "heapAfter": 181207040,
+      "samples": [
+        [
+          0,
+          104857600
+        ],
+        [
+          10,
+          150994944
+        ],
+        [
+          20,
+          150994944
+        ],
+        [
+          30,
+          150994944
+        ],
+        [
+          40,
+          150994944
+        ],
+        [
+          50,
+          150994944
+        ],
+        [
+          60,
+          150994944
+        ],
+        [
+          70,
+          150994944
+        ],
+        [
+          80,
+          150994944
+        ],
+        [
+          90,
+          150994944
+        ],
+        [
+          100,
+          181207040
+        ]
+      ],
+      "rss": 442613760,
+      "msAll": [
+        107744
+      ]
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "note": "replicad_single build; gzip -9 and brotli -q 11 measured 2026-12-06",
+  "occt76_replicad-opencascadejs_0.23.0": {
+    "wasm": { "raw": 10855736, "gzip9": 4535371, "brotli11": 3392510, "memoryPages": { "initial": 256, "max": 32768, "initialBytes": 16777216, "maxBytes": 2147483648 } },
+    "glueJs": { "raw": 135504, "gzip9": 34887, "brotli11": 30964 }
+  },
+  "occt801_replicad-opencascadejs_1.2.1": {
+    "wasm": { "raw": 22942327, "gzip9": 7190702, "brotli11": 4847443, "memoryPages": { "initial": 1600, "max": 65536, "initialBytes": 104857600, "maxBytes": 4294967296 } },
+    "glueJs": { "raw": 60483, "gzip9": 22653, "brotli11": 20298 }
+  }
+}

@@ -161,8 +161,9 @@ the installed package, so let the publish finish before bumping the dep there.
   rung 2 keeps the trailing-transform build-delta path, posed deliveries keep the full-scope delta repair),
   `viewer.js` (three.js), `worker.js` / `jobs.js` / `geometry-service.js` (job
   loop across workers; `kernel-error.js` is what a build's error post says when
-  the exception-less OCCT build throws a bare number — an uncaught C++ exception's
-  address — and the heap read that names its C++ type), `part-model.js` (the pure part model - `viewSubParts` /
+  OCCT throws an uncaught C++ exception, a `WebAssembly.Exception` with no message
+  on OCCT 8, whose type and what() it reads back through the module's
+  `getExceptionMessage`), `part-model.js` (the pure part model - `viewSubParts` /
   `resolveParams` / `buildPosed`; a deliberate leaf so the job loop, the
   collision check and the oracle can share it without a cycle), `assembly.js`
   (collision checking), `oracle/` (see below), `geometry/` (the
@@ -812,7 +813,7 @@ the installed package, so let the publish finish before bumping the dep there.
   largest drift; withheld when a line cannot be read along a sweep, and on a quick lap) and
   `lineBend` (the smallest bend ratio; withheld when any line cannot be read). Lint:
   `line-bad-source` (an error) and `line-unswept` (a warning only - an unswept line never
-  withholds `verify.ok`), in `lint/rules-lines.js`. Phase 3a (0.216.0) draws a readable line as a tube:
+  withholds `verify.ok`), in `lint/rules-lines.js`. Phase 3a (0.218.0) draws a readable line as a tube:
   `tube.js` (`tubeMesh`, `LINE_COLOR`, `LINE_TUBE_SIDES` 12) and `meshes.js` (`lineMeshes`,
   `lineReadings`, `lineDriftBound`; it imports the import-free `oracle/assert-dsl.js` for the
   `lineDrift` bound) are pure and three-free. A line's `display: { color }` is a 0xRRGGBB
@@ -824,7 +825,7 @@ the installed package, so let the publish finish before bumping the dep there.
   `partforge render` (they count toward framing and the contact shadow). A pose drag adds
   one readout item per line (length and drift since the press); a line is tinted when its bend
   ratio is under its minimum, or during a drag when its drift passes the view's `lineDrift`
-  bound; the tints clear when the drag ends or the hold is released. Phase 3b (0.216.0) puts
+  bound; the tints clear when the drag ends or the hold is released. Phase 3b (0.218.0) puts
   the tube in the cached preview: `exportPreview` writes each line at the file's params as a
   `line:<name>` node (encoder version 8, extras `partforgeLine`), the decoder returns it in
   `lines`, never as a sub-part, and `mountPreview` draws the file's still tube without the part
@@ -1170,9 +1171,9 @@ and runs on either backend unchanged:
   is written by `geometry/occt-step.js`, NOT replicad's `exportSTEP`: replicad
   paints a colourless body red and double-gamma-corrects the colours it is
   given (sRGB hex into a linear constructor, then OCCT's writer converts to
-  sRGB again, so `#3366cc` came out `#7caae7`). The copy is replicad 0.23.1's
-  writer with only the colour construction changed; re-check it on a replicad
-  bump. `test/step-colours-occt.test.js` reads each body's colour back out of
+  sRGB again, so `#3366cc` came out `#7caae7`). The copy is replicad's writer
+  (taken from 0.23.1, ported to 1.2.1's OCCT 8 bindings) with only the colour
+  construction changed; re-check it on a replicad bump. `test/step-colours-occt.test.js` reads each body's colour back out of
   the STEP text.
 
 Before building, the framework runs a **geometry-free probe** of `build` to

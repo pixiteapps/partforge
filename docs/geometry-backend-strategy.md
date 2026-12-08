@@ -82,7 +82,7 @@ geometry equivalence) and build time:
   `Manifold.ofMesh` throws `NotManifold`, or (worse) imports inverted so a
   `subtract` *adds* material. Getting the winding + end caps right is the one
   genuinely fiddly piece; the spike has a working version.
-- **Two WASM kernels** load (Manifold ~small, OCCT ~11 MB). Likely run in
+- **Two WASM kernels** load (Manifold ~small, OCCT ~23 MB). Likely run in
   separate workers.
 - **Preview ≠ export**: Manifold preview is a mesh approximation; the OCCT STEP
   is exact. Usually invisible, occasionally not.

@@ -681,7 +681,7 @@ async function runJob(kernel, part, msg, post, opts, retryable) {
       // Deliberately empty. worker.js awaits kernelFor() before calling handle(),
       // so REACHING this branch is the whole result: the backend this job was
       // routed to now has a live kernel. It exists so a host can pay OCCT's cold
-      // ~11 MB boot at a moment of its own choosing — when the export dialog
+      // ~23 MB boot at a moment of its own choosing — when the export dialog
       // opens, say — instead of inside the STEP export the user just asked for.
       post({ type: "kernel-warm", jobId: msg.jobId });
     } else if (msg.type === "tessellate-imports") {

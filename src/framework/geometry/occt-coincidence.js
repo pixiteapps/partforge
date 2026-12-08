@@ -81,14 +81,14 @@ function faceProfile(oc, topo) {
   const cylinders = [];
   const freeforms = [];
   let faceCount = 0;
-  const explorer = new oc.TopExp_Explorer_2(topo, oc.TopAbs_ShapeEnum.TopAbs_FACE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
+  const explorer = new oc.TopExp_Explorer(topo, oc.TopAbs_ShapeEnum.TopAbs_FACE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
   for (; explorer.More(); explorer.Next()) {
     faceCount += 1;
     if (faceCount > MAX_FACES) break;
-    const face = oc.TopoDS.Face_1(explorer.Current());
-    const adaptor = new oc.BRepAdaptor_Surface_2(face, true);
+    const face = oc.TopoDS.Face(explorer.Current());
+    const adaptor = new oc.BRepAdaptor_Surface(face, true);
     const surface = enumName(oc.GeomAbs_SurfaceType, adaptor.GetType());
-    const box = new oc.Bnd_Box_1();
+    const box = new oc.Bnd_Box();
     oc.BRepBndLib.Add(face, box, false);
     const mn = box.CornerMin(), mx = box.CornerMax();
     const bbox = [mn.X(), mn.Y(), mn.Z(), mx.X(), mx.Y(), mx.Z()];

@@ -404,6 +404,11 @@ Rules (all lint-enforced):
   declares a `camera` cue will sweep the camera away from the user's
   persisted framing on every page load, so choose cues for autoplay
   deliberately — the shipped example's `cycle` animation has none.
+  The opening view's autoplay animation also decides the pose the part is
+  first BUILT in: its first frame's params are written before the first build,
+  so the part appears in the pose the animation starts from, not in its saved
+  values (Reset and Stop put those back). Make the first frame a pose you are
+  happy to show while the part loads.
 - A cached preview (partforge/gltf) bakes the view's `autoplay` animation by
   default, but a host may bake any animation of the view by name
   (`samplePreviewAnimation(part, view, params, { buildReads, animation: "open" })`,
@@ -538,10 +543,20 @@ on oak shrinks the grain to a 0.2 mm tile, i.e. invisible noise):
 Presets without a pattern ignore it.
 
 **3MF and STEP export** carry each sub-part's colour (its `color`, else its
-preset's colour), so a multi-colour print opens in a slicer already split and
-coloured, and each STEP body opens in a CAD tool in its own colour. A part with
-no `color` or `material` exports a 3MF exactly as before; its STEP bodies take
-the viewer's blue-grey.
+preset's colour), so a multi-colour print opens in a slicer already split, and
+each STEP body opens in a CAD tool in its own colour. A part with no `color` or
+`material` exports a 3MF exactly as before; its STEP bodies take the viewer's
+blue-grey.
+
+In a 3MF, each distinct colour is one filament slot, numbered from 1 in the
+order the sub-parts first use it. Bambu Studio, OrcaSlicer and PrusaSlicer each
+open the file with every piece already on its slot. The colour a slicer shows
+for a slot is the filament loaded there, not the part's `color` (Bambu Studio
+can also take the colours from the file). Two things follow:
+
+- Colours that differ at all are different slots, so give pieces meant for one
+  filament exactly the same `color`.
+- A sub-part with no colour, beside others that have one, prints from slot 1.
 
 | Preset | Name | Tintable | Use |
 | --- | --- | --- | --- |
@@ -4750,13 +4765,13 @@ returns instead:
   rest into `3d` in `printFormat` — and always zips, even for one model. With
   `destination: "cnc-router"` laser pieces are written as for a service, and kerf must be 0.
 - `runtime.warmExportKernel() → Promise<boolean>` — pay OCCT's cold boot *before* an
-  export needs it. Because STEP is pinned to OCCT and OCCT's ~11 MB WASM loads on its
+  export needs it. Because STEP is pinned to OCCT and OCCT's ~23 MB WASM loads on its
   first job, a part whose preview ran on Manifold pays that whole boot inside its first
   STEP export — the user waits having just asked for a file, and a host with an export
   timeout can trip it. Call this when an export becomes likely (your download dialog
   opening) and the wait lands somewhere harmless instead. Best-effort: resolves `true`
   once the kernel is up, `false` on any failure or teardown, never rejects, and is a
-  cheap no-op once warm. It costs a speculative ~11 MB download, so fire it on a real
+  cheap no-op once warm. It costs a speculative ~23 MB download, so fire it on a real
   signal of intent rather than on mount.
 
 Pass `onDownload({ data, filename, mime })` to `mount()` to receive the exported bytes

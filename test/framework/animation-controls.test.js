@@ -727,6 +727,75 @@ test("prefers-reduced-motion: autoplay never arms; manual play still works", () 
   } finally { spy.mockRestore(); }
 });
 
+// primeOpening: before the first build, the opening view's autoplay animation
+// writes its first frame through `primeValues` (never the per-frame
+// applyValues), so the first build lands in the pose playback starts from.
+function setupPrimed(defn = autoPart, view = "box") {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const params = { lidAngle: 5, lidLift: 0 };
+  const applied = [];
+  const primed = [];
+  let activeView = view;
+  const ctl = attachAnimationControls(fakeViewer(), defn, {
+    container,
+    applyValues: (v) => { applied.push({ ...v }); Object.assign(params, v); },
+    primeValues: (v) => { primed.push({ ...v }); Object.assign(params, v); },
+    getParamValues: (keys) => Object.fromEntries(keys.map((k) => [k, params[k]])),
+    getView: () => activeView,
+  });
+  handles.push(ctl);
+  const switchView = (name) => { activeView = name; ctl.viewChanged(); };
+  return { ctl, params, applied, primed, switchView };
+}
+
+test("primeOpening writes the opening autoplay's first frame, and playback starts from it", () => {
+  const { ctl, params, applied, primed } = setupPrimed();
+  ctl.primeOpening();
+  expect(primed).toEqual([{ lidAngle: 0 }]);
+  expect(applied).toEqual([]);
+  expect(params.lidAngle).toBe(0);
+  expect(ctl.runtime.state()).toMatchObject({ animation: "cycle", status: "idle", t: 0 });
+
+  ctl.autoplayKick();
+  expect(ctl.runtime.state()).toMatchObject({ animation: "cycle", status: "playing", t: 0 });
+  ctl.runtime.stop(); // Reset gives back the value from before the prime
+  expect(params.lidAngle).toBe(5);
+});
+
+test("a view switch before the kick gives back the primed values", () => {
+  const { ctl, params, switchView } = setupPrimed();
+  ctl.primeOpening();
+  switchView("solo");
+  expect(params.lidAngle).toBe(5);
+});
+
+test("primeOpening is a no-op with no opening autoplay, once it has played, or once disarmed", () => {
+  const none = setupPrimed(part);
+  none.ctl.primeOpening();
+  expect(none.primed).toEqual([]);
+
+  const played = setupPrimed();
+  played.ctl.autoplayKick();
+  played.ctl.primeOpening();
+  expect(played.primed).toEqual([]);
+
+  const edited = setupPrimed();
+  edited.ctl.notifyUserEdit();
+  edited.ctl.primeOpening();
+  expect(edited.primed).toEqual([]);
+});
+
+test("prefers-reduced-motion: primeOpening writes nothing", () => {
+  const spy = vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true });
+  try {
+    const { ctl, primed, params } = setupPrimed();
+    ctl.primeOpening();
+    expect(primed).toEqual([]);
+    expect(params.lidAngle).toBe(5);
+  } finally { spy.mockRestore(); }
+});
+
 // An intro cue gates playback until its tween settles, and pausing cancels that
 // tween — which drops onComplete. If the cue were retired when the intro started,
 // resuming would issue no cue at all and the camera would stay wherever the

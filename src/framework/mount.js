@@ -298,7 +298,7 @@ export function makeHandle({ ready, dispose, viewer, setParams, whenSettled, lis
     describeKit,
     exportKit,
     // Pay the exact kernel's cold boot ahead of an export. STEP is pinned to
-    // OCCT, whose ~11 MB WASM loads on its first job, so a Manifold-previewed
+    // OCCT, whose ~23 MB WASM loads on its first job, so a Manifold-previewed
     // part's STEP export otherwise pays that boot inside the export itself.
     // Call this when an export becomes likely (a download dialog opening) to
     // move the wait off the moment the user asked for a file. Best-effort:
@@ -404,7 +404,10 @@ function createCleanupStack() {
 // mesh-validity cache, and the geometry workers. The app supplies `createWorker(name)`
 // so Vite can bundle the worker (see geometry-service.js).
 //
-// Embedding contract (0.167.0: `progressiveBuild: true` shows a many-sub-part view
+// Embedding contract (0.217.0: when the opening view has an autoplay animation, mount
+// writes its first frame's params before the first build, so the build lands in the
+// pose playback starts from (and a cached preview is drawn in); Reset, Stop and a view
+// switch give the saved values back; 0.167.0: `progressiveBuild: true` shows a many-sub-part view
 // filling in as its sub-parts finish — the worker then also posts `meshes-partial`
 // batches, and the final `meshes` carries only what no batch did, so a host reading
 // worker replies itself must add them up; 0.166.0: `cacheBudgetMB` bounds the worker's solid cache —
@@ -2632,6 +2635,18 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       loop.kick();
     }
 
+    // The animation driver's one-time prime (animCtl.primeOpening): the opening
+    // autoplay's first frame, written before the first build. A plain param change,
+    // NOT a playback frame: no lastAnimApplyVersion stamp, so the first build keeps
+    // its two-stage delivery and its meshes are recorded as built at the live params
+    // (which they are); no explicit kick, as the kernel's `ready` sends that build.
+    function primeAnimationValues(values) {
+      Object.assign(params, values);
+      panel.syncValues(Object.keys(values));
+      spotPanel?.syncValues(Object.keys(values));
+      onParamChange({ debounce: false });
+    }
+
     // Pose mode's per-frame write: applyAnimationValues without the playback stamp.
     // A drag is a user edit, so a delivery its frames outdate is discarded like any
     // stale build (never shown as best-effort playback), and the kick finds nothing
@@ -2690,6 +2705,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
     animCtl = attachAnimationControls(viewer, part, {
       container: els.viewer,
       applyValues: applyAnimationValues,
+      primeValues: primeAnimationValues,
       getParamValues: (keys) => Object.fromEntries(keys.map((k) => [k, params[k]])),
       getView: view,
       // On a narrow stage the transport bar has to cap its own width to stay
@@ -2705,6 +2721,12 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       },
     });
     if (animCtl) cleanup.defer(() => animCtl.detach());
+    // The opening autoplay's first frame, written before the kernel's `ready` sends
+    // the first build (the worker answers asynchronously, so nothing has been sent
+    // yet): the first build lands in the pose playback starts from and a cached
+    // preview is drawn in, so no piece jumps as it replaces its preview mesh, and
+    // none jumps again when autoplay starts. See primeOpening.
+    animCtl?.primeOpening();
     // Sketch mode takes the transport bar's slot: the host floats its own
     // composer there (partforge-cloud's sketch composer), and ink is stored in
     // screen space against the pose it was drawn over — a playing animation
