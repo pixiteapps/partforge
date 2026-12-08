@@ -407,7 +407,7 @@ Deviations from the plan, and details:
   line is genuinely discontinuous where a pair's spans are born (a fold), where a window
   opens and where a wrap passes a whole turn, which shows as a jump in `lineDrift`. The
   search over combinations grows with the number of multi-root spans. A skew span costs about
-  0.5 ms a solve, so a sweep pays that 33 times a line.
+  a millisecond a solve, so a sweep pays that 33 times a line.
 - **Refusals** are `SpecError`s naming the pair (`through[i] to through[j]: no tangent between
   these two elements (...)`): an anchor inside a drum's circle along its axis, no reachable
   exit angle, or no groove-tangent span.
