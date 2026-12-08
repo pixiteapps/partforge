@@ -396,16 +396,24 @@ function solveSkew(els, d, closed) {
     let roots = found.get(i);
     if (!roots) { roots = rootsOf(i, j); if (!a.lead || a.fixed) found.set(i, roots); }
     if (!roots.length) { dead = i; return; }
-    for (const x of roots) { choice[i] = x; residual(i, j, x); search(i + 1); }
+    for (const x of roots) { choice[i] = x; if (i === 0) restart(); residual(i, j, x); search(i + 1); }
   };
+  // A loop's last span writes the first drum's entry, and with a lead that moves where the
+  // rope leaves it. Every path the search tries, and the answer it re-applies, must start
+  // from the entry the sweep began with (the one span 0's roots were found under), never
+  // from whatever the last path explored left behind.
+  let startEntry = null;
+  const restart = () => { if (closed) { els[0].entry = startEntry; settle(0); } };
 
   for (let i = 0; i < n; i++) if (els[i].kind === "drum") { els[i].entry = els[i].exit = 0; settle(i); }
   let settled = false, worst = 0;
   for (let sweep = 0; sweep < TAUT_MAX_ITER && !settled; sweep++) {
     const before = els.map((e) => [e.entry, e.exit]);
+    startEntry = els[0].entry;
     best = null;
     search(0);
     if (!best) fail(pairAt(dead, n), "no tangent between these two elements (no span leaves one drum's groove tangent to the other's)");
+    restart();
     for (let i = 0; i < links; i++) {
       if (best.choice[i] === null) anchorSpan(i);
       else residual(i, (i + 1) % n, best.choice[i]);

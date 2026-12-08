@@ -261,6 +261,22 @@ describe("skew axes", () => {
       prev = len;
     }
   });
+  it("a leaded loop over a pair with several spans is tangent everywhere, whichever drum is listed first", () => {
+    // the pair above (p -> q has three groove-tangent spans) closed into a belt by a third
+    // drum, every drum with a lead: the loop's last span moves where the rope leaves the
+    // first drum, so the answer must not depend on which drum the list starts with
+    const dir = [0.76705, 0.06041, 0.63874];
+    const p = { kind: "drum", name: "p", center: [0, 0, 0], axis: [-0.65269, -0.59527, 0.46868], radius: 10.892, side: "ccw", lead: 6 };
+    const q = { kind: "drum", name: "q", center: [35.716, 18.296, -19.081].map((c, k) => c + 7.9 * dir[k]), axis: [0.65109, 0.62363, -0.43263], radius: 11.341, side: "cw", lead: 3 };
+    const r = { kind: "drum", name: "r", center: [60, -40, 10], axis: [0.3, 0.2, 1], radius: 9, side: "ccw", lead: 6 };
+    const lengths = [[p, q, r], [q, r, p], [r, p, q]].map((through) => {
+      const res = solveTaut({ d: 1, closed: true, through });
+      for (const end of grooveResiduals(res, through).flat()) expect(Math.abs(end)).toBeLessThan(1e-6);
+      return res.length;
+    });
+    expect(Math.abs(lengths[1] - lengths[0])).toBeLessThan(1e-6);
+    expect(Math.abs(lengths[2] - lengths[0])).toBeLessThan(1e-6);
+  });
   it("two groove-tangent spans closer together than a scan step are found", () => {
     // just after the fold that makes them, the pair leaves p at 15.008 and 15.450 degrees,
     // between one pair of the scan's samples (15.0, 15.5); it holds the shortest line,
