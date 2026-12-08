@@ -85,6 +85,38 @@ function buildSelect(doc, tabs) {
   return select;
 }
 
+// A native <select> is as wide as its LONGEST option, whatever is selected, so
+// a short current view ("Assembly") sat in a box sized for "Reference overlay"
+// with the arrow stranded far to its right. Size it to the selected option's
+// text instead: measure that text in a throwaway span carrying the select's own
+// font, then add the select's horizontal padding (which holds the arrow) and
+// border. CSS `field-sizing: content` does this natively but is missing in
+// Firefox, so it is set in app.css as well and this is the path every browser
+// shares. A zero reading (hidden, detached, or a layout-free test DOM) leaves
+// the width alone rather than collapsing the control to nothing.
+function fitSelect(select) {
+  const doc = select.ownerDocument;
+  const win = doc?.defaultView;
+  const text = select.selectedOptions?.[0]?.textContent ?? "";
+  if (!win?.getComputedStyle || !text) return;
+  const cs = win.getComputedStyle(select);
+  const probe = doc.createElement("span");
+  probe.textContent = text;
+  Object.assign(probe.style, {
+    position: "absolute", visibility: "hidden", whiteSpace: "pre", left: "-9999px", top: "0",
+    font: cs.font, fontFamily: cs.fontFamily, fontSize: cs.fontSize, fontWeight: cs.fontWeight,
+    letterSpacing: cs.letterSpacing, textTransform: cs.textTransform,
+  });
+  doc.body.append(probe);
+  const textWidth = probe.getBoundingClientRect().width;
+  probe.remove();
+  if (!(textWidth > 0)) return;
+  const px = (v) => parseFloat(v) || 0;
+  const extra = px(cs.paddingLeft) + px(cs.paddingRight) + px(cs.borderLeftWidth) + px(cs.borderRightWidth);
+  // +1: sub-pixel text widths round, and a box a hair short ellipsizes the label.
+  select.style.width = `${Math.ceil(textWidth + extra) + 1}px`;
+}
+
 export function createViewTabs(el, part, { onChange, measure } = {}) {
   const generated = !!(el && part.views);
   const partKey = part?.meta?.title ?? "";
@@ -123,7 +155,7 @@ export function createViewTabs(el, part, { onChange, measure } = {}) {
 
   const setActive = (btn) => {
     for (const b of buttons()) b.classList.toggle("on", b === btn);
-    if (select) select.value = btn.dataset.part;
+    if (select) { select.value = btn.dataset.part; if (el.dataset.pfTabs === "menu") fitSelect(select); }
   };
 
   // Initial view: the session-saved one if it still matches a tab, else the active
@@ -181,6 +213,9 @@ export function createViewTabs(el, part, { onChange, measure } = {}) {
     const menu = next === "menu";
     for (const b of buttons()) b.hidden = menu;
     if (select) select.hidden = !menu;
+    // Measured only once showing: the font is the same while hidden, but a host
+    // stylesheet can key its look on the layout state set just above.
+    if (select && menu) fitSelect(select);
   };
 
   const relayout = () => {
@@ -204,7 +239,7 @@ export function createViewTabs(el, part, { onChange, measure } = {}) {
   if (observer && stage) observer.observe(stage);
   // A webfont swap changes every label's width, and so the pill's natural width,
   // after the first layout the measurement above ran against.
-  doc.fonts?.ready?.then(relayout).catch(() => {});
+  doc.fonts?.ready?.then(() => { relayout(); if (select && mode === "menu") fitSelect(select); }).catch(() => {});
 
   return {
     current: () => view,
