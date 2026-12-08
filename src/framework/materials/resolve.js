@@ -24,7 +24,7 @@ const isColor = (v) => Number.isInteger(v) && v >= 0 && v <= 0xffffff;
 // A sub-part with no usable material — none named, or one the library does not
 // know. The CAD view draws it in the viewer's neutral blue-grey drafting look
 // (the look every part had before the library existed; viewer.js's base
-// material and threemf.js's uncoloured-object colour are the same literal).
+// material is the same literal).
 // Realistic mode draws it as a PLA print — the pla-print finish, layer lines
 // and all — in that same colour, or the part's own `color`, so a part is the
 // same colour in both views, just printed — except a laser sheet part, which
