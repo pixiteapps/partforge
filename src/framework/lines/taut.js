@@ -5,12 +5,13 @@
 // Closed form, for drums whose axes are all parallel. Everything is worked in the plane
 // across that axis (u, v) with the axial coordinate w carried beside it.
 //
-// Drums on skew axes are solved by iteration (`solveSkew`). The rope sits in each drum's
+// Drums on skew axes are solved numerically (`solveSkew`). The rope sits in each drum's
 // groove, so a span leaves a drum tangent to the drum's circle seen along THAT drum's axis,
 // and may lean out of the drum's plane (its fleet at that end): at a contact point P with
-// radial r, the span's other end Q satisfies (Q - P) . r = 0. Each span end is set to the
-// point-to-circle tangent from the other end's current contact point, drum by drum, until
-// no angle moves more than TAUT_TOL_DEG (at most TAUT_MAX_ITER sweeps).
+// radial r, the span's other end Q satisfies (Q - P) . r = 0. Each span is solved on its
+// own (a drum-to-drum span by scanning and bisecting its one unknown angle); a drum's
+// `lead` couples the spans, which are swept until no angle moves more than TAUT_TOL_DEG
+// (at most TAUT_MAX_ITER sweeps).
 //
 // An element is one of
 //   { kind: "anchor", at: [x, y, z] }                       a point the rope is fixed at
@@ -47,6 +48,8 @@ const GRAZE_DEG = 1e-9; // a wrap this close to a whole turn is a tangent rope w
 export const TAUT_MAX_ITER = 60;
 /** The skew solve has settled when no tangent angle moved more than this in a sweep. */
 export const TAUT_TOL_DEG = 1e-10;
+const SPAN_SCAN = 720; // exit angles tried round a drum for a skew span, half a degree apart
+const ROOT_TOL_DEG = 1e-6; // a bisected skew span closes to within this, or it was a jump
 
 const fail = (field, msg) => { throw new SpecError(`line: ${field ? `${field}: ` : ""}${msg}`, { field }); };
 
@@ -226,10 +229,15 @@ export function solveTaut({ d, through, closed = false }) {
   return { length, spans, wraps, points };
 }
 
-// A line with a skew pair of axes. The unknowns are each drum's free tangent angles; each
-// sweep sets every one to the tangent, in that drum's own plane, from the span's other end
-// as it stands (an anchor, or the other drum's current contact point), then re-settles the
-// drum's wrap and axial positions. Gauss-Seidel: a later drum sees an earlier one's update.
+// A line with a skew pair of axes, solved span by span. An anchor's span touches its drum
+// at the point-to-circle tangent from the anchor, in the drum's own plane. A span between
+// two drums has one unknown, x, the angle it leaves drum a at: from P(x) the tangent lands
+// on drum b at Q, and the tangent from Q back onto a must leave at x again. That residual
+// is scanned once round a (SPAN_SCAN steps), each sign change bisected to TAUT_TOL_DEG, and
+// the shortest such span is the taut rope's. A drum's `lead` couples a span to the drum's
+// wrap, which the span before it sets; the spans are swept in line order (once on an open
+// line; a loop until no angle moves more than TAUT_TOL_DEG). A span that could only run
+// straight along a drum's axis (fleet 90 degrees) has left the groove and is no answer.
 function solveSkew(els, d, closed) {
   const n = els.length, links = closed ? n : n - 1;
   const onDrum = (e, angle, w) => {
@@ -238,40 +246,92 @@ function solveSkew(els, d, closed) {
   };
   const leaves = (e) => (e.kind === "anchor" ? e.p : onDrum(e, e.exit, e.wOut));
   const meets = (e) => (e.kind === "anchor" ? e.p : onDrum(e, e.entry, e.wIn));
-  // the radial angle at which a span leaving drum e toward Q (or arriving from Q) touches it
-  const touch = (e, Q, leaving, at) => {
-    const point = { c: [dot(Q, e.basis.x), dot(Q, e.basis.y)], R: 0, s: 1 };
-    return radialAngle(e, (leaving ? tangent(e, point, at) : tangent(point, e, at)).q);
-  };
   const ends = (i) => [!closed && i === 0, !closed && i === n - 1];
+  const settle = (i) => settleDrum(els[i], ...ends(i));
+  // the radial angle at which a span leaving drum e toward Q (or arriving from Q) touches
+  // it; NaN when Q, seen along e's axis, lies inside the rope's circle on e
+  const touch = (e, Q, leaving) => {
+    const point = { c: [dot(Q, e.basis.x), dot(Q, e.basis.y)], R: 0, s: 1 };
+    if (!(Math.hypot(point.c[0] - e.c[0], point.c[1] - e.c[1]) > e.R)) return NaN;
+    return radialAngle(e, (leaving ? tangent(e, point, "") : tangent(point, e, "")).q);
+  };
+  // span i -> j between drums, leaving i at x: how far the tangent back from where it
+  // lands on j moves x (0 for a groove-tangent span); leaves both drums settled at x
+  const residual = (i, j, x) => {
+    const a = els[i], b = els[j];
+    a.exit = x; settle(i);
+    b.entry = touch(b, leaves(a), false);
+    if (Number.isNaN(b.entry)) return NaN;
+    settle(j);
+    return mod360(touch(a, meets(b), true) - x + 180) - 180;
+  };
+  // bisects a sign change of the residual; null when it closes on a jump, not a root (a
+  // wrap passing a whole turn moves a leaded drum's rope a lead along it)
+  const refine = (i, j, lo, hlo, hi) => {
+    while (hi - lo > TAUT_TOL_DEG) {
+      const mid = (lo + hi) / 2, h = residual(i, j, mid);
+      if (Number.isNaN(h)) return null;
+      if ((h < 0) === (hlo < 0)) { lo = mid; hlo = h; } else hi = mid;
+    }
+    const x = (lo + hi) / 2;
+    return Math.abs(residual(i, j, x)) < ROOT_TOL_DEG ? x : null;
+  };
+  const solveSpan = (i) => {
+    const j = (i + 1) % n, a = els[i], b = els[j];
+    if (a.kind === "anchor" && b.kind === "anchor") return;
+    if (a.kind === "anchor" || b.kind === "anchor") {
+      const angle = a.kind === "anchor" ? touch(b, a.p, false) : touch(a, b.p, true);
+      if (Number.isNaN(angle)) fail(pairAt(i, n), "no tangent between these two elements (seen along the drum's axis, the anchor lies inside the rope's circle on it)");
+      if (a.kind === "anchor") { b.entry = angle; settle(j); } else { a.exit = angle; settle(i); }
+      return;
+    }
+    let best = null;
+    const bracket = (x0, h0, x1, h1) => {
+      // NaN fails both tests; a jump of half a turn is the residual wrapping, not a root
+      if (!(h0 * h1 <= 0 && Math.abs(h1 - h0) < 180)) return;
+      const x = h0 === 0 ? x0 : refine(i, j, x0, h0, x1);
+      if (x === null) return;
+      residual(i, j, x);
+      const P = leaves(a), Q = meets(b), len = Math.hypot(Q[0] - P[0], Q[1] - P[1], Q[2] - P[2]);
+      if (!best || len < best.len) best = { x, len };
+    };
+    let x0 = -180, h0 = residual(i, j, x0);
+    for (let k = 1; k <= SPAN_SCAN; k++) {
+      const x1 = -180 + (360 * k) / SPAN_SCAN, h1 = residual(i, j, x1);
+      if (Number.isNaN(h0) !== Number.isNaN(h1)) {
+        // the edge of the angles a span can leave from: the residual runs steeply to it, so
+        // a root can sit between the edge and the sample; find the edge, test from there
+        let lo = x0, hi = x1; // lo stays on h0's side
+        while (hi - lo > TAUT_TOL_DEG) {
+          const mid = (lo + hi) / 2;
+          if (Number.isNaN(residual(i, j, mid)) === Number.isNaN(h0)) lo = mid; else hi = mid;
+        }
+        if (Number.isNaN(h0)) bracket(hi, residual(i, j, hi), x1, h1);
+        else bracket(x0, h0, lo, residual(i, j, lo));
+      } else bracket(x0, h0, x1, h1);
+      x0 = x1; h0 = h1;
+    }
+    if (!best) fail(pairAt(i, n), "no tangent between these two elements (no span leaves one drum's groove tangent to the other's)");
+    residual(i, j, best.x);
+  };
 
-  // start from the tangents toward each neighbour's centre
-  for (let i = 0; i < n; i++) {
-    const e = els[i];
-    if (e.kind !== "drum") continue;
-    const [first, last] = ends(i), prev = (i - 1 + n) % n;
-    if (!last) e.exit = touch(e, els[(i + 1) % n].p, true, pairAt(i, n));
-    if (!first) e.entry = touch(e, els[prev].p, false, pairAt(prev, n));
-    settleDrum(e, first, last);
-  }
-
+  for (let i = 0; i < n; i++) if (els[i].kind === "drum") { els[i].entry = els[i].exit = 0; settle(i); }
   let settled = false, worst = 0;
   for (let sweep = 0; sweep < TAUT_MAX_ITER && !settled; sweep++) {
+    const before = els.map((e) => [e.entry, e.exit]);
+    for (let i = 0; i < links; i++) solveSpan(i);
     let moved = 0;
-    const step = (old, angle, link) => {
-      const m = Math.abs(mod360(angle - old + 180) - 180);
-      if (m > moved) { moved = m; worst = link; }
-      return angle;
-    };
-    for (let i = 0; i < n; i++) {
-      const e = els[i];
-      if (e.kind !== "drum") continue;
-      const [first, last] = ends(i), prev = (i - 1 + n) % n;
-      if (!first) e.entry = step(e.entry, touch(e, leaves(els[prev]), false, pairAt(prev, n)), prev);
-      if (!last) e.exit = step(e.exit, touch(e, meets(els[(i + 1) % n]), true, pairAt(i, n)), i);
-      settleDrum(e, first, last);
-    }
-    settled = moved <= TAUT_TOL_DEG;
+    els.forEach((e, i) => {
+      if (e.kind !== "drum") return;
+      // a drum's entry is set by the span before it, its exit by its own
+      [[e.entry, before[i][0], (i - 1 + n) % n], [e.exit, before[i][1], i]].forEach(([now, was, link]) => {
+        const m = Math.abs(mod360(now - was + 180) - 180);
+        if (m > moved) { moved = m; worst = link; }
+      });
+    });
+    // an open line's spans each see the drum before them settled already, so one sweep in
+    // line order is exact; a loop's first span saw its drum's entry before the last span set it
+    settled = closed ? sweep > 0 && moved <= TAUT_TOL_DEG : true;
   }
   if (!settled) fail(pairAt(worst, n), "no tangent between these two elements (the rope does not settle in both grooves)");
 

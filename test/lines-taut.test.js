@@ -124,6 +124,32 @@ describe("solveTaut: refusals", () => {
   });
 });
 
+// Per span, the groove-tangency residual at each end: the span's direction (mm, from this
+// end to the other) along the drum's unit radial at the contact point, 0 at a tangent and
+// at an anchor. The contact points are read off `points`, whose arcs are sampled as
+// solveTaut samples them.
+function grooveResiduals(r, through) {
+  const sub = (u, v) => u.map((c, i) => c - v[i]);
+  const dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+  const unit = (v) => v.map((c) => c / Math.hypot(...v));
+  const ranges = [];
+  let idx = 0, w = 0;
+  for (const e of through) {
+    const steps = e.kind === "anchor" ? 0 : Math.max(1, Math.ceil(r.wraps[w++].angle / ARC_STEP_DEG));
+    ranges.push([idx, idx + steps]);
+    idx += steps + 1;
+  }
+  const at = (e, X, Y) => {
+    if (e.kind === "anchor") return 0;
+    const z = unit(e.axis ?? [0, 0, 1]), rel = sub(X, e.center);
+    return dot(unit(sub(rel, z.map((c) => c * dot(rel, z)))), sub(Y, X));
+  };
+  return r.spans.map((_, i) => {
+    const j = (i + 1) % through.length, P = r.points[ranges[i][1]], Q = r.points[ranges[j][0]];
+    return [at(through[i], P, Q), at(through[j], Q, P)];
+  });
+}
+
 describe("skew axes", () => {
   const a = { kind: "anchor", at: [-50, 0, 0] }, b = { kind: "anchor", at: [0, 60, 40] };
   it("one drum between two anchors, axis tilted: both spans are groove-tangent", () => {
@@ -139,14 +165,40 @@ describe("skew axes", () => {
     expect(r.length).toBeCloseTo(r.spans[0].length + r.spans[1].length + r.wraps[0].length, 9);
   });
   it("two drums on perpendicular axes: tangent at both ends, fleet reported per end", () => {
-    const r = solveTaut({ d: 1, through: [
+    const through = [
       { kind: "anchor", at: [-40, -10, 0] },
       { kind: "drum", name: "p", center: [0, 0, 0], axis: [0, 0, 1], radius: 8, side: "ccw" },
       { kind: "drum", name: "q", center: [30, 20, 15], axis: [1, 0, 0], radius: 6, side: "cw" },
-      { kind: "anchor", at: [30, 60, 40] }] });
+      { kind: "anchor", at: [30, 60, 40] }];
+    const r = solveTaut({ d: 1, through });
     const s = r.spans[1];
     expect(s.fleet).toBe(Math.max(s.fleetFrom, s.fleetTo));
     expect(Number.isFinite(r.length)).toBe(true);
+    const [atP, atQ] = grooveResiduals(r, through)[1];
+    expect(Math.abs(atP)).toBeLessThan(1e-6);
+    expect(Math.abs(atQ)).toBeLessThan(1e-6);
+  });
+  it("a drum centred on the other drum's axis still finds its span", () => {
+    // p's centre sits on (y = 0) or near q's axis, and q's on p's: aiming each drum at the
+    // other's centre has no tangent, but the rope has one, continuous in y
+    const at = (y) => {
+      const through = [
+        { kind: "anchor", at: [-60, -10, 0] },
+        { kind: "drum", name: "p", center: [0, y, 0], axis: [0, 0, 1], radius: 8, side: "ccw" },
+        { kind: "drum", name: "q", center: [0, 0, 60], axis: [1, 0, 0], radius: 30, side: "cw" },
+        { kind: "anchor", at: [0, 80, 100] }];
+      return { r: solveTaut({ d: 1, through }), through };
+    };
+    for (const y of [4, 1]) {
+      const { r, through } = at(y);
+      for (const end of grooveResiduals(r, through)[1]) expect(Math.abs(end)).toBeLessThan(1e-6);
+    }
+    let prev = at(9).r.length;
+    for (let y = 8.5; y >= 1; y -= 0.5) {
+      const len = at(y).r.length;
+      expect(Math.abs(len - prev)).toBeLessThan(0.5); // no jump between neighbouring y
+      prev = len;
+    }
   });
   const nearlyParallel = (tilt) => solveTaut({ d: 1, through: [
     { kind: "anchor", at: [-40, -10, 0] },
@@ -171,12 +223,34 @@ describe("skew axes", () => {
       { kind: "drum", name: "q", center: [0, 0, 3], axis: [1, 0, 0], radius: 6, side: "cw", fixed: { wrap: 10 } }] }))
       .toThrow(/through\[0\] to through\[1\]/);
   });
-  it("a closed loop over three drums, one tilted, closes", () => {
-    const r = solveTaut({ d: 1, closed: true, through: [
+  it("a pair partly in reach of each other, but with no groove-tangent span, is refused", () => {
+    // a quarter of p's exit angles see q's circle from outside it, so the scan reaches the
+    // pair; none of them closes into a span tangent in both grooves
+    expect(() => solveTaut({ d: 1, through: [
+      { kind: "anchor", at: [-46, 23.5, -9] },
+      { kind: "drum", name: "p", center: [0, 0, 0], axis: [0, 0, 1], radius: 17, side: "ccw" },
+      { kind: "drum", name: "q", center: [-18.5, 16, -4], axis: [1, 0, 0], radius: 28, side: "ccw" },
+      { kind: "anchor", at: [39, 8, 3] }] }))
+      .toThrow(/through\[1\] to through\[2\]: no tangent between these two elements \(no span leaves/);
+  });
+  it("an anchor inside a drum's circle, seen along the drum's axis, is refused by name", () => {
+    expect(() => solveTaut({ d: 1, through: [
+      { kind: "anchor", at: [2, 1, 50] },
+      { kind: "drum", name: "p", center: [0, 0, 0], axis: [0, 0, 1], radius: 8, side: "ccw" },
+      { kind: "drum", name: "q", center: [30, 20, 15], axis: [1, 0, 0], radius: 6, side: "cw" },
+      { kind: "anchor", at: [30, 60, 40] }] }))
+      .toThrow(/through\[0\] to through\[1\]: no tangent between these two elements \(seen along the drum's axis, the anchor lies inside/);
+  });
+  it("a closed loop over three drums, one tilted, closes, every span groove-tangent", () => {
+    const through = [
       { kind: "drum", name: "a", center: [0, 0, 0], axis: [0, 0, 1], radius: 8, side: "ccw" },
       { kind: "drum", name: "b", center: [50, 0, 0], axis: [0, 0, 1], radius: 8, side: "ccw" },
-      { kind: "drum", name: "c", center: [25, 40, 5], axis: [0.2, 0, 0.98], radius: 8, side: "ccw" }] });
+      { kind: "drum", name: "c", center: [25, 40, 5], axis: [0.2, 0, 0.98], radius: 8, side: "ccw" }];
+    const r = solveTaut({ d: 1, closed: true, through });
     expect(r.points[0]).toEqual(r.points[r.points.length - 1]);
+    const ends = grooveResiduals(r, through);
+    expect(ends).toHaveLength(3);
+    for (const end of ends.flat()) expect(Math.abs(end)).toBeLessThan(1e-6);
   });
 });
 
