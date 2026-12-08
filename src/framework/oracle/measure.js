@@ -22,7 +22,7 @@ import { DOMAINS } from "../domains/registry.js";
 import { handlesReport } from "./handles.js";
 import { LINE_GRACE_MS, lineBudget, measureLines } from "./lines.js";
 import { linesInView, readLine } from "../lines/read.js";
-import { lineClearance, queriedPieces } from "./line-contacts.js";
+import { lineClearance, queriedPieces, inContact } from "./line-contacts.js";
 import { buildIndex, disposeIndexes } from "../collide/world.js";
 import { previewHandles } from "../preview-pose.js";
 import { runSweeps } from "./sweep.js";
@@ -386,6 +386,7 @@ function addLineClearances(part, view, lines, built, d) {
       try {
         for (const n of queriedPieces(decl, names)) if (!pieces.has(n)) pieces.set(n, buildIndex(meshes.get(n)));
         entry.clearance = lineClearance(readLine(d, decl), decl, pieces, new Map(), names);
+        if (entry.clearance) entry.contact = inContact(entry.clearance, decl);
       } catch (e) {
         delete entry.clearance;
         entry.clearanceError = String(e?.message || e).split("\n")[0].slice(0, 200);

@@ -4375,6 +4375,10 @@ Two view gates read them:
   the rope maker's minimum (`lineBend: ">=12"`, [line-bend](ERROR-PATTERNS.md#line-bend)).
   Withheld when any declared line could not be read. A quick lap (no sweeps) reads it at the
   pose alone, so a bend that tightens elsewhere along the motion fails only the full verify.
+- **`lineContacts`**: the number of (line, piece) pairs where a line comes within its `clearance`
+  of a piece it does not `allow` (`lineContacts: 0`, [line-contacts](ERROR-PATTERNS.md#line-contacts)).
+  A quick lap reads it at the pose alone. Withheld when a clearance could not be read, unless a
+  contact is already known.
 
 Lint adds `line-bad-source` (an error: an entry whose `on`, `line` or `views` cannot be read,
 or whose `views: []` shows it in no view —

@@ -682,6 +682,11 @@ export interface ViewExpectations {
    * at the measured pose and along the declared sweeps — e.g. `">=12"`. A gate.
    */
   lineBend?: Expectation;
+  /**
+   * How many (line, piece) pairs have a declared line within its `clearance` of a piece it
+   * does not `allow`, at the measured pose and along the declared sweeps — e.g. `0`. A gate.
+   */
+  lineContacts?: Expectation;
   centerOfMass?: Expectation;
   /** The axis-aligned corners: `{ min: ">=[x,y,z]", max: "<=[x,y,z]" }`, as `measure` reports `bounds`. */
   bounds?: BoundsExpectation;

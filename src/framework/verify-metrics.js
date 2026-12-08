@@ -316,6 +316,30 @@ function lineBend(r) {
   return ratios.length ? Math.min(...ratios) : null;
 }
 
+// The (line, piece) pairs a declared line is in contact with: at the measured pose
+// (`r.lines[i].contact`, which measure() stamps from the line's own `clearance` limit through
+// oracle/line-contacts.js's inContact, so no BVH is imported here) and in every sweep row's
+// `contacts`. Distinct pairs, first reading kept: `{ line, piece, at }`.
+function lineContactPairs(r) {
+  const seen = new Map();
+  const add = (line, piece, at) => { const k = `${line}\u0000${piece}`; if (!seen.has(k)) seen.set(k, { line, piece, at: at ?? null }); };
+  for (const l of r.lines ?? []) if (l.contact && l.clearance) add(l.name, l.clearance.b, l.clearance.at);
+  for (const { reading } of lineReadings(r)) for (const c of reading.contacts ?? []) add(reading.name, c.b, c.at);
+  return [...seen.values()];
+}
+// The first line whose clearance could not be read, at the pose or along a sweep.
+const clearanceUnread = (r) => (r.lines ?? []).find((l) => l.clearanceError != null)
+  ?? lineReadings(r).map(({ reading }) => reading).find((l) => l.clearanceError != null) ?? null;
+// A known contact wins over an unread line or clearance: the gate fails on what is known,
+// as sweepContacts does with an unread depth.
+function lineContacts(r) {
+  if (!r.lines) return null;
+  const n = lineContactPairs(r).length;
+  if (n) return n;
+  if (poseLineUnread(r) || sweepLineUnread(r) || clearanceUnread(r)) return null;
+  return 0;
+}
+
 export const VIEW_METRICS = {
   bbox: { kind: "gate", form: "vector", extract: (r) => r.aggregate.bbox,
     hint: "the assembled view exceeds its size limit — shrink the assembly or pick a process with a larger bed" },
@@ -375,6 +399,29 @@ export const VIEW_METRICS = {
     hint: "the line bends round a drum or pulley too small for its diameter (the ratio is sheave diameter over line diameter) — it wears and loses strength there; enlarge that drum or pulley, or use a thinner, more flexible line",
     skipMessage: "not measured — no declared line in this view wraps a drum or pulley with a bend ratio",
     pattern: "line-bend" },
+  // The number of distinct (line, piece) pairs where a declared line comes within its
+  // `clearance` of a piece it does not `allow`: at the measured pose and at every sampled
+  // value along the declared sweeps (oracle/line-contacts.js). From the pose alone on a quick
+  // lap, as lineBend is. A line, or a clearance, that could not be read withholds the gate
+  // unless a contact is already known, which fails it with the count found. The note names
+  // the first contact's line and piece.
+  lineContacts: { kind: "gate", extract: lineContacts,
+    withheld: (r) => {
+      if (!r.lines || lineContacts(r) !== null) return null;
+      const bad = unreadText(r, { pose: true });
+      if (bad) return `not evaluated — ${bad}`;
+      const c = clearanceUnread(r);
+      return `not evaluated — a line's clearance could not be read: ${c?.clearanceError ?? "unknown"}`;
+    },
+    withheldHint: LINE_UNREAD_HINT,
+    note: (r) => {
+      const c = lineContactPairs(r)[0];
+      return c ? `line "${c.line}" touches piece "${c.piece}"` : null;
+    },
+    hint: "a line comes closer than its clearance to a piece — the contact names the line, the piece and where; if the line runs on that piece (a drum, a termination block), list it in the line's allow; otherwise move the piece or reroute the line",
+    skipMessage: "not measured — no declared line in this view",
+    pattern: "line-contacts",
+    locate: (r) => lineContactPairs(r)[0]?.at ?? null },
   centerOfMass: { kind: "gate", form: "vector", extract: (r) => r.aggregate.centerOfMass,
     hint: "the assembly's center of mass is outside the expected region — a sub-part is mis-placed or mis-scaled" },
   bounds: boundsMetric((r) => r.aggregate.bounds,

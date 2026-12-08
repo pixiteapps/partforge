@@ -43,6 +43,12 @@ describe("lineText", () => {
     expect(lineText({ name: "rope", on: "drive", mode: "taut", length: 212.4, bendRatio: 10, minBendRatio: 8 })).toBe("rope 212.40mm, bend 10.0 (min 8)");
     expect(lineText({ name: "rope", on: "drive", error: "boom" })).toBe("rope unreadable: boom");
   });
+  it("words the nearest piece's clearance", () => {
+    expect(lineText({ name: "rope", length: 286.51, bendRatio: 10, clearance: { distance: 3.2, b: "post" } })).toContain("clear 3.20mm of post");
+  });
+  it("words the first contact on a sweep row", () => {
+    expect(sweepText({ name: "drive", clear: true, contacts: [], lines: [{ name: "rope", drift: 0.03, contacts: [{ b: "post", value: 41.5 }] }] })).toContain(", rope touches post at 41.5");
+  });
   it("leaves the bend off when there is none", () => {
     expect(lineText({ name: "rope", length: 5, bendRatio: null, minBendRatio: null })).toBe("rope 5.00mm");
   });

@@ -15,8 +15,10 @@ const moreText = (n) => (n > 0 ? ` (+${n} more)` : "");
  * sweep) the contact-free range; or why it stopped short. Then each declared line's drift
  * along the motion (`, rope drift 0.03mm`, or `, rope unreadable`).
  */
+// The first piece a line touched along the motion, with the motion value: `, rope touches post at 41.5`.
+const touchText = (l) => (l.contacts?.length ? `, ${l.name} touches ${l.contacts[0].b} at ${+l.contacts[0].value.toFixed(2)}` : "");
 export function sweepText(s) {
-  const lines = (s.lines ?? []).map((l) => (l.error ? `, ${l.name} unreadable` : `, ${l.name} drift ${mm(l.drift)}`));
+  const lines = (s.lines ?? []).map((l) => (l.error ? `, ${l.name} unreadable` : `, ${l.name} drift ${mm(l.drift)}${touchText(l)}`));
   return rowText(s) + lines.join("");
 }
 
@@ -54,5 +56,6 @@ export function lineText(l) {
   const bend = l.bendRatio != null
     ? `, bend ${l.bendRatio.toFixed(1)}${l.minBendRatio != null ? ` (min ${l.minBendRatio})` : ""}`
     : "";
-  return `${l.name} ${mm(l.length)}${bend}`;
+  const clear = l.clearance ? `, clear ${mm(l.clearance.distance)} of ${l.clearance.b}` : "";
+  return `${l.name} ${mm(l.length)}${bend}${clear}`;
 }
