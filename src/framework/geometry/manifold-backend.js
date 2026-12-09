@@ -32,6 +32,7 @@ import { meshFillet, meshChamfer, UnsupportedEdgeError, BLEND_SAG_BY_TIER, blend
 import { bandStretches, rimRequest, spineSegmentGrid, stitchRimRound } from "./rim-round.js";
 import { affineAt, IDENTITY, invertAffine, mapSurface } from "./blend-surfaces.js";
 import { flatFacePlanes, meshOffset, meshRoundAll, prismSection, roundAllSegs } from "./mesh-roundall.js";
+import { cancelFlaps, collapseShortEdges } from "./mesh-collapse.js";
 import { SEGS, circleSegs, doubleCurvatureSegs } from "./circle-segs.js";
 import { checkBooleanResult } from "./boolean-gate.js";
 import { KernelCapabilityError } from "./errors.js";
@@ -767,6 +768,35 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
     }
   };
 
+  // Collapse the fast path's sub-resolution edges in place on a MeshGL, before it is
+  // rebuilt (mesh-collapse.js says why: vertices a fraction of a micron apart where
+  // a rim band meets the wall, some of which read out as ONE float32 point and give
+  // the exported file a zero-width fin). The threshold is two float32 steps at the
+  // mesh's largest coordinate, and never under 10 nm — anything that close can print
+  // as one point. A mesh with property seams (merge vectors) is left alone: its
+  // topology is not its raw indices. Then cancel the zero-volume flaps that joining
+  // identical float32 points exposes (cancelFlaps keeps its result only when the
+  // mesh comes out closed). Returns whether the mesh changed.
+  const collapseSlivers = (g) => {
+    if (g.mergeFromVert?.length) return false;
+    let maxAbs = 0;
+    const vp = g.vertProperties, np = g.numProp;
+    for (let i = 0; i < vp.length; i += np) maxAbs = Math.max(maxAbs, Math.abs(vp[i]), Math.abs(vp[i + 1]), Math.abs(vp[i + 2]));
+    let changed = false;
+    const put = (c) => {
+      if (!c) return;
+      changed = true;
+      g.vertProperties = c.vertProperties;
+      g.triVerts = c.triVerts;
+      if (c.faceID) g.faceID = c.faceID;
+      if (c.runIndex) g.runIndex = c.runIndex;
+      if (g.halfedgeTangent?.length) g.halfedgeTangent = new Float32Array(0);
+    };
+    put(collapseShortEdges(g, Math.max(1e-5, 2.4e-7 * maxAbs)));
+    put(cancelFlaps(g));
+    return changed;
+  };
+
   // roundAll prism fast path. Ball close-then-open via native Minkowski is
   // seconds-per-thousand-triangles (a text-outline backing measured 30+ s), but on
   // a Z-prism the SAME morphology decomposes: the 2-D close-open of the
@@ -779,6 +809,7 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
   // refusal) falls back rather than widening or narrowing what roundAll accepts,
   // and roundAll must never surface NEEDS_OCCT (it is its own reference
   // implementation), which is why the whole attempt is fenced by a bare catch.
+  const CONCAVE_MARGIN = 0.1;
   const prismRoundAllFast = (m, mHash, r) => {
     let sect = null;
     try {
@@ -813,10 +844,19 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
       // (detectSharpEdges' 20° default) or the rounded wall would re-detect as a
       // run of sharp vertical edges: floor the round join at 36 segments/360°
       // (10° per facet) even when the sagitta rule alone would allow coarser.
+      //
+      // The first dilate (and so the erode) is CONCAVE_MARGIN wider than r. A
+      // concave arc of radius exactly r is the rim fillet's degenerate case: the
+      // rim cutter's ball-centre path, offset r inward from the arc, collapses to
+      // a single point there, and the cutters leave sub-micron sheets and cracks
+      // that the float32 file reads as non-manifold edges. The wider dilate makes
+      // each concave arc (1+m)·r, so that path stays an arc. The melt threshold
+      // is unchanged (it is set by the erode minus the first dilate: still 2r);
+      // gaps up to 2(1+m)·r now seal instead of 2r.
       const arcSegs = Math.max(roundAllSegs(2 * r, quality), 36);
       let cur = null;
       try {
-        for (const delta of [r, -2 * r, r]) {
+        for (const delta of [r * (1 + CONCAVE_MARGIN), -r * (2 + CONCAVE_MARGIN), r]) {
           const next = (cur ?? cs).offset(delta, delta > 0 ? "Miter" : "Round", 2, arcSegs);
           const cleaned = next.simplify(1e-6);
           next.delete?.();
@@ -853,7 +893,8 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
           const isBlend = (oid) => !!oidPolicies.get(oid)?.boundaryLines;
           const oids0 = new Set(g0.runOriginalID);
           if (![...oids0].some(isBlend)) {
-            const o = T(filleted._m.asOriginal());
+            const src = collapseSlivers(g0) ? T(new Manifold(g0)) : filleted._m;
+            const o = T(src.asOriginal());
             idMaps.set(o, new Map([...oids0].map((oid) => [oid, o.originalID()])));
             return o;
           }
@@ -863,6 +904,7 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
           const runs = dedupeRuns(Array.from(g0.runOriginalID, (oid, r) =>
             ({ id: idMap.get(oid), mat: rt?.length >= (r + 1) * 12 ? affineAt(rt, r) : null })));
           g0.runOriginalID = Uint32Array.from(g0.runOriginalID, (o) => idMap.get(o));
+          collapseSlivers(g0);
           // The constructor re-welds, and that can pinch a latent sliver off a
           // component as fresh femto-debris (the same rebirth dropDebris's own
           // compose() loop guards against) — sweep the reconstruction too.

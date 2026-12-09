@@ -33062,7 +33062,7 @@
     "evaluated": 16
   },
   "scott-label.js#backing": {
-    "ok": false,
+    "ok": true,
     "view": "backing",
     "cases": [
       {
@@ -33122,16 +33122,16 @@
             "metric": "minWall",
             "kind": "warn",
             "expr": ">=1.2",
-            "actual": 0.00000822147194,
+            "actual": 0.0000260982007,
             "status": "warn",
             "pass": false,
-            "message": "0.000008221471936619548 not >= 1.2",
+            "message": "0.00002609820071933706 not >= 1.2",
             "hint": "thinnest wall is at the reported location — increase the governing wall/thickness parameter or reduce the intersecting feature's depth",
             "pattern": "minwall-sliver-triangles",
             "location": [
-              -1.91461448,
-              7.84939925,
-              2.45951541
+              37.4845683,
+              16.4819749,
+              0.280407831
             ]
           },
           {
@@ -33141,11 +33141,10 @@
             "kind": "cost",
             "expr": "<=1",
             "accepted": false,
-            "actual": 0.0105692102,
+            "actual": 0,
             "status": "pass",
             "pass": true,
-            "message": "0.010569210154871536 <= 1",
-            "note": "steepest unsupported face 90.0° from vertical"
+            "message": "0 <= 1"
           },
           {
             "scope": "subpart",
@@ -33165,10 +33164,10 @@
             "kind": "cost",
             "expr": ">=10",
             "accepted": false,
-            "actual": 96.457903,
+            "actual": 96.4687928,
             "status": "pass",
             "pass": true,
-            "message": "96.45790301814269 >= 10"
+            "message": "96.46879282560222 >= 10"
           },
           {
             "scope": "subpart",
@@ -33176,18 +33175,10 @@
             "metric": "watertight",
             "kind": "gate",
             "expr": "true",
-            "actual": false,
-            "status": "fail",
-            "pass": false,
-            "message": "false != true",
-            "note": "the exported mesh has 1 non-manifold edge — what a slicer counts on import",
-            "hint": "the exported mesh is not a clean closed surface — slicers will report non-manifold or open edges at the reported location. Usual causes: two pieces that touch along only an edge or a point (overlap them by 0.1 mm or more, or move them apart), faces left exactly flush by a union or cut (overlap or overcut by 0.1 mm or more), or a cut that exactly grazes a surface",
-            "pattern": "boolean-not-watertight",
-            "location": [
-              -1.7988407,
-              7.94464588,
-              2.20306349
-            ]
+            "actual": true,
+            "status": "pass",
+            "pass": true,
+            "message": "true == true"
           },
           {
             "scope": "subpart",
@@ -33207,28 +33198,7 @@
         ]
       }
     ],
-    "failures": [
-      {
-        "case": "defaults",
-        "scope": "subpart",
-        "subpart": "backing",
-        "metric": "watertight",
-        "kind": "gate",
-        "expr": "true",
-        "actual": false,
-        "status": "fail",
-        "pass": false,
-        "message": "false != true",
-        "note": "the exported mesh has 1 non-manifold edge — what a slicer counts on import",
-        "hint": "the exported mesh is not a clean closed surface — slicers will report non-manifold or open edges at the reported location. Usual causes: two pieces that touch along only an edge or a point (overlap them by 0.1 mm or more, or move them apart), faces left exactly flush by a union or cut (overlap or overcut by 0.1 mm or more), or a cut that exactly grazes a surface",
-        "pattern": "boolean-not-watertight",
-        "location": [
-          -1.7988407,
-          7.94464588,
-          2.20306349
-        ]
-      }
-    ],
+    "failures": [],
     "warnings": [
       {
         "case": "defaults",
@@ -33237,16 +33207,16 @@
         "metric": "minWall",
         "kind": "warn",
         "expr": ">=1.2",
-        "actual": 0.00000822147194,
+        "actual": 0.0000260982007,
         "status": "warn",
         "pass": false,
-        "message": "0.000008221471936619548 not >= 1.2",
+        "message": "0.00002609820071933706 not >= 1.2",
         "hint": "thinnest wall is at the reported location — increase the governing wall/thickness parameter or reduce the intersecting feature's depth",
         "pattern": "minwall-sliver-triangles",
         "location": [
-          -1.91461448,
-          7.84939925,
-          2.45951541
+          37.4845683,
+          16.4819749,
+          0.280407831
         ]
       }
     ],
@@ -33393,7 +33363,7 @@
     "evaluated": 8
   },
   "scott-label.js#assembly": {
-    "ok": false,
+    "ok": true,
     "view": "assembly",
     "cases": [
       {
@@ -33453,16 +33423,16 @@
             "metric": "minWall",
             "kind": "warn",
             "expr": ">=1.2",
-            "actual": 0.00000822147194,
+            "actual": 0.0000260982007,
             "status": "warn",
             "pass": false,
-            "message": "0.000008221471936619548 not >= 1.2",
+            "message": "0.00002609820071933706 not >= 1.2",
             "hint": "thinnest wall is at the reported location — increase the governing wall/thickness parameter or reduce the intersecting feature's depth",
             "pattern": "minwall-sliver-triangles",
             "location": [
-              -1.91461448,
-              7.84939925,
-              2.45951541
+              37.4845683,
+              16.4819749,
+              0.280407831
             ]
           },
           {
@@ -33472,11 +33442,10 @@
             "kind": "cost",
             "expr": "<=1",
             "accepted": false,
-            "actual": 0.0105692102,
+            "actual": 0,
             "status": "pass",
             "pass": true,
-            "message": "0.010569210154871536 <= 1",
-            "note": "steepest unsupported face 90.0° from vertical"
+            "message": "0 <= 1"
           },
           {
             "scope": "subpart",
@@ -33496,10 +33465,10 @@
             "kind": "cost",
             "expr": ">=10",
             "accepted": false,
-            "actual": 96.457903,
+            "actual": 96.4687928,
             "status": "pass",
             "pass": true,
-            "message": "96.45790301814269 >= 10"
+            "message": "96.46879282560222 >= 10"
           },
           {
             "scope": "subpart",
@@ -33507,18 +33476,10 @@
             "metric": "watertight",
             "kind": "gate",
             "expr": "true",
-            "actual": false,
-            "status": "fail",
-            "pass": false,
-            "message": "false != true",
-            "note": "the exported mesh has 1 non-manifold edge — what a slicer counts on import",
-            "hint": "the exported mesh is not a clean closed surface — slicers will report non-manifold or open edges at the reported location. Usual causes: two pieces that touch along only an edge or a point (overlap them by 0.1 mm or more, or move them apart), faces left exactly flush by a union or cut (overlap or overcut by 0.1 mm or more), or a cut that exactly grazes a surface",
-            "pattern": "boolean-not-watertight",
-            "location": [
-              -1.7988407,
-              7.94464588,
-              2.20306349
-            ]
+            "actual": true,
+            "status": "pass",
+            "pass": true,
+            "message": "true == true"
           },
           {
             "scope": "subpart",
@@ -33610,28 +33571,7 @@
         ]
       }
     ],
-    "failures": [
-      {
-        "case": "defaults",
-        "scope": "subpart",
-        "subpart": "backing",
-        "metric": "watertight",
-        "kind": "gate",
-        "expr": "true",
-        "actual": false,
-        "status": "fail",
-        "pass": false,
-        "message": "false != true",
-        "note": "the exported mesh has 1 non-manifold edge — what a slicer counts on import",
-        "hint": "the exported mesh is not a clean closed surface — slicers will report non-manifold or open edges at the reported location. Usual causes: two pieces that touch along only an edge or a point (overlap them by 0.1 mm or more, or move them apart), faces left exactly flush by a union or cut (overlap or overcut by 0.1 mm or more), or a cut that exactly grazes a surface",
-        "pattern": "boolean-not-watertight",
-        "location": [
-          -1.7988407,
-          7.94464588,
-          2.20306349
-        ]
-      }
-    ],
+    "failures": [],
     "warnings": [
       {
         "case": "defaults",
@@ -33640,16 +33580,16 @@
         "metric": "minWall",
         "kind": "warn",
         "expr": ">=1.2",
-        "actual": 0.00000822147194,
+        "actual": 0.0000260982007,
         "status": "warn",
         "pass": false,
-        "message": "0.000008221471936619548 not >= 1.2",
+        "message": "0.00002609820071933706 not >= 1.2",
         "hint": "thinnest wall is at the reported location — increase the governing wall/thickness parameter or reduce the intersecting feature's depth",
         "pattern": "minwall-sliver-triangles",
         "location": [
-          -1.91461448,
-          7.84939925,
-          2.45951541
+          37.4845683,
+          16.4819749,
+          0.280407831
         ]
       }
     ],
