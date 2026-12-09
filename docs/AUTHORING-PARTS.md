@@ -2402,12 +2402,12 @@ function hinge(k, p, d) {
   const tongues = (y) => [-tongueX, tongueX].map((x) => k.box({ size: tab(p).tongue }).at([x, y, leafT]));
   const fixed = k.union([
     box([x0, -leaf, 0], [x5, -(R + gap), leafT]),
-    box([x0, -(R + gap), 0], [x1, 0, leafT]), box([x4, -(R + gap), 0], [x5, 0, leafT]),
+    box([x0, -(R + gap) - 1, 0], [x1, 0, leafT]), box([x4, -(R + gap) - 1, 0], [x5, 0, leafT]),
     barrel(x0, x1), barrel(x4, x5), barrel(x0, x5, pinR),         // outer knuckles + pin
     ...tongues(-tongueY),
   ]).label("Fixed leaf");
   const moving = k.union([
-    box([x0, R + gap, 0], [x5, leaf, leafT]), box([x2, 0, 0], [x3, R + gap, leafT]),
+    box([x0, R + gap, 0], [x5, leaf, leafT]), box([x2, 0, 0], [x3, R + gap + 1, leafT]),
     barrel(x2, x3), ...tongues(tongueY),
   ]).cut(barrel(x2 - 1, x3 + 1, pinR + gap)).label("Lid leaf");  // running clearance on the pin
   return k.union([fixed, moving]);
@@ -5126,9 +5126,14 @@ CI/agent gate. Add `--json` to also dump the report as JSON on stdout, or
 `--drag <handle>` (with `--to x,y,z` or `--turn <deg>`) plays a handle drag instead of
 measuring: see "Testing a drag" under Handles. `--ranges` (with `--random <n>` and
 `--seed <n>`) builds the view at a list of poses instead, and lists the ones that throw or
-pass through themselves: see "Which poses do not build" under Handles. (Manifold output is
-manifold by construction, so `watertight` is mainly a build-sanity check for
-empty/degenerate results; `holes` is the informative topology number.)
+pass through themselves: see "Which poses do not build" under Handles. (`watertight` judges
+the EXPORTED mesh, not just the solid, on both backends: the file joins vertices that sit
+at the same position, so two pieces that touch along only an edge or a point, or faces a
+boolean left exactly flush, come out with edges shared three or four ways — what a slicer
+reports as "non-manifold edges". A failed reading names how many such edges there are and
+where the first one is. Fix it by overlapping or separating the pieces by 0.1 mm or more.
+A piece with `exportable: false` writes no file and is judged on the solid alone. `holes` is
+the other topology number, and is Manifold-only.)
 
 `render` writes one PNG per angle (`iso`, `front`, `top` by default; choose with
 `--views iso,front`, output dir with `--out`) to `render/`. The view defaults to
@@ -5918,8 +5923,8 @@ exit code and `ok: false`), and so is `bedContactPct`, even though the profile a
 failing, `accepted` once `accept` names them — but an `overhangArea` or `footprintPct`
 you write in `expect` is still a cost, not a gate. `minWall` is computed (a ray/shot
 wall-thickness measurement) and reported as a **warning** — it flags walls below the
-profile's minimum but never fails the build. `holes`/`watertight` are Manifold-only, so
-those assertions **skip** on OCCT parts rather than fail.
+profile's minimum but never fails the build. `holes` is Manifold-only, so that assertion
+**skips** on OCCT parts rather than fails; `watertight` is judged on both backends.
 
 **A wall that must stay one thickness: `wall`.** `minWall` answers "is anything too
 thin"; `wall` answers "does this wall stay what I declared" — the question a bend, a
@@ -6160,8 +6165,8 @@ corners do the same. `shading: "smooth"|"faceted"` on `k.loft` overrides all of
 this either way. If your part previews smooth but would print faceted — or the
 reverse — set the hint rather than changing facet counts.
 
-> `partforge measure` reports `watertight`/`holes` as `n/a` for OCCT-run parts
-> (Manifold-only topology); `render` works on both. Filleted parts now measure on
+> `partforge measure` reports `holes` as `n/a` for OCCT-run parts (Manifold-only
+> topology); `watertight` and `render` work on both. Filleted parts now measure on
 > Manifold with full topology.
 
 ### `roundAll(r)` — round everything at once

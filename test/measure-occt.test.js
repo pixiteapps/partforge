@@ -11,7 +11,7 @@ const boxPart = {
 };
 beforeAll(async () => { k = await bootOcctKernel(); });
 
-test("measure works on an OCCT part: volume present, topology null, no crash", () => {
+test("measure works on an OCCT part: volume present, holes null, watertight read from the exported mesh", () => {
   const r = measure(k, boxPart, "v");
   const s = r.subparts[0];
   expect(s.volume).toBeCloseTo(1000, 0);
@@ -21,7 +21,10 @@ test("measure works on an OCCT part: volume present, topology null, no crash", (
   // not NaN — meshArea must honor mesh.indices, not assume a non-indexed soup.
   expect(Number.isFinite(s.surfaceArea)).toBe(true);
   expect(s.surfaceArea).toBeCloseTo(600, 0);
-  expect(s.watertight).toBeNull();
+  // OCCT meshes each face on its own; the exact weld closes its seams, as the 3MF
+  // writer's does, so the file a slicer reads is judged on this backend too.
+  expect(s.watertight).toBe(true);
+  expect(s.exportEdges).toEqual({ open: 0, nonManifold: 0, at: null });
   expect(s.holes).toBeNull();
   expect(r.overlaps).toEqual([]);
   expect(r.ok).toBe(true);
@@ -57,4 +60,31 @@ test("OCCT: measure reports bounds and centerOfMass", () => {
     expect(s.centerOfMass[i]).toBeGreaterThanOrEqual(s.bounds.min[i] - 1e-6);
     expect(s.centerOfMass[i]).toBeLessThanOrEqual(s.bounds.max[i] + 1e-6);
   }
+});
+
+test("OCCT: a filleted body welds closed and reads watertight", () => {
+  const s = measure(k, part, "box").subparts[0];
+  expect(s.exportEdges).toEqual({ open: 0, nonManifold: 0, at: null });
+  expect(s.watertight).toBe(true);
+});
+
+test("OCCT: two boxes kissing along an edge are not watertight", () => {
+  const kiss = {
+    meta: { title: "Kiss", backend: "occt" }, defaults: {}, views: { v: { label: "V" } },
+    parts: { a: { views: ["v"], build: (kk) => kk.union([
+      kk.box({ min: [0, 0, 0], max: [10, 10, 10] }),
+      kk.box({ min: [10, 10, 0], max: [20, 20, 10] }),
+    ]) } },
+  };
+  const r = measure(k, kiss, "v");
+  expect(r.subparts[0].exportEdges.nonManifold).toBeGreaterThan(0);
+  expect(r.subparts[0].watertight).toBe(false);
+  expect(r.ok).toBe(false);
+});
+
+test("a piece that is never printed is not judged on its exported mesh", () => {
+  const ghost = { ...boxPart, parts: { a: { ...boxPart.parts.a, exportable: false } } };
+  const s = measure(k, ghost, "v").subparts[0];
+  expect(s.exportEdges).toBeNull();
+  expect(s.watertight).toBeNull();
 });

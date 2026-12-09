@@ -152,9 +152,9 @@ Variant literals under this entry: `extrude: unknown bevel option`, `extrude: be
 
 ## boolean-not-watertight
 
-- **Symptom:** `NOT watertight ✗` from `partforge measure` (non-zero exit) after adding a boolean cut or union.
-- **Cause:** A coplanar-face or grazing-cut degeneracy — the tool surface exactly touches the body surface, leaving zero-thickness geometry.
-- **Fix:** Overcut: extend the tool past the faces it pierces (e.g. the demo's cut tool is `h + 4` starting at `z = -2`) and avoid exactly-flush faces in unions. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Verifying a part headlessly (render + measure)".
+- **Symptom:** `NOT watertight ✗` from `partforge measure` (non-zero exit), or a failed `watertight` check whose note reads "the exported mesh has N non-manifold edges", after adding a boolean cut or union. A slicer importing the file reports the same edges (Bambu Studio: "N non-manifold edges").
+- **Cause:** `watertight` judges the exported mesh, which joins vertices at the same position. A coplanar-face or grazing-cut degeneracy — the tool surface exactly touches the body surface — or two pieces that touch along only an edge or a point, or faces left exactly flush, come out with edges shared three or more ways. The solid itself can be valid; the file is not.
+- **Fix:** Overcut: extend the tool past the faces it pierces (e.g. the demo's cut tool is `h + 4` starting at `z = -2`). In unions, overlap the pieces by 0.1 mm or more, or move them apart, rather than leaving faces flush. The check's location is the midpoint of the first bad edge. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Verifying a part headlessly (render + measure)".
 
 ## dual-kernel-same-process
 
@@ -308,8 +308,8 @@ Variant literals under this entry: `extrude: unknown bevel option`, `extrude: be
 
 ## occt-holes-watertight-na
 
-- **Symptom:** `watertight n/a` in `partforge measure` output, and `holes`/`watertight` assertions in a `verify` block don't run, on a part with fillets/chamfers.
-- **Cause:** `holes` and `watertight` are Manifold-only topology facts, and this part auto-routed to OCCT — the assertions skip rather than fail.
+- **Symptom:** `holes n/a` in `partforge measure` output, and `holes` assertions in a `verify` block don't run, on a part with fillets/chamfers. (`watertight` is judged on both backends from the exported mesh; it reads n/a only for an OCCT piece with `exportable: false`.)
+- **Cause:** `holes` is a Manifold-only topology fact, and this part auto-routed to OCCT — the assertion skips rather than fails.
 - **Fix:** Expected behavior: assert on backend-independent facts (`bbox`, `volume`, `overlaps`) for OCCT parts, or split topology assertions into a Manifold-buildable configuration. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Self-verification (the `verify` block)".
 
 ## html-page-missing-in-prod

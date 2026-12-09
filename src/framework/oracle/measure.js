@@ -11,6 +11,7 @@ import { resolveSheet } from "../sheet/resolve.js";
 import { processFor } from "../process/registry.js";
 import { meshGaps, pairKey, CONTACT_EPS, GAP_THRESHOLD } from "./gaps.js";
 import { bounds, meshArea, meshCentroid } from "./mesh.js";
+import { exportEdgeFacts } from "./export-edges.js";
 import { minWall, DIAGNOSTIC_SAMPLES } from "./min-wall.js";
 import { overhang } from "./overhang.js";
 import { bedContact } from "./bed-contact.js";
@@ -117,9 +118,9 @@ function solidProbeFacts(solid) {
     volume: solid.volume(),
     surfaceArea: meshArea(mesh.positions, mesh.indices),
     triangleCount: mesh.triangles,
-    // Mirrors the sub-part fact: answered by isEmpty where the backend has it
-    // (and this branch already means it said false), null where it can't say.
-    watertight: typeof solid.isEmpty === "function" ? true : null,
+    // Mirrors the sub-part fact: non-empty (this branch) and its mesh, welded as the
+    // 3MF writer welds it, has no open or non-manifold edge.
+    watertight: (({ open, nonManifold }) => open === 0 && nonManifold === 0)(exportEdgeFacts(mesh.positions, mesh.indices)),
     holes: typeof solid.genus === "function" ? solid.genus() : null,
   };
 }
@@ -538,6 +539,17 @@ export function measure(kernel, part, view = Object.keys(part.views)[0], params 
     const exportBc = exportBed ? exportPoseBedContact(kernel, part, name, view, poseParams) : null;
     const bc = exportBc?.error ? null : (exportBc ?? posedBc);
     const vol = solid.volume();
+    // The exported file's edges (export-edges.js): the solid is manifold by
+    // construction, but the mesh a slicer reads welds vertices at the same position,
+    // so two pieces touching along an edge (or faces left exactly coincident) come
+    // out with edges shared three or four ways. Read from the display mesh already
+    // in hand — the weld merges its split-normal vertices back by position — so it
+    // costs no kernel work. Both backends: OCCT's per-face seam copies are
+    // bit-identical, so they weld exactly as the 3MF writer welds them. A piece that
+    // is never printed (`printed` above) writes no file and is not judged.
+    const hasEmpty = typeof solid.isEmpty === "function";
+    const exportEdges = printed ? exportEdgeFacts(mesh.positions, mesh.indices) : null;
+    const nonEmpty = hasEmpty ? !solid.isEmpty() : mesh.triangles > 0;
     // Deviation-from-reference: only for a sub-part that declares `reference`. It
     // names another sub-part (its posed display solid for this view — built here
     // when the view does not show it — so the reference can be posed) or, failing
@@ -555,7 +567,14 @@ export function measure(kernel, part, view = Object.keys(part.views)[0], params 
       volume: vol,
       surfaceArea: meshArea(mesh.positions, mesh.indices),
       triangleCount: mesh.triangles,
-      watertight: typeof solid.isEmpty === "function" ? !solid.isEmpty() : null,
+      // Watertight means the FILE is: a non-empty solid whose exported mesh has no open
+      // edge and no edge shared by more than two triangles. `exportEdges` says which,
+      // how many and where, for a failed reading. A piece never printed is judged on
+      // the solid alone (Manifold), or not at all (OCCT).
+      watertight: exportEdges
+        ? nonEmpty && exportEdges.open === 0 && exportEdges.nonManifold === 0
+        : hasEmpty ? !solid.isEmpty() : null,
+      exportEdges,
       holes: typeof solid.genus === "function" ? solid.genus() : null,
       deviation,
       minWall: mw?.value ?? null,

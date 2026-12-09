@@ -21,12 +21,12 @@ function hinge(k, p, d) {
   const tongues = (y) => [-tongueX, tongueX].map((x) => k.box({ size: tab(p).tongue }).at([x, y, leafT]));
   const fixed = k.union([
     box([x0, -leaf, 0], [x5, -(R + gap), leafT]),
-    box([x0, -(R + gap), 0], [x1, 0, leafT]), box([x4, -(R + gap), 0], [x5, 0, leafT]),
+    box([x0, -(R + gap) - 1, 0], [x1, 0, leafT]), box([x4, -(R + gap) - 1, 0], [x5, 0, leafT]),
     barrel(x0, x1), barrel(x4, x5), barrel(x0, x5, pinR),         // outer knuckles + pin
     ...tongues(-tongueY),
   ]).label("Fixed leaf");
   const moving = k.union([
-    box([x0, R + gap, 0], [x5, leaf, leafT]), box([x2, 0, 0], [x3, R + gap, leafT]),
+    box([x0, R + gap, 0], [x5, leaf, leafT]), box([x2, 0, 0], [x3, R + gap + 1, leafT]),
     barrel(x2, x3), ...tongues(tongueY),
   ]).cut(barrel(x2 - 1, x3 + 1, pinR + gap)).label("Lid leaf");  // running clearance on the pin
   return k.union([fixed, moving]);
