@@ -548,7 +548,9 @@ export function createOcctKernel(replicad) {
   // A point list may repeat a point (an outline whose chamfer is 0 lists its corner
   // twice). Manifold ignores the zero-length edge; OCCT throws StdFail_NotDone building
   // it, so a part previews and then fails STEP export. Skip the repeats — the outline
-  // is the same shape without them.
+  // is the same shape without them. A curve contour gets the same skip for a line
+  // segment that ends where it starts: font outlines carry them (the bundled Roboto's
+  // "s" has eleven), so cut lettering used to fail the same way.
   const samePoint = (a, b) => a[0] === b[0] && a[1] === b[1];
   const contourDrawing = (contour) => {
     if (Array.isArray(contour)) {
@@ -560,11 +562,14 @@ export function createOcctKernel(replicad) {
       }
       return pen.close();
     }
-    let pen = draw(contour.start);
-    for (const seg of contour.segments)
+    let pen = draw(contour.start), at = contour.start;
+    for (const seg of contour.segments) {
+      if (!seg.c1 && !seg.via && samePoint(seg.to, at)) continue;
       pen = seg.c1 ? pen.cubicBezierCurveTo(seg.to, seg.c1, seg.c2)
           : seg.via ? pen.threePointsArcTo(seg.to, seg.via)
           : pen.lineTo(seg.to);
+      at = seg.to;
+    }
     return pen.close();
   };
 
