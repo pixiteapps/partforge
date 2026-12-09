@@ -33069,17 +33069,10 @@
             "metric": "minWall",
             "kind": "warn",
             "expr": ">=1.2",
-            "actual": 0.0000260982007,
-            "status": "warn",
-            "pass": false,
-            "message": "0.00002609820071933706 not >= 1.2",
-            "hint": "thinnest wall is at the reported location — increase the governing wall/thickness parameter or reduce the intersecting feature's depth",
-            "pattern": "minwall-sliver-triangles",
-            "location": [
-              37.4845683,
-              16.4819749,
-              0.280407831
-            ]
+            "actual": 2.4999,
+            "status": "pass",
+            "pass": true,
+            "message": "2.4998999999990295 >= 1.2"
           },
           {
             "scope": "subpart",
@@ -33111,10 +33104,10 @@
             "kind": "cost",
             "expr": ">=10",
             "accepted": false,
-            "actual": 96.4687928,
+            "actual": 96.4832027,
             "status": "pass",
             "pass": true,
-            "message": "96.46879282560222 >= 10"
+            "message": "96.48320273911631 >= 10"
           },
           {
             "scope": "subpart",
@@ -33146,27 +33139,7 @@
       }
     ],
     "failures": [],
-    "warnings": [
-      {
-        "case": "defaults",
-        "scope": "subpart",
-        "subpart": "backing",
-        "metric": "minWall",
-        "kind": "warn",
-        "expr": ">=1.2",
-        "actual": 0.0000260982007,
-        "status": "warn",
-        "pass": false,
-        "message": "0.00002609820071933706 not >= 1.2",
-        "hint": "thinnest wall is at the reported location — increase the governing wall/thickness parameter or reduce the intersecting feature's depth",
-        "pattern": "minwall-sliver-triangles",
-        "location": [
-          37.4845683,
-          16.4819749,
-          0.280407831
-        ]
-      }
-    ],
+    "warnings": [],
     "costs": [],
     "unevaluated": [],
     "declared": 9,
@@ -33370,17 +33343,10 @@
             "metric": "minWall",
             "kind": "warn",
             "expr": ">=1.2",
-            "actual": 0.0000260982007,
-            "status": "warn",
-            "pass": false,
-            "message": "0.00002609820071933706 not >= 1.2",
-            "hint": "thinnest wall is at the reported location — increase the governing wall/thickness parameter or reduce the intersecting feature's depth",
-            "pattern": "minwall-sliver-triangles",
-            "location": [
-              37.4845683,
-              16.4819749,
-              0.280407831
-            ]
+            "actual": 2.4999,
+            "status": "pass",
+            "pass": true,
+            "message": "2.4998999999990295 >= 1.2"
           },
           {
             "scope": "subpart",
@@ -33412,10 +33378,10 @@
             "kind": "cost",
             "expr": ">=10",
             "accepted": false,
-            "actual": 96.4687928,
+            "actual": 96.4832027,
             "status": "pass",
             "pass": true,
-            "message": "96.46879282560222 >= 10"
+            "message": "96.48320273911631 >= 10"
           },
           {
             "scope": "subpart",
@@ -33519,27 +33485,7 @@
       }
     ],
     "failures": [],
-    "warnings": [
-      {
-        "case": "defaults",
-        "scope": "subpart",
-        "subpart": "backing",
-        "metric": "minWall",
-        "kind": "warn",
-        "expr": ">=1.2",
-        "actual": 0.0000260982007,
-        "status": "warn",
-        "pass": false,
-        "message": "0.00002609820071933706 not >= 1.2",
-        "hint": "thinnest wall is at the reported location — increase the governing wall/thickness parameter or reduce the intersecting feature's depth",
-        "pattern": "minwall-sliver-triangles",
-        "location": [
-          37.4845683,
-          16.4819749,
-          0.280407831
-        ]
-      }
-    ],
+    "warnings": [],
     "costs": [],
     "unevaluated": [],
     "declared": 15,

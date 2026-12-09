@@ -705,8 +705,26 @@ export function matchesSelector(chain, sel) {
 // hang off the corner (oversized past it by delta so no cutter wall is exactly
 // coplanar with a flank); concave profiles tuck the corner point into the
 // material so the filler welds on.
+//
+// END LEAD. The blend meets each flank at a tangent point T, and T used to be a vertex
+// of the profile: an edge of the tool lying ON a face of the part, to within the
+// rounding of the tool's pose (and of the float32 mesh the chain was read from, ~1e-7
+// mm). Every such edge is a near-coincidence the boolean has to break one way or the
+// other, and wherever a second tool's edge crossed it on the same face (the rim
+// prism's wall line against a vertical edge's prism or filler, two rim prisms' face
+// lines at a mitre) it left vertices a fraction of a micron apart that the float32
+// file welds into non-manifold edges (cloud #296). So the profile's two END CHORDS are
+// led straight on through their flanks by END_LEAD x magnitude: the chord now CROSSES
+// the flank, at the half-facet angle it always met it at, and no profile vertex lies on
+// a part face. The lead is outside the material for a cutter and inside it for a
+// filler, so the cut (or the fill) is the same solid as before. `exact` keeps the
+// tangent points themselves, for the stitched rim, which builds the band with no
+// boolean. Measured on the prism fuzz (seeds 1/7/3 x 24 shapes x 3 radii x 2 tiers),
+// the lead alone: chamfer 36 -> 0 bad export edges, roundAll 24 -> 2, fillet 50 -> 46
+// (the rest are the reflex corners, see apply()'s fill-first note).
+const END_LEAD = 0.02; // x magnitude, along the end chord
 const rot2 = ([x, y], th) => [x * Math.cos(th) - y * Math.sin(th), x * Math.sin(th) + y * Math.cos(th)];
-function profile2D({ P, n1, n2, magnitude, mode, convex, segs, ext = 0, nArc: nArcFixed }) {
+function profile2D({ P, n1, n2, magnitude, mode, convex, segs, ext = 0, nArc: nArcFixed, exact = false }) {
   const c = clamp1(n1[0] * n2[0] + n1[1] * n2[1]);
   // `knifeEdge` marks the refusal as the anti-parallel-flank degeneracy, so the
   // planar rim machinery can SKIP a noise stretch (a sliver facet's flipped
@@ -717,6 +735,9 @@ function profile2D({ P, n1, n2, magnitude, mode, convex, segs, ext = 0, nArc: nA
   const delta = 0.02 * magnitude;
   const sgn = convex ? 1 : -1; // +bis is outside the material at a convex corner, inside at a concave one
   const corner = [P[0] + sgn * delta * bis[0], P[1] + sgn * delta * bis[1]];
+  // the lead's reach past a flank stays well inside the corner point's own (delta along
+  // the bisector), so the outline stays simple at any dihedral
+  const mMax = 0.3 * delta * (bl / 2);
   if (mode === "chamfer") {
     // setback along each flank surface, away from the edge: perpendicular to the
     // normal, on the material side of the bisector (which points out of the
@@ -738,6 +759,10 @@ function profile2D({ P, n1, n2, magnitude, mode, convex, segs, ext = 0, nArc: nA
       const e = 0.02 * magnitude;
       T1[0] += (e * ux) / ul; T1[1] += (e * uy) / ul;
       T2[0] -= (e * ux) / ul; T2[1] -= (e * uy) / ul;
+    }
+    if (!exact && !(ext > 0)) {
+      leadThrough(T1, T2, n1, sgn, magnitude, mMax);
+      leadThrough(T2, T1, n2, sgn, magnitude, mMax);
     }
     return [corner, T1, T2];
   }
@@ -772,7 +797,23 @@ function profile2D({ P, n1, n2, magnitude, mode, convex, segs, ext = 0, nArc: nA
     const ri = i === 0 || i === nArc ? r : rEq;
     pts.push([C[0] + sgn * ri * nv[0], C[1] + sgn * ri * nv[1]]);
   }
+  if (!exact && ext === 0) {
+    leadThrough(pts[1], pts[2], n1, sgn, magnitude, mMax);
+    leadThrough(pts[pts.length - 1], pts[pts.length - 2], n2, sgn, magnitude, mMax);
+  }
   return pts;
+}
+
+// Move the profile's end point T (in place) along its end chord, away from the chord's
+// other point Q, through the flank with normal n: END_LEAD x magnitude along the chord,
+// capped so it passes the flank by at most mMax.
+function leadThrough(T, Q, n, sgn, magnitude, mMax) {
+  const cx = T[0] - Q[0], cy = T[1] - Q[1], cl = Math.hypot(cx, cy);
+  if (!(cl > 0)) return;
+  const out = (sgn * (cx * n[0] + cy * n[1])) / cl; // sine of the chord's angle to the flank
+  if (!(out > 1e-3)) return;
+  const l = Math.min(END_LEAD * magnitude, mMax / out);
+  T[0] += (l * cx) / cl; T[1] += (l * cy) / cl;
 }
 
 // The rim band's cross-section in (inset, drop) coordinates: `inset` runs inward along
@@ -782,13 +823,13 @@ function profile2D({ P, n1, n2, magnitude, mode, convex, segs, ext = 0, nArc: nA
 // a stitched rim uses exactly the points the sweep does.
 export function rimProfile(mode, magnitude, pSegs) {
   if (mode === "chamfer") return [{ inset: 0, drop: magnitude }, { inset: magnitude, drop: 0 }];
-  const pts = profile2D({ P: [0, 0], n1: [1, 0], n2: [0, 1], magnitude, mode: "fillet", convex: true, segs: pSegs });
+  const pts = profile2D({ P: [0, 0], n1: [1, 0], n2: [0, 1], magnitude, mode: "fillet", convex: true, segs: pSegs, exact: true });
   return pts.slice(1).map(([u, v]) => ({ inset: -u, drop: -v }));
 }
 
 // ---------------------------------------------------------------------------
 // Cutter/filler solids.
-function prismTool(k, chain, magnitude, mode, segs, pSegs = segs) {
+function prismTool(k, chain, magnitude, mode, segs, pSegs = segs, exact = false) {
   const { a, dir: e, length, n1, n2, convex } = chain;
   // pose rotation Z → e; the 2D basis is the image of X,Y under the SAME rotation
   const axisRaw = cross([0, 0, 1], e);
@@ -799,7 +840,7 @@ function prismTool(k, chain, magnitude, mode, segs, pSegs = segs) {
   const u = axis ? rotVec([1, 0, 0], axis, theta) : [1, 0, 0];
   const v = axis ? rotVec([0, 1, 0], axis, theta) : [0, 1, 0];
   const p2 = (w) => [dot(w, u), dot(w, v)];
-  const poly = profile2D({ P: [0, 0], n1: p2(n1), n2: p2(n2), magnitude, mode, convex, segs: pSegs });
+  const poly = profile2D({ P: [0, 0], n1: p2(n1), n2: p2(n2), magnitude, mode, convex, segs: pSegs, exact });
   // convex cutters overshoot the edge ends (sticking outside the solid is
   // harmless when subtracting, and at a rounded corner the overshoot continues
   // tangentially into the arc tool, like a stadium rim's prisms always have);
@@ -1733,7 +1774,9 @@ function sweepFoldsAt(segDir, segLen, wallNs, i, iIn, nSeg, magnitude) {
   // inside-of-bend direction ≈ change of travel; past the wall ⇒ reflex bend
   const bendIn = norm(sub(segDir[i], segDir[iIn]));
   const reflexBend = dot(bendIn, wallNs[iIn]) + dot(bendIn, wallNs[i % nSeg]) > 0;
-  const r = reflexBend ? 0.1 * magnitude : 1.1 * magnitude;
+  // the profile's in-plane reach on the salient side: the face tangency at magnitude,
+  // plus its end lead (profile2D), plus the 10% the guard always kept
+  const r = reflexBend ? 0.1 * magnitude : (1.1 + END_LEAD) * magnitude;
   return c < -1 + 1e-6 || r * Math.tan(turn / 2) > 0.45 * Math.min(segLen[iIn], segLen[i]);
 }
 
@@ -1798,6 +1841,21 @@ function planarTool(k, chain, magnitude, mode, segs, pSegs = segs, endTins = nul
     const iIn = (i - 1 + nSeg) % nSeg;
     const fold = sweepFoldsAt(segDir, segLen, wallNs, i, iIn, nSeg, magnitude);
     const sharp = Math.acos(clamp1(dot(segDir[iIn], segDir[i]))) > (SMOOTH_MAX_DEG * Math.PI) / 180;
+    // A sharp SALIENT corner of a fillet that nothing steers (no blended edge leaves it
+    // out of the face plane, see allowSharp below) and that the sweep can turn keeps
+    // its honest mitre, but as ONE station of the sweep, in the bisecting plane, instead
+    // of two stretches overshooting through each other. The mitre seam is then an edge
+    // of one tool, where it used to be the intersection of two swept bands whose
+    // facets mirror each other across the seam: that intersection left runs of
+    // non-manifold export edges a third of the way up the seam (top-rim fillets of
+    // blob prisms: 434 of them over 3 seeds, 16 after). A chamfer keeps the split:
+    // measured the same way it was no better joined (68 -> 110).
+    if (mode === "fillet" && convex && sharp && !fold) {
+      const tIn = segDir[iIn], tOut = segDir[i];
+      const salient = (dot(cross(tIn, tOut), faceN) > 0) === (dot(wallNs[iIn], cross(tIn, faceN)) > 0);
+      const steered = !!(endTins?.get(pivotKey(at(i)))?.some((t) => Math.abs(dot(t, faceN)) > 0.7));
+      if (salient && !steered) continue;
+    }
     if (fold || sharp) breaks.push(i);
   }
   // Corner arcs per break vertex, with each side's setback budget measured along the
@@ -2487,15 +2545,15 @@ function roundSalientCorners(selected, magnitude) {
 // — the safe, documented default.
 function cornerPatches(k, selected, r, segs, flankAt = () => segs) {
   const byVertex = new Map();
-  const push = (pt, dirOut) => {
+  const push = (pt, dirOut, ch) => {
     const key = pt.map((v) => Math.round(v * 1e4)).join(",");
-    (byVertex.get(key) ?? byVertex.set(key, []).get(key)).push({ pt, dirOut });
+    (byVertex.get(key) ?? byVertex.set(key, []).get(key)).push({ pt, dirOut, ch });
   };
   for (const ch of selected) {
     if (ch.convex !== true) continue;
     if (ch.kind === "line") {
-      push(ch.a, ch.dir);
-      push(ch.b, scl(ch.dir, -1));
+      push(ch.a, ch.dir, ch);
+      push(ch.b, scl(ch.dir, -1), ch);
     } else if (ch.kind === "planar" && !ch.closed) {
       // A planar chain END whose end segment runs straight for ≥ r qualifies
       // too: inside the corner cube the sweep is the same straight cylinder a
@@ -2511,11 +2569,17 @@ function cornerPatches(k, selected, r, segs, flankAt = () => segs) {
     }
   }
   const patches = [];
+  // Line chains ending in a patched corner keep their EXACT profile (no end lead, see
+  // profile2D): the octant meets each prism tangentially at the cube walls, and a led
+  // chord crossing the flank right there left zero-area float32 triangles at every
+  // tangent point of the box test (88 of them on 12 edges).
+  patches.exactChains = new Set();
   for (const ends of byVertex.values()) {
     if (ends.length !== 3) continue;
     let [e1, e2, e3] = ends.map((e) => e.dirOut);
     const ortho = Math.abs(dot(e1, e2)) < 1e-3 && Math.abs(dot(e1, e3)) < 1e-3 && Math.abs(dot(e2, e3)) < 1e-3;
     if (!ortho) continue; // non-orthogonal trihedral: leave the mitre
+    for (const e of ends) if (e.ch.kind === "line") patches.exactChains.add(e.ch);
     if (dot(cross(e1, e2), e3) < 0) [e2, e3] = [e3, e2]; // right-handed frame
     const V = ends[0].pt;
     const C = add(V, scl(add(add(e1, e2), e3), r));
@@ -2612,10 +2676,10 @@ export function meshChamfer(k, solid, opts) { return apply(k, solid, "chamfer", 
 
 // Chain classification and corner planning shared by apply() and meshFilletWork():
 // everything up to (not including) building a single tool.
-function planChains(solid, mode, magnitude, edges, sharpDeg) {
+function planChains(solid, mode, magnitude, edges, sharpDeg, convexOnly = false) {
   const mesh = solid.toIndexedMesh();
   const chains = chainEdges(detectSharpEdges(mesh, { sharpDeg }));
-  const selected = chains.filter((ch) => matchesSelector(ch, edges));
+  const selected = chains.filter((ch) => matchesSelector(ch, edges) && (!convexOnly || ch.convex === true));
   if (!selected.length) throw new UnsupportedEdgeError(`${mode} selector matched no sharp edges`);
   const unsupported = selected.find((ch) => ch.kind === "unsupported");
   if (unsupported) throw new UnsupportedEdgeError(`${mode}: ${unsupported.reason}`);
@@ -2731,10 +2795,11 @@ export function meshFilletWork(solid, { mode = "fillet", magnitude, edges, sharp
 // closed-revolve dephase, cornerHornTool's sphere burial) ask it; everything sized
 // from the blend's own sagitta bound keeps the cap. Absent, it is the cap — the
 // pre-print-rule behaviour, and byte-identical at preview either way.
-function apply(k, solid, mode, magnitude, { edges, segs = DEFAULT_SEGS, sharpDeg = 20, segsAt = null, blendSag = BLEND_SAG } = {}) {
+function apply(k, solid, mode, magnitude, opts = {}, filled = false) {
+  const { edges, segs = DEFAULT_SEGS, sharpDeg = 20, segsAt = null, blendSag = BLEND_SAG } = opts;
   if (!(magnitude > 0)) throw new Error(`mesh ${mode}: magnitude must be > 0`);
   const flankAt = segsAt ?? (() => segs);
-  const plan = planChains(solid, mode, magnitude, edges, sharpDeg);
+  const plan = planChains(solid, mode, magnitude, edges, sharpDeg, filled);
   const { mesh, endTins, effective, arcs, horns, pivots, stations } = plan;
   const { work, general, maxStations } = blendWork(plan);
   if (maxStations > MAX_GENERAL_STATIONS)
@@ -2765,6 +2830,9 @@ function apply(k, solid, mode, magnitude, { edges, segs = DEFAULT_SEGS, sharpDeg
       return planarTool(k, ch.rim, magnitude, mode, segs, pSegs, endTins, flankAt);
     }
   };
+  // corner octants, built before the cutters (below): a line chain they cap keeps its
+  // exact profile (cornerPatches). Fillers are concave, never in that set.
+  let patches = Object.assign([], { exactChains: new Set() });
   const toolsFor = (ch) =>
     ch.kind === "planar"
       ? planarTool(k, ch, magnitude, mode, segs, pSegs, endTins, flankAt)
@@ -2772,12 +2840,50 @@ function apply(k, solid, mode, magnitude, { edges, segs = DEFAULT_SEGS, sharpDeg
         ? [revolveTool(k, ch, magnitude, mode, segs, pSegs, flankAt)]
         : ch.kind === "general"
           ? (ch.rim ? rimTools(ch) : [generalTool(k, ch, magnitude, mode, pSegs, rays, stations.get(ch))])
-          : [prismTool(k, ch, magnitude, mode, segs, pSegs)];
+          : [prismTool(k, ch, magnitude, mode, segs, pSegs, patches.exactChains.has(ch))];
+  const fillers = effective.filter((ch) => !ch.convex).flatMap(toolsFor);
+  // FILL FIRST. A selector-free fillet with concave AND convex edges fills the concave
+  // ones, then plans the convex ones again on the filled solid. Where a concave edge
+  // ends on a convex rim (every reflex vertex of an extruded outline), the rim of the
+  // filled solid runs wall -> the filler's arc -> wall, tangent throughout, so one sweep
+  // carries the band through the corner. Cut first and filled after, that vertex took
+  // two rim tools ending on it, a pivot between them and the filler's flush end, all
+  // within a few percent of r of one point: the source of every bad export edge the
+  // fillet fuzz had left once the profile's end lead was in (46 over 3 seeds; 3 after,
+  // one case), and the filler stood square to the face through the band, its own rim
+  // never rounded. A chamfer keeps the old order: its fill makes two new concave
+  // edges, which a second pass would have to leave alone. A selection keeps it too:
+  // the second pass re-reads the edges and cannot re-apply a selector to them.
+  // And it is only for fills whose every new edge is one the second pass should
+  // round: each concave chain a straight edge running from one blended convex chain
+  // to another (an extrusion's reflex vertical edge between its two rims, a bracket's
+  // inside edge between its two sides), so the filler's two flush ends lie in faces
+  // whose rims it joins. A concave edge ending anywhere else (a pocket's floor, a
+  // boss's foot ring) leaves filler ends the second pass would read as edges to
+  // blend (measured: the tee and dome-boss fixtures came out 60% off in volume).
+  // If the filled solid cannot be planned, the old order below still answers.
+  const fillFirst = () => {
+    if (mode !== "fillet" || filled || edges != null || !fillers.length) return false;
+    const onConvex = new Set();
+    for (const ch of [...effective, ...arcs]) {
+      if (!ch.convex) continue;
+      for (const p of ch.kind === "line" ? [ch.a, ch.b] : ch.points ?? []) onConvex.add(pivotKey(p));
+    }
+    return onConvex.size > 0 && effective.every((ch) => ch.convex ||
+      (ch.kind === "line" && onConvex.has(pivotKey(ch.a)) && onConvex.has(pivotKey(ch.b))));
+  };
+  if (fillFirst()) {
+    try {
+      return apply(k, k.union([solid, ...fillers]), mode, magnitude, opts, true);
+    } catch (e) {
+      if (!(e instanceof UnsupportedEdgeError)) throw e;
+    }
+  }
+  if (mode === "fillet") patches = cornerPatches(k, effective, magnitude, segs, flankAt);
   const cutters = [...effective, ...arcs].filter((ch) => ch.convex).flatMap(toolsFor);
   cutters.push(...horns.map((h) => cornerHornTool(k, h, magnitude, segs, flankAt)));
   cutters.push(...pivots.map((p) => reflexPivotTool(k, p, magnitude, mode, segs, pSegs)));
-  const fillers = effective.filter((ch) => !ch.convex).flatMap(toolsFor);
-  if (mode === "fillet") cutters.push(...cornerPatches(k, effective, magnitude, segs, flankAt));
+  cutters.push(...patches);
   let out = solid;
   if (cutters.length) out = out.cutAll(cutters);
   if (fillers.length) out = k.union([out, ...fillers]);

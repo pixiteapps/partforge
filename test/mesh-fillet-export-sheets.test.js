@@ -64,3 +64,21 @@ it("chamfer corners stay on separate arc tools", () => {
   const facts = exportEdgeFacts(m.positions, m.indices);
   expect({ open: facts.open, nonManifold: facts.nonManifold }).toEqual({ open: 0, nonManifold: 0 });
 });
+
+// Reflex corners at both quality tiers: concave edges are filled first, then the rim
+// is rounded in one sweep through each reflex vertex. Cut first and filled after, this
+// outline (Codex's PR #400 review) exported a non-manifold edge at its reflex vertex at
+// r = 0.203, and preview left four times the edges print did across the fuzz.
+describe("reflex corners export clean at print and preview", () => {
+  const profile = [[14.6, -1.1], [7.7, 7.5], [2.4, 14.4], [-5.3, 8.1], [-13.5, 5.6], [-9.9, -4.3], [-6.9, -12.9], [1.1, -7], [10.4, -10.3]];
+  for (const quality of ["print", "preview"]) {
+    it(`${quality}`, async () => {
+      const kq = await bootManifoldKernel({ quality });
+      for (const r of [0.203, 0.8, 1.5]) {
+        const m = kq.extrude({ profile, h: 6.35 }).fillet(r).toIndexedMesh();
+        const facts = exportEdgeFacts(m.positions, m.indices);
+        expect({ r, open: facts.open, nonManifold: facts.nonManifold }).toEqual({ r, open: 0, nonManifold: 0 });
+      }
+    });
+  }
+});
