@@ -449,8 +449,19 @@ export interface SubPartFacts {
   volume: number;
   surfaceArea: number;
   triangleCount: number;
-  /** Manifold-only; `null` on OCCT. */
+  /**
+   * The solid is non-empty AND its exported mesh (vertices at the same position joined,
+   * as the 3MF file joins them) has no open or non-manifold edge — `exportEdges` says
+   * which. Both backends. A piece with `exportable: false` is judged on the solid alone:
+   * `!isEmpty()` on Manifold, `null` on OCCT.
+   */
   watertight: boolean | null;
+  /**
+   * The exported mesh's edge topology, as a slicer reads it: edges used by one triangle
+   * (`open`) or more than two (`nonManifold`), and the midpoint of the first such edge.
+   * `null` for a piece with `exportable: false`.
+   */
+  exportEdges: { open: number; nonManifold: number; at: number[] | null } | null;
   /** Through-hole count (genus). Manifold-only; `null` on OCCT. */
   holes: number | null;
   /** `null` exactly when no reading exists. */

@@ -33,10 +33,11 @@ test("measure runs the filleted part on Manifold with real topology", () => {
   expect(existsSync("measure-filleted-box-box.json")).toBe(false); // only --out writes a file
 });
 
-test("PARTFORGE_BACKEND=occt forces the OCCT kernel (n/a topology)", () => {
+test("PARTFORGE_BACKEND=occt forces the OCCT kernel (holes n/a, watertight judged)", () => {
   const out = execFileSync("node", ["bin/cli.js", "measure", "src/parts/filleted-box.js"],
     { encoding: "utf8", env: { ...process.env, PARTFORGE_BACKEND: "occt" } });
-  expect(out).toMatch(/watertight n\/a/);
+  expect(out).toMatch(/holes n\/a/);
+  expect(out).toMatch(/watertight ✓/);
 });
 
 test("measure names the fillet when a part needs k.implicit and an OCCT-only fillet", () => {

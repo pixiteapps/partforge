@@ -62,9 +62,9 @@ test("meshTo3MF welds coincident vertices so shared edges are manifold", () => {
 });
 
 test("meshTo3MF drops triangles that weld to zero area", () => {
-  // Third vertex coincides with the first once rounded to the writer's precision,
-  // so this triangle carries no surface and must not reach the file.
-  const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0.000001, 0, 0]);
+  // The third vertex is a separate copy of the first, at the same position, so
+  // once welded this triangle has a repeated corner and must not reach the file.
+  const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, 0]);
   const model = strFromU8(unzipSync(new Uint8Array(
     meshTo3MF([{ name: "sliver", positions, indices: new Uint32Array([0, 1, 2]) }])
   ))["3D/3dmodel.model"]);
@@ -135,7 +135,7 @@ test("in a mixed export, an uncoloured object shares the first colour, so it tak
 // takes an object's volumes from it, so every object listed there needs a
 // <volume> spanning all of its triangles (the count AFTER the weld).
 test("a coloured export carries a PrusaSlicer model config with a filament slot per object", () => {
-  const sliver = { positions: new Float32Array([0, 0, 0, 1, 0, 0, 0.000001, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2, 0, 1, 3]) };
+  const sliver = { positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2, 0, 1, 3]) };
   const files = unzipSync(new Uint8Array(meshTo3MF([
     { name: "body", ...tri(), color: 0xb3261e },
     { name: 'lid "A" & <B>', ...sliver, color: 0xffffff },
@@ -176,7 +176,7 @@ test("a coloured export carries a PrusaSlicer model config with a filament slot 
 // ("An empty triangle mesh found"); an object left out of the config loads the
 // way it does from any other 3MF.
 test("an object with no surviving triangles is left out of the PrusaSlicer config", () => {
-  const empty = { positions: new Float32Array([0, 0, 0, 1, 0, 0, 0.000001, 0, 0]), indices: new Uint32Array([0, 1, 2]) };
+  const empty = { positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, 0]), indices: new Uint32Array([0, 1, 2]) };
   const config = strFromU8(unzipSync(new Uint8Array(meshTo3MF([{ name: "gone", ...empty, color: 0x111111 }, { name: "kept", ...tri(), color: 0x222222 }])))["Metadata/Slic3r_PE_model.config"]);
   expect(config).not.toContain('<object id="1"');
   expect(config).toContain('<object id="2" instances_count="1">');
@@ -206,4 +206,24 @@ test("meshTo3MF streams a model larger than one chunk without losing or reorderi
   expect((model.match(/<triangle /g) || []).length).toBe(2 * n * n + 4);
   const triangles = [...model.matchAll(/<triangle v1="(\d+)" v2="(\d+)" v3="(\d+)"\/>/g)];
   expect(triangles.at(2 * n * n - 1).slice(1).map(Number).every((v) => v < (n + 1) * (n + 1))).toBe(true);
+});
+
+test("meshTo3MF keeps vertices a fraction of a micron apart distinct", () => {
+  // A sliver left by a boolean: two corners 0.2 µm apart. Rounding them together
+  // would leave the faces around them sharing an edge three ways (feedback #296),
+  // so the weld keeps them apart and each is written so it reads back as itself.
+  const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1.0000002, 0, 0]);
+  const model = strFromU8(unzipSync(new Uint8Array(
+    meshTo3MF([{ name: "sliver", positions, indices: new Uint32Array([0, 1, 2, 0, 3, 2]) }])
+  ))["3D/3dmodel.model"]);
+  const xs = [...model.matchAll(/<vertex x="([^"]+)"/g)].map((m) => Math.fround(Number(m[1])));
+  expect(xs).toEqual([0, 1, 0, Math.fround(1.0000002)]);
+});
+
+test("meshTo3MF writes coordinates short when they sit on the 0.1 µm grid", () => {
+  const positions = new Float32Array([-0, 12.5, 3.3, 1, 0, 0, 0, 1, 0]);
+  const model = strFromU8(unzipSync(new Uint8Array(
+    meshTo3MF([{ name: "short", positions, indices: new Uint32Array([0, 1, 2]) }])
+  ))["3D/3dmodel.model"]);
+  expect(model).toContain('<vertex x="0" y="12.5" z="3.3"/>');
 });

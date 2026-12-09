@@ -563,8 +563,8 @@ export interface BoundsExpectation {
 
 /**
  * Per-sub-part expectations. The keys are exactly `SUBPART_METRICS` in
- * src/framework/verify-metrics.js. `holes`/`watertight` are Manifold-only and
- * SKIP on an OCCT part; `minWall` is a warning, never a gate.
+ * src/framework/verify-metrics.js. `holes` is Manifold-only and SKIPS on an OCCT
+ * part; `watertight` is judged on both; `minWall` is a warning, never a gate.
  */
 export interface SubPartExpectations {
   holes?: Expectation;
