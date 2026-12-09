@@ -88,6 +88,10 @@ export const BLEND_SAG_BY_TIER = Object.freeze({ preview: 1.5e-3, print: BLEND_S
 // (which sweeps at it) and cornerHornTool (whose apothem bound below depends on it) —
 // the horn's containment proof only holds if both compute the same number.
 const cornerArcSegs = (segs, R, magnitude) => blendSegs(segs, R + magnitude);
+// Segments of a spliced corner arc's polyline (planarTool's arcPolyline) — shared
+// with the fitted horn, whose inner side rides the same stations.
+const arcSteps = ({ R, span }, segs, magnitude) =>
+  Math.max(1, Math.ceil(span / ((2 * Math.PI) / cornerArcSegs(segs, R, magnitude))));
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const pivotKey = (p) => `${Math.round(p[0] * WELD)},${Math.round(p[1] * WELD)},${Math.round(p[2] * WELD)}`;
@@ -317,7 +321,12 @@ function stitchPlanarChains(chains, { absorbLines = false } = {}) {
   // Absorbed into the sweep, the straight is geometrically identical — a prism
   // IS the one-segment case of the sweep — and the junction becomes an interior
   // tangent vertex the sweep miters.
-  if (absorbLines) {
+  // Repeated until nothing more joins: a run of several lines off one planar end
+  // absorbs one line per pass, each pass reaching the next line through the one
+  // before (a single pass met the far line first, kept it a prism, and its mitre
+  // against the sweep left double sheets on blob prisms).
+  for (let absorbed = absorbLines; absorbed;) {
+    absorbed = false;
     for (let i = out.length - 1; i >= 0; i--) {
       const c = out[i];
       if (c.kind !== "line") continue;
@@ -331,6 +340,7 @@ function stitchPlanarChains(chains, { absorbLines = false } = {}) {
       out.splice(i, 1);
       open.push({ kind: "planar", points: [[...c.a], [...c.b]], closed: false,
                   convex: c.convex, w: face, faceN: face, wallNs: [wall] });
+      absorbed = true;
     }
   }
   if (open.length < 2) return [...out, ...open];
@@ -1795,11 +1805,30 @@ function planarTool(k, chain, magnitude, mode, segs, pSegs = segs, endTins = nul
   // nothing about the room a whole smooth stretch offers.
   const cornerArcs = new Map();   // break vertex index → { arc, t }
   const pivots = [];              // reflex break vertices → rolling-ball pivots
+  const spliced = new Set();      // corner arcs swept inside a stretch run (below)
   if (convex && breaks.length) {
     const segSum = (from, to) => {
       let sum = 0;
       for (let i = from; i < to; i++) sum += segLen[((i % nSeg) + nSeg) % nSeg];
       return sum;
+    };
+    // arclength from vertex i toward `stop` (dir ±1) over which the polyline stays
+    // within STRAIGHT_DEV of the line of the segment at i, less the splice's room
+    const dev = STRAIGHT_DEV * magnitude, room = SPLICE_ROOM * magnitude;
+    const straightRun = (i, dir, stop) => {
+      const V = at(i), d0 = dir > 0 ? segDir[((i % nSeg) + nSeg) % nSeg] : scl(segDir[(((i - 1) % nSeg) + nSeg) % nSeg], -1);
+      const off = (q) => { const w = sub(q, V); return len(sub(w, scl(d0, dot(w, d0)))); };
+      let L = 0, prev = V;
+      for (let q = i + dir; dir > 0 ? q <= stop : q >= stop; q += dir) {
+        const P = at(q), l = len(sub(P, prev)), o = off(P);
+        if (o > dev) {
+          const o0 = off(prev);
+          L += l * Math.max(0, Math.min(1, (dev - o0) / (o - o0 || 1)));
+          break;
+        }
+        L += l; prev = P;
+      }
+      return Math.max(0, L - room);
     };
     for (let j = 0; j < breaks.length; j++) {
       const i = breaks[j], iIn = (i - 1 + nSeg) % nSeg;
@@ -1813,8 +1842,17 @@ function planarTool(k, chain, magnitude, mode, segs, pSegs = segs, endTins = nul
       // vertex out of the face plane (see apply()'s endTins note) — otherwise
       // it keeps the honest mitre and cornerArcAt's upper gate refuses it
       const allowSharp = !!(endTins?.get(pivotKey(at(i)))?.some((t) => Math.abs(dot(t, faceN)) > 0.7));
+      // The arc is tangent to the two segments AT the corner, so its setback must
+      // stay on the straight run either side — where the polyline keeps within
+      // STRAIGHT_DEV of that segment's line. The run is spliced into the sweep at
+      // the setback (below); a setback reaching round a bend (a sharp corner beside
+      // a concave arc, roundAll's star tips) put the arc's tangent point off the
+      // wall, and the old separate revolve hid the mismatch under an overlap that
+      // left the boolean double sheets.
+      const run1 = straightRun(i, -1, prevB), run2 = straightRun(i, 1, nextB);
       const got = cornerArcAt(at(i), faceN, scl(segDir[iIn], -1), segDir[i],
-        wallNs[iIn], wallNs[i], segSum(prevB, i), segSum(i, nextB), magnitude, allowSharp);
+        wallNs[iIn], wallNs[i], Math.min(segSum(prevB, i), run1 / 0.45), Math.min(segSum(i, nextB), run2 / 0.45),
+        magnitude, allowSharp);
       if (got) { cornerArcs.set(i, got); continue; }
       const piv = reflexPivotAt(at(i), faceN, scl(segDir[iIn], -1), segDir[i], wallNs[iIn], wallNs[i]);
       if (piv) pivots.push(piv);
@@ -1826,20 +1864,6 @@ function planarTool(k, chain, magnitude, mode, segs, pSegs = segs, endTins = nul
     if (!(over > 0) || path.length < 2) return path;
     const a = path[0], b = path[1], y = path[path.length - 1], x = path[path.length - 2];
     return [add(a, scl(norm(sub(a, b)), over)), ...path, add(y, scl(norm(sub(y, x)), over))];
-  };
-  // pull a stretch endpoint back along the polyline by t, toward a corner arc's
-  // tangent point — consuming whole segments where the setback spans several
-  const pullBack = (path, t, fromEnd) => {
-    if (!(t > 0) || path.length < 2) return path;
-    let p = fromEnd ? path.slice().reverse() : path.slice();
-    let rem = t;
-    while (rem > 1e-12 && p.length >= 2) {
-      const seg = sub(p[1], p[0]), l = len(seg);
-      if (l > rem + 1e-9) { p[0] = add(p[0], scl(seg, rem / l)); break; }
-      rem -= l;
-      p.shift();
-    }
-    return fromEnd ? p.reverse() : p;
   };
 
   // One tool per stretch. The profile's wall normal is the SEED member's — the segment
@@ -1914,24 +1938,101 @@ function planarTool(k, chain, magnitude, mode, segs, pSegs = segs, endTins = nul
       : (breaks.length ? [[0, breaks[0]], ...breaks.map((b, j) => [b, j + 1 < breaks.length ? breaks[j + 1] : m - 1])] : [[0, m - 1]]);
     const tools = [];
     const arcAt = (i) => cornerArcs.get(((i % m) + m) % m);
-    for (const [s, e] of bounds) {
-      if (e <= s) continue;
+    // A steered corner's arc rides the SAME sweep as the stretches it joins: its
+    // polyline (the revolve's own angular pitch, vertices on the circle) is spliced
+    // between the two trimmed stretches, so the band runs through the corner as one
+    // tool. Swept as separate tools — each stretch overshooting its tangent point
+    // straight, the arc's revolve overshooting it around the circle — the two
+    // cutters' fillet surfaces overlapped across the handover, microns apart and
+    // crossing at a grazing angle, and the boolean kept zero-thickness double sheets
+    // there that the exported file welds into non-manifold edges (cloud #296).
+    const arcPolyline = (got) => {
+      spliced.add(got);
+      const { O, w, u0, R, span } = got.arc;
+      const n = arcSteps(got.arc, segs, magnitude);
+      const out = [];
+      for (let j = 1; j < n; j++) out.push(add(O, scl(rotVec(u0, w, (span * j) / n), R)));
+      return out;
+    };
+    // each stretch: its trimmed path, and the wall normal of its first segment
+    const stretches = [];
+    for (const [s0, e] of bounds) {
+      if (e <= s0) { stretches.push(null); continue; }
       let path = [];
-      for (let i = s; i <= e; i++) path.push(at(i));
-      const aS = arcAt(s), aE = arcAt(e);
-      if (aS) path = pullBack(path, aS.t, false);
-      if (aE) path = pullBack(path, aE.t, true);
-      tools.push(...buildStretch(path, wallNs[s % nSeg]));
+      for (let i = s0; i <= e; i++) path.push(at(i));
+      const aS = arcAt(s0), aE = arcAt(e);
+      let first = s0;
+      // trim to the setback (straightRun keeps it on the straight run, SPLICE_ROOM
+      // short of the run's far vertex), then pin the end on the arc's tangent point
+      // exactly, so the run turns onto the arc with no kink and no sliver segment
+      const room = SPLICE_ROOM * magnitude;
+      const trim = (p, a, fromEnd) => {
+        const q = fromEnd ? p.slice().reverse() : p.slice();
+        let L = 0;
+        while (q.length > 2 && L + len(sub(q[1], q[0])) < a.t + room) { L += len(sub(q[1], q[0])); q.shift(); }
+        q[0] = fromEnd ? a.arc.points[0] : a.arc.points[1];
+        return fromEnd ? q.reverse() : q;
+      };
+      if (aS) { const before = path.length; path = trim(path, aS, false); first += before - path.length; }
+      if (aE) path = trim(path, aE, true);
+      const ok = path.length >= 2 && len(sub(path[1], path[0])) > 1e-9 && len(sub(path.at(-1), path.at(-2))) > 1e-9;
+      stretches.push({ path, wallN: wallNs[((first % nSeg) + nSeg) % nSeg], s: s0, e, okS: !!aS && ok, okE: !!aE && ok });
     }
-    for (const got of cornerArcs.values()) {
-      tools.push(revolveTool(k, got.arc, magnitude, mode, segs, pSegs, flankAt));
-      if (len(sub(got.vertex, got.arc.O)) - got.arc.R > 0.02 * magnitude)
-        tools.push(cornerHornTool(k, got, magnitude, segs, flankAt));
+    // runs of stretches joined through arcs; a break with no arc (mitre, pivot) splits
+    const joined = (j) => {   // does stretch j continue into stretch j+1 through an arc?
+      const a = stretches[j], b = stretches[(j + 1) % stretches.length];
+      return !!(a && b && a.path.length >= 2 && b.path.length >= 2 && a.okE && b.okS);
+    };
+    const nSt = stretches.length;
+    const allJoined = closed && nSt > 0 && stretches.every((_, j) => joined(j));
+    if (allJoined) {
+      // one closed loop. It ends on stretch 0's first point so the closing segment —
+      // the sweep's seed member — is that stretch's own first segment.
+      const loop = [];
+      for (let j = 0; j < nSt; j++)
+        loop.push(...stretches[j].path.slice(1), ...arcPolyline(arcAt(stretches[j].e)), stretches[(j + 1) % nSt].path[0]);
+      // the loop above starts at stretch 0's second point; close on its first
+      try {
+        tools.push(toolFor(loop, true, stretches[0].wallN));
+        return [...tools, ...cornerExtras()];
+      } catch (e) {
+        if (e?.knifeEdge) return [];
+        spliced.clear();
+        // fall through to the per-run sweeps below, which split wherever it folds
+      }
     }
-    for (const piv of pivots) tools.push(reflexPivotTool(k, piv, magnitude, mode, segs, pSegs));
-    return tools;
+    // open runs, each starting after a break that does not join (a closed chain is
+    // walked from one such break, so no run wraps past its own start)
+    let j0 = 0;
+    if (closed && !allJoined) while (j0 < nSt && joined((j0 - 1 + nSt) % nSt)) j0++;
+    let run = null;
+    const flush = () => {
+      if (run && run.path.length >= 2) tools.push(...buildStretch(run.path, run.wallN));
+      run = null;
+    };
+    for (let q = 0; q < nSt; q++) {
+      const j = (j0 + q) % nSt, st = stretches[j];
+      if (!st) { flush(); continue; }
+      if (run) run.path.push(...arcPolyline(arcAt(stretches[(j - 1 + nSt) % nSt].e)), ...st.path);
+      else run = { path: st.path.slice(), wallN: st.wallN };
+      if (!joined(j) || (closed && allJoined && q === nSt - 1)) flush();
+    }
+    flush();
+    return [...tools, ...cornerExtras()];
   } catch (e) {
     throw new UnsupportedEdgeError(`planar sweep: ${e.message}`);
+  }
+  function cornerExtras() {
+    const extra = [];
+    for (const got of cornerArcs.values()) {
+      // an arc no run could carry (a stretch trimmed away, or the closed loop's last
+      // arc after a fold split it open) keeps its own revolve
+      if (!spliced.has(got)) extra.push(revolveTool(k, got.arc, magnitude, mode, segs, pSegs, flankAt));
+      if (len(sub(got.vertex, got.arc.O)) - got.arc.R > 0.02 * magnitude)
+        extra.push(cornerHornTool(k, got, magnitude, segs, flankAt, spliced.has(got)));
+    }
+    for (const piv of pivots) extra.push(reflexPivotTool(k, piv, magnitude, mode, segs, pSegs));
+    return extra;
   }
 }
 
@@ -1965,6 +2066,8 @@ function planarTool(k, chain, magnitude, mode, segs, pSegs = segs, endTins = nul
 const CORNER_ROUND_MIN_TURN = (8 * Math.PI) / 180;
 const RHO_MIN = 1.05;   // × magnitude — revolve floor: the profile reaches magnitude inward of the arc
 const RHO_PREF = 1.25;  // × magnitude — preferred corner radius, a hair over the floor for margin
+const STRAIGHT_DEV = 0.02; // × magnitude — a corner arc's setback stays on the run this straight
+const SPLICE_ROOM = 0.1;   // × magnitude — and this far short of the run's far vertex
 
 // Corner-arc descriptor at one vertex. tin1/tin2 point from the vertex INTO each side;
 // wall1/wall2 are the sides\' outward wall normals at the vertex; len1/len2 bound the
@@ -2040,10 +2143,32 @@ function cornerArcAt(vertex, f, tin1, tin2, wall1, wall2, len1, len2, magnitude,
 // of its step count, so its apothem ≥ R·cos(π/aSegs) > every horn vertex radius. The
 // cost is a micron-deep extra bite at the corner base, covered near the tangent lines
 // by the neighbors' own overshoot.
-function cornerHornTool(k, { vertex, f, arc }, magnitude, segs, flankAt = () => segs) {
+//
+// A SPLICED arc (planarTool sweeps it inside the stretch run, arcPolyline) gets a horn
+// fitted to that sweep instead. The sweep's cut at the corner is a crescent between
+// the fillet surface and the profile's outer closing face (at radius R, through the
+// wall tangency), and the crescent pinches to nothing at band depth, where the fillet
+// meets the wall tangentially. The apothem horn above put its inner face a micron
+// inside that closing face, parallel to it, and its floor exactly on the pinch: the
+// boolean left zero-thickness sheets along both, which the exported file welds into
+// non-manifold edges (cloud #296). The fitted horn keeps clear of both. Its inner
+// side sits on the sweep's own arc stations (the same rays, so all three polylines
+// stay ordered between rays) halfway across the crescent as it stands at the floor;
+// the floor rises √(w·(2r − w)) above band depth, to where the crescent is
+// w = HORN_CRESCENT wide, so it crosses the closing face square and never reaches
+// the fillet. What it leaves is a ledge 0.01–0.03 mm above band depth at typical
+// radii, with a crescent slot (under a micron wide, closing at band depth) between
+// the ledge and the band. That close, the ledge's feature line reads as the band's
+// own boundary ring; at 4 µm it stood 0.1 mm up and drew as a second ring.
+const HORN_CRESCENT = 3e-4; // mm — crescent width at the fitted horn's floor
+function cornerHornTool(k, { vertex, f, arc }, magnitude, segs, flankAt = () => segs, spliced = false) {
   const { O, w, u0, R, span } = arc;
   const delta = 0.02 * magnitude;
-  const rH = R * Math.cos(Math.PI / cornerArcSegs(segs, R, magnitude)) - Math.min(1e-3, 0.02 * magnitude);
+  const wB = Math.min(HORN_CRESCENT, 0.05 * magnitude);
+  const lift = spliced ? Math.sqrt(wB * (2 * magnitude - wB)) : 0;
+  const steps = spliced ? arcSteps(arc, segs, magnitude) : 8;
+  const rH = spliced ? R - wB / 2
+    : R * Math.cos(Math.PI / cornerArcSegs(segs, R, magnitude)) - Math.min(1e-3, 0.02 * magnitude);
   // Pose and depth run along the FACE normal f (material below the face), never the
   // arc's w — w flips sign with the arc's travel direction, and a block lofted along a
   // downward w would stand above the face and cut the top instead of the horn.
@@ -2058,7 +2183,6 @@ function cornerHornTool(k, { vertex, f, arc }, magnitude, segs, flankAt = () => 
   const poly = [];
   poly.push(p2(add(vertex, scl(norm(sub(vertex, O)), delta))));      // vertex, nudged outward
   poly.push(p2(add(O, scl(u0, R + delta))));                         // tangent A, nudged past its wall
-  const steps = 8;
   for (let i = 0; i <= steps; i++) poly.push(p2(add(O, scl(rotVec(u0, w, (span * i) / steps), rH))));
   poly.push(p2(add(O, scl(rotVec(u0, w, span), R + delta))));        // tangent B, nudged past its wall
   let area = 0;
@@ -2067,7 +2191,7 @@ function cornerHornTool(k, { vertex, f, arc }, magnitude, segs, flankAt = () => 
     area += x1 * y2 - x2 * y1;
   }
   const ring = area < 0 ? poly.slice().reverse() : poly;
-  let tool = k.loft([{ polygon: ring, z: -magnitude }, { polygon: ring, z: delta }], { shading: "smooth" });
+  let tool = k.loft([{ polygon: ring, z: -magnitude + lift }, { polygon: ring, z: delta }], { shading: "smooth" });
   if (axis) tool = tool.rotateAbout({ axis, deg: (theta * 180) / Math.PI });
   return tool.translate(O);
 }
@@ -2109,11 +2233,23 @@ function reflexPivotAt(vertex, f, tin1, tin2, wall1, wall2) {
 // The pivot cutter: revolve of the blend cross-section about the face-normal axis
 // through the vertex. Cross-section in (ρ, z) with z along f (face at z = 0): the
 // fillet arc runs from the axis point (0, −r) to the face tangency (r, 0) on the
-// circle centered (r, −r) — extended past the tangency by revolveTool's arc-tail
-// recipe, because the blend meets the face tangentially there and a tessellated
-// tangency grazes — then closes above the face so the corner column goes with it.
-// A chamfer takes the chord instead (a cone), which meets face and edge transversally
-// and needs no tail. Interior arc vertices use profile2D's area-exact radius.
+// circle centered (r, −r), then closes above the face so the corner column goes with
+// it. A chamfer takes the chord instead (a cone). Interior arc vertices use
+// profile2D's area-exact radius.
+//
+// Two places where the fillet arc meets something tangentially are cut short, because
+// in each the boolean met a near-tangent contact and left zero-thickness double sheets
+// in the exported mesh (cloud #296):
+//  - At the axis. The arc leaves (0, −r) vertical, so the revolve narrows to a needle
+//    there, the same depth at which the two neighbouring sweeps' wall tangents and the
+//    concave edge's filler all meet at the vertex. Arc points closer to the axis than
+//    PIVOT_AXIS_GAP·r are dropped, and the profile reaches the axis level with the
+//    last of them, leaving a pin of material that thin (the filler overlaps it).
+//  - At the face. The arc stops AT the face tangency, with no tail past it. A tail
+//    (revolveTool's recipe) dips under the face by (ρ − r)²/2r, and in the angular
+//    overshoot the neighbouring sweep's face-tangent line, exactly on the face, sits
+//    at ρ = √(r² + s²): there the tail and the sweep were a fraction of a micron apart.
+const PIVOT_AXIS_GAP = 0.05; // × magnitude
 function reflexPivotTool(k, { vertex, f, u0, span }, magnitude, mode, segs, pSegs) {
   const r = magnitude;
   const delta = 0.02 * r;
@@ -2121,19 +2257,22 @@ function reflexPivotTool(k, { vertex, f, u0, span }, magnitude, mode, segs, pSeg
   if (mode === "chamfer") {
     poly = [[0, -r], [r, 0], [r + delta, delta], [0, delta]];
   } else {
-    const sag = Math.min(2e-4, 0.02 * r);
-    const ext = Math.min(0.4, Math.max(0.01, Math.acos(Math.max(-1, 1 - sag / r))));
-    const arcSpan = Math.PI / 2 + ext;
+    const arcSpan = Math.PI / 2;
     const nArc = Math.max(2, Math.ceil((arcSpan / (2 * Math.PI)) * pSegs));
     const th = arcSpan / nArc;
     const rEq = r * Math.sqrt(th / Math.sin(th));
-    poly = [];
+    const arc = [];
     for (let i = 0; i <= nArc; i++) {
-      const a = Math.PI - arcSpan * (i / nArc);       // 180° (axis) → past the face tangency
+      const a = Math.PI - arcSpan * (i / nArc);       // 180° (axis) → the face tangency
       const ri = i === 0 || i === nArc ? r : rEq;
-      poly.push([r + ri * Math.cos(a), -r + ri * Math.sin(a)]);
+      arc.push([r + ri * Math.cos(a), -r + ri * Math.sin(a)]);
     }
-    poly.push([poly[poly.length - 1][0], delta], [0, delta]);
+    // arc[j - 1] is the last point inside the axis gap (the axis point itself when
+    // none of the interior points is)
+    let j = 1;
+    while (j < nArc && arc[j][0] < PIVOT_AXIS_GAP * r) j++;
+    poly = j > 1 ? [[0, arc[j - 1][1]], ...arc.slice(j - 1)] : arc;
+    poly.push([r, delta], [0, delta]);
   }
   let area = 0;
   for (let i = 0; i < poly.length; i++) {

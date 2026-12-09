@@ -1,0 +1,57 @@
+// Mesh fillet / roundAll on extruded prisms must export a manifold file (cloud #296).
+// The corner tools used to overlap their neighbours along surfaces a micron apart —
+// a corner arc's revolve against the rim sweep, a reflex pivot's needle at the
+// vertex and its tail under the face — and the boolean kept zero-thickness double
+// sheets there, which the export weld merges into edges used by four triangles.
+// The shapes are seeded star and blob outlines from the fuzz that found them, each
+// one that failed before the fix.
+import { beforeAll, describe, expect, it } from "vitest";
+import { bootManifoldKernel } from "../src/testing/manifold.js";
+import { exportEdgeFacts } from "../src/framework/oracle/export-edges.js";
+
+let k;
+beforeAll(async () => { k = await bootManifoldKernel({ quality: "print" }); });
+
+function shapes(seed, count) {
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
+  return Array.from({ length: count }, (_, i) => {
+    const n = 7 + Math.floor(rnd() * 11), R = 8 + rnd() * 12, star = i % 2 === 0;
+    const p = [], ph = rnd() * 6;
+    for (let j = 0; j < n; j++) {
+      const th = (2 * Math.PI * j) / n + (rnd() - 0.5) * 0.3;
+      const rr = star ? R * (j % 2 ? 0.5 + rnd() * 0.2 : 1) : R * (0.7 + 0.5 * rnd());
+      p.push([rr * Math.cos(th + ph), rr * Math.sin(th + ph)]);
+    }
+    return { p, h: 3 + rnd() * 4 };
+  });
+}
+const SHAPES = shapes(1, 24);
+
+const CASES = [
+  // [shape, op, r]
+  [2, "fillet", 0.8],    // star: reflex pivots against the rim prisms
+  [10, "fillet", 0.3],   // star, small radius
+  [14, "fillet", 0.8],
+  [15, "fillet", 1.5],   // blob: a rim run of two straight lines beside a planar sweep
+  [16, "roundAll", 0.8], // roundAll's fast path: spliced corner arcs and fitted horns
+  [20, "roundAll", 1.5],
+];
+
+describe("mesh fillet exports clean prisms", () => {
+  for (const [i, op, r] of CASES) {
+    it(`shape ${i} ${op} r=${r}`, () => {
+      const { p, h } = SHAPES[i];
+      const s = k.extrude({ profile: p, h });
+      const out = op === "fillet" ? s.fillet(r) : s.roundAll({ r });
+      const m = out.toIndexedMesh();
+      const facts = exportEdgeFacts(m.positions, m.indices);
+      expect({ open: facts.open, nonManifold: facts.nonManifold }).toEqual({ open: 0, nonManifold: 0 });
+      // and the blend stayed a blend: inside the prism, most of it kept
+      const bi = s.boundingBox().size, bo = out.boundingBox().size;
+      for (let a = 0; a < 3; a++) expect(bo[a]).toBeLessThanOrEqual(bi[a] + 1e-3);
+      const vr = out.volume() / s.volume();
+      expect(vr).toBeGreaterThan(0.6);
+      expect(vr).toBeLessThan(1);
+    });
+  }
+});
