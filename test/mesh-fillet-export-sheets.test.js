@@ -55,3 +55,12 @@ describe("mesh fillet exports clean prisms", () => {
     });
   }
 });
+
+// The fillet's corner splice must not reach chamfers: spliced, this star's chamfered
+// corners exported two non-manifold edges that separate arc tools do not.
+it("chamfer corners stay on separate arc tools", () => {
+  const profile = [[13, 0.2], [5.8, 5.5], [0.95, 13], [-4.3, 4.7], [-13, 1], [-4.7, -4.1], [0.68, -13], [6.4, -6.1]];
+  const m = k.extrude({ profile, h: 8.6 }).chamfer(0.78).toIndexedMesh();
+  const facts = exportEdgeFacts(m.positions, m.indices);
+  expect({ open: facts.open, nonManifold: facts.nonManifold }).toEqual({ open: 0, nonManifold: 0 });
+});

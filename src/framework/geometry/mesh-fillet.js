@@ -1979,7 +1979,11 @@ function planarTool(k, chain, magnitude, mode, segs, pSegs = segs, endTins = nul
       stretches.push({ path, wallN: wallNs[((first % nSeg) + nSeg) % nSeg], s: s0, e, okS: !!aS && ok, okE: !!aE && ok });
     }
     // runs of stretches joined through arcs; a break with no arc (mitre, pivot) splits
+    // Chamfers never splice: measured on the prism fuzz, spliced chamfer corners
+    // left about 3× the non-manifold export edges of separate arc tools, while the
+    // fillet's splice is what removed its double sheets.
     const joined = (j) => {   // does stretch j continue into stretch j+1 through an arc?
+      if (mode === "chamfer") return false;
       const a = stretches[j], b = stretches[(j + 1) % stretches.length];
       return !!(a && b && a.path.length >= 2 && b.path.length >= 2 && a.okE && b.okS);
     };
