@@ -32,6 +32,12 @@ describe("capstan-joint", () => {
     expect(row.name).toBe("drive");
     expect(row.lines[0].drift).toBeLessThan(0.2);
     expect(row.contacts).toEqual([]);
-    expect(verify(k, part, { deadline: Infinity }).ok).toBe(true);
+    expect(part.lines.rope.allow).toEqual(["drum", "pulley"]);
+    expect(part.verify.expect._view.lineContacts).toBe(0);
+    expect(rope.contact).toBeFalsy();
+    const v = verify(k, part, { deadline: Infinity });
+    expect(v.ok).toBe(true);
+    const gate = v.cases[0].checks.find((c) => c.metric === "lineContacts");
+    expect(gate).toMatchObject({ status: "pass", actual: 0 });
   });
 });

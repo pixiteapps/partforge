@@ -6,12 +6,18 @@ const source = (lines) => ({ lineInfo: () => ({ kind: "partforge.lines", lines }
 
 describe("normalizeLines", () => {
   it("defaults line to the key and views to null", () => {
-    expect(normalizeLines({ lines: { rope: { on: "drive" } } })).toEqual([{ name: "rope", on: "drive", line: "rope", views: null, display: null }]);
+    expect(normalizeLines({ lines: { rope: { on: "drive" } } })).toEqual([{ name: "rope", on: "drive", line: "rope", views: null, display: null, clearance: 0, allow: [] }]);
   });
   it("keeps declaration order and explicit line/views", () => {
     const r = normalizeLines({ lines: { a: { on: "x", line: "b", views: ["assembly"] }, c: { on: "y" } } });
     expect(r.map((e) => e.name)).toEqual(["a", "c"]);
-    expect(r[0]).toEqual({ name: "a", on: "x", line: "b", views: ["assembly"], display: null });
+    expect(r[0]).toEqual({ name: "a", on: "x", line: "b", views: ["assembly"], display: null, clearance: 0, allow: [] });
+  });
+  it("reads clearance and allow, and falls back on bad values", () => {
+    const r = normalizeLines({ lines: { a: { on: "x", clearance: 0.5, allow: ["drum"] }, b: { on: "x", clearance: -1, allow: "drum" }, c: { on: "x", clearance: NaN, allow: ["a", 3] } } });
+    expect(r[0]).toMatchObject({ clearance: 0.5, allow: ["drum"] });
+    expect(r[1]).toMatchObject({ clearance: 0, allow: [] });
+    expect(r[2]).toMatchObject({ clearance: 0, allow: ["a"] });
   });
   it("drops malformed entries and tolerates no block", () => {
     expect(normalizeLines({ lines: { a: 3, b: null, c: {}, d: { on: "x" } } }).map((e) => e.name)).toEqual(["d"]);
@@ -40,7 +46,7 @@ describe("readLine", () => {
   it("throws a named error", () => {
     const decl = { name: "rope", on: "drive", line: "rope", views: null };
     expect(() => readLine({}, decl)).toThrow(/line "rope": derive\(\)\.drive is not a line source/);
-    expect(() => readLine({ drive: source({ a }) }, { ...decl, line: "x" })).toThrow(/has no line "x"/);
+    expect(() => readLine({ drive: source({ a }) }, { ...decl, line: "x" })).toThrow(/has no line "x" \(it has: "a"\)$/);
     expect(() => readLine({ drive: source({ rope: { mode: "taut", d: 1, points: [] } }) }, decl)).toThrow(/line "rope": .* has no length/);
   });
   it("reads only the source's own lines, never a prototype key", () => {

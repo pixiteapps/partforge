@@ -8,6 +8,7 @@ import { measure } from "../src/framework/oracle/measure.js";
 import { runSweeps } from "../src/framework/oracle/sweep.js";
 import { concentricCapstan, slackCapstan, staticSlackCapstan, make } from "./fixtures/capstan-fixtures.js";
 import { collideBar } from "./fixtures/collide-bar.js";
+import { lineContactsPart } from "./fixtures/line-contacts-fixture.js";
 
 let k;
 beforeAll(async () => { k = await bootManifoldKernel(); });
@@ -177,5 +178,52 @@ describe("one unreadable line among several", () => {
       expect(c.message, metric).toMatch(/^not evaluated — line "cable" could not be read along sweep "drive" \(at [\d.]+\): snapped$/);
     }
     expect(v.ok).toBe(null);
+  });
+});
+
+describe("lineContacts", () => {
+  const gate = (part) => gateOf(run({ ...part, verify: { ...part.verify, expect: { _view: { lineContacts: "0" } } } }), "lineContacts");
+  it("passes when the post stands clear", () => {
+    expect(gate(lineContactsPart({ postIn: 0 }))).toMatchObject({ status: "pass", actual: 0 });
+  });
+  it("fails naming the line and the piece, with pattern, hint and location", () => {
+    const c = gate(lineContactsPart({ postIn: 1 }));
+    expect(c).toMatchObject({ status: "fail", actual: 1, pattern: "line-contacts", hint: VIEW_METRICS.lineContacts.hint });
+    expect(c.note).toContain('"rope"');
+    expect(c.note).toContain('"post"');
+    expect(c.location).toHaveLength(3);
+  });
+  it("fails naming the drum when it is not allowed", () => {
+    const c = gate(lineContactsPart({ postIn: 0, allow: [] }));
+    expect(c.status).toBe("fail");
+    expect(c.note).toContain('"drum"');
+  });
+  it("is withheld when the line's source cannot be read", () => {
+    const part = lineContactsPart({ postIn: 0 });
+    const v = run({ ...part, lines: { rope: { ...part.lines.rope, on: "nope" } }, verify: { ...part.verify, expect: { _view: { lineContacts: "0" } } } });
+    expect(gateOf(v, "lineContacts")).toMatchObject({ status: "skip", unevaluated: true });
+    expect(v.ok).toBe(null);
+  });
+  it("is a plain skip with no lines", () => {
+    const { lines: _l, ...noLines } = lineContactsPart();
+    expect(gate(noLines)).toMatchObject({ status: "skip", message: VIEW_METRICS.lineContacts.skipMessage });
+  });
+  it("withholds on an unread clearance unless a contact is known", () => {
+    const m = VIEW_METRICS.lineContacts;
+    const unread = { lines: [{ name: "rope", clearanceError: "timeout" }] };
+    expect(m.extract(unread)).toBe(null);
+    expect(m.withheld(unread)).toBe("not evaluated — a line's clearance could not be read: timeout");
+    const known = { lines: [{ name: "rope", clearance: { b: "post", distance: 0, at: [1, 2, 3] }, contact: true }, { name: "x", clearanceError: "timeout" }] };
+    expect(m.extract(known)).toBe(1);
+    expect(m.withheld(known)).toBe(null);
+    const row = { lines: [{ name: "rope" }], sweeps: [{ name: "d", lines: [{ name: "rope", contacts: [{ b: "post", at: [0, 0, 0], value: 3 }, { b: "post", at: [0, 0, 1], value: 4 }, { b: "drum", at: [0, 0, 2], value: 5 }], clearanceError: "timeout" }] }] };
+    expect(m.extract(row)).toBe(2);
+  });
+  // (the seed here is measured with pair distances: jobs.js's real quick lap, gaps: false,
+  // reads no clearance and withholds the gate — test/measure-line-clearance.test.js)
+  it("is evaluated from the pose alone on a seed measured without sweeps", () => {
+    const part = lineContactsPart({ postIn: 1 });
+    const c = gateOf(run({ ...part, verify: { ...part.verify, expect: { _view: { lineContacts: "0" } } } }, true), "lineContacts");
+    expect(c).toMatchObject({ status: "fail", actual: 1 });
   });
 });

@@ -85,8 +85,8 @@ Pure, DOM-free, three-free, worker-safe. Five small modules.
   the core never knows which helper made them.
 - `taut.js`: the taut solver. Free spans are straight tangents; wraps are arcs or
   helices on drums. Closed form when consecutive drums are coplanar or have parallel
-  axes (the helix takes up the axial offset). A skew pair is solved by iterating the
-  entry and exit angles to the shortest path; that case is phase 3.
+  axes (the helix takes up the axial offset). A skew pair is solved numerically, span by span
+  (phase 3c; "Phase 3c as built" says how, and why not by iterating the angles).
 - `slack.js`: the slack solver (phase 4). A fixed-length centerline between two
   anchored tangents, discretised into N segments and relaxed to minimum bending
   energy with `solve/dls.js`. Planar first (a hinge's service loop lies in the
@@ -263,7 +263,7 @@ Each phase is one PR with its own version bump.
 | 0 | Reference forges for rope and cable hardware | no framework code |
 | 1 | `lines/` core (elements, taut closed form, report), `capstan()` in mechanisms, report through a probe, `src/parts/capstan-joint.js`, guide section, types, tests | `lines/`, `domains/mechanisms/`, docs, `types/mechanisms.d.ts` |
 | 2 | `lines` block, `measure().lines`, sweep rows' `lines`, `lineDrift` and `lineBend` gates, lint `line-unswept`, CLI line | `oracle/measure.js`, `oracle/sweep.js`, `verify-metrics.js`, `lint/`, `bin/cli.js`; re-record `test/verify-golden.test.js` |
-| 3 (split 3a/3b/3c) | Tube mesh, viewer drawing, pose-frame re-mesh, captures; live readout and limit tint; cached-preview support (tube in the GLB, re-solve while posing); skew-axis taut solve; `lineContacts` | `lines/tube.js`, `viewer.js`, `mount.js`, `pose/drag-readout.js`, `gltf/encode-preview.js`, `mount-preview.js`, `preview-pose.js`, `collide/world.js` |
+| 3 (split 3a/3b/3c) | Tube mesh, viewer drawing, pose-frame re-mesh, captures; live readout and limit tint; cached-preview support (tube in the GLB, re-solve while posing); skew-axis taut solve; `lineContacts` | `lines/tube.js`, `viewer.js`, `mount.js`, `pose/drag-readout.js`, `gltf/encode-preview.js`, `mount-preview.js`, `preview-pose.js`, `collide/world.js`; 3c: `lines/line.js`, `src/lines.js`, `oracle/line-contacts.js` |
 | 4 | `partforge/wiring`: `harness`, fixed segments, planar `slack.js`, the three crossing helpers, its lint rules, `src/parts/cable-arm.js` | `domains/wiring/`, `lines/slack.js`, registry, `package.json` exports |
 | 5 | Out-of-plane slack, bundles, cut list in the kit | `lines/slack.js`, `export/kit/` |
 
@@ -271,7 +271,7 @@ Phase 1 as built (0.218.0): `lines/taut.js` (open and closed lines, parallel axe
 `lines/materials.js` (one sourced preset, `uhmwpe`), `capstan()` with `lineInfo()` and
 `report()`, the guide section, types and tests. Left for its own PR: the reference
 part `src/parts/capstan-joint.js`, and a public `partforge/lines` entry for
-`line()` (the solver is internal until a second caller needs it).
+`line()` (the solver is internal until a second caller needs it; phase 3c ships it).
 
 Phase 2 as built (0.218.0): the top-level `lines` block (`{ <name>: { on, line?, views? } }`,
 read by `lines/read.js`); `measure().lines` at the pose and each sweep row's `lines` with
@@ -315,7 +315,7 @@ Phase 3a as built (0.218.0): a readable line is drawn as a tube. `lines/tube.js`
 `lineDriftBound`) are pure. The live viewer draws it (`line-scene.js`), mount re-meshes it on
 every param change, `partforge render` draws it, and a pose drag shows each line's length and
 drift in the readout and tints a line past its limit. Dev page `capstan-joint.html`. Still to
-come: 3b (the cached preview) and 3c (skew-axis taut solve, `lineContacts`). Deviations:
+come then: 3b (the cached preview, below) and 3c (skew-axis taut solve, `lineContacts`; see "Phase 3c as built"). Deviations:
 
 - A line's `display: { color }` is a 0xRRGGBB integer, the same as a sub-part's
   `display.color`, not a CSS string. Lint `line-bad-source` requires an integer 0..0xffffff.
@@ -349,6 +349,89 @@ part. Deviations and details:
   vertices.
 - `captureView`'s line payloads now carry `edges: []`, so thumbnails draw no outline at the
   tube's end caps (the gap 3a parked).
+
+Phase 3c as built (0.219.0): a taut line runs over drums on any axes, a part can route one
+with `line()`, and the checker reads and gates a line's clearance to the pieces. The plan's
+eight decisions, as built:
+
+1. **Tangent on a skew pair.** A rope sits in each drum's groove, so a span leaves a drum
+   tangent to the drum's circle seen along THAT drum's axis and may lean out of the drum's
+   plane (the fleet). At a contact point P with radial unit `r` and the span's other end Q,
+   `(Q - P) . r = 0`. This is the rule the parallel solver already used. The literal shortest
+   path is not used: with fixed groove planes it has no stationary point once a span has
+   fleet. The parallel closed form is unchanged bit for bit; the threshold is the same
+   (|cos| within 1e-9 of 1, so tilts under about 4.5e-5 rad are solved as parallel).
+2. **Axial position.** A drum's `w` is measured along its OWN axis when the line has any
+   non-parallel pair, along the first drum's axis otherwise. `lead` and `turns` work per drum.
+3. **Fleet** is reported at each end: `fleet` is the larger, and every span (parallel lines
+   too, where they are equal) gains `fleetFrom` and `fleetTo`.
+4. **`partforge/lines`.** `line({ rope, through, closed?, name? })` returns `{ lineInfo, report,
+   handleInfo }` and is published as a core entry, not a domain (a domain may not import
+   another, and phase 4's wiring needs the same core). `LINE_ROPE_MATERIALS` lists the rope
+   presets. It places and drives nothing.
+5. **Which pieces a line may touch.** A `lines` entry gains `clearance` (mm, default 0) and
+   `allow` (sub-part names the line runs on). The pieces checked are every sub-part of the
+   view with a mesh, `reference` and `exportable: false` ones included, less `allow`. A
+   piece is in contact when the tube's surface is within `max(clearance, CONTACT_EPS)`, which
+   is 0.001 mm at clearance 0. A drum left out of `allow` reads as a contact.
+6. **Where contacts are read.** At the measured pose (`measure().lines[i].clearance` is
+   `{ b, distance, at }`, with `contact: boolean` beside it) and at the 33 even sweep samples
+   (`minClearance`, `contacts`, `clearanceSamples`, and `contactsCapped` past 8). There is no
+   refinement between samples. The pose reading keeps the nearest piece only. A tube
+   wholly inside a piece reads a positive gap (the distance is between surfaces). A sweep that
+   rebuilds geometry checks the line against the rebuilt meshes at its rebuild steps.
+7. **Budget.** The clearance walks run after every sweep row's length readings, in a second
+   pass, on their own budget, `LINE_CLEARANCE_BUDGET_MS` (2000 ms), with the same hard end as
+   the length budget (`LINE_SWEEP_BUDGET_MS`), so clearance work never times a length reading
+   out. A walk the budget stops carries `clearanceError: "timeout"` (what it read stays). `clearanceError` withholds `lineContacts` unless a contact was already found,
+   which then fails the gate.
+8. **Closed loops that are not flat.** `tubeMesh` spreads the parallel-transport holonomy
+   over the rings of a closed loop, so the last ring meets the first without a twist.
+
+Deviations from the plan, and details:
+
+- **The skew solver is not an iteration over the whole line.** The plan's section 1 and the
+  first draft iterated entry and exit angles together (Gauss-Seidel). It refused lines that
+  have an answer, and it oscillated on others. `solveSkew` instead solves each drum-to-drum
+  span on its own: its one unknown is the angle it leaves the first drum, scanned at 0.5
+  degree steps, each sign change refined by bisection (a bisection that does not close is a
+  jump of a leaded drum's wrap past a whole turn, not a root), with a search of the residual's
+  dips and of nearly-reachable windows between samples. An anchor-to-drum span is closed
+  form. When a pair has several groove-tangent spans, the solver keeps the combination whose
+  WHOLE line (spans plus wraps) is shortest, which a per-span choice cannot see. It is
+  stateless. A `lead` couples spans only through the next drum's entry, so an open line is
+  exact in one pass and a loop sweeps until no angle moves more than `TAUT_TOL_DEG`;
+  `TAUT_MAX_ITER` bounds every closed loop's sweeps; only a lead makes more than two.
+- **Known limits (the solver's header comment).** A window of reachable angles narrower than
+  a scan step can be missed when the sampled shortfall does not point to it. The shortest
+  line is genuinely discontinuous where a pair's spans are born (a fold), where a window
+  opens and where a wrap passes a whole turn, which shows as a jump in `lineDrift`. The
+  search over combinations grows with the number of multi-root spans. A skew span costs about
+  a millisecond a solve, so a sweep pays that 33 times a line. An explicit `w` on a drum whose
+  axis is reversed and nearly parallel to the first drum's changes meaning across the parallel
+  threshold (along the first drum's axis on the parallel path, along its own on the skew path),
+  so the length jumps there: give an explicit `w` only with axes pointing the same way, or keep
+  such drums clearly skew.
+- **Refusals** are `SpecError`s naming the pair (`through[i] to through[j]: no tangent between
+  these two elements (...)`): an anchor inside a drum's circle along its axis, no reachable
+  exit angle, or no groove-tangent span.
+- **The gate expression is `lineContacts: 0`**, a bare value. The plan's `"==0"` is not a form
+  the assertion DSL accepts.
+- **`lineContacts` has no message hook**, so the failing gate names the line and the piece in
+  its `note` (`line "rope" touches piece "post"`), and the sweeps line says `rope touches
+  post at 41.5`. Measure's `lines:` line says `clear 3.20mm of post`.
+- **Lint.** `line-bad-source` also checks `clearance` (a number of at least 0), `allow` (an
+  array of names) and that each name is a sub-part. `line-unchecked-contacts` (a warning) fires
+  for a line that shows in a view holding an exportable sub-part it does not `allow`, when the
+  part declares `verify.sweeps` and no `lineContacts` expectation. `capstan-joint.js` now
+  allows `drum` and `pulley` and gates `lineContacts: 0`; its golden gains that one check.
+- **The contact code stays out of lint's and the worker's eager closure.**
+  `oracle/line-contacts.js` reaches the BVH through `collide/world.js` and is imported only
+  from `oracle/measure.js` and `oracle/sweep.js`. It builds a small world per query (the tube
+  first, the caller's piece indexes borrowed) and frees it.
+- **Out of scope, as planned.** `capstan()` still requires parallel axes. A drag does not
+  stop at a line and the viewer draws no contact tint (section 5). Still to come: phase 4
+  (`partforge/wiring`, slack lines) and phase 5.
 
 Phase 1 is useful by itself: it answers the capstan joint's design questions at one
 pose and, through a probe sampled by the part, over a range.

@@ -244,6 +244,8 @@ shortest. `lineBend` gates the bend ratio against a rope maker's minimum. Lint w
 `line-unswept` for a rope that moves with a param no sweep covers. The full reference is
 `docs/AUTHORING-PARTS.md`, "Lines". The viewer and `partforge render` draw the rope as a tube; give the entry `display: { color }` to colour it. See "Lines" in the guide.
 
+The helper keeps its drums on parallel axes. For a rope over drums at any angle to each other (an idler turned off the drum's axis, say), use `line()` from `partforge/lines`; it makes the same `lineInfo()` and `report()`, so the part's `lines` block reads it the same way. A `lines` entry's `clearance` and `allow` check the rope against the other pieces (`lineContacts`): list the drum and pulley in `allow`, as `src/parts/capstan-joint.js` does. See "Lines" in the guide.
+
 ## `rack({ pinion, direction, name? })`
 
 ```js

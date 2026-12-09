@@ -682,6 +682,11 @@ export interface ViewExpectations {
    * at the measured pose and along the declared sweeps — e.g. `">=12"`. A gate.
    */
   lineBend?: Expectation;
+  /**
+   * How many (line, piece) pairs have a declared line within its `clearance` of a piece it
+   * does not `allow`, at the measured pose and along the declared sweeps — e.g. `0`. A gate.
+   */
+  lineContacts?: Expectation;
   centerOfMass?: Expectation;
   /** The axis-aligned corners: `{ min: ">=[x,y,z]", max: "<=[x,y,z]" }`, as `measure` reports `bounds`. */
   bounds?: BoundsExpectation;
@@ -1118,6 +1123,10 @@ export interface LineDecl {
   on: string;
   line?: string;
   views?: string[];
+  /** How close (mm, at least 0, default 0) the line may come to a piece before it counts as touching. */
+  clearance?: number;
+  /** Sub-parts the line may touch (the pieces it runs on), by their keys of `parts`. */
+  allow?: string[];
   /** How the line is drawn. `color` is a 0xRRGGBB integer, like a sub-part's `display.color`. */
   display?: { color?: number };
 }

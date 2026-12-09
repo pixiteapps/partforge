@@ -32,15 +32,56 @@ function rotate(v, k, c, s) {
  * points gives empty arrays.
  */
 export function tubeMesh(points, { radius, sides = LINE_TUBE_SIDES, closed = false } = {}) {
+  const pts = cleanPoints(points, closed);
+  const n = pts.length;
+  if (n < 2 || !(radius > 0)) return EMPTY();
+  const loop = closed && n >= 3;
+  const { tan, frames } = frameSet(pts, loop);
+  return buildTube(pts, tan, frames, radius, sides, loop);
+}
+
+/**
+ * The twist left at the seam of the closed tube `tubeMesh` draws, in radians: how far the seam
+ * step (the last ring carried to the first point) differs from every other step. Each step of
+ * the drawn frames is parallel transport plus the spread turn `holonomy / n`, so the seam step
+ * should be that too. A tube that closes cleanly reads 0; 0 for anything that is not a loop.
+ */
+export function seamTwist(points, { closed = false } = {}) {
+  const pts = cleanPoints(points, closed);
+  const n = pts.length;
+  if (!(closed && n >= 3)) return 0;
+  const { tan, frames, holonomy } = frameSet(pts, true);
+  // frames[n - 1] already carries holonomy * (n - 1) / n of the spread turn; one more ordinary
+  // step (carry, then turn by holonomy / n) should land exactly on frame 0
+  const next = carry(frames[n - 1], tan[n - 1], tan[0]);
+  const a = holonomy / n;
+  return signedAngle(rotate(next, tan[0], Math.cos(a), Math.sin(a)), frames[0], tan[0]);
+}
+
+function cleanPoints(points, closed) {
   const pts = [];
   for (const q of points ?? []) {
     if (!Array.isArray(q) || q.length < 3 || !q.every(Number.isFinite)) continue;
     if (!pts.length || len(sub(q, pts[pts.length - 1])) > DUP_EPS) pts.push([q[0], q[1], q[2]]);
   }
   if (closed && pts.length > 2 && len(sub(pts[0], pts[pts.length - 1])) <= DUP_EPS) pts.pop();
+  return pts;
+}
+
+/** Carry unit normal `u` from tangent `a` to tangent `b`: rotate by the turn, re-orthogonalise. */
+function carry(u, a, b) {
+  const ax = cross(a, b), s = len(ax), c = dot(a, b);
+  if (s > 1e-12) u = rotate(u, scale(ax, 1 / s), c, s);
+  // re-orthogonalise against drift
+  return unit([0, 1, 2].map((k) => u[k] - b[k] * dot(u, b)));
+}
+
+/** The signed angle from `a` to `b` about unit axis `t` (both normal to it). */
+const signedAngle = (a, b, t) => Math.atan2(dot(cross(a, b), t), dot(a, b));
+
+/** Tangents and parallel-transport frames of a cleaned point list (`loop`: closed, n >= 3). */
+function frameSet(pts, loop) {
   const n = pts.length;
-  if (n < 2 || !(radius > 0)) return EMPTY();
-  const loop = closed && n >= 3;
 
   // tangent at each point: the segment's for an end of an open line, else the neighbours' mean
   const seg = [];
@@ -61,14 +102,30 @@ export function tubeMesh(points, { radius, sides = LINE_TUBE_SIDES, closed = fal
   let u = unit(cross(helper, t0));
   frames.push(u);
   for (let i = 1; i < n; i++) {
-    const a = tan[i - 1], b = tan[i];
-    const ax = cross(a, b), s = len(ax), c = dot(a, b);
-    if (s > 1e-12) u = rotate(u, scale(ax, 1 / s), c, s);
-    // re-orthogonalise against drift
-    u = unit([0, 1, 2].map((k) => u[k] - b[k] * dot(u, b)));
+    u = carry(u, tan[i - 1], tan[i]);
     frames.push(u);
   }
 
+  // a loop that is not flat comes back to ring 0 turned about its tangent (the holonomy): spread
+  // that turn evenly over the rings so the seam closes without a twist. Flat loops and open
+  // lines are left exactly as transported.
+  let holonomy = 0;
+  if (loop) {
+    const back = carry(frames[n - 1], tan[n - 1], tan[0]);
+    const turn = signedAngle(back, frames[0], tan[0]);
+    if (Math.abs(turn) > 1e-12) {
+      holonomy = turn;
+      for (let i = 1; i < n; i++) {
+        const a = (turn * i) / n;
+        frames[i] = rotate(frames[i], tan[i], Math.cos(a), Math.sin(a));
+      }
+    }
+  }
+  return { tan, frames, holonomy };
+}
+
+function buildTube(pts, tan, frames, radius, sides, loop) {
+  const n = pts.length;
   const ringCount = n;
   const capVerts = loop ? 0 : 2 * (sides + 1);
   const total = ringCount * sides + capVerts;

@@ -797,11 +797,13 @@ the installed package, so let the publish finish before bumping the dep there.
   `docs/superpowers/specs/2026-11-20-lines-rope-and-cable-design.md`): flexible lines
   routed over elements, shared by domains because a domain may not import another.
   `taut.js` (`solveTaut`: a rope pulled tight over anchors and drums, open or `closed`,
-  closed form for parallel axes; lengths, wraps, fleet angles and the sampled centreline)
+  closed form for parallel axes and, since 0.219.0, `solveSkew` for any other; lengths, wraps, fleet angles and the sampled centreline)
   and `materials.js` (rope presets, every value sourced in a comment; explicit numbers
   win and an unknown material throws). Pure and worker-safe: it imports `geometry/errors.js`
-  and nothing else, never a domain (`test/lines-taut.test.js`). Its one caller so far is
-  `domains/mechanisms/capstan.js`. A line is recognised by plain data,
+  and nothing else, never a domain (`test/lines-taut.test.js`). Its callers are
+  `domains/mechanisms/capstan.js` (parallel axes only) and `line.js` (`line()`, published as
+  `partforge/lines` from `src/lines.js`: a core entry, not a domain; it imports only `taut.js`,
+  `materials.js` and `geometry/errors.js`). A line is recognised by plain data,
   `lineInfo().kind === "partforge.lines"`. Phase 2 reads it: `read.js` (`normalizeLines`,
   `linesInView`, `readLine`; pure, imports only the error type) reads a part's top-level
   `lines` block (`{ <name>: { on, line?, views? } }`, `on` a derive key), and
@@ -830,8 +832,39 @@ the installed package, so let the publish finish before bumping the dep there.
   `line:<name>` node (encoder version 8, extras `partforgeLine`), the decoder returns it in
   `lines`, never as a sub-part, and `mountPreview` draws the file's still tube without the part
   and, with it, re-solves every line from derive at its params on each write and each frame of
-  the baked animation (the player's `onApply`), with the drag readout and tints. Still to come:
-  3c (skew-axis taut solve, `lineContacts`).
+  the baked animation (the player's `onApply`), with the drag readout and tints. Phase 3c (0.219.0): drums on any axes.
+  `solveSkew` (in `taut.js`; the parallel closed form is untouched, bit for bit) solves each
+  drum-to-drum span on its own by scanning the angle it leaves the first drum and bisecting
+  sign changes (plus dips and nearly-reachable windows), keeps the combination of a pair's
+  groove-tangent spans whose WHOLE line is shortest, and is stateless; a `lead` is swept for
+  a loop at most `TAUT_MAX_ITER` times. That choice jumps where spans are born or a wrap
+  passes a whole turn (the header comment lists the limits), and a `w` is along each drum's own
+  axis. `tube.js` spreads a closed loop's holonomy over its rings, so the seam has no twist
+  (`seamTwist`). A `lines` entry also takes `clearance` and `allow` (`normalizeLines`);
+  `oracle/line-contacts.js` reads the tube against the view's pieces (every in-view sub-part
+  with a mesh, `reference` and `exportable: false` included, less `allow`) through
+  `collide/world.js`, at the pose (`measure().lines[i].clearance`, `contact`) and at the 33
+  sweep samples (`minClearance`, `contacts`, `clearanceSamples`; `runSweeps` runs these
+  clearance walks after every row's length readings, on their own `LINE_CLEARANCE_BUDGET_MS`
+  with the length budget's end, so they never starve a length reading, and frees the pieces
+  kept for them in its `finally`); it is imported only from
+  `oracle/measure.js` and `oracle/sweep.js`, never from lint or the worker's eager closure.
+  The core `lineContacts` gate counts the (line, piece) pairs in contact (`lineContacts: 0`,
+  a bare value: the assertion DSL has no `"==0"`); a `clearanceError` withholds it unless a
+  contact is already known. The pose reading is skipped on the quick lap (`gaps: false`: the
+  line keeps no `clearance` and no `clearanceError`, and the gate is withheld) and otherwise
+  runs on its own `LINE_CLEARANCE_BUDGET_MS` on measure's clock, each piece indexed once per
+  call (JS BVHs) and freed on every path; a spent budget is `clearanceError: "timeout"`. The
+  budget is checked between samples and between pieces, so one heavy sample can overrun it,
+  and a `lineContacts` verdict near the budget can differ with machine load (withheld, never
+  wrongly passed). Lint `line-unchecked-contacts` warns when the part declares `verify.sweeps`,
+  a line shares a view with a piece it does not `allow`, and no `verify.expect._view.lineContacts`
+  (function-form `expect` resolved) gates it. The contact tube is the
+  12-flat tube at `contactRadius(d)`, its flats on the rope's surface, so a gap reads at most
+  3.5% of the rope's radius too small and never too large. Known limits: the pose reading keeps the nearest
+  piece only, a tube wholly inside a piece reads a positive gap, nothing is read between
+  samples, a drag does not stop at a line and the viewer draws no contact tint. Still to
+  come: phase 4 (`partforge/wiring`, slack lines) and phase 5.
 - **`src/framework/solve/`** + **`src/framework/pose/`** - inverse kinematics
   outside the domain (spec `docs/superpowers/specs/2026-10-30-inverse-kinematics-design.md`).
   `solve/dls.js` is the pure damped-least-squares core, shared by the kinematics

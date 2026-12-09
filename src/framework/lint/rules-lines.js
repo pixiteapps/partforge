@@ -4,7 +4,7 @@
 // block: what cannot be read is reported, or skipped.
 import { err, warn } from "./finding.js";
 import { normalizeLines, readLine } from "../lines/read.js";
-import { resolveParams } from "../part-model.js";
+import { viewSubParts, resolveParams } from "../part-model.js";
 import { rangesOf } from "../pose/param-solve.js";
 import { continuousKeys, coveredParams, readSweeps } from "../collide/motion-coverage.js";
 
@@ -16,7 +16,7 @@ const POINT_EPS = 1e-6;
 // Where along each continuous control's range a param is sampled (fractions of the range).
 const SAMPLES = [0, 0.5, 1];
 
-const BLOCK_SHAPE = "Declare each line as `lines: { rope: { on: \"drive\" } }`: `on` names a key of `derive`'s output whose value has `lineInfo()` (a `capstan` from `partforge/mechanisms`), `line` picks one of its lines (default: the entry's own name), `views` (optional) lists the views it shows in, and `display: { color: 0xRRGGBB }` (optional) sets its colour.";
+const BLOCK_SHAPE = "Declare each line as `lines: { rope: { on: \"drive\" } }`: `on` names a key of `derive`'s output whose value has `lineInfo()` (a `capstan` from `partforge/mechanisms`, or a `line()` from `partforge/lines`), `line` picks one of its lines (default: the entry's own name), `views` (optional) lists the views it shows in, `display: { color: 0xRRGGBB }` (optional) sets its colour, `clearance` (optional, mm, default 0) is how close it may come to a piece, and `allow` (optional) lists the sub-parts it runs on (a drum, a pulley), which its clearance ignores.";
 
 const show = (v) => (typeof v === "string" ? JSON.stringify(v) : JSON.stringify(v) ?? String(v));
 
@@ -72,6 +72,22 @@ function badSource({ part, d, deriveError }) {
     if (isPlainObject(part?.parts) && Object.hasOwn(part.parts, `line:${name}`)) {
       out.push(err("line-bad-source", `lines.${name} is drawn as a mesh named "line:${name}", the name of a sub-part`,
         `Rename the line or the sub-part "line:${name}": a line's tube takes the name \`line:<its name>\` in the viewer and in a preview file, where a second mesh of that name makes \`exportPreview()\` throw.`, path));
+    }
+    if (e.clearance !== undefined && !(isNum(e.clearance) && e.clearance >= 0)) {
+      out.push(err("line-bad-source", `lines.${name}.clearance is ${show(e.clearance)}, not a number of at least 0`,
+        "`clearance` (optional, mm) is how close the rope may come to a piece before it counts as touching: a finite number from 0 up, e.g. `clearance: 0.5`; leave it out for 0.", path));
+    }
+    if (e.allow !== undefined) {
+      if (!Array.isArray(e.allow) || e.allow.some((a) => typeof a !== "string")) {
+        out.push(err("line-bad-source", `lines.${name}.allow is not an array of sub-part names`,
+          "`allow` (optional) lists the sub-parts the line may touch, by their keys of `parts`: `allow: [\"drum\", \"pulley\"]`.", path));
+      } else if (isPlainObject(part?.parts)) {
+        for (const a of e.allow) {
+          if (Object.hasOwn(part.parts, a)) continue;
+          out.push(err("line-bad-source", `lines.${name}.allow names ${show(a)}, which is not a sub-part of the part`,
+            `Every name in a line's \`allow\` must be a key of \`parts\` (${Object.keys(part.parts).map((x) => JSON.stringify(x)).join(", ") || "none declared"}); fix the spelling or remove it.`, path));
+        }
+      }
     }
     // a derive that throws is derive-throws' to report: d is then {} and every source reads as missing
     if (deriveError) continue;
@@ -146,8 +162,39 @@ function unswept({ part, p, d, deriveError }) {
   return out;
 }
 
+function unchecked({ part, p, resolveExpectOnce }) {
+  if (!isPlainObject(part?.views) || !isPlainObject(part?.parts)) return [];
+  const lines = normalizeLines(part);
+  if (!lines.length) return [];
+  const sweeps = part.verify?.sweeps;
+  if (!isPlainObject(sweeps) || !Object.keys(sweeps).length) return [];
+  // a function-form expect is resolved as verify resolves it (a throw is verify-expect-throws');
+  // a null or undefined lineContacts gates nothing
+  const { expect } = resolveExpectOnce?.() ?? { expect: part.verify?.expect };
+  if (isPlainObject(expect) && isPlainObject(expect._view) && expect._view.lineContacts != null) return [];
+  const out = [];
+  for (const decl of lines) {
+    const others = [];
+    for (const view of Object.keys(part.views)) {
+      if (decl.views != null && !decl.views.includes(view)) continue;
+      let names = [];
+      // every in-view sub-part, reference and non-exportable ones too, as the oracle reads
+      try { names = viewSubParts(part, view, p); } catch { /* skipped */ }
+      for (const n of names) if (!decl.allow.includes(n) && !others.includes(n)) others.push(n);
+    }
+    if (!others.length) continue;
+    out.push(warn("line-unchecked-contacts",
+      `line "${decl.name}" runs among ${others.map((n) => JSON.stringify(n)).join(", ")} and no \`lineContacts\` expectation checks that it clears them`,
+      "Add verify.expect._view: { lineContacts: 0 } so a rope that touches a piece it does not run on fails verify. List the pieces the line runs on (a drum, a pulley) in the line's `allow` so they do not count.",
+      "verify.expect._view"));
+  }
+  return out;
+}
+
 export const LINE_RULES = [
   { id: "line-bad-source", run: badSource },
   // A warning, never an error: a moving line with no sweep is unchecked, not broken.
   { id: "line-unswept", run: unswept },
+  // Also a warning: a line among other pieces with sweeps declared, but nothing gating its contacts.
+  { id: "line-unchecked-contacts", run: unchecked },
 ];
