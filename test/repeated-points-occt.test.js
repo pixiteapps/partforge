@@ -1,5 +1,6 @@
 import { beforeAll, expect, test } from "vitest";
 import { bootOcctKernel } from "../src/testing.js";
+import { pathProfile } from "../src/framework/geometry/polygon.js";
 
 // OCCT and Manifold must not boot in the same process — hence this separate file.
 //
@@ -40,3 +41,25 @@ test("a repeated point exports as STEP", async () => {
 test("an outline with no repeat is unchanged", () => {
   expect(k.prism({ points: SQUARE, h: 5 }).volume()).toBeCloseTo(20, 6);
 });
+
+// The same repeat inside a curve contour ({ start, segments }): a line segment that
+// ends where it starts. Fonts carry them — the bundled Roboto's "s" has eleven,
+// and "( ) , . 2 5 G S U c ~" have some too — so cut lettering previewed and then
+// failed its STEP download (cloud feedback #298, "Designed by Todd Gest").
+test("a curve contour with a zero-length line builds", () => {
+  const contour = pathProfile([-1, -1]).lineTo([1, -1]).lineTo([1, -1])
+    .cubicTo([1, 1], [1.5, -0.5], [1.5, 0.5]).lineTo([-1, 1]).close();
+  const plain = pathProfile([-1, -1]).lineTo([1, -1])
+    .cubicTo([1, 1], [1.5, -0.5], [1.5, 0.5]).lineTo([-1, 1]).close();
+  const solid = k.extrude({ profile: contour, h: 5 });
+  expect(solid.volume()).toBeCloseTo(k.extrude({ profile: plain, h: 5 }).volume(), 6);
+});
+
+test("lettering with zero-length lines cuts and exports as STEP", async () => {
+  const plate = k.extrude({ profile: k.shape2d([[-20, -5], [20, -5], [20, 5], [-20, 5]]), h: 3 });
+  const letters = k.extrude({ profile: k.text2d("Gest", { size: 3 }), h: 1 }).translate([0, 0, 2.5]);
+  const solid = plate.cut(letters);
+  expect(solid.volume()).toBeLessThan(40 * 10 * 3);
+  const data = await k.toSTEP([{ name: "plate", solid }]);
+  expect(data.byteLength ?? data.length).toBeGreaterThan(1000);
+}, 60000);
