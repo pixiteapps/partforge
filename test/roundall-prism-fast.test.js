@@ -15,6 +15,10 @@ import Module from "manifold-3d";
 import { createManifoldKernel } from "../src/framework/geometry/manifold-backend.js";
 import { meshRoundAll, prismSection } from "../src/framework/geometry/mesh-roundall.js";
 import { meshVolume, bboxSize } from "../src/framework/oracle/mesh.js";
+import { exportEdgeFacts } from "../src/framework/oracle/export-edges.js";
+import { bootManifoldKernel } from "../src/testing/manifold.js";
+import { resolveParams } from "../src/framework/part-model.js";
+import { fontsFor } from "../src/framework/fonts.js";
 
 let wasm, k;
 beforeAll(async () => {
@@ -117,5 +121,36 @@ describe("the morphological contract survives the fast path", () => {
       .cut(k.cylinder({ d: 3, h: 4 }).at([10, 10, -1]))
       .roundAll({ r: 0.3 });
     expect(kept.genus()).toBe(1);
+  });
+});
+
+// The fast path's fillet can leave sub-micron sheets where its cutter tools meet a
+// concave arc of radius exactly r: sound in double, but some of their vertices
+// read out as the SAME float32 point and the exported file shares an edge three
+// ways. A concave margin keeps the arcs off that radius, and two repair passes
+// (mesh-collapse.js) clean what is left. The scott-label backing is the case that
+// shipped broken (cloud feedback #296).
+describe("roundAll exports a clean file", () => {
+  const badEdges = (solid) => {
+    const { positions, indices } = solid.toIndexedMesh();
+    const f = exportEdgeFacts(positions, indices);
+    return f.open + f.nonManifold;
+  };
+
+  it("on the scott-label backing and its variants", async () => {
+    const part = (await import("../src/parts/scott-label.js")).default;
+    const kp = await bootManifoldKernel({ quality: "print", fonts: fontsFor(part, part.defaults) });
+    for (const over of [{}, { text: "Hello" }, { border: 4 }, { border: 8 }, { text: "Kai", bold: 1, border: 6.5 }]) {
+      const { p, d } = resolveParams(part, over);
+      expect(badEdges(part.parts.backing.build(kp, p, d)), JSON.stringify(over)).toBe(0);
+    }
+  }, 120_000);
+
+  it("seals a gap up to 2·(1+margin)·r (the melt threshold stays 2r, tested above)", () => {
+    // a 0.65 mm slot at r 0.3: over 2r, under 2·1.1·r
+    const plate = () => k.box({ min: [0, 0, 0], max: [20, 20, 2] });
+    const slot = plate().cut(k.box({ min: [5, 9.675, -1], max: [15, 10.325, 3] })).roundAll({ r: 0.3 });
+    expect(slot.genus()).toBe(0);
+    expect(badEdges(slot)).toBe(0);
   });
 });
