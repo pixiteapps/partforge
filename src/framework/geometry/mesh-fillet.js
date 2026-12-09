@@ -47,6 +47,7 @@
 // Pure module: no DOM, no node:, no three — safe anywhere in the worker graph.
 import { sweepSeedFrame } from "./sweep.js";
 import { segsForSagitta } from "./circle-segs.js";
+import { exportEdgeFacts } from "./export-edges.js";
 
 export const TOL = 1e-4;            // selector / coplanarity tolerance (mm)
 const WELD = 1e6;            // vertex weld quantization (1/WELD mm grid)
@@ -2872,20 +2873,43 @@ function apply(k, solid, mode, magnitude, opts = {}, filled = false) {
     return onConvex.size > 0 && effective.every((ch) => ch.convex ||
       (ch.kind === "line" && onConvex.has(pivotKey(ch.a)) && onConvex.has(pivotKey(ch.b))));
   };
+  const cutFirst = () => {
+    if (mode === "fillet") patches = cornerPatches(k, effective, magnitude, segs, flankAt);
+    const cutters = [...effective, ...arcs].filter((ch) => ch.convex).flatMap(toolsFor);
+    cutters.push(...horns.map((h) => cornerHornTool(k, h, magnitude, segs, flankAt)));
+    cutters.push(...pivots.map((p) => reflexPivotTool(k, p, magnitude, mode, segs, pSegs)));
+    cutters.push(...patches);
+    let out = solid;
+    if (cutters.length) out = out.cutAll(cutters);
+    if (fillers.length) out = k.union([out, ...fillers]);
+    return out;
+  };
   if (fillFirst()) {
+    let filledOut = null;
     try {
-      return apply(k, k.union([solid, ...fillers]), mode, magnitude, opts, true);
+      filledOut = apply(k, k.union([solid, ...fillers]), mode, magnitude, opts, true);
     } catch (e) {
       if (!(e instanceof UnsupportedEdgeError)) throw e;
     }
+    // Fill-first is cleaner across the fuzz (46 bad export edges -> 3), but not on
+    // every outline: one (seed 7, shape 13, r = 1.5) left 3 where cut-first left none.
+    // So a fill-first result whose exported file would not be clean is checked against
+    // the cut-first one, and the cleaner of the two kept. This picks between two
+    // constructions; it repairs nothing. The check welds as the file does
+    // (export-edges.js) and costs one mesh read; the second build runs only for a
+    // dirty result.
+    if (filledOut) {
+      const bad = badExportEdges(filledOut);
+      if (bad === 0) return filledOut;
+      const cut = cutFirst();
+      return badExportEdges(cut) < bad ? cut : filledOut;
+    }
   }
-  if (mode === "fillet") patches = cornerPatches(k, effective, magnitude, segs, flankAt);
-  const cutters = [...effective, ...arcs].filter((ch) => ch.convex).flatMap(toolsFor);
-  cutters.push(...horns.map((h) => cornerHornTool(k, h, magnitude, segs, flankAt)));
-  cutters.push(...pivots.map((p) => reflexPivotTool(k, p, magnitude, mode, segs, pSegs)));
-  cutters.push(...patches);
-  let out = solid;
-  if (cutters.length) out = out.cutAll(cutters);
-  if (fillers.length) out = k.union([out, ...fillers]);
-  return out;
+  return cutFirst();
+}
+
+function badExportEdges(solid) {
+  const m = solid.toIndexedMesh();
+  const f = exportEdgeFacts(m.positions, m.indices);
+  return f.open + f.nonManifold;
 }

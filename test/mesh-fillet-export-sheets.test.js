@@ -82,3 +82,13 @@ describe("reflex corners export clean at print and preview", () => {
     });
   }
 });
+
+// Fill-first is not cleaner on every outline: on this one it left 3 non-manifold
+// export edges where cutting first left none (Codex's review of PR #400), so a dirty
+// fill-first result is checked against the cut-first one and the cleaner kept.
+it("a fill-first fillet that exports dirty falls back to cut-first", () => {
+  const profile = [[-8.697871819957621, 2.7375204912160904], [-8.697572577631933, -0.0494946890829634], [-10.791424745918565, -5.057359303967388], [-6.323058218602368, -5.755039016428421], [-2.2250220667494167, -9.200498072730493], [0.1643690423470026, -10.085524093193817], [3.874771863291225, -7.012880858830044], [7.899973626496516, -7.267379168139499], [6.638966005094805, -2.8521915253989345], [11.63128986355265, -1.8089099717887118], [7.125832084783387, 2.981525565049864], [6.6227412316597505, 5.265792179770547], [4.404153731908896, 10.379852133550326], [2.3126482166187596, 8.060202440865845], [-2.0150499507585806, 11.678631919470476], [-4.391286976317944, 7.452081929732708], [-5.854604057861795, 4.3180599191647335]];
+  const m = k.extrude({ profile, h: 5.463586671277881 }).fillet(1.5).toIndexedMesh();
+  const facts = exportEdgeFacts(m.positions, m.indices);
+  expect({ open: facts.open, nonManifold: facts.nonManifold }).toEqual({ open: 0, nonManifold: 0 });
+});
