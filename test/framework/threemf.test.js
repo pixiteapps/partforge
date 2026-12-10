@@ -227,3 +227,77 @@ test("meshTo3MF writes coordinates short when they sit on the 0.1 µm grid", () 
   ))["3D/3dmodel.model"]);
   expect(model).toContain('<vertex x="0" y="12.5" z="3.3"/>');
 });
+
+// A group is the pieces of one multi-colour print. Bambu Studio and OrcaSlicer
+// open the group as ONE object with a part per piece; PrusaSlicer opens every
+// piece as its own object, in place, each on its slot.
+const grouped = () => meshTo3MF([
+  { name: "wing_base", ...tri(), color: 0x2b1a10, group: "wing" },
+  { name: "body", ...tri(), color: 0x1c1410 },
+  { name: 'wing "orange" & <co>', ...tri(), color: 0xe8590c, group: "wing" },
+]);
+
+test("a group is one build item: a components object over its pieces' meshes", () => {
+  const files = unzipSync(new Uint8Array(grouped()));
+  const xml = strFromU8(files["3D/3dmodel.model"]);
+  expect((xml.match(/<object /g) || []).length).toBe(4);
+  expect(xml).toContain('<object id="4" type="model" name="wing"><components><component objectid="1"/><component objectid="3"/></components></object>');
+  // The group stands where its first piece does in the build order; its pieces are not items of their own.
+  expect(xml).toContain('<build><item objectid="4"/><item objectid="2"/></build>');
+  // Every mesh object still cites its own colour group.
+  expect(xml).toContain('<object id="1" type="model" name="wing_base" pid="1000" pindex="0">');
+  expect(xml).toContain('<object id="3" type="model" name="wing &quot;orange&quot; &amp; &lt;co&gt;" pid="1002" pindex="0">');
+  // The components object comes after every mesh it names.
+  expect(xml.indexOf('<object id="4"')).toBeGreaterThan(xml.indexOf('<object id="3"'));
+});
+
+test("a grouped export carries a Bambu Studio model config naming each part's filament slot", () => {
+  const files = unzipSync(new Uint8Array(grouped()));
+  expect(Object.keys(files)).toEqual(["[Content_Types].xml", "_rels/.rels", "3D/3dmodel.model", "Metadata/Slic3r_PE_model.config", "Metadata/model_settings.config"]);
+  expect(strFromU8(files["Metadata/model_settings.config"])).toBe(
+    '<?xml version="1.0" encoding="UTF-8"?>\n<config>\n' +
+    ' <object id="4">\n' +
+    '  <metadata key="name" value="wing"/>\n' +
+    '  <metadata key="extruder" value="1"/>\n' +
+    '  <part id="1" subtype="normal_part">\n' +
+    '   <metadata key="name" value="wing_base"/>\n' +
+    '   <metadata key="extruder" value="1"/>\n' +
+    '  </part>\n' +
+    '  <part id="3" subtype="normal_part">\n' +
+    '   <metadata key="name" value="wing &quot;orange&quot; &amp; &lt;co&gt;"/>\n' +
+    '   <metadata key="extruder" value="3"/>\n' +
+    '  </part>\n' +
+    ' </object>\n' +
+    ' <object id="2">\n' +
+    '  <metadata key="name" value="body"/>\n' +
+    '  <metadata key="extruder" value="2"/>\n' +
+    '  <part id="2" subtype="normal_part">\n' +
+    '   <metadata key="name" value="body"/>\n' +
+    '   <metadata key="extruder" value="2"/>\n' +
+    '  </part>\n' +
+    ' </object>\n' +
+    '</config>\n'
+  );
+  // PrusaSlicer's config still lists the mesh objects, one slot each, and nothing for the group.
+  const prusa = strFromU8(files["Metadata/Slic3r_PE_model.config"]);
+  expect([...prusa.matchAll(/<object id="(\d+)"/g)].map((m) => m[1])).toEqual(["1", "2", "3"]);
+});
+
+test("a group of one piece, or with one piece left after the weld, is written as plain objects", () => {
+  const empty = { positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, 0]), indices: new Uint32Array([0, 1, 2]) };
+  const alone = unzipSync(new Uint8Array(meshTo3MF([{ name: "a", ...tri(), color: 0x111111, group: "g" }, { name: "b", ...tri(), color: 0x222222 }])));
+  expect(Object.keys(alone)).not.toContain("Metadata/model_settings.config");
+  expect(strFromU8(alone["3D/3dmodel.model"])).toContain('<build><item objectid="1"/><item objectid="2"/></build>');
+  const welded = unzipSync(new Uint8Array(meshTo3MF([{ name: "a", ...tri(), color: 0x111111, group: "g" }, { name: "gone", ...empty, color: 0x222222, group: "g" }])));
+  expect(Object.keys(welded)).not.toContain("Metadata/model_settings.config");
+  expect(strFromU8(welded["3D/3dmodel.model"])).toContain('<build><item objectid="1"/><item objectid="2"/></build>');
+});
+
+test("colour group ids stay clear of the components objects too", () => {
+  const parts = Array.from({ length: 999 }, (_, i) => ({ name: `p${i}`, ...tri(), color: 0x000001 + (i % 2), group: `g${i >> 1}` }));
+  const xml = strFromU8(unzipSync(new Uint8Array(meshTo3MF(parts)))["3D/3dmodel.model"]);
+  const objectIds = [...xml.matchAll(/<object id="(\d+)"/g)].map((m) => +m[1]);
+  const groupIds = [...xml.matchAll(/<m:colorgroup id="(\d+)"/g)].map((m) => +m[1]);
+  expect(Math.min(...groupIds)).toBeGreaterThan(Math.max(...objectIds));
+  expect(new Set(objectIds).size).toBe(objectIds.length);
+});
