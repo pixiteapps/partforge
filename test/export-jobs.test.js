@@ -109,6 +109,38 @@ test("3MF lays out map-form pieces apart, leaves legacy pieces where they are, a
   expect(cleanup.mock.calls.length).toBeGreaterThanOrEqual(4); // once per piece, plus the job's own
 });
 
+// Differently coloured pieces that touch as built are one multi-colour print: they keep
+// their places against each other and open in a slicer as one object.
+const inlayPart = {
+  meta: { title: "Inlay" },
+  defaults: {},
+  parts: {
+    tile_base: { label: "Base", display: { color: 0x2b1a10 }, views: { all: true }, build: (kk) => kk.box({ min: [50, 50, 0], max: [70, 70, 2] }).cut(kk.box({ min: [55, 55, 0], max: [61, 61, 2] })) },
+    tile_inlay: { label: "Inlay", display: { color: 0xe8590c }, views: { all: true }, build: (kk) => kk.box({ min: [55, 55, 0], max: [61, 61, 1] }) },
+    stand: { label: "Stand", display: { color: 0xe8590c }, views: { all: true }, build: (kk) => kk.box({ min: [50, 50, 0], max: [60, 60, 8] }) },
+  },
+  views: { all: { label: "All" } },
+};
+
+test("3MF keeps touching pieces of different colours together, as one object", async () => {
+  const kk = await bootManifoldKernel();
+  const posts = [];
+  await handle(kk, inlayPart, { type: "export-3mf", parts: ["tile_base", "tile_inlay", "stand"], params: {}, jobId: 1, view: "all" }, (m) => posts.push(m));
+  const data = posts.find((m) => m.type === "download").data;
+  const boxes = objectBoxes(data);
+  const { tile_base: base, tile_inlay: inlay, stand } = boxes;
+  // The inlay is still 5 mm in from the base's corner, both on the bed.
+  expect(inlay.min[0] - base.min[0]).toBeCloseTo(5, 4);
+  expect(inlay.min[1] - base.min[1]).toBeCloseTo(5, 4);
+  expect(base.min[2]).toBeCloseTo(0, 5);
+  expect(inlay.min[2]).toBeCloseTo(0, 5);
+  // The stand overlapped the base as built, so it is its own piece, laid out apart.
+  expect(base.max[0] <= stand.min[0] || stand.max[0] <= base.min[0] || base.max[1] <= stand.min[1] || stand.max[1] <= base.min[1]).toBe(true);
+  const xml = strFromU8(unzipSync(new Uint8Array(data))["3D/3dmodel.model"]);
+  expect(xml).toContain('<object id="4" type="model" name="tile"><components><component objectid="1"/><component objectid="2"/></components></object>');
+  expect(xml).toContain('<build><item objectid="4"/><item objectid="3"/></build>');
+});
+
 test("STL is never laid out", async () => {
   const spy = vi.spyOn(bedLayoutModule, "layoutExportPieces");
   const posts = [];

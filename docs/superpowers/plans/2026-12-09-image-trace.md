@@ -20,7 +20,7 @@
 - Palette: 2 to 8 colours. Image side cap: 1024 px. Label for "not subject": `NONE = 255`.
 - Defaults: `widthMm` 100; `minFeatureMm` 1% of `widthMm`; `smoothMm` half of `minFeatureMm`.
 - The butterfly photo is not ours and is never committed. Fixtures are drawn by a script.
-- Bump `package.json` to `0.219.0` in this PR (Task 10). Never `npm publish`.
+- Bump `package.json` to `0.221.0` in this PR (Task 10). Never `npm publish`.
 - On any failure, grep `docs/ERROR-PATTERNS.md` for the symptom first.
 
 ## Shared types
@@ -474,15 +474,15 @@ test("--json prints one object with changed, regionsBefore, regionsAfter", …);
 
 - [ ] **Step 5: Write the guide.** In `docs/AUTHORING-PARTS.md`, under "Getting files into a part", add "Tracing a photo into colour regions". It leads with the rule: **never write the outlines of a photo by hand; trace it.** Then: the two commands with one worked example each; how to choose colours, a subject outline and `--min-feature` (two nozzle widths); reading the preview and the region list; the edit table; using the shapes in a part (one sub-part per colour, `{ shape }` with no size, one `.scale` factor for all); the limits from the spec. Add the same rule in one line to the "`pathProfile` or an authored vector file?" paragraph (near line 801). In `docs/ERROR-PATTERNS.md`, add one `##` entry per refusal a user is likely to hit: the empty subject, the changed source, `--min-feature` under a pixel, a non-PNG input. In `AGENTS.md`: the `trace`/`trace-edit` lines in the CLI block, a `src/framework/trace/` paragraph in Architecture, and `traced-badge.js` in the parts list (change "twenty-nine" to match). Add the part to `docs/REFERENCE-PARTS.md`.
 
-- [ ] **Step 6: Bump `package.json` to `0.219.0`.**
+- [ ] **Step 6: Bump `package.json` to `0.221.0`.**
 
 - [ ] **Step 7: Run everything.** `npm run lint && npm run typecheck && npm test`. Expected: PASS. If `test/domain-index.test.js` or a docs-parity test fails, run the generator it names and commit its output.
 
-- [ ] **Step 8: Commit** `0.219.0: partforge trace — a photo to colour regions that tile`.
+- [ ] **Step 8: Commit** `0.221.0: partforge trace — a photo to colour regions that tile`.
 
 ---
 
 ## After the plan
 
-- partforge-cloud: expose `trace` and `trace-edit` as agent tools, and convert an uploaded image to PNG first. A separate PR there, after 0.219.0 is on npm.
+- partforge-cloud: expose `trace` and `trace-edit` as agent tools, and convert an uploaded image to PNG first. A separate PR there, after 0.221.0 is on npm.
 - Follow-ups the spec names and this plan does not build: curve fitting on shared chains; a panel control; a segmentation model behind `mask:`; mapping a sketch annotation on the 3D part to image fractions.
