@@ -189,7 +189,4 @@ describe("traceImage", () => {
       .toThrow(/^trace: no colour is left: every part of the subject is narrower than --min-feature 6/);
   });
 
-  test("edits are not built yet", () => {
-    expect(() => traceImage(flat.pixels, recipeFor({ edits: [{ op: "merge", from: "red", to: "blue" }] }), mask)).toThrow();
-  });
 });

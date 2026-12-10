@@ -21,6 +21,7 @@
 // node:, no clock, no Math.random. The same recipe and pixels give the same
 // document. PNG decoding and files are the caller's (bin/trace-cli.js).
 
+import { applyEdit, validateEdit } from "./edits.js";
 import { downscale, labToHex, medianLab, rgbOfHex, rgbToLab } from "./lab.js";
 import { NONE, cleanLabels, labelPixels, regionsOf } from "./label-map.js";
 import { countBits } from "./morph.js";
@@ -47,6 +48,7 @@ import { applyAlpha, maskFromOutline, maskFromPixels, refineSubject } from "./su
  * @property {{ name: string, hex: string, share: number, regions: number }[]} palette
  * @property {{ outlines: number, points: number, unsimplified: number }} totals
  * @property {string[]} warnings
+ * @property {{ index: number, edit: object, reason: string }[]} skipped edits that changed nothing this run; they stay in the recipe
  * @property {LabelMap} labelMap the cleaned, edited colour map
  * @property {number} mmPerPx
  */
@@ -155,10 +157,24 @@ export function traceImage(pixels, recipe, { maskPixels } = {}) {
   for (let i = 0; i < labelled.labels.length; i++) if (labelled.labels[i] !== NONE) matched[labelled.labels[i]]++;
 
   // 5–6. Clean, then the edits.
-  const labelMap = applyEdits(cleanLabels(labelled, minFeaturePx), recipe, { colors, mmPerPx, px });
+  const cleaned = cleanLabels(labelled, minFeaturePx);
+  const kept = new Int32Array(colors.length);
+  for (const l of cleaned.labels) if (l !== NONE) kept[l]++;
+  let labelMap = cleaned;
+  const skipped = [];
+  const alpha = applyAlpha({ width, height, bits: new Uint8Array(width * height).fill(1) }, px);
+  recipe.edits.forEach((edit, index) => {
+    validateEdit(edit, colors, index);
+    const got = applyEdit(labelMap, edit, { colors, mmPerPx, alpha });
+    if (got.changed) labelMap = got.map;
+    else skipped.push({ index, edit, reason: got.reason });
+  });
 
   // 7. Trace.
   const { shapes, silhouette, stats } = traceOutlines(labelMap, recipe.smoothMm / mmPerPx);
+  if (shapes.size === 0 && labelMap !== cleaned) {
+    refuse("no colour is left after the edits: the last erase or merge removed everything; undo it");
+  }
   if (shapes.size === 0) {
     refuse(`no colour is left: every part of the subject is narrower than --min-feature ${recipe.minFeatureMm}; give a smaller --min-feature or a larger --width`);
   }
@@ -228,7 +244,9 @@ export function traceImage(pixels, recipe, { maskPixels } = {}) {
     }
     const share = live[label] / livePx;
     if (!document.shapes[color.name]) {
-      warnings.push(matched[label] > 0
+      warnings.push(kept[label] > 0
+        ? `colour "${color.name}" has no regions after the edits and was left out; a part that asks for { shape: "${color.name}" } will fail`
+        : matched[label] > 0
         ? `colour "${color.name}" had ${matched[label]} px, all in parts narrower than --min-feature ${recipe.minFeatureMm}, and was left out; a part that asks for { shape: "${color.name}" } will fail`
         : `colour "${color.name}" has no regions and was left out; the nearest colour in the subject is ${nearestInSubject(lab, mask, [palette[label * 3], palette[label * 3 + 1], palette[label * 3 + 2]])}`);
     } else if (share < SMALL_SHARE) {
@@ -250,13 +268,8 @@ export function traceImage(pixels, recipe, { maskPixels } = {}) {
     palette: colors.map((c, label) => ({ name: c.name, hex: c.hex, share: round(live[label] / livePx, 4), regions: regionCount[label] })),
     totals: { outlines, points: stats.points, unsimplified: stats.unsimplified },
     warnings,
+    skipped,
     labelMap,
     mmPerPx,
   };
-}
-
-/** Step 6. The edits are built in a later task; until then a recipe may hold none. */
-function applyEdits(map, recipe) {
-  if (recipe.edits.length) refuse("edits need Task 7");
-  return map;
 }

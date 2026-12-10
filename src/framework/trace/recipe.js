@@ -5,6 +5,7 @@
 // A refusal names the CLI option the value came from, since the CLI is how an
 // agent writes a recipe.
 
+import { validateEdit } from "./edits.js";
 import { checkAuto, normalizeColors } from "./palette.js";
 
 export const RECIPE_FORMAT = "partforge-trace";
@@ -104,6 +105,9 @@ export function normalizeRecipe(input) {
     widthMm,
     minFeatureMm,
     smoothMm,
-    edits: (input.edits ?? []).map((e) => ({ ...e })),
+    edits: (input.edits ?? []).map((e, i) => {
+      validateEdit(e, Array.isArray(colors) ? colors : null, i);
+      return JSON.parse(JSON.stringify(e));
+    }),
   };
 }
