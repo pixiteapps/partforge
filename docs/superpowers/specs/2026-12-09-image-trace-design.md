@@ -145,11 +145,12 @@ decodes and encodes PNG with `pngjs`; a browser caller passes pixels from a canv
    without moving edges.
 4. **Label.** Each subject pixel gets the palette colour nearest to it in Lab. Pixels
    outside the subject get the label "none". This is the **colour map**: one byte a pixel.
-5. **Clean.** Remove what is narrower than `--min-feature`:
-   a majority filter, then every connected region narrower than `--min-feature` (twice
-   its largest distance to its own boundary) is given to the neighbour it shares the most
-   boundary with. Repeat until nothing changes (at most
-   8 passes). Ties go to the lower label.
+5. **Clean.** Remove what is narrower than `--min-feature`. Each colour is opened by a
+   disc that wide: what the disc can reach from inside the colour's own region is kept,
+   and the rest (specks, necks, slivers along an edge) takes the colour of the nearest
+   kept pixel. Repeat until nothing changes (at most 8 passes). A part of the subject too
+   thin for any colour leaves the subject. A majority filter was the first design; an
+   opening removes a neck as well as a speck and gives the same map when run twice.
 6. **Apply the edits** from the recipe, in order (see "Edits").
 7. **Trace** the colour map to outlines (see "Tiling").
 8. **Write** the document, the recipe and the preview. The preview is drawn from the
