@@ -51,14 +51,6 @@ export function maskFromPixels(pixels) {
   return { width, height, bits };
 }
 
-/** Which pixels are opaque (alpha 128 or over). @param {Pixels} pixels @returns {Mask} */
-export function alphaMask(pixels) {
-  const { width, height, data } = pixels;
-  const bits = new Uint8Array(width * height);
-  for (let i = 0; i < bits.length; i++) bits[i] = data[i * 4 + 3] >= 128 ? 1 : 0;
-  return { width, height, bits };
-}
-
 /** Clear every pixel of a mask whose alpha is under 128: a transparent pixel is never subject. */
 export function applyAlpha(mask, pixels) {
   const bits = new Uint8Array(mask.bits.length);

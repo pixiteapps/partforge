@@ -5,6 +5,7 @@ import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
+import part from "../src/parts/traced-badge.js";
 
 const cli = (...args) =>
   execFileSync("node", ["bin/cli.js", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -12,6 +13,11 @@ const PART = "src/parts/traced-badge.js";
 const ASSETS = "src/parts/assets";
 
 describe("traced-badge", () => {
+  test("declares one view and the trace's vector file", () => {
+    expect(Object.keys(part.views)).toEqual(["badge"]);
+    expect(Object.keys(part.vectors)).toEqual(["badge"]);
+  });
+
   test("lint has no errors or warnings", () => {
     const r = JSON.parse(cli("lint", PART, "--json"));
     expect(r.errors).toEqual([]);
