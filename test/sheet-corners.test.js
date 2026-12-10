@@ -2,6 +2,7 @@
 // fingerBox's five panels, extruded and posed exactly the way sheetPart will pose them,
 // must assemble on Manifold into exactly the open box: no two panels interpenetrate,
 // the union has the box's volume, and every corner cube belongs to exactly one panel.
+import { exportEdgeFacts } from "../src/framework/geometry/export-edges.js";
 import { beforeAll, describe, expect, test } from "vitest";
 import { bootManifoldKernel } from "../src/testing.js";
 import { fingerBox } from "../src/framework/sheet/joinery.js";
@@ -50,10 +51,15 @@ describe.each(CASES)("fingerBox $width × $depth × $height, t = $thickness", ({
     const box = fingerBox({ width: W, depth: D, height: H, thickness: t, clearance: 0 });
     const union = k.union(NAMES.map((n) => posedPanel(box[n], t)));
     const want = W * D * H - (W - 2 * t) * (D - 2 * t) * (H - t);
-    expect(union.volume()).toBeCloseTo(want, 3);
+    // To 0.05 mm³, not 0.0005: the panels meet at off-grid coordinates, so the union
+    // is rebuilt on the file's float32 grid to fuse their seams (manifold-backend.js,
+    // judgedUnion), and that moves faces by up to half a float32 step.
+    expect(Math.abs(union.volume() - want)).toBeLessThan(0.05);
+    const m = union.toIndexedMesh();
+    expect(exportEdgeFacts(m.positions, m.indices).nonManifold).toBe(0);
     const bb = union.boundingBox();
-    expect(bb.min.map((v) => +v.toFixed(6) + 0)).toEqual([-W / 2, -D / 2, 0]);
-    expect(bb.max.map((v) => +v.toFixed(6) + 0)).toEqual([W / 2, D / 2, H]);
+    expect(bb.min.map((v) => +v.toFixed(4) + 0)).toEqual([-W / 2, -D / 2, 0]);
+    expect(bb.max.map((v) => +v.toFixed(4) + 0)).toEqual([W / 2, D / 2, H]);
   });
 
   test("clearance 0: every corner cube has exactly one owner", () => {
