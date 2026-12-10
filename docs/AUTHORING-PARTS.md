@@ -550,10 +550,12 @@ each STEP body opens in a CAD tool in its own colour. A part with no `color` or
 blue-grey.
 
 In a 3MF, each distinct colour is one filament slot, numbered from 1 in the
-order the sub-parts first use it. Bambu Studio, OrcaSlicer and PrusaSlicer each
-open the file with every piece already on its slot. The colour a slicer shows
-for a slot is the filament loaded there, not the part's `color` (Bambu Studio
-can also take the colours from the file). Two things follow:
+order the sub-parts first use it. OrcaSlicer and PrusaSlicer open the file with
+every piece already on its slot, shown in the colour of the filament loaded
+there, not the part's `color`. Bambu Studio instead opens its "Import Model"
+colour dialog: it shows the part's colours, matches each to the nearest loaded
+filament, and the user confirms (or picks a filament for a colour with no near
+match) before the pieces land on their filaments. Two things follow:
 
 - Colours that differ at all are different slots, so give pieces meant for one
   filament exactly the same `color`.
@@ -564,8 +566,8 @@ prints: the base with a pocket cut for each inlay (`base.cut(inlay)`), the inlay
 filling that pocket, lettering resting on the plate it sits on. Sub-parts of
 different colours that touch as built, without overlapping, are exported to 3MF as
 one print: they keep their places against each other on the bed, and Bambu Studio
-and OrcaSlicer open them as one object with a part per colour (PrusaSlicer opens
-them as separate objects, in place). Pieces that overlap as built — a box and a
+and OrcaSlicer open them as one object with a part per colour (PrusaSlicer asks
+whether to load one object with several parts, or separate objects in place). Pieces that overlap as built — a box and a
 lid both modelled at the origin — are separate prints, laid out apart, as are
 touching pieces of one colour. Cut the pocket with the inlay's own shape: a gap
 between the two, or an inlay pushed into an uncut base, is not touching.
