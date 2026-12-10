@@ -36,6 +36,7 @@ import { flatFacePlanes, meshOffset, meshRoundAll, prismSection, roundAllSegs } 
 import { cancelFlaps, collapseShortEdges } from "./mesh-collapse.js";
 import { SEGS, circleSegs, doubleCurvatureSegs } from "./circle-segs.js";
 import { checkBooleanResult } from "./boolean-gate.js";
+import { exportEdgeFacts } from "./export-edges.js";
 import { KernelCapabilityError } from "./errors.js";
 import { heightfieldMesh, hashGridData } from "./heightfield.js";
 import { composeAffine, dedupeRuns, mirrorAffine, rotateAffine, scaleAffine, translateAffine } from "./run-lineage.js";
@@ -185,7 +186,51 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
     if (err) throw err;
     return resultM;
   };
-  const judgedUnion = (ms) => judged("union", ms, unionRaw(ms));
+  // Seam cracks. Two bodies an author put face to face can miss each other by one
+  // rounding error: `H - c` and `c + (H - 2 * c)` are different doubles, and a prism's
+  // outline passes through the cross-section's own rounding. The union then keeps both
+  // faces with a crack between them, and the exported mesh is float32, so the file
+  // carries the two faces at ONE position: the edges they share are used four ways and a
+  // slicer reports non-manifold edges (the eval knob stacked from three cylinders: 416 in
+  // Bambu Studio). A union's result is therefore read the way the file is; when it has
+  // such edges the operands are rebuilt on the float32 grid the file is written on, where
+  // faces the file cannot tell apart ARE the same face, and the union is run again. The
+  // second result is kept only when it comes out CLEAN, so pieces that really do touch
+  // along an edge (a finger joint, an edge kiss) keep the exact union they always had.
+  // Nothing moves by more than half a float32 step (under a micrometre below 8 m), and
+  // the second result must also hold the first one's volume to a part in a million: far
+  // from the origin a float32 step is wide enough to close a real slot, and that is not
+  // a seam. A clean union pays one read of its mesh and one edge count.
+  //
+  // Two cases are left as they were. A union hoisted to its operands' shared frame
+  // (hoistBoolean) is read in that frame, so a gap that only falls under a float32 step
+  // after the shared move is not seen. A deferred preview union (unionOfSolids) cannot
+  // swap its node, so it is not checked; the print kernel, which exports, never defers.
+  const SEAM_VOLUME_REL = 1e-6;
+  const sharedEdgeFaults = (mm) => {
+    const { positions, indices } = indexedMeshOut(mm);
+    return exportEdgeFacts(positions, indices).nonManifold;
+  };
+  const onFileGrid = (mm) => {
+    const g = mm.getMesh();
+    let next;
+    try { next = new Manifold(g); } finally { g.delete?.(); }
+    if (next.status() !== "NoError") { next.delete?.(); return null; }
+    return T(next);
+  };
+  const judgedUnion = (ms) => {
+    const out = judged("union", ms, unionRaw(ms));
+    if (ms.length < 2) return out;
+    const faults = sharedEdgeFaults(out);
+    if (faults === 0) return out;
+    const snapped = ms.map(onFileGrid);
+    if (snapped.some((mm) => !mm)) return out;
+    let again;
+    try { again = judged("union", snapped, unionRaw(snapped)); } catch { return out; }
+    const v = volumeOf(out);
+    if (Math.abs(volumeOf(again) - v) > SEAM_VOLUME_REL * Math.abs(v)) return out;
+    return sharedEdgeFaults(again) === 0 ? again : out;
+  };
   // kernel.union's evaluation over its operand SOLIDS: deferred (above) when armed at
   // preview and an operand is a k.implicit result or an earlier deferred union, else
   // judged at once as always.
@@ -1127,7 +1172,7 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
     intersect: (t) => { S(); settleSolid(t); return cached(h("intersect", hash, t._hash), () =>
       noteRuns(judged("intersect", [m, t._m], T(m.intersect(t._m))), runsOfAll([self, t]))); },
     union: (t) => { S(); settleSolid(t); return cached(h("union", [hash, t._hash]), () =>
-      noteRuns(judged("union", [m, t._m], unionRaw([m, t._m])), runsOfAll([self, t]))); },
+      noteRuns(judgedUnion([m, t._m]), runsOfAll([self, t]))); },
     clone: () => wrap(m, hash),
     // Name this solid's surface for hover/pick feature attribution. Fresh reserved
     // originalIDs survive transforms and booleans, so every surviving triangle of
