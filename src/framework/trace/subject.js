@@ -70,6 +70,7 @@ export function applyAlpha(mask, pixels) {
 
 const DIM = 4, COMPONENTS = 6, ROUNDS = 5, EM_ROUNDS = 15, VAR_FLOOR = 1;
 const SCORE_CLAMP = 1, BAND_SHARE = 0.02;
+const SEED_KINDS = 8, SEED_EDGE_SHARE = 0.75;
 const SHARP_WEIGHT = 12, LOG_2PI = Math.log(2 * Math.PI);
 
 /**
@@ -192,6 +193,46 @@ function sample(features, bits, want, stride) {
 }
 
 /**
+ * The first guess at the subject. The pixels near the outline are sorted into
+ * kinds (k-means over the features), and each kind is asked where it lives: a
+ * kind as common round the outline's edge (the band inside it and the ground
+ * just outside) as deep inside is ground that the outline happens to cross; a
+ * kind that lives deep inside and is rare at the edge is subject. A generous
+ * outline is what makes this work, and a tight one still does: its edge zone
+ * is mostly the ground outside it.
+ * @param {Float32Array} features @param {Mask} deep the limit less its edge band
+ * @param {Mask} near the limit and the ground just outside it
+ * @returns {Mask} the deep pixels of the kinds that are subject
+ */
+function seedSubject(features, deep, near) {
+  const n = near.bits.length;
+  const pts = sample(features, near.bits, 1, 3);
+  const { centers } = kmeans(pts, DIM, SEED_KINDS, { seed: 1 });
+  const inDeep = new Float64Array(SEED_KINDS), atEdge = new Float64Array(SEED_KINDS);
+  const kind = new Uint8Array(n);
+  let deepTotal = 0, edgeTotal = 0;
+  for (let i = 0; i < n; i++) {
+    if (!near.bits[i]) continue;
+    let best = 0, bestD = Infinity;
+    for (let c = 0; c < SEED_KINDS; c++) {
+      let d = 0;
+      for (let k = 0; k < DIM; k++) { const v = features[i * DIM + k] - centers[c * DIM + k]; d += v * v; }
+      if (d < bestD) { bestD = d; best = c; }
+    }
+    kind[i] = best;
+    if (deep.bits[i]) { inDeep[best]++; deepTotal++; } else { atEdge[best]++; edgeTotal++; }
+  }
+  const bits = new Uint8Array(n);
+  if (!deepTotal || !edgeTotal) return { width: deep.width, height: deep.height, bits };
+  const subject = new Uint8Array(SEED_KINDS);
+  for (let c = 0; c < SEED_KINDS; c++) {
+    subject[c] = atEdge[c] / edgeTotal < SEED_EDGE_SHARE * (inDeep[c] / deepTotal) ? 1 : 0;
+  }
+  for (let i = 0; i < n; i++) bits[i] = deep.bits[i] && subject[kind[i]] ? 1 : 0;
+  return { width: deep.width, height: deep.height, bits };
+}
+
+/**
  * Remove the background a rough outline lets in. `limit` is a hard outer bound:
  * the result never holds a pixel outside it.
  *
@@ -234,8 +275,9 @@ export function refineSubject(pixels, limit) {
   // little about what is beside the subject, and in a mixture it outweighs the
   // few samples that do.
   const near = dilate(limit, 3 * band);
-  let fg = erode(limit, band);
-  if (countBits(fg) === 0) fg = limit;
+  const deep = erode(limit, band);
+  let fg = seedSubject(features, deep, near);
+  if (countBits(fg) === 0) fg = countBits(deep) ? deep : limit;
   const score = new Float32Array(n);
   for (let round = 0; round < ROUNDS; round++) {
     const fgPts = sample(features, fg.bits, 1, 3);

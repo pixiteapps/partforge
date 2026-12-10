@@ -23,18 +23,42 @@ export function normalizeHex(text) {
   return `#${h.length === 3 ? h.replace(/./g, "$&$&") : h}`;
 }
 
-/** Check a colour list (from `--colors` or a recipe): names, hexes, count. Throws `trace: --colors …`. */
-export function checkColors(colors) {
-  if (colors.length < MIN_COLORS || colors.length > MAX_COLORS) {
-    refuse(`got ${colors.length} colour${colors.length === 1 ? "" : "s"}; give 2 to 8 colours, as ${FORM}`);
+/**
+ * Check a colour list (from `--colors` or a recipe) and return it normalized:
+ * names, hexes, count, no name twice. Throws `trace: --colors …`.
+ * @param {{ name: string, hex: string }[]} colors
+ * @returns {TraceColor[]}
+ */
+export function normalizeColors(colors) {
+  const out = [];
+  for (const c of colors) {
+    const name = String(c?.name ?? "");
+    if (!COLOR_NAME_RE.test(name)) {
+      refuse(`got the name "${name}"; a name starts with a letter and holds letters, digits, - and _`);
+    }
+    const hex = normalizeHex(c.hex);
+    if (!hex) refuse(`got "${c.hex}" for "${name}"; a colour is #rrggbb`);
+    out.push({ name, hex });
+  }
+  if (out.length < MIN_COLORS || out.length > MAX_COLORS) {
+    refuse(`got ${out.length} colour${out.length === 1 ? "" : "s"}; give 2 to 8 colours, as ${FORM}`);
   }
   const seen = new Set();
-  for (const { name } of colors) {
+  for (const { name } of out) {
     if (name.toLowerCase() === "none") refuse(`"none" is reserved for what is not subject; give that colour another name`);
     if (name.toLowerCase() === SILHOUETTE) refuse(`"${SILHOUETTE}" is reserved for the shape that holds every colour as one; give that colour another name`);
     if (seen.has(name)) refuse(`"${name}" is given twice; each colour needs its own name`);
     seen.add(name);
   }
+  return out;
+}
+
+/** Check an `auto:N` count. Throws `trace: --colors …`. */
+export function checkAuto(n, shown = `auto:${n}`) {
+  if (!Number.isInteger(n) || n < MIN_COLORS || n > MAX_COLORS) {
+    refuse(`got ${shown}; automatic colours are auto:2 to auto:8`);
+  }
+  return n;
 }
 
 /**
@@ -44,29 +68,16 @@ export function checkColors(colors) {
  */
 export function parseColors(text) {
   const src = String(text ?? "").trim();
-  if (/^auto:/i.test(src)) {
-    const n = Number(src.slice(5));
-    if (!Number.isInteger(n) || n < MIN_COLORS || n > MAX_COLORS) {
-      refuse(`got "${src}"; automatic colours are auto:2 to auto:8`);
-    }
-    return { auto: n };
-  }
+  if (/^auto:/i.test(src)) return { auto: checkAuto(Number(src.slice(5)), `"${src}"`) };
   if (!src) refuse(`is empty; give ${FORM}`);
   const colors = [];
   for (const part of src.split(",")) {
     const item = part.trim();
     const eq = item.indexOf("=");
     if (eq < 0) refuse(`got "${item}"; each colour is name=#rrggbb, as ${FORM}`);
-    const name = item.slice(0, eq).trim(), value = item.slice(eq + 1).trim();
-    if (!COLOR_NAME_RE.test(name)) {
-      refuse(`got the name "${name}"; a name starts with a letter and holds letters, digits, - and _`);
-    }
-    const hex = normalizeHex(value);
-    if (!hex) refuse(`got "${value}" for "${name}"; a colour is #rrggbb`);
-    colors.push({ name, hex });
+    colors.push({ name: item.slice(0, eq).trim(), hex: item.slice(eq + 1).trim() });
   }
-  checkColors(colors);
-  return { colors };
+  return { colors: normalizeColors(colors) };
 }
 
 /** The palette in Lab: 3 floats a colour. @param {TraceColor[]} colors @returns {Float32Array} */

@@ -76,6 +76,21 @@ describe("trace subject mask", () => {
     expect(got).toBeGreaterThanOrEqual(iou(limit, truth));
   });
 
+  test.each(["flat", "blurred", "shared"])("refineSubject recovers %s from a plain box round it", (name) => {
+    const { pixels, truth } = loadFixture(name);
+    const { width, height } = truth;
+    let x0 = width, x1 = 0, y0 = height, y1 = 0;
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      if (!truth.bits[y * width + x]) continue;
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+    const pad = 0.12;
+    const box = maskFromOutline(width, height, [
+      [x0 / width - pad, y0 / height - pad], [x1 / width + pad, y0 / height - pad],
+      [x1 / width + pad, y1 / height + pad], [x0 / width - pad, y1 / height + pad]]);
+    expect(iou(refineSubject(pixels, box), truth)).toBeGreaterThan(0.95);
+  });
+
   test("refineSubject never returns a pixel outside the limit", () => {
     const { pixels, truth } = loadFixture("blurred");
     const limit = LOOSE(truth);
