@@ -97,3 +97,15 @@ test("bodies that are a rounding error apart but not over one another are not mo
   expect(both.boundingBox().min[2]).toBe(0);
   expect(both.volume()).toBeCloseTo(a.volume() + b.volume(), 9);
 });
+
+test("far from the origin, a slot narrower than a float32 step is not closed as a seam", () => {
+  // At x = 1,000,000 a float32 step is 0.0625 mm. Rebuilding on that grid would fuse the
+  // seam and also erase the 0.01 mm slot, so the first union is the one kept.
+  const X = 1e6;
+  const slotted = k.box({ min: [X, 0, 0], max: [X + 10, 10, c + (H - 2 * c)] })
+    .cut(k.box({ min: [X + 5, -1, 2], max: [X + 5.01, 11, 8] }));
+  const upper = k.box({ min: [X, 0, H - c], max: [X + 10, 10, H] });
+  const both = k.union([slotted, upper]);
+  expect(both.volume()).toBeCloseTo(slotted.volume() + upper.volume(), 6);
+  expect(both.volume()).toBeLessThan(10 * 10 * H - 0.5); // the slot (0.6 mm³) is still there
+});

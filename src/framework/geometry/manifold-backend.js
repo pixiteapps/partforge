@@ -197,8 +197,16 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
   // faces the file cannot tell apart ARE the same face, and the union is run again. The
   // second result is kept only when it comes out CLEAN, so pieces that really do touch
   // along an edge (a finger joint, an edge kiss) keep the exact union they always had.
-  // Nothing moves by more than half a float32 step (under a micrometre below 8 m). A
-  // clean union pays one read of its mesh and one edge count.
+  // Nothing moves by more than half a float32 step (under a micrometre below 8 m), and
+  // the second result must also hold the first one's volume to a part in a million: far
+  // from the origin a float32 step is wide enough to close a real slot, and that is not
+  // a seam. A clean union pays one read of its mesh and one edge count.
+  //
+  // Two cases are left as they were. A union hoisted to its operands' shared frame
+  // (hoistBoolean) is read in that frame, so a gap that only falls under a float32 step
+  // after the shared move is not seen. A deferred preview union (unionOfSolids) cannot
+  // swap its node, so it is not checked; the print kernel, which exports, never defers.
+  const SEAM_VOLUME_REL = 1e-6;
   const sharedEdgeFaults = (mm) => {
     const { positions, indices } = indexedMeshOut(mm);
     return exportEdgeFacts(positions, indices).nonManifold;
@@ -219,6 +227,8 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
     if (snapped.some((mm) => !mm)) return out;
     let again;
     try { again = judged("union", snapped, unionRaw(snapped)); } catch { return out; }
+    const v = volumeOf(out);
+    if (Math.abs(volumeOf(again) - v) > SEAM_VOLUME_REL * Math.abs(v)) return out;
     return sharedEdgeFaults(again) === 0 ? again : out;
   };
   // kernel.union's evaluation over its operand SOLIDS: deferred (above) when armed at
