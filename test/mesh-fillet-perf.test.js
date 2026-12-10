@@ -91,7 +91,9 @@ describe("the stitched rim round (rim-round.js) replaces the sweep on an extrusi
   // feedback #291's lettering class: 21 glyph regions (19 glyphs plus the i and ! dots)
   // in one extrusion, top rim rounded. The stitch builds the bands directly with no
   // tools and no boolean. Measured 2026-12-04: 111,292 vs 158,442 triangles (0.70×),
-  // volumes 7174.740 vs 7174.736, about 1.9 s vs 3.5 s on the dev machine.
+  // volumes 7174.740 vs 7174.736, about 1.9 s vs 3.5 s on the dev machine. The sweep
+  // got lighter since (0.218.2: corner arcs ride the rim sweep instead of a revolve
+  // each), 105,172 vs 136,730 (0.77×) on 2026-12-08.
   it("stitched text rim is lighter and faster", () => {
     const build = (kk) => {
       const body = kk.extrude({ profile: kk.text2d("Save the Butterflies!", { size: 25 }), h: 3 });
@@ -103,7 +105,7 @@ describe("the stitched rim round (rim-round.js) replaces the sweep on an extrusi
     console.info(`stitched text rim: ${s.ms.toFixed(0)} ms, ${s.out._m.numTri()} tris; sweep: ${w.ms.toFixed(0)} ms, ${w.out._m.numTri()} tris`);
     expect(k._rimStitched(s.out)).toBe(true);
     expect(kSweep._rimStitched(w.out)).toBe(false);
-    expect(s.out._m.numTri()).toBeLessThan(0.75 * w.out._m.numTri());
+    expect(s.out._m.numTri()).toBeLessThan(0.8 * w.out._m.numTri());
     expect(relErr(s.out.volume(), w.out.volume())).toBeLessThan(1e-3);
     // a rim round keeps the extrusion's topology (the sweep's "a" measured genus 4, not 1)
     expect(s.out.genus()).toBe(s.body.genus());

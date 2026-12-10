@@ -19,6 +19,7 @@ import { topologyKey } from "./subdiv/surface.js";
 import { tiesFor, tiesHold } from "./subdiv/ties.js";
 import { encodeBindingProps, decodeBindings, BIND_PROPS } from "./mesh-bindings.js";
 import { createSolidCache } from "./solid-cache.js";
+import { filterDebris } from "./mesh-debris.js";
 import { hoistCommonSuffix } from "./transform-hoist.js";
 import { addSugar } from "./solid-sugar.js";
 import { makeShape2dFactory } from "./shape2d.js";
@@ -461,9 +462,25 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
   // Copy the mesh out into JS-owned arrays (so it survives cleanup) and free the
   // transient mesh handle.
   let activeProv = null; // provenance.js recorder, between beginProvenance/endProvenance
+  // Debris (zero-volume slivers a boolean leaves where operands are near-coplanar —
+  // an outline placed on a face by two different transform orders lands a few ulps
+  // apart) is dropped where the mesh is read OUT, never after each boolean: booleans
+  // never materialize a mesh (run lineage is structural, run-lineage.test.js), and this
+  // read happens anyway. So the slivers never reach the viewer, an STL/3MF or a mesh
+  // fact, at no extra mesh read (feedback #301: 28 and 42 of them in two colour bodies).
+  // label() and the fillet paths still sweep the SOLID (dropDebris), as before.
+  const readMesh = (m) => {
+    const raw = m.getMesh();
+    let kept;
+    try { kept = filterDebris(raw, DEBRIS_VOL); } catch (e) { raw.delete?.(); throw e; }
+    if (!kept) return raw;
+    raw.delete?.();
+    return kept;
+  };
+
   function meshOut(m, asStl, opts) {
     settle(m);
-    const g = m.getMesh();
+    const g = readMesh(m);
     const r = asStl ? stlFromMesh(g) : creasedNormals(g, { policies: oidPolicies, featureLabels, surfaces: blendSurfaces });
     if (!asStl) {
       const bindings = decodeBindings(g, implicitCalls, bindingRepair(g));
@@ -523,7 +540,7 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
   // Raw indexed mesh (positions x,y,z per vertex + triangle indices) for 3MF.
   function indexedMeshOut(m) {
     settle(m);
-    const g = m.getMesh();
+    const g = readMesh(m);
     const np = g.numProp, vp = g.vertProperties;
     const nVert = (vp.length / np) | 0;
     let positions;
@@ -553,19 +570,32 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
   // under the smallest feature the tessellation itself can express, and three under
   // anything printable, so dropping it can never erase real geometry.
   const DEBRIS_VOL = 1e-6; // mm³
+  //
+  // The sweep reads the mesh ONCE and rebuilds it without the debris (mesh-debris.js),
+  // never decompose() + compose(): decompose hands every piece its parent's whole run
+  // table and compose concatenates them, so the old second pass held N²·R run records
+  // for N components and R runs — 14.9 million on feedback #301's 157-component colour
+  // body, a 2+ GB spike that ran a three-colour part out of the 4 GB WASM heap.
+  //
+  // Iterated, not single-pass: the rebuild re-welds, and a sliver riding a kept
+  // component only as a vertex-weld can come apart as a FRESH femto-component
+  // (measured on the melt fixture's grazing neck arcs: four needles dropped, two
+  // re-minted by the old compose). Loop until a pass drops nothing; volumes shrink
+  // every round, so three passes is plenty. Each pass is linear in the mesh.
   const dropDebris = (m) => {
-    // Iterated, not single-pass: compose() re-welds, and a sliver riding a kept
-    // component only as a vertex-weld can come apart as a FRESH femto-component
-    // in the composed result (measured on the melt fixture's grazing neck arcs:
-    // four needles dropped, two re-minted by the compose). Loop until a pass
-    // drops nothing; volumes shrink every round, so three passes is plenty.
     for (let pass = 0; pass < 3; pass++) {
-      const parts = m.decompose();
-      if (parts.length <= 1) { for (const p of parts) T(p); return m; }
-      const kept = [];
-      for (const p of parts) { T(p); if (p.volume() >= DEBRIS_VOL) kept.push(p); }
-      if (kept.length === parts.length) return m;
-      m = T(Manifold.compose(kept));
+      const g = m.getMesh();
+      let kept;
+      try { kept = filterDebris(g, DEBRIS_VOL); } finally { g.delete?.(); }
+      if (!kept) return m;
+      const { dropped: _dropped, ...fields } = kept;
+      const mesh = new wasm.Mesh(fields);
+      let next;
+      try { next = new Manifold(mesh); } finally { mesh.delete?.(); }
+      // The kept triangles are whole components of a valid manifold, so the rebuild
+      // cannot fail in principle; if it ever does, keep the debris rather than the build.
+      if (next.status() !== "NoError") { next.delete?.(); return m; }
+      m = T(next);
     }
     return m;
   };

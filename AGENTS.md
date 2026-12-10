@@ -797,7 +797,7 @@ the installed package, so let the publish finish before bumping the dep there.
   `docs/superpowers/specs/2026-11-20-lines-rope-and-cable-design.md`): flexible lines
   routed over elements, shared by domains because a domain may not import another.
   `taut.js` (`solveTaut`: a rope pulled tight over anchors and drums, open or `closed`,
-  closed form for parallel axes and, since 0.219.0, `solveSkew` for any other; lengths, wraps, fleet angles and the sampled centreline)
+  closed form for parallel axes and, since 0.220.0, `solveSkew` for any other; lengths, wraps, fleet angles and the sampled centreline)
   and `materials.js` (rope presets, every value sourced in a comment; explicit numbers
   win and an unknown material throws). Pure and worker-safe: it imports `geometry/errors.js`
   and nothing else, never a domain (`test/lines-taut.test.js`). Its callers are
@@ -815,7 +815,7 @@ the installed package, so let the publish finish before bumping the dep there.
   largest drift; withheld when a line cannot be read along a sweep, and on a quick lap) and
   `lineBend` (the smallest bend ratio; withheld when any line cannot be read). Lint:
   `line-bad-source` (an error) and `line-unswept` (a warning only - an unswept line never
-  withholds `verify.ok`), in `lint/rules-lines.js`. Phase 3a (0.219.0) draws a readable line as a tube:
+  withholds `verify.ok`), in `lint/rules-lines.js`. Phase 3a (0.220.0) draws a readable line as a tube:
   `tube.js` (`tubeMesh`, `LINE_COLOR`, `LINE_TUBE_SIDES` 12) and `meshes.js` (`lineMeshes`,
   `lineReadings`, `lineDriftBound`; it imports the import-free `oracle/assert-dsl.js` for the
   `lineDrift` bound) are pure and three-free. A line's `display: { color }` is a 0xRRGGBB
@@ -827,12 +827,12 @@ the installed package, so let the publish finish before bumping the dep there.
   `partforge render` (they count toward framing and the contact shadow). A pose drag adds
   one readout item per line (length and drift since the press); a line is tinted when its bend
   ratio is under its minimum, or during a drag when its drift passes the view's `lineDrift`
-  bound; the tints clear when the drag ends or the hold is released. Phase 3b (0.219.0) puts
+  bound; the tints clear when the drag ends or the hold is released. Phase 3b (0.220.0) puts
   the tube in the cached preview: `exportPreview` writes each line at the file's params as a
   `line:<name>` node (encoder version 8, extras `partforgeLine`), the decoder returns it in
   `lines`, never as a sub-part, and `mountPreview` draws the file's still tube without the part
   and, with it, re-solves every line from derive at its params on each write and each frame of
-  the baked animation (the player's `onApply`), with the drag readout and tints. Phase 3c (0.219.0): drums on any axes.
+  the baked animation (the player's `onApply`), with the drag readout and tints. Phase 3c (0.220.0): drums on any axes.
   `solveSkew` (in `taut.js`; the parallel closed form is untouched, bit for bit) solves each
   drum-to-drum span on its own by scanning the angle it leaves the first drum and bisecting
   sign changes (plus dips and nearly-reachable windows), keeps the combination of a pair's
