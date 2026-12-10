@@ -1,5 +1,5 @@
 // The one spelling of how an exported mesh is welded and written, shared by the 3MF
-// writer (threemf.js) and the oracle's export-edge check (oracle/export-edges.js),
+// writer (threemf.js) and the export-edge check (geometry/export-edges.js),
 // so the check judges exactly the topology the file carries.
 //
 // Weld vertices at the SAME position into one id and drop triangles left with a
