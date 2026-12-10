@@ -11,7 +11,9 @@
 // - they TOUCH: somewhere a face of one lies on a face of the other, the two
 //   facing opposite ways, over more than CONTACT_MIN_AREA;
 // - they do not overlap: no point just inside one piece's surface is inside
-//   the other.
+//   the other. This holds across the whole group — a piece joins only when it
+//   overlaps none of the pieces already in it, whatever their colours, so a
+//   group never holds two pieces that claim the same space.
 //
 // The third is what keeps apart the usual views-map part, whose pieces are all
 // built over the same origin. A box and its lid there share planes but face the
@@ -206,12 +208,19 @@ export function printGroups(pieces) {
   const parent = pieces.map((_, i) => i);
   const find = (i) => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
   const eligible = (p) => p.box && p.color != null;
+  const membersOf = (root) => pieces.filter((_, i) => find(i) === root);
+  // Joining i's group to j's must not put two overlapping pieces in one group. Every
+  // pair across the two is checked, the touching pair included.
+  const clash = (i, j) => {
+    const theirs = membersOf(find(j));
+    return membersOf(find(i)).some((a) => theirs.some((b) => boxesNear(a.box, b.box) && overlapping(a, b)));
+  };
   for (let i = 0; i < pieces.length; i++) {
     if (!eligible(pieces[i])) continue;
     for (let j = i + 1; j < pieces.length; j++) {
       const a = pieces[i], b = pieces[j];
       if (!eligible(b) || a.color === b.color || find(i) === find(j) || !boxesNear(a.box, b.box)) continue;
-      if (touching(a, b) && !overlapping(a, b)) parent[Math.max(find(i), find(j))] = Math.min(find(i), find(j));
+      if (touching(a, b) && !clash(i, j)) parent[Math.max(find(i), find(j))] = Math.min(find(i), find(j));
     }
   }
   const byRoot = new Map();

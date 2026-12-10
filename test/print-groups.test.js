@@ -58,6 +58,18 @@ test("pieces that only share an edge, or sit a clearance apart, stay separate", 
   expect(printGroups([piece("a", a, DARK), piece("gap", box([10.2, 0, 0], [20, 10, 5]), ORANGE)])).toEqual([]);
 });
 
+test("a piece that overlaps one already in a group stays out of it, whatever its colour", () => {
+  const plate = box([0, 0, 0], [40, 40, 2]);
+  const first = box([5, 5, 2], [15, 15, 6]);
+  const second = box([10, 10, 2], [20, 20, 6]); // rests on the plate too, but runs through `first`
+  expect(printGroups([piece("plate", plate, DARK), piece("first", first, ORANGE), piece("second", second, CREAM)])).toEqual([["plate", "first"]]);
+  // The same holds when the overlapping piece shares the colour of the one it runs through.
+  expect(printGroups([piece("plate", plate, DARK), piece("first", first, ORANGE), piece("second", second, ORANGE)])).toEqual([["plate", "first"]]);
+  // A later piece that overlaps nothing still joins.
+  expect(printGroups([piece("plate", plate, DARK), piece("first", first, ORANGE), piece("second", second, CREAM), piece("far", box([30, 30, 2], [36, 36, 4]), CREAM)]))
+    .toEqual([["plate", "first", "far"]]);
+});
+
 test("a piece with no layout box is never grouped", () => {
   const a = { ...piece("a", box([0, 0, 0], [10, 10, 5]), DARK), box: null };
   expect(printGroups([a, piece("b", box([10, 0, 0], [20, 10, 5]), ORANGE)])).toEqual([]);
