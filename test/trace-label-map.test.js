@@ -43,11 +43,14 @@ describe("trace colour map", () => {
     expect(regions.find((r) => r.label === 0).area).toBe(12);
   });
 
-  test("regionsOf reports width 2·r for a disc of radius r, within 2 px", () => {
-    for (const r of [4, 7, 10]) {
-      const map = field(40, 40, 0, (x, y) => ((x - 19.5) ** 2 + (y - 19.5) ** 2 <= r * r ? 1 : undefined));
+  test("regionsOf reports width 2·r for a disc of radius r, within a pixel and 8%", () => {
+    // The distance is a 3-4 chamfer (integers, so the same on every machine): up to 6%
+    // short along a diagonal. And the disc is centred on a pixel, so an even width reads 1 low.
+    for (const r of [4, 7, 10, 25]) {
+      const map = field(80, 80, 0, (x, y) => ((x - 39.5) ** 2 + (y - 39.5) ** 2 <= r * r ? 1 : undefined));
       const disc = regionsOf(map).regions.find((g) => g.label === 1);
-      expect(Math.abs(disc.widthPx - 2 * r)).toBeLessThanOrEqual(2);   // a 3-4 chamfer is within 8% of the true distance
+      expect(disc.widthPx).toBeLessThanOrEqual(2 * r);
+      expect(disc.widthPx).toBeGreaterThanOrEqual(2 * r * 0.92 - 1);
     }
   });
 

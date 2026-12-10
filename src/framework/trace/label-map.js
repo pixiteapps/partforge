@@ -70,8 +70,9 @@ function edgeDistance({ width, height, labels }) {
  *
  * A region's `widthPx` is twice the largest distance from one of its pixel
  * centres to its own edge: the diameter of the largest disc, centred on a
- * pixel, that fits in it. (So an even width reads one pixel low: a stripe 4
- * wide reads 3.) `cx, cy` is the pixel that distance is measured at, the first
+ * pixel, that fits in it. It reads low, never high: an even width by one
+ * pixel (a stripe 4 wide reads 3), and a round region by up to 6% more (the
+ * distance is a 3-4 chamfer, integers so the same on every machine). `cx, cy` is the pixel that distance is measured at, the first
  * in scan order: a point well inside the region.
  * @param {LabelMap} map
  * @returns {{ ids: Int32Array, regions: Region[] }} a region id a pixel; `regions[id]`
