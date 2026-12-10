@@ -59,6 +59,10 @@
       "types": "./types/ingest.d.ts",
       "default": "./src/ingest.js"
     },
+    "./trace": {
+      "types": "./types/trace.d.ts",
+      "default": "./src/trace.js"
+    },
     "./panel-values": {
       "types": "./types/panel-values.d.ts",
       "default": "./src/panel-values.js"
@@ -104,6 +108,9 @@
       ],
       "ingest": [
         "./types/ingest.d.ts"
+      ],
+      "trace": [
+        "./types/trace.d.ts"
       ],
       "panel-values": [
         "./types/panel-values.d.ts"

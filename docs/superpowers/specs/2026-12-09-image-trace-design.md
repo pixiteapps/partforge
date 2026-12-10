@@ -304,7 +304,7 @@ Each run prints, and `--json` writes as data:
 - Totals: outlines, points, and the chains that could not be simplified.
 - Warnings: a colour that got under 1% of the subject; a subject that touches the
   outline's edge along more than 20% of its boundary (the outline was probably too
-  tight); more than 600 outlines (see "Limits").
+  tight); more than 2,000 outlines (see "Limits").
 
 The preview PNG is the visual check. `--preview-overlay` also draws the region boundaries
 over the dimmed source, which shows where the trace left the photo.
@@ -347,8 +347,10 @@ ships.
 
 - A trace with many outlines makes a slow part: each `k.vector2d` call builds every
   region. The spike's fine setting gave about 310 outlines and 4,000 points for three
-  colours. The plan measures `k.vector2d` and an extrude at 200, 600 and 2,000 outlines on
-  both backends before the warning threshold (600 here) is fixed.
+  colours. Measured (`scripts/time-trace-outlines.mjs`), `k.vector2d` and an extrude for every
+  colour and the silhouette: 0.03 s at 200 outlines, 0.05 s at 600 and 0.4 s at 2,000 on
+  Manifold (1 s at 5,000); 0.25 s, 0.45 s and 2.8 s on OCCT. The warning is at 2,000,
+  where a STEP export starts to take seconds.
 - Polygons only. At 1024 px across an 80 mm part a pixel is 0.08 mm, so a simplified
   polygon is well under what a nozzle shows. On a large part cut by laser the facets may
   show; that is what the curves follow-up is for.

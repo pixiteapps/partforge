@@ -59,8 +59,12 @@ import { applyAlpha, maskFromOutline, maskFromPixels, refineSubject } from "./su
 export const MAX_SIDE = 1024;
 /** The shortest side an image may have. */
 export const MIN_SIDE = 8;
-/** Over this many outlines a trace warns: every `k.vector2d` call builds each one. */
-export const MANY_OUTLINES = 600;
+/**
+ * Over this many outlines a trace warns. Measured by scripts/time-trace-outlines.mjs:
+ * fetching and extruding every colour of a 2,000-outline document takes 0.4 s on
+ * Manifold (1 s at 5,000) and 2.8 s on OCCT, which a STEP export runs on.
+ */
+export const MANY_OUTLINES = 2000;
 const SMALL_SHARE = 0.01;
 const TIGHT_OUTLINE_SHARE = 0.2;
 
@@ -209,7 +213,7 @@ export function traceImage(pixels, recipe, { maskPixels } = {}) {
     }
     return { role: "add", regions: out };
   };
-  const document = {
+  const doc = {
     format: "partforge-vector",
     version: 1,
     units: "mm",
@@ -247,12 +251,12 @@ export function traceImage(pixels, recipe, { maskPixels } = {}) {
     if (own) {
       const shape = toShape(own);
       if (shape.regions.length) {
-        document.shapes[color.name] = shape;
+        doc.shapes[color.name] = shape;
         layers.push({ rgb: rgbOfHex(color.hex), regions: own });
       }
     }
     const share = live[label] / livePx;
-    if (!document.shapes[color.name]) {
+    if (!doc.shapes[color.name]) {
       warnings.push(kept[label] > 0
         ? `colour "${color.name}" has no regions after the edits and was left out; a part that asks for { shape: "${color.name}" } will fail`
         : matched[label] > 0
@@ -266,11 +270,11 @@ export function traceImage(pixels, recipe, { maskPixels } = {}) {
   let outlines = 0;
   for (const own of shapes.values()) for (const region of own) outlines += region.length;
   if (outlines > MANY_OUTLINES) {
-    warnings.push(`${outlines} outlines is a lot: every k.vector2d call builds each one, so the part will be slow; give a larger --min-feature or fewer colours`);
+    warnings.push(`${outlines} outlines is a lot: a part builds every one, and a STEP export of ${MANY_OUTLINES} takes about 3 s; give a larger --min-feature or fewer colours`);
   }
 
   return {
-    document,
+    document: doc,
     recipe: { ...recipe, colors },
     preview: fillRings(width, height, layers),
     regions,

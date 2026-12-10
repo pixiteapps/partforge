@@ -155,6 +155,21 @@ describe("traceImage", () => {
       .toThrow("trace: --min-feature 0.05 is under one pixel (0.25 mm) at --width 80");
   });
 
+  test("over 2,000 outlines the result warns, naming --min-feature", () => {
+    const side = 1024, perSide = 33, pitch = side / perSide, r = pitch * 0.32;
+    const px = solid(side, side, [0, 0, 0]);
+    for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) {
+      const dx = x + 0.5 - (Math.floor(x / pitch) + 0.5) * pitch, dy = y + 0.5 - (Math.floor(y / pitch) + 0.5) * pitch;
+      if (dx * dx + dy * dy < r * r) px.data.set([255, 255, 255], (y * side + x) * 4);
+    }
+    const r2 = traceImage(px, normalizeRecipe({ source: "a.png", sourceHash: "x", widthMm: 200, minFeatureMm: 1,
+      colors: [{ name: "k", hex: "#000000" }, { name: "w", hex: "#ffffff" }] }));
+    expect(r2.totals.outlines).toBeGreaterThan(2000);
+    expect(r2.warnings.join("\n")).toMatch(/^\d+ outlines is a lot.*STEP.*--min-feature/);
+    // 579 outlines (the count the first design warned at) builds in 50 ms: no warning.
+    expect(traceImage(flat.pixels, recipeFor(), mask).warnings).toEqual([]);
+  });
+
   test("auto:3 returns the chosen colours in result.recipe", () => {
     const r = traceImage(flat.pixels, recipeFor({ colors: { auto: 3 } }), mask);
     expect(r.recipe.colors).toEqual([
