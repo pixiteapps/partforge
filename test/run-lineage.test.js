@@ -108,13 +108,18 @@ test("lineage matches the mesh through every transform and boolean", () => {
 });
 
 test("booleans and transforms answer _runs without materializing a mesh", () => {
-  let body;
+  let body, cutOnly;
   expect(meshReadsDuring(() => {
     const peg = k.cylinder({ r: 1, h: 6 });
-    body = k.box({ min: [0, 0, 0], max: [8, 8, 2] })
-      .cut(peg.translate([2, 2, -1])).union(k.sphere(1).translate([4, 4, 2])).rotateZ(30);
-    body._runs();
+    cutOnly = k.box({ min: [0, 0, 0], max: [8, 8, 2] }).cut(peg.translate([2, 2, -1])).rotateZ(30);
+    cutOnly._runs();
   })).toBe(0);
+  // A union reads its result once, for the seam check (manifold-backend.js, judgedUnion);
+  // answering _runs on it reads nothing more.
+  expect(meshReadsDuring(() => {
+    body = cutOnly.rotateZ(-30).union(k.sphere(1).translate([4, 4, 2])).rotateZ(30);
+  })).toBe(1);
+  expect(meshReadsDuring(() => body._runs())).toBe(0);
   expect(body._runs()).toBe(body._runs()); // memoized
   expectLineageCoversMesh(body);
 });

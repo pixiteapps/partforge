@@ -136,6 +136,7 @@ export default {
   stay out of `print` — they are cut, not printed, and export assembled.
 - Exports write the checked pieces as built. STL is one file per piece; a 3MF or STEP of
   several printed (non-sheet) pieces lays them out on the bed automatically, 10 mm apart.
+  In a 3MF, the colours of one multi-colour print stay together (see "3MF and STEP export").
   In a STEP, a piece whose build calls `k.implicit` is a tessellated (mesh) solid beside
   the others' exact B-rep. A piece that calls `k.subdiv` and not `k.implicit` is exact
   B-rep too, or its mesh with a note when the exact build fails
@@ -557,6 +558,17 @@ can also take the colours from the file). Two things follow:
 - Colours that differ at all are different slots, so give pieces meant for one
   filament exactly the same `color`.
 - A sub-part with no colour, beside others that have one, prints from slot 1.
+
+**One print in several colours** is one sub-part per colour, each built where it
+prints: the base with a pocket cut for each inlay (`base.cut(inlay)`), the inlay
+filling that pocket, lettering resting on the plate it sits on. Sub-parts of
+different colours that touch as built, without overlapping, are exported to 3MF as
+one print: they keep their places against each other on the bed, and Bambu Studio
+and OrcaSlicer open them as one object with a part per colour (PrusaSlicer opens
+them as separate objects, in place). Pieces that overlap as built — a box and a
+lid both modelled at the origin — are separate prints, laid out apart, as are
+touching pieces of one colour. Cut the pocket with the inlay's own shape: a gap
+between the two, or an inlay pushed into an uncut base, is not touching.
 
 | Preset | Name | Tintable | Use |
 | --- | --- | --- | --- |

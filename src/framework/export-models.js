@@ -239,10 +239,12 @@ export async function buildStepFile(ctx, names, { sizes = false } = {}) {
 // Every part in one 3MF file. One piece in the kernel at a time, as STL: build, read the
 // bounds the bed layout needs, mesh into JS-owned arrays, free — then lay out from the
 // bounds and shift the meshes (translation only, so this is the layout
-// layoutExportPieces makes). Returns { data, sizes? } — sizes keyed by part.
+// layoutExportPieces makes, but for one thing: differently coloured pieces that touch
+// as built are one multi-colour print — print-groups.js — and are laid out and written
+// as ONE object). Returns { data, sizes? } — sizes keyed by part.
 export async function build3mfFile(ctx, names, { sizes = false } = {}) {
   const { kernel, part, posed, label, exportName, onProgress, quality } = ctx;
-  const { laidOutOnBed, exportLayoutOffsets } = await loadBedLayout();
+  const { laidOutOnBed, exportLayoutOffsets, printGroups, groupName } = await loadBedLayout();
   const built = [];
   for (const [i, name] of names.entries()) {
     onProgress(`building ${label(name)}`);
@@ -250,19 +252,30 @@ export async function build3mfFile(ctx, names, { sizes = false } = {}) {
       const solid = posed(name, "export", onProgress);
       const box = laidOutOnBed(part, name) ? solid.boundingBox() : null;
       const { positions, indices } = solid.toIndexedMesh({ quality });
-      built.push({ name, box, positions, indices });
+      built.push({ name, box, positions, indices, color: printColor(part.parts[name]?.display) });
     } catch (thrown) {
       throw exportPieceError(thrown, { kernel, piece: label(name), index: i, count: names.length });
     }
     kernel.cleanup?.();
   }
-  const offsets = exportLayoutOffsets(part, built.filter((b) => b.box));
+  const groups = printGroups(built);
+  const offsets = exportLayoutOffsets(part, built.filter((b) => b.box), groups);
+  // A group's name is what the slicer lists the object as; two groups never share one.
+  const groupOf = new Map();
+  const taken = new Set();
+  for (const group of groups) {
+    const base = groupName(group.map(exportName));
+    let title = base;
+    for (let n = 2; taken.has(title); n++) title = `${base} ${n}`;
+    taken.add(title);
+    for (const name of group) groupOf.set(name, title);
+  }
   const extents = new Map();
-  const meshes = built.map(({ name, positions, indices }) => {
+  const meshes = built.map(({ name, positions, indices, color }) => {
     if (sizes) extents.set(name, sizeOfPositions(positions));
     const o = offsets.get(name);
     if (o) for (let j = 0; j < positions.length; j += 3) { positions[j] += o[0]; positions[j + 1] += o[1]; positions[j + 2] += o[2]; }
-    return { name: exportName(name), positions, indices, color: printColor(part.parts[name]?.display) };
+    return { name: exportName(name), positions, indices, color, ...(groupOf.has(name) ? { group: groupOf.get(name) } : {}) };
   });
   onProgress("writing 3MF file");
   return { data: meshTo3MF(meshes), ...(sizes ? { sizes: extents } : {}) };

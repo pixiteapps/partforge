@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { bedLayout, bedWidthFor } from "../src/framework/export/bed-layout.js";
+import { bedLayout, bedWidthFor, exportLayoutOffsets } from "../src/framework/export/bed-layout.js";
 
 const box = (key, w, d, h = 5, at = [0, 0, 0]) => ({ key, min: at, max: [at[0] + w, at[1] + d, at[2] + h] });
 const placed = (b, off) => ({ min: b.min.map((v, i) => v + off[i]), max: b.max.map((v, i) => v + off[i]) });
@@ -39,4 +39,22 @@ test("bedWidthFor reads the process bed, else null", () => {
   expect(bedWidthFor({ verify: { process: "resin" } })).toBe(120);
   expect(bedWidthFor({})).toBeNull();
   expect(bedWidthFor({ verify: { process: "no-such-process" } })).toBeNull();
+});
+
+test("a group moves as one: its pieces keep their places against each other, the lowest on the bed", () => {
+  const part = { parts: { base: { views: { all: true } }, inlay: { views: { all: true } }, other: { views: { all: true } } } };
+  const boxes = [
+    { name: "base", box: { min: [30, 40, 5], max: [50, 60, 7] } },
+    { name: "inlay", box: { min: [35, 45, 7], max: [41, 51, 8] } },
+    { name: "other", box: { min: [30, 40, 5], max: [40, 50, 9] } },
+  ];
+  const out = exportLayoutOffsets(part, boxes, [["base", "inlay"]]);
+  expect(out.get("inlay")).toEqual(out.get("base"));
+  expect(out.get("base")[2]).toBe(-5); // the group's lowest point rests on the bed; the inlay stays 2 mm up
+  const laid = boxes.map(({ name, box: b }) => placed(b, out.get(name)));
+  expect(overlapXY(laid[0], laid[2])).toBe(false);
+  expect(overlapXY(laid[1], laid[2])).toBe(false);
+  // No groups: every piece is placed on its own, as before.
+  const apart = exportLayoutOffsets(part, boxes);
+  expect(apart.get("inlay")).not.toEqual(apart.get("base"));
 });
