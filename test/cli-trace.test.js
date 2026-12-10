@@ -44,7 +44,7 @@ describe("partforge trace", () => {
   test("--json prints one object and nothing else on stdout", () => {
     const out = cli("trace", src, "--out", base, "--colors", COLORS, "--json");
     const got = JSON.parse(out);
-    expect(Object.keys(got).sort()).toEqual(["files", "palette", "recipe", "regions", "totals", "warnings"]);
+    expect(Object.keys(got).sort()).toEqual(["files", "palette", "recipe", "regions", "skipped", "totals", "warnings"]);
     expect(got.files).toEqual({ vector: `${base}.vector.json`, recipe: `${base}.trace.json`, preview: `${base}.trace.png` });
     expect(got.palette.map((c) => c.name)).toEqual(["red", "white", "blue", "grey"]);
     expect(got.regions[0]).toMatchObject({ id: 1, color: "grey" });

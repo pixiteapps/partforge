@@ -188,7 +188,16 @@ describe("edits through traceImage", () => {
   });
 
   test("with no edits nothing is skipped", () => {
-    expect(traceImage(flat.pixels, recipeFor([]), mask).skipped).toEqual([]);
+    const r = traceImage(flat.pixels, recipeFor([]), mask);
+    expect(r.skipped).toEqual([]);
+    expect(r.lastEdit).toBeNull();
+  });
+
+  test("lastEdit reports what the last edit changed, or null when it was skipped", () => {
+    const joined = traceImage(flat.pixels, recipeFor([{ op: "recolor", at: CENTRE, to: "red" }]), mask);
+    expect(joined.lastEdit).toEqual({ index: 0, changed: 1592, regionsBefore: 3, regionsAfter: 2 });
+    const skipped = traceImage(flat.pixels, recipeFor([{ op: "recolor", at: CENTRE, to: "red" }, { op: "erase", at: [0.01, 0.01] }]), mask);
+    expect(skipped.lastEdit).toBeNull();
   });
 
   test("an edit naming a colour the recipe does not have is refused with its number", () => {

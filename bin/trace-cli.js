@@ -14,6 +14,7 @@ import { PNG } from "pngjs";
 import { sniffMediaType } from "../src/framework/ingest/sniff.js";
 import { traceImage } from "../src/framework/trace/index.js";
 import { NONE } from "../src/framework/trace/label-map.js";
+import { validateEdit } from "../src/framework/trace/edits.js";
 import { downscale, rgbOfHex } from "../src/framework/trace/lab.js";
 import { parseColors } from "../src/framework/trace/palette.js";
 import { normalizeRecipe } from "../src/framework/trace/recipe.js";
@@ -88,7 +89,7 @@ export function readRecipe(recipePath, { acceptSource = false } = {}) {
   try { bytes = readFileSync(sourcePath); } catch (e) { refuse(`cannot read the source image "${sourcePath}" that the recipe names: ${e.code ?? e.message}`); }
   const hash = hashOf(bytes);
   if (recipe.sourceHash && recipe.sourceHash !== hash && !acceptSource) {
-    refuse(`${sourcePath} has changed since this recipe was written, so its edits may no longer point at the same regions. Pass --accept-source to trace the new image with this recipe, or put the old image back.`);
+    refuse(`${sourcePath} has changed since this recipe was written, so its edits may no longer point at the same regions. Run partforge trace --recipe ${recipePath} --accept-source to trace the new image with this recipe, or put the old image back.`);
   }
   recipe.sourceHash = hash;
   return { base: recipePath.slice(0, -RECIPE_EXT.length), recipe, sourcePath };
@@ -228,16 +229,127 @@ export async function runTrace(args, { parse, crash, die }) {
     recipe = normalizeRecipe(recipe);
     const { result, pixels } = runRecipe(base, recipe);
     const files = writeTrace(base, result, { overlayFrom: flags["preview-overlay"] ? pixels : undefined });
-    printTrace(result, files, flags.json);
+    printTrace(result, files, flags.json, { skipped: skippedLines(result) });
   } catch (e) {
     fail("trace", e, flags.json, crash);
   }
 }
 
+const EDIT_USAGE = [
+  "usage: partforge trace-edit <base> recolor   (--at x,y | --within x,y:x,y:x,y) --to <colour>",
+  "       partforge trace-edit <base> erase     (--at x,y | --within x,y:x,y:x,y)",
+  "       partforge trace-edit <base> fill      (--at x,y | --within x,y:x,y:x,y) --to <colour>",
+  "       partforge trace-edit <base> despeckle --below <mm> [--color <colour>]",
+  "       partforge trace-edit <base> smooth    --by <mm> [--within x,y:x,y:x,y]",
+  "       partforge trace-edit <base> merge     --from <colour> --to <colour>",
+  "       partforge trace-edit <base> undo",
+  "       (a place is fractions of the image: 0,0 top left, 1,1 bottom right; add --json for data)",
+].join("\n");
+
+// Each edit's flags: the ones it must have, the ones it may have, and how to say so.
+const EDIT_FLAGS = {
+  recolor: { place: true, needs: ["to"], takes: "--at or --within, and --to" },
+  erase: { place: true, needs: [], takes: "--at or --within" },
+  fill: { place: true, needs: ["to"], takes: "--at or --within, and --to" },
+  despeckle: { needs: ["below"], may: ["color"], takes: "--below, and --color if only one colour's regions" },
+  smooth: { needs: ["by"], may: ["within"], takes: "--by, and --within to smooth only inside an outline" },
+  merge: { needs: ["from", "to"], takes: "--from and --to" },
+  undo: { needs: [], takes: "no options" },
+};
+const EDIT_FLAG_NAMES = ["at", "within", "to", "from", "below", "by", "color"];
+
+/** The edit a `trace-edit` command line asks for. Throws `trace-edit: …`. */
+function editFromFlags(op, flags) {
+  const no = (what) => { throw new Error(`trace-edit: ${what}`); };
+  const spec = EDIT_FLAGS[op];
+  if (!spec || !Object.hasOwn(EDIT_FLAGS, op)) no(`there is no edit "${op}"; the edits are ${Object.keys(EDIT_FLAGS).join(", ")}`);
+  const allowed = new Set([...(spec.place ? ["at", "within"] : []), ...spec.needs, ...(spec.may ?? [])]);
+  for (const name of EDIT_FLAG_NAMES) {
+    if (flags[name] != null && !allowed.has(name)) no(`${op} does not take --${name}; ${op} takes ${spec.takes}`);
+  }
+  for (const name of spec.needs) if (flags[name] == null) no(`${op} needs --${name}; ${op} takes ${spec.takes}`);
+  if (spec.place) {
+    if (flags.at != null && flags.within != null) no(`${op} takes --at or --within, not both`);
+    if (flags.at == null && flags.within == null) no(`${op} needs a place, --at x,y or --within x,y:x,y:x,y; ${op} takes ${spec.takes}`);
+  }
+  const points = (text, name) => text.split(":").map((item, i) => {
+    const parts = item.split(",");
+    const point = parts.map(Number);
+    if (parts.length !== 2 || parts.some((t) => t.trim() === "") || !point.every(Number.isFinite)) {
+      no(`--${name} point ${i + 1} is "${item}"; a place is x,y as fractions of the image (0,0 top left, 1,1 bottom right)`);
+    }
+    return point;
+  });
+  const mm = (text, name) => {
+    const n = Number(text);
+    if (text.trim() === "" || !Number.isFinite(n)) no(`--${name} "${text}" is not a size; give millimetres`);
+    return n;
+  };
+  const edit = { op };
+  if (flags.at != null) {
+    const at = points(flags.at, "at");
+    if (at.length !== 1) no(`--at takes one point, x,y; for an outline use --within`);
+    edit.at = at[0];
+  }
+  if (flags.within != null) edit.within = points(flags.within, "within");
+  if (flags.from != null) edit.from = flags.from;
+  if (flags.to != null) edit.to = flags.to;
+  if (flags.below != null) edit.belowMm = mm(flags.below, "below");
+  if (flags.by != null) edit.byMm = mm(flags.by, "by");
+  if (flags.color != null) edit.color = flags.color;
+  return edit;
+}
+
+/**
+ * `partforge trace-edit`: add one edit to a trace's recipe (or take the last
+ * one off) and make the three files again. A new edit that changes nothing is
+ * refused, and the files are left as they were.
+ * @param {string[]} args
+ * @param {{ parse: Function, crash: Function, die: Function }} host bin/cli.js's helpers
+ */
+export async function runTraceEdit(args, { parse, crash, die }) {
+  const { values: flags, positionals } = parse(args, {
+    at: { type: "string" }, within: { type: "string" }, to: { type: "string" }, from: { type: "string" },
+    below: { type: "string" }, by: { type: "string" }, color: { type: "string" }, json: { type: "boolean" },
+  }, EDIT_USAGE);
+  const [target, op, ...rest] = positionals;
+  if (!target || !op || rest.length) die(EDIT_USAGE);
+  try {
+    const no = (what) => { throw new Error(`trace-edit: ${what}`); };
+    const made = editFromFlags(op, flags);
+    const { base, recipe } = readRecipe(target.endsWith(RECIPE_EXT) ? target : `${target}${RECIPE_EXT}`);
+    let undone;
+    if (op === "undo") {
+      if (!recipe.edits.length) no("nothing to undo");
+      undone = recipe.edits.pop();
+    } else {
+      if (Array.isArray(recipe.colors)) validateEdit(made, recipe.colors);
+      recipe.edits.push(made);
+    }
+    const { result } = runRecipe(base, normalizeRecipe(recipe));
+    const last = result.skipped.find((s) => s.index === recipe.edits.length - 1);
+    if (!undone && last) no(`${op} changed nothing: ${last.reason}. The files are as they were.`);
+    const files = writeTrace(base, result);
+    if (undone) {
+      if (!flags.json) console.log(`undone: ${undone.op} ${JSON.stringify({ ...undone, op: undefined })}`);
+      printTrace(result, files, flags.json, { undone, skipped: skippedLines(result) });
+    } else {
+      const { changed, regionsBefore, regionsAfter } = result.lastEdit;
+      if (!flags.json) console.log(`changed: ${changed} px; regions: ${regionsBefore} → ${regionsAfter}`);
+      printTrace(result, files, flags.json, { changed, regionsBefore, regionsAfter, skipped: skippedLines(result) });
+    }
+  } catch (e) {
+    fail("trace-edit", e, flags.json, crash);
+  }
+}
+
+/** Earlier edits that did nothing this run, as lines. They stay in the recipe. */
+const skippedLines = (result) => result.skipped.map((s) => `edit ${s.index + 1} (${s.edit.op}): ${s.reason}`);
+
 /** Hand a failure to the CLI's crash contract; a person does not need the verb twice. */
 export function fail(verb, e, json, crash) {
-  if (!json && typeof e?.message === "string" && e.message.startsWith("trace: ")) {
-    e = new Error(e.message.slice("trace: ".length));
-  }
+  const message = typeof e?.message === "string" ? e.message : "";
+  const prefix = [`${verb}: `, "trace: "].find((p) => message.startsWith(p));
+  if (!json && prefix) e = new Error(message.slice(prefix.length));
   crash(verb, e, Boolean(json));
 }

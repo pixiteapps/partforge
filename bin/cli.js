@@ -679,6 +679,13 @@ const commands = {
     const { runTrace } = await import("./trace-cli.js");
     await runTrace(args, { parse, crash, die });
   },
+
+  // One change to a trace: recolour or erase a region, fill a hole, drop specks,
+  // smooth, merge two colours, or undo the last change.
+  async "trace-edit"(args) {
+    const { runTraceEdit } = await import("./trace-cli.js");
+    await runTraceEdit(args, { parse, crash, die });
+  },
 };
 
 function printMeasure(r) {

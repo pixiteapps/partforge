@@ -49,6 +49,8 @@ import { applyAlpha, maskFromOutline, maskFromPixels, refineSubject } from "./su
  * @property {{ outlines: number, points: number, unsimplified: number }} totals
  * @property {string[]} warnings
  * @property {{ index: number, edit: object, reason: string }[]} skipped edits that changed nothing this run; they stay in the recipe
+ * @property {{ index: number, changed: number, regionsBefore: number, regionsAfter: number } | null} lastEdit
+ *   what the recipe's last edit changed (pixels, and the count of coloured regions); null with no edits or when it was skipped
  * @property {LabelMap} labelMap the cleaned, edited colour map
  * @property {number} mmPerPx
  */
@@ -64,6 +66,8 @@ const TIGHT_OUTLINE_SHARE = 0.2;
 
 const refuse = (what) => { throw new Error(`trace: ${what}`); };
 const round = (v, places) => { const f = 10 ** places; return Math.round(v * f) / f + 0; };
+
+const colouredRegions = (map) => regionsOf(map).regions.filter((r) => r.label !== NONE).length;
 
 /** How much of the subject's edge lies on the edge of the outline it was cut from. */
 function shareOnLimit(subject, limit) {
@@ -162,12 +166,15 @@ export function traceImage(pixels, recipe, { maskPixels } = {}) {
   for (const l of cleaned.labels) if (l !== NONE) kept[l]++;
   let labelMap = cleaned;
   const skipped = [];
+  let lastEdit = null;
   const alpha = applyAlpha({ width, height, bits: new Uint8Array(width * height).fill(1) }, px);
   recipe.edits.forEach((edit, index) => {
     validateEdit(edit, colors, index);
     const got = applyEdit(labelMap, edit, { colors, mmPerPx, alpha });
-    if (got.changed) labelMap = got.map;
-    else skipped.push({ index, edit, reason: got.reason });
+    lastEdit = null;
+    if (!got.changed) { skipped.push({ index, edit, reason: got.reason }); return; }
+    if (index === recipe.edits.length - 1) lastEdit = { index, changed: got.changed, regionsBefore: colouredRegions(labelMap), regionsAfter: 0 };
+    labelMap = got.map;
   });
 
   // 7. Trace.
@@ -232,6 +239,8 @@ export function traceImage(pixels, recipe, { maskPixels } = {}) {
     at: [round((region.cx + 0.5) / width, 4), round((region.cy + 0.5) / height, 4)],
   }));
 
+  if (lastEdit) lastEdit.regionsAfter = regions.length;
+
   const layers = [];
   colors.forEach((color, label) => {
     const own = shapes.get(label);
@@ -269,6 +278,7 @@ export function traceImage(pixels, recipe, { maskPixels } = {}) {
     totals: { outlines, points: stats.points, unsimplified: stats.unsimplified },
     warnings,
     skipped,
+    lastEdit,
     labelMap,
     mmPerPx,
   };
