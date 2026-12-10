@@ -135,25 +135,26 @@ function shared() {
   });
 }
 
-// traced-badge: the reference part's image. A leaf in a ring on a soft two-tone ground.
+// traced-badge: the reference part's image. A leaf in a ring on a soft two-tone
+// ground. Its shading is smooth (no per-pixel noise) so the PNG stays small: it
+// ships in the npm package.
 function badge() {
-  const S = 480;
-  const rand = mulberry32(19);
+  const S = 320, C = S / 2;
   const GREEN = [58, 140, 74], DARK = [34, 44, 52], BCREAM = [240, 228, 190];
   return draw(S, S, (x, y) => {
-    const dx = x + 0.5 - 240, dy = y + 0.5 - 240;
+    const dx = x + 0.5 - C, dy = y + 0.5 - C;
     const r = Math.sqrt(dx * dx + dy * dy);
-    const noise = () => (rand() * 2 - 1) * 4;
-    const out = (c, subject) => ({ rgb: [c[0] + noise(), c[1] + noise(), c[2] + noise()], subject });
-    if (r > 190) {
+    const shade = Math.round(5 * Math.sin(x / 23) + 5 * Math.cos(y / 31));
+    const out = (c, subject) => ({ rgb: [c[0] + shade, c[1] + shade, c[2] + shade], subject });
+    if (r > 127) {
       const t = (x + y) / (2 * S);
       return out([150 + 50 * t, 170 - 20 * t, 200 - 40 * t], false);
     }
-    if (r > 160) return out(DARK, true);
+    if (r > 107) return out(DARK, true);
     // The leaf: two circular arcs meeting at two tips, on the diagonal.
     const u = (dx + dy) / Math.SQRT2, v = (dx - dy) / Math.SQRT2;
-    const leaf = Math.sqrt(u * u + (v - 90) ** 2) < 150 && Math.sqrt(u * u + (v + 90) ** 2) < 150;
-    if (leaf) return out(Math.abs(u) < 5 ? DARK : GREEN, true);
+    const leaf = Math.sqrt(u * u + (v - 60) ** 2) < 100 && Math.sqrt(u * u + (v + 60) ** 2) < 100;
+    if (leaf) return out(Math.abs(u) < 4 ? DARK : GREEN, true);
     return out(BCREAM, true);
   });
 }

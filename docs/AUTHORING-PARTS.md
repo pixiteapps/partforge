@@ -798,7 +798,7 @@ geometry. Being pure, it works in `derive()` as well as `build()` — the natura
 clearance math.
 `pathProfile(start)` is a fluent builder for a curve-native path contour (`lineTo` / `arcTo` / `cubicTo` / `close`); cubic segments become exact B-rep spline edges on the OCCT/STEP backend and facet at the mesh LOD on Manifold — the same exact-vs-faceted split as `roundedProfile` arcs.
 `arcTo(to, via)` is a **three-point arc**: `via` is any point on the arc between the current point and `to` (its midpoint is the natural choice), and the sweep is whichever direction passes through it — so an arc's direction is a property of a point you can see, never of a sign. `arcTo(to, { r, sweep?, large? })` is the **radius form** for when you know the radius, not a point on the arc: it computes `via` from the current point, `to`, and `r`, emitting the exact same `{to, via}` segment the three-point form does. `sweep` names the direction the arc itself is traversed (default `"ccw"`), so on a counter-clockwise outline `"ccw"` bulges OUTWARD (a convex bump), and inward on a clockwise hole; `"cw"` is the reverse. `large` (default `false`) picks the major arc over the minor one when both are possible. A radius shorter than half the distance between the current point and `to` throws rather than being silently scaled up (the way SVG's arc command does) — the smallest circle joining the two points is a semicircle at `r = d/2`. Build the symmetric half of a profile once and `mirrorProfile` it (see "Editing profiles") rather than writing the mirrored arcs by hand. `loft` accepts these contours as rings (every ring with the same segment signature lofts curve-to-curve).
-**`pathProfile` or an authored vector file?** Reach for `pathProfile` (and the polygon helpers above) when the geometry is **computed from parameters** — a profile whose dimensions come from `p`/`d`, which a JSON file cannot see. Reach for an authored `partforge-vector` document (`k.vector2d`, see "Vector geometry" below) when the geometry is **drawn** — a logo, a faceplate outline, a decorative cutout, where each number means one thing and gets edited on its own. The two are freely composable: both produce ordinary 2-D geometry that the same booleans and editing ops accept.
+**`pathProfile` or an authored vector file?** Reach for `pathProfile` (and the polygon helpers above) when the geometry is **computed from parameters** — a profile whose dimensions come from `p`/`d`, which a JSON file cannot see. Reach for an authored `partforge-vector` document (`k.vector2d`, see "Vector geometry" below) when the geometry is **drawn** — a logo, a faceplate outline, a decorative cutout, where each number means one thing and gets edited on its own. The two are freely composable: both produce ordinary 2-D geometry that the same booleans and editing ops accept. When the geometry is a **photo or a painted image**, do neither: never write its outlines by hand, trace it (`partforge trace`, see "Tracing a photo into colour regions").
 **Import geometry helpers from `partforge/geometry`, never from `partforge`** — the main
 entry pulls in the DOM viewer/controls, and your build functions run in a Web Worker
 (importing the main entry there throws `document is not defined`).
@@ -3312,6 +3312,120 @@ real `<canvas>` to encode through, and happy-dom implements no canvas raster
 backend at all — there's no stub for a missing pixel pipeline the way there is
 for missing DOM structure. Convert those in a browser (drop the file onto the
 app's Image control) or with your own tooling before ingesting.
+
+### Tracing a photo into colour regions
+
+**Never write the outlines of a photo by hand; trace it.** Outlines typed from a look at
+an image come out as rough blobs that overlap each other and miss the picture.
+`partforge trace` reads the pixels: it reduces an image to the few colours you choose and
+writes a `partforge-vector` file with one named shape per colour, which `k.vector2d`
+reads. Colours that touch share their boundary points, so their extruded bodies neither
+overlap nor leave a gap — what a multi-colour print needs.
+
+You make the choices (which colours, how much detail, where the subject is, what to
+fix). The tool does the pixels. It reads PNG; convert a JPEG or WebP first.
+
+```bash
+npx partforge trace wings.png --out src/parts/assets/wings \
+  --colors orange=#d9692a,cream=#f3e2a8,black=#17120f \
+  --subject 0.1,0.0:0.96,0.0:0.96,0.75:0.1,0.75 \
+  --width 80 --min-feature 0.8
+```
+
+It writes three files and prints the palette, the regions and any warnings:
+
+| File | What it is |
+|---|---|
+| `wings.vector.json` | The document the part reads. Shapes `orange`, `cream`, `black`, and `silhouette` (all of them as one). |
+| `wings.trace.json` | The recipe: every option above and the list of edits. The source of truth; commit it beside the image. |
+| `wings.trace.png` | The outlines filled in flat colour. **Look at it** before you use the shapes. |
+
+`npx partforge trace --recipe src/parts/assets/wings.trace.json` makes the files again,
+and takes any option to change it (`--width 60`, `--min-feature 1.2`, new `--colors`).
+
+**Choosing the options.**
+
+- `--colors`: 2 to 8, as `name=#rrggbb`. A name becomes the shape's name. Pick each
+  colour from the image (a pixel of it, not the filament's colour): a pixel goes to the
+  nearest one. `auto:N` picks N for you; use it to look, then name them.
+- `--subject`: what is traced. `all` (the default) is the whole image; a PNG with
+  transparency is already cut out. For a photo, give a rough outline round the subject
+  as `x,y:x,y:…` in fractions of the image (`0,0` top left, `1,1` bottom right). It only
+  has to contain the subject, with some room: a plain box is enough, and the tool
+  removes the background inside it. `--no-refine` uses the outline as drawn;
+  `mask:<file.png>` uses a mask image's white pixels.
+- `--width`: the width of the **whole image** in millimetres (default 100). The subject
+  is the same fraction of it as in the picture.
+- `--min-feature`: nothing narrower is kept (default 1% of the width). For a print, two
+  nozzle widths: `0.8` for a 0.4 mm nozzle. Smaller keeps more detail and makes more
+  regions.
+- `--smooth`: how far an outline may move to lose points (default half of
+  `--min-feature`). Outlines are polygons; a smaller value follows curves more closely
+  with more points.
+
+**Reading the result.** The region list gives each region's colour, area, width and a
+place inside it (`at`, in image fractions). `--json` prints everything as data. Warnings
+name a colour that matched nothing (with the nearest colour the subject does have), a
+colour that only narrow parts had, a subject that hugs its outline (the outline is too
+tight), and more than 2,000 outlines (a STEP export of that many takes seconds).
+`--preview-overlay` also writes the regions' edges over the faded source.
+
+**Changing it.** `partforge trace-edit <base> <op> …` adds one edit to the recipe and
+makes the files again. A place is `--at x,y` (the region under that point) or
+`--within x,y:x,y:x,y` (the pixels inside an outline), in image fractions:
+
+| Op | Options | What it does |
+|---|---|---|
+| `recolor` | `--at` or `--within`, `--to <colour>` | Gives that region, or those pixels, another colour. |
+| `erase` | `--at` or `--within` | Removes it from the subject. |
+| `fill` | `--at` or `--within`, `--to <colour>` | Colours what is empty: a hole (`--at`), or more subject (`--within`). |
+| `despeckle` | `--below <mm>`, `--color <colour>`? | Gives every region narrower than that to its neighbour. |
+| `smooth` | `--by <mm>`, `--within`? | Straightens ragged edges between colours. |
+| `merge` | `--from <colour> --to <colour>` | Makes two colours one. `from` leaves the document. |
+| `undo` | | Takes the last edit off. |
+
+```bash
+npx partforge trace-edit src/parts/assets/wings recolor --at 0.42,0.31 --to black
+npx partforge trace-edit src/parts/assets/wings erase --within 0.1,0.2:0.3,0.2:0.3,0.4:0.1,0.4
+```
+
+An edit that changes nothing is refused and the files stay as they were. Edits take
+places, not region ids, so they still apply after `--recipe` runs the trace again at
+another size or detail; one that no longer changes anything is reported as skipped.
+
+**Using the shapes.** One sub-part per colour, and the base from `silhouette`:
+
+```js
+vectors: { wings: new URL("./assets/wings.vector.json", import.meta.url) },
+derive: (p) => ({ s: p.size / 80 }),            // 80 = the trace's --width
+parts: {
+  base:   { build: (k, p, d) => k.vector2d("wings", { shape: "silhouette" }).scale(d.s).extrude({ h: p.base_t }) },
+  orange: { display: { color: 0xd9692a },
+            build: (k, p, d) => k.vector2d("wings", { shape: "orange" }).scale(d.s).extrude({ h: p.color_t }).translate([0, 0, p.base_t]) },
+  // cream, black: the same
+},
+verify: { expect: { _view: { overlaps: 0 } } },
+```
+
+- **No size on any call.** The document is in millimetres; a `width` on one shape
+  scales it against its own bounds and the colours no longer fit
+  ([vector-mm-shapes-misscaled](ERROR-PATTERNS.md#vector-mm-shapes-misscaled)). Scale
+  every shape by the same factor.
+- **The base is `{ shape: "silhouette" }`,** not `k.vector2d("wings")` with no shape.
+  That call unions every shape, and a 2-D union of shapes that share whole edges is
+  slow and not exact. For the same reason, do not union or intersect two colours as
+  `Shape2D`s; extrude them and work on the solids.
+- A colour the trace left out (no regions) has no shape: `{ shape: "<name>" }` throws
+  ([vector-unknown-shape](ERROR-PATTERNS.md#vector-unknown-shape)). The trace warned.
+
+`src/parts/traced-badge.js` is the reference part. A host calls the same tracer as a
+function: `traceImage(pixels, recipe)` from `partforge/trace` (pure JS, no DOM).
+
+**Limits.** Outlines are polygons, not curves. The image is traced at 1024 px on its
+long side at most, so at 80 mm a pixel is 0.08 mm. The background remover works from
+colour and sharpness; a subject the same colour as its background, in the same focus,
+needs a closer outline, `--no-refine` or a mask. Semi-transparent pixels count as
+subject at half opacity or more.
 
 ## Host jobs: extending the worker
 

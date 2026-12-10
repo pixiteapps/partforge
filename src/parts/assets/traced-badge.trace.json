@@ -1,0 +1,61 @@
+{
+  "format": "partforge-trace",
+  "version": 1,
+  "source": "traced-badge.png",
+  "sourceHash": "sha256:26fc7cee8cd6d92a8c3713eee077f1b021bc05953725ac33a7a5960c044b58fe",
+  "colors": [
+    {
+      "name": "green",
+      "hex": "#3a8c4a"
+    },
+    {
+      "name": "cream",
+      "hex": "#f0e4be"
+    },
+    {
+      "name": "dark",
+      "hex": "#222c34"
+    }
+  ],
+  "subject": {
+    "outline": [
+      [
+        0.5,
+        0.04
+      ],
+      [
+        0.83,
+        0.17
+      ],
+      [
+        0.96,
+        0.5
+      ],
+      [
+        0.83,
+        0.83
+      ],
+      [
+        0.5,
+        0.96
+      ],
+      [
+        0.17,
+        0.83
+      ],
+      [
+        0.04,
+        0.5
+      ],
+      [
+        0.17,
+        0.17
+      ]
+    ],
+    "refine": true
+  },
+  "widthMm": 60,
+  "minFeatureMm": 0.8,
+  "smoothMm": 0.15,
+  "edits": []
+}
