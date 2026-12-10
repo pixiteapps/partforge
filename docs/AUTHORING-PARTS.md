@@ -3342,6 +3342,8 @@ It writes three files and prints the palette, the regions and any warnings:
 
 `npx partforge trace --recipe src/parts/assets/wings.trace.json` makes the files again,
 and takes any option to change it (`--width 60`, `--min-feature 1.2`, new `--colors`).
+Running the first command again over an existing trace keeps its edits too (`--reset`
+drops them).
 
 **Choosing the options.**
 
@@ -3356,7 +3358,8 @@ and takes any option to change it (`--width 60`, `--min-feature 1.2`, new `--col
   `mask:<file.png>` uses a mask image's white pixels.
 - `--width`: the width of the **whole image** in millimetres (default 100). The subject
   is the same fraction of it as in the picture.
-- `--min-feature`: nothing narrower is kept (default 1% of the width). For a print, two
+- `--min-feature`: nothing narrower is kept (default 1% of the width, and never under a
+  pixel of the image). For a print, two
   nozzle widths: `0.8` for a 0.4 mm nozzle. Smaller keeps more detail and makes more
   regions.
 - `--smooth`: how far an outline may move to lose points (default half of

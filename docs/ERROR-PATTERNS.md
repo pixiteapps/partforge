@@ -843,7 +843,7 @@ between the Manifold preview and the OCCT STEP export.
 
 - **Symptom:** `is under one pixel` from `partforge trace`, as in `--min-feature 0.05 is under one pixel (0.25 mm) at --width 80`.
 - **Cause:** The smallest feature asked for is smaller than one pixel of the image at that width, so the image cannot show it. An image is traced at 1024 px on its long side at most.
-- **Fix:** Give a `--min-feature` of at least the pixel size the message names (for a print, two nozzle widths), a smaller `--width`, or an image with more pixels.
+- **Fix:** Give the `--min-feature` the message names or a larger one (for a print, two nozzle widths), or an image with more pixels. Left out, `--min-feature` is 1% of the width and never under a pixel, so the plain command works on a small image.
 
 ## trace-not-png
 

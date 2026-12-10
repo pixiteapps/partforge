@@ -191,6 +191,13 @@ function pointInRing(p, ring) {
 
 // ---- the tracer -----------------------------------------------------------
 
+const boxOf = (pts) => {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of pts) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  return [x0, y0, x1, y1];
+};
+const inBox = (p, box) => p[0] >= box[0] && p[0] <= box[2] && p[1] >= box[1] && p[1] <= box[3];
+
 /**
  * Trace a colour map to outlines.
  *
@@ -293,7 +300,7 @@ export function traceOutlines(map, smoothPx) {
   //    boundary is made of the same chains, so it has the colours' own points.
   const merged = { width: Wd, height: Ht, labels: labels.map((l) => (l === NONE ? NONE : 0)) };
   const labM = (x, y) => (x < 0 || y < 0 || x >= Wd || y >= Ht ? NONE : merged.labels[y * Wd + x]);
-  const traceRings = (labOf, ids) => {
+  const traceRings = (labOf, regionOf) => {
     const seen = new Uint8Array(total * 2);                // crack × direction (0: E or S, 1: W or N)
     const rings = [];                                      // { region, label, runs: [chainIndex, forward][], sign }
     const traceRing = (x0, y0, d0, px, py) => {
@@ -328,7 +335,7 @@ export function traceOutlines(map, smoothPx) {
         const i = (start + k) % n;
         if (k === 0 || perEdge[i * 2] !== runs[runs.length - 1][0]) runs.push([perEdge[i * 2], perEdge[i * 2 + 1]]);
       }
-      rings.push({ region: ids[py * Wd + px], label, runs, sign: area2 > 0 ? 1 : -1 });
+      rings.push({ region: regionOf(px, py), label, runs, sign: area2 > 0 ? 1 : -1 });
     };
     // A crack between two colours is no boundary of the silhouette.
     const edge = (ax, ay, bx, by) => labOf(ax, ay) !== labOf(bx, by);
@@ -355,8 +362,20 @@ export function traceOutlines(map, smoothPx) {
     }
     return { rings, byRegion };
   };
-  const colour = traceRings(lab, regionsOf(map).ids);
-  const whole = traceRings(labM, regionsOf(merged).ids);
+  const idsOf = (m) => { const { ids } = regionsOf(m); return (x, y) => ids[y * m.width + x]; };
+  const colour = traceRings(lab, idsOf(map));
+  const whole = traceRings(labM, idsOf(merged));
+  // And a third time for what is NOT subject: the empty areas. They give no
+  // shape; their rings are the same chains again, and step 4 needs them to see
+  // that a piece standing in an empty area (an island in a hole, or one piece
+  // beside another) is still there after the chains round it are simplified.
+  // The map is padded by one pixel so everything outside the image, and every
+  // empty area that reaches its edge, is one region: the outside.
+  const padded = { width: Wd + 2, height: Ht + 2, labels: new Uint8Array((Wd + 2) * (Ht + 2)) };
+  for (let y = 0; y < Ht; y++) for (let x = 0; x < Wd; x++) padded.labels[(y + 1) * (Wd + 2) + x + 1] = labels[y * Wd + x] === NONE ? 0 : NONE;
+  const labN = (x, y) => (x < 0 || y < 0 || x >= Wd || y >= Ht ? 0 : padded.labels[(y + 1) * (Wd + 2) + x + 1]);
+  const paddedIds = regionsOf(padded).ids;
+  const empty = traceRings(labN, (x, y) => paddedIds[(y + 1) * (Wd + 2) + x + 1]);
 
   const pointsOf = (ring) => {
     const out = [];
@@ -377,18 +396,21 @@ export function traceOutlines(map, smoothPx) {
   for (;;) {
     const bad = crossingChains(chains);
     const blame = (ring) => { for (const [ci] of ring.runs) bad.add(ci); };
-    for (const { rings, byRegion } of [colour, whole]) {
-      for (const ring of rings) ring.points = pointsOf(ring);
+    for (const { rings, byRegion } of [colour, whole, empty]) {
+      for (const ring of rings) { ring.points = pointsOf(ring); ring.box = boxOf(ring.points); }
       for (const list of byRegion.values()) {
+        // The outside (an empty region that reaches the image's edge) has no outer ring.
         const outer = list.find((r) => r.sign > 0);
         for (const ring of list) {
           const area = signedArea(ring.points);
           if (ring.points.length < 3 || Math.abs(area) < MIN_AREA || (area > 0 ? 1 : -1) !== ring.sign) blame(ring);
-          if (ring === outer) continue;
+          if (ring === outer || ring.points.length === 0) continue;
           // A hole must still sit inside its outer ring, and outside every other hole.
-          if (!pointInRing(ring.points[0], outer.points)) { blame(ring); blame(outer); }
+          const p = ring.points[0];
+          if (outer && !pointInRing(p, outer.points)) { blame(ring); blame(outer); }
           for (const other of list) {
-            if (other !== ring && other !== outer && pointInRing(ring.points[0], other.points)) { blame(ring); blame(other); }
+            if (other === ring || other === outer || !inBox(p, other.box)) continue;
+            if (pointInRing(p, other.points)) { blame(ring); blame(other); }
           }
         }
       }

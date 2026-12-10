@@ -150,9 +150,22 @@ describe("traceImage", () => {
     expect(r.preview.width).toBe(1024);
   });
 
-  test("minFeatureMm under one pixel is refused with both numbers", () => {
+  test("minFeatureMm under one pixel is refused with both numbers and a value that works", () => {
     expect(() => traceImage(flat.pixels, recipeFor({ subject: "all", minFeatureMm: 0.05 })))
-      .toThrow("trace: --min-feature 0.05 is under one pixel (0.25 mm) at --width 80");
+      .toThrow("trace: --min-feature 0.05 is under one pixel (0.25 mm) at --width 80; give --min-feature 0.25 or more, or an image with more pixels");
+  });
+
+  test("a small image traces with the default options: the smallest feature is one pixel", () => {
+    const icon = solid(64, 64, [0, 0, 0]);
+    for (let y = 16; y < 48; y++) for (let x = 16; x < 48; x++) icon.data.set([255, 255, 255], (y * 64 + x) * 4);
+    const colors = [{ name: "k", hex: "#000000" }, { name: "w", hex: "#ffffff" }];
+    const r = traceImage(icon, { source: "icon.png", colors });                    // 100 mm wide: 1.5625 mm a pixel
+    expect(r.recipe.minFeatureMm).toBe(1.563);
+    expect(r.recipe.smoothMm).toBe(0.7815);
+    expect(Object.keys(r.document.shapes)).toEqual(["silhouette", "k", "w"]);
+    expect(traceImage(icon, { source: "icon.png", colors, widthMm: 40 }).recipe.minFeatureMm).toBe(0.625);
+    // An image with pixels to spare keeps 1% of the width.
+    expect(traceImage(flat.pixels, { source: "f.png", colors: FLAT, widthMm: 80 }).recipe.minFeatureMm).toBe(0.8);
   });
 
   test("over 2,000 outlines the result warns, naming --min-feature", () => {

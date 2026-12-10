@@ -103,6 +103,20 @@ describe("partforge trace-edit", () => {
     expect(r.stderr).toMatch(/has changed since this recipe was written.*partforge trace --recipe .*--accept-source/s);
   });
 
+  test("tracing the image again over a trace keeps its edits and says so; --reset drops them", () => {
+    cli("trace-edit", base, "recolor", "--at", "0.5,0.5", "--to", "blue");
+    const again = run("trace", join(dir, "flat.png"), "--out", base, "--colors", COLORS, "--width", "80", "--min-feature", "1.2");
+    expect(again.status).toBe(0);
+    expect(recipe()).toMatchObject({ minFeatureMm: 1.2, edits: [{ op: "recolor", at: [0.5, 0.5], to: "blue" }] });
+    expect(shapes()).toEqual(["silhouette", "red", "blue", "grey"]);
+    expect(again.stderr).toMatch(/kept 1 edit from .*flat\.trace\.json; pass --reset to drop/);
+    const json = JSON.parse(cli("trace", join(dir, "flat.png"), "--out", base, "--colors", COLORS, "--json"));
+    expect(json.recipe.edits).toHaveLength(1);
+    cli("trace", join(dir, "flat.png"), "--out", base, "--colors", COLORS, "--reset");
+    expect(recipe().edits).toEqual([]);
+    expect(shapes()).toEqual(["silhouette", "red", "white", "blue", "grey"]);
+  });
+
   test("--json prints one object with changed, regionsBefore, regionsAfter", () => {
     const got = JSON.parse(cli("trace-edit", base, "recolor", "--at", "0.5,0.5", "--to", "red", "--json"));
     expect(got).toMatchObject({ changed: 1592, regionsBefore: 4, regionsAfter: 3 });

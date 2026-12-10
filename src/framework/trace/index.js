@@ -111,6 +111,7 @@ function nearestInSubject(lab, mask, target) {
  * @returns {TraceResult}
  */
 export function traceImage(pixels, recipe, { maskPixels } = {}) {
+  const given = recipe ?? {};
   recipe = normalizeRecipe(recipe);
   if (pixels.width < MIN_SIDE || pixels.height < MIN_SIDE) {
     refuse(`the image is ${pixels.width}×${pixels.height} px; it needs at least ${MIN_SIDE} px on each side`);
@@ -120,9 +121,16 @@ export function traceImage(pixels, recipe, { maskPixels } = {}) {
   const px = downscale(pixels, MAX_SIDE);
   const { width, height } = px;
   const mmPerPx = recipe.widthMm / width;
+  // The default smallest feature is 1% of the width, and never under a pixel:
+  // a small image traces with no options, at the detail it has.
+  const pixelMm = Math.ceil(mmPerPx * 1000 - 1e-9) / 1000;
+  if (given.minFeatureMm == null && recipe.minFeatureMm < pixelMm) {
+    recipe.minFeatureMm = pixelMm;
+    if (given.smoothMm == null) recipe.smoothMm = Math.round(pixelMm * 5e5) / 1e6;
+  }
   const minFeaturePx = recipe.minFeatureMm / mmPerPx;
   if (minFeaturePx < 1) {
-    refuse(`--min-feature ${recipe.minFeatureMm} is under one pixel (${round(mmPerPx, 3)} mm) at --width ${recipe.widthMm}`);
+    refuse(`--min-feature ${recipe.minFeatureMm} is under one pixel (${round(mmPerPx, 3)} mm) at --width ${recipe.widthMm}; give --min-feature ${pixelMm} or more, or an image with more pixels`);
   }
   const warnings = [];
 

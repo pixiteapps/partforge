@@ -130,4 +130,57 @@ describe("trace outlines", () => {
     const rows = ["0011.", "0211.", "0011.", "....."];
     expect(JSON.stringify([...traceOutlines(mapOf(rows), 1).shapes])).toBe(JSON.stringify([...traceOutlines(mapOf(rows), 1).shapes]));
   });
+
+  test("an island in an empty hole stays in the hole when the hole is simplified hard", () => {
+    // Colour 0 with a hole of nothing, and a small island of colour 1 near the hole's rim.
+    // Simplified to a triangle, the hole would jump over the island and leave it inside colour 0.
+    const map = mapOf([
+      "000000000000000000000000", "000000000000000000000000", "000000000000000000000000",
+      "000000000....00000000000", "000000.........000000000", "00000...........00000000",
+      "0000.............0000000", "000.........1.....000000", "000........111.....00000",
+      "00.........111.....00000", "00.........111.....00000", "00.................00000",
+      "00.................00000", "00.................00000", "000...............000000",
+      "000...............000000", "0000.............0000000", "00000...........00000000",
+      "0000000.......0000000000", "000000000000000000000000", "000000000000000000000000",
+    ]);
+    const inRing = ([px, py], ring) => {
+      let inside = false;
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const [xi, yi] = ring[i], [xj, yj] = ring[j];
+        if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside;
+      }
+      return inside;
+    };
+    for (const smoothPx of [2, 8, 12, 20]) {
+      const { shapes, silhouette } = traceOutlines(map, smoothPx);
+      const [outer, ...holes] = shapes.get(0)[0];
+      for (const p of shapes.get(1)[0][0]) {
+        const inMaterial = inRing(p, outer) && !holes.some((h) => inRing(p, h));
+        expect(inMaterial, `smooth ${smoothPx}: island point ${p} is inside colour 0`).toBe(false);
+      }
+      expect(silhouette).toHaveLength(2);
+    }
+  });
+
+  test("two separate pieces stay apart when one is simplified hard", () => {
+    // A C-shaped piece of colour 0 round a small piece of colour 1, nothing between them.
+    const rows = Array.from({ length: 20 }, (_, y) => Array.from({ length: 20 }, (_, x) => {
+      const d = Math.sqrt((x - 9.5) ** 2 + (y - 9.5) ** 2);
+      if (d < 9 && d > 5.5 && !(x > 12 && Math.abs(y - 9.5) < 3)) return "0";
+      return x >= 9 && x < 12 && y >= 3 && y < 5 ? "0" : x >= 6 && x < 8 && y >= 9 && y < 11 ? "1" : ".";
+    }).join(""));
+    for (const smoothPx of [4, 10, 20]) {
+      const { shapes } = traceOutlines(mapOf(rows), smoothPx);
+      const island = shapes.get(1)[0][0];
+      for (const [outer] of shapes.get(0)) {
+        let inside = false;
+        const [px, py] = [7, 10];
+        for (let i = 0, j = outer.length - 1; i < outer.length; j = i++) {
+          const [xi, yi] = outer[i], [xj, yj] = outer[j];
+          if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside;
+        }
+        expect(inside && island.length > 0, `smooth ${smoothPx}`).toBe(false);
+      }
+    }
+  });
 });

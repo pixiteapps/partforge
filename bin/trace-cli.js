@@ -8,7 +8,7 @@
 //   <base>.trace.png     the outlines filled in flat colour, to look at
 
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { PNG } from "pngjs";
 import { sniffMediaType } from "../src/framework/ingest/sniff.js";
@@ -173,6 +173,17 @@ export function printTrace(result, files, json, extra = {}) {
   console.log(`wrote ${Object.values(files).join(", ")}`);
 }
 
+/** The edits of the recipe at a path; none when there is no readable recipe there. */
+function editsAt(recipePath) {
+  if (!existsSync(recipePath)) return [];
+  try {
+    const edits = JSON.parse(readFileSync(recipePath, "utf8")).edits;
+    return Array.isArray(edits) ? edits : [];
+  } catch {
+    return [];
+  }
+}
+
 /** What the trace options on a command line change in a recipe. */
 function overrides(flags, recipeDir, current) {
   const out = {};
@@ -225,8 +236,14 @@ export async function runTrace(args, { parse, crash, die }) {
       const dir = dirname(resolve(`${base}${RECIPE_EXT}`));
       const { bytes } = readPixels(image, "the image");
       recipe = { source: slash(relative(dir, resolve(image))), sourceHash: hashOf(bytes), ...overrides(flags, dir) };
+      // A trace already at this base keeps its edits: tracing the image again
+      // with another option must not throw work away. --reset drops them.
+      const kept = flags.reset ? [] : editsAt(`${base}${RECIPE_EXT}`);
+      if (kept.length) {
+        recipe.edits = kept;
+        console.error(`kept ${kept.length} edit${kept.length === 1 ? "" : "s"} from ${base}${RECIPE_EXT}; pass --reset to drop ${kept.length === 1 ? "it" : "them"}`);
+      }
     }
-    recipe = normalizeRecipe(recipe);
     const { result, pixels } = runRecipe(base, recipe);
     const files = writeTrace(base, result, { overlayFrom: flags["preview-overlay"] ? pixels : undefined });
     printTrace(result, files, flags.json, { skipped: skippedLines(result) });
