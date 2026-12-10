@@ -129,3 +129,39 @@ describe("trace tiling", () => {
     });
   });
 });
+
+// Regions that touch only at a corner make a ring that passes through one point
+// twice (it touches itself there; it does not cross). The solids must still be exact.
+describe("regions that touch at corners", () => {
+  let k;
+  const MAPS = {
+    "two pixels on a diagonal": ["100", "010", "000"],
+    "a checker": ["0101", "1010", "0101", "1010"],
+    "a diagonal of nothing": ["0.11", ".011", "110.", "11.0"],
+    "an island touching its hole's rim": ["00000", "0.110", "01.10", "011.0", "00000"],
+  };
+  const rowsToMap = (rows) => ({ width: rows[0].length, height: rows.length,
+    labels: Uint8Array.from(rows.join(""), (c) => (c === "." ? 255 : Number(c))) });
+
+  test.each(Object.keys(MAPS))("%s: no overlap, no gap", async (name) => {
+    const map = rowsToMap(MAPS[name]);
+    for (const smoothPx of [0, 1.5]) {
+      const { shapes, silhouette } = traceOutlines(map, smoothPx);
+      const poly = (regions) => ({ role: "add", regions: regions.map(([outer, ...holes]) => ({
+        outer: { kind: "polygon", points: outer.map(([x, y]) => [x, -y]) },
+        holes: holes.map((h) => ({ kind: "polygon", points: h.map(([x, y]) => [x, -y]) })) })) });
+      const doc = { format: "partforge-vector", version: 1, units: "mm", shapes: { silhouette: poly(silhouette) } };
+      for (const [label, regions] of shapes) doc.shapes[`c${label}`] = poly(regions);
+      k = await bootManifoldKernel({ vectors: { art: doc } });
+      const solids = [...shapes.keys()].map((l) => k.vector2d("art", { shape: `c${l}` }).extrude({ h: 1 }));
+      let sum = 0, pixels = 0;
+      for (const l of map.labels) if (l !== 255) pixels++;
+      for (const a of solids) sum += a.clone().volume();
+      for (let i = 0; i < solids.length; i++) for (let j = i + 1; j < solids.length; j++) {
+        expect(solids[i].clone().intersect(solids[j].clone()).volume(), `${name} smooth ${smoothPx}`).toBeLessThan(1e-6);
+      }
+      expect(sum, `${name} smooth ${smoothPx}`).toBeCloseTo(k.vector2d("art", { shape: "silhouette" }).extrude({ h: 1 }).volume(), 6);
+      if (smoothPx === 0) expect(sum).toBeCloseTo(pixels, 6);
+    }
+  });
+});

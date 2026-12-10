@@ -3343,7 +3343,8 @@ It writes three files and prints the palette, the regions and any warnings:
 `npx partforge trace --recipe src/parts/assets/wings.trace.json` makes the files again,
 and takes any option to change it (`--width 60`, `--min-feature 1.2`, new `--colors`).
 Running the first command again over an existing trace keeps its edits too (`--reset`
-drops them).
+drops them); with a different image it is refused until you pass `--reset` or
+`--accept-source`, since an edit names a place in the image it was made on.
 
 **Choosing the options.**
 
@@ -3427,7 +3428,10 @@ function: `traceImage(pixels, recipe)` from `partforge/trace` (pure JS, no DOM).
 **Limits.** Outlines are polygons, not curves. The image is traced at 1024 px on its
 long side at most, so at 80 mm a pixel is 0.08 mm. The background remover works from
 colour and sharpness; a subject the same colour as its background, in the same focus,
-needs a closer outline, `--no-refine` or a mask. Semi-transparent pixels count as
+needs a closer outline, `--no-refine` or a mask. It keeps a second piece of the subject
+and a real opening in it, but drops a piece under a tenth of the largest and fills a
+hole under 2% of the subject, and a ground that changes strongly across the picture
+can be taken for subject. Semi-transparent pixels count as
 subject at half opacity or more.
 
 ## Host jobs: extending the worker

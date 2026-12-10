@@ -48,6 +48,8 @@ export interface TraceRecipeInput {
   source: string;
   /** `sha256:<hex>` of the image file. */
   sourceHash?: string;
+  /** `sha256:<hex>` of the mask file, when the subject is `{ mask }`. */
+  maskHash?: string;
   /** 2 to 8 named colours, or `{ auto: N }` to have N chosen from the subject. */
   colors: TraceColor[] | { auto: number };
   /** Default `"all"`. */
@@ -67,6 +69,8 @@ export interface TraceRecipe {
   version: 1;
   source: string;
   sourceHash: string;
+  /** Present only when the subject is `{ mask }`. */
+  maskHash?: string;
   colors: TraceColor[] | { auto: number };
   subject: "all" | { outline: TraceFrac[]; refine: boolean } | { mask: string };
   widthMm: number;

@@ -5,7 +5,7 @@
 
 import { kmeans } from "./kmeans.js";
 import { boxBlur, minFilter, rgbToLab, sharpness } from "./lab.js";
-import { countBits, dilate, erode, fillHoles, largestPiece } from "./morph.js";
+import { countBits, dilate, erode, fillSmallHoles, largePieces } from "./morph.js";
 
 /** @typedef {import("./lab.js").Pixels} Pixels */
 /** @typedef {import("./morph.js").Mask} Mask */
@@ -70,6 +70,8 @@ export function applyAlpha(mask, pixels) {
 
 const DIM = 4, COMPONENTS = 6, ROUNDS = 5, EM_ROUNDS = 15, VAR_FLOOR = 1;
 const SCORE_CLAMP = 1, BAND_SHARE = 0.02;
+const PIECE_SHARE = 0.1;
+const HOLE_SHARE = 0.02;
 const SEED_KINDS = 8, SEED_EDGE_SHARE = 0.75;
 const SHARP_WEIGHT = 12, LOG_2PI = Math.log(2 * Math.PI);
 
@@ -239,8 +241,10 @@ function seedSubject(features, deep, near) {
  * Two colour models are fitted, one to the pixels taken as subject and one to
  * the ground near the outline, each a mixture of Gaussians over Lab plus local sharpness (an
  * out-of-focus background is the common case). Each pixel inside the limit goes
- * to the model that explains it better; the result is smoothed, its largest
- * piece kept and its holes filled; then the models are fitted again.
+ * to the model that explains it better; the result is smoothed, its stray
+ * pieces dropped (under a tenth of the largest) and its small holes filled
+ * (under 2% of it): a second piece of the subject and a real opening both
+ * stay. Then the models are fitted again.
  *
  * A limit that is the whole image has no "rest" to learn the background from
  * and is returned as it is.
@@ -298,9 +302,12 @@ export function refineSubject(pixels, limit) {
     for (let i = 0; i < n; i++) bits[i] = smooth[i] > 0 && limit.bits[i] ? 1 : 0;
     let next = { width, height, bits };
     next = dilate(erode(next, 2), 2);                      // open: drop specks
-    next = largestPiece(next);
+    // A subject may be several pieces and may have openings: only what is
+    // small beside it is noise. A stray piece under PIECE_SHARE of the largest
+    // is dropped, a hole under HOLE_SHARE of the subject is filled.
+    next = largePieces(next, PIECE_SHARE);
     next = erode(dilate(next, 5), 5);                      // close: bridge small gaps
-    next = fillHoles(next);
+    next = fillSmallHoles(next, HOLE_SHARE * countBits(next));
     for (let i = 0; i < n; i++) if (!limit.bits[i]) next.bits[i] = 0;
     if (countBits(next) === 0) return next;
     fg = next;

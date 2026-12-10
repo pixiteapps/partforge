@@ -20,6 +20,7 @@ export const DEFAULT_WIDTH_MM = 100;
  * @property {1} version
  * @property {string} source the image, as a path relative to the recipe
  * @property {string} sourceHash `sha256:<hex>` of the image file
+ * @property {string} [maskHash] `sha256:<hex>` of the mask file, when the subject is a mask
  * @property {TraceColor[] | { auto: number }} colors
  * @property {"all" | { outline: Frac[], refine: boolean } | { mask: string }} subject
  * @property {number} widthMm
@@ -28,7 +29,7 @@ export const DEFAULT_WIDTH_MM = 100;
  * @property {object[]} edits
  */
 
-const KEYS = new Set(["format", "version", "source", "sourceHash", "colors", "subject", "widthMm", "minFeatureMm", "smoothMm", "edits"]);
+const KEYS = new Set(["format", "version", "source", "sourceHash", "maskHash", "colors", "subject", "widthMm", "minFeatureMm", "smoothMm", "edits"]);
 const show = (v) => (typeof v === "number" ? String(v) : JSON.stringify(v));
 const round6 = (v) => Math.round(v * 1e6) / 1e6;
 const refuse = (what) => { throw new Error(`trace: ${what}`); };
@@ -95,13 +96,17 @@ export function normalizeRecipe(input) {
   const minFeatureMm = size(input.minFeatureMm, "--min-feature", round6(widthMm * 0.01), false);
   const smoothMm = size(input.smoothMm, "--smooth", round6(minFeatureMm / 2), true);
 
+  const subject = normalizeSubject(input.subject);
+  const masked = typeof subject === "object" && "mask" in subject;
   return {
     format: RECIPE_FORMAT,
     version: RECIPE_VERSION,
     source: input.source,
     sourceHash: typeof input.sourceHash === "string" ? input.sourceHash : "",
+    // The mask file's hash, kept only while the subject is a mask.
+    ...(masked && typeof input.maskHash === "string" && input.maskHash ? { maskHash: input.maskHash } : {}),
     colors,
-    subject: normalizeSubject(input.subject),
+    subject,
     widthMm,
     minFeatureMm,
     smoothMm,

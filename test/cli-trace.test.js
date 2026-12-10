@@ -1,6 +1,6 @@
 import { describe, test, expect, beforeEach, afterEach } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateVectorDocument } from "../src/framework/geometry/vector-format.js";
@@ -130,8 +130,29 @@ describe("partforge trace", () => {
     const out = JSON.parse(cli("trace", src, "--out", base, "--colors", "red=#e02020,white=#ffffff,blue=#2030d0",
       "--subject", `mask:${join(dir, "m.png")}`, "--json"));
     expect(out.recipe.subject).toEqual({ mask: "../m.png" });
+    expect(out.recipe.maskHash).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(out.palette.map((c) => c.regions)).toEqual([1, 1, 1]);
     cli("trace", "--recipe", `${base}.trace.json`);
+  });
+
+  test("--recipe with a changed mask is refused; --accept-source takes it and updates the hash", () => {
+    copyFileSync("test/fixtures/trace/flat.mask.png", join(dir, "m.png"));
+    cli("trace", src, "--out", base, "--colors", "red=#e02020,white=#ffffff,blue=#2030d0", "--subject", `mask:${join(dir, "m.png")}`);
+    const hash = JSON.parse(readFileSync(`${base}.trace.json`, "utf8")).maskHash;
+    copyFileSync("test/fixtures/trace/shared.mask.png", join(dir, "m.png"));
+    const r = run("trace", "--recipe", `${base}.trace.json`);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(/m\.png has changed since this recipe was written.*--accept-source/s);
+    cli("trace", "--recipe", `${base}.trace.json`, "--accept-source");
+    expect(JSON.parse(readFileSync(`${base}.trace.json`, "utf8")).maskHash).not.toBe(hash);
+    // A subject that is no longer a mask drops the hash.
+    cli("trace", "--recipe", `${base}.trace.json`, "--subject", "all", "--colors", COLORS);
+    expect(JSON.parse(readFileSync(`${base}.trace.json`, "utf8")).maskHash).toBeUndefined();
+  });
+
+  test("no temporary file is left beside the outputs", () => {
+    cli("trace", src, "--out", base, "--colors", COLORS);
+    expect(readdirSync(join(dir, "out")).sort()).toEqual(["flat.trace.json", "flat.trace.png", "flat.vector.json"]);
   });
 
   test("a point outside 0..1 is clamped; a bad --subject point is refused naming the point", () => {

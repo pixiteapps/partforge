@@ -110,3 +110,52 @@ export function countBits(mask) {
   for (let i = 0; i < mask.bits.length; i++) n += mask.bits[i];
   return n;
 }
+
+// 4-connected pieces of the pixels where bits[i] === want: an id per pixel (0: not one) and each piece's size.
+function pieces(mask, want) {
+  const { width, bits } = mask;
+  const ids = new Int32Array(bits.length);
+  const stack = new Int32Array(bits.length);
+  const sizes = [0];
+  for (let start = 0; start < bits.length; start++) {
+    if (bits[start] !== want || ids[start]) continue;
+    const id = sizes.length;
+    let top = 0, size = 0;
+    stack[top++] = start;
+    ids[start] = id;
+    while (top) {
+      const i = stack[--top];
+      size++;
+      const x = i % width;
+      if (x > 0 && bits[i - 1] === want && !ids[i - 1]) { ids[i - 1] = id; stack[top++] = i - 1; }
+      if (x < width - 1 && bits[i + 1] === want && !ids[i + 1]) { ids[i + 1] = id; stack[top++] = i + 1; }
+      if (i >= width && bits[i - width] === want && !ids[i - width]) { ids[i - width] = id; stack[top++] = i - width; }
+      if (i + width < bits.length && bits[i + width] === want && !ids[i + width]) { ids[i + width] = id; stack[top++] = i + width; }
+    }
+    sizes.push(size);
+  }
+  return { ids, sizes };
+}
+
+/** Every piece at least `share` of the largest one's size; smaller pieces are dropped. */
+export function largePieces(mask, share) {
+  const { width, height, bits } = mask;
+  const { ids, sizes } = pieces(mask, 1);
+  let largest = 0;
+  for (const size of sizes) if (size > largest) largest = size;
+  const out = new Uint8Array(bits.length);
+  for (let i = 0; i < bits.length; i++) out[i] = ids[i] && sizes[ids[i]] >= share * largest ? 1 : 0;
+  return { width, height, bits: out };
+}
+
+/** Fill the enclosed holes of fewer than `maxPixels` pixels; a larger hole is a real opening and stays. */
+export function fillSmallHoles(mask, maxPixels) {
+  const { width, height, bits } = mask;
+  const { ids, sizes } = pieces(mask, 0);
+  const open = new Uint8Array(sizes.length);               // pieces of nothing that reach the image's edge
+  for (let x = 0; x < width; x++) { open[ids[x]] = 1; open[ids[(height - 1) * width + x]] = 1; }
+  for (let y = 0; y < height; y++) { open[ids[y * width]] = 1; open[ids[y * width + width - 1]] = 1; }
+  const out = new Uint8Array(bits.length);
+  for (let i = 0; i < bits.length; i++) out[i] = bits[i] || (!open[ids[i]] && sizes[ids[i]] < maxPixels) ? 1 : 0;
+  return { width, height, bits: out };
+}

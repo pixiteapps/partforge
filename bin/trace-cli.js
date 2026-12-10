@@ -8,7 +8,7 @@
 //   <base>.trace.png     the outlines filled in flat colour, to look at
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { PNG } from "pngjs";
 import { sniffMediaType } from "../src/framework/ingest/sniff.js";
@@ -92,6 +92,14 @@ export function readRecipe(recipePath, { acceptSource = false } = {}) {
     refuse(`${sourcePath} has changed since this recipe was written, so its edits may no longer point at the same regions. Run partforge trace --recipe ${recipePath} --accept-source to trace the new image with this recipe, or put the old image back.`);
   }
   recipe.sourceHash = hash;
+  if (recipe.maskHash) {
+    const maskPath = resolve(dirname(recipePath), recipe.subject.mask);
+    let mask;
+    try { mask = readFileSync(maskPath); } catch (e) { refuse(`cannot read the mask "${maskPath}" that the recipe names: ${e.code ?? e.message}`); }
+    if (hashOf(mask) !== recipe.maskHash && !acceptSource) {
+      refuse(`${maskPath} has changed since this recipe was written, so its edits may no longer point at the same regions. Run partforge trace --recipe ${recipePath} --accept-source to trace with the new mask, or put the old mask back.`);
+    }
+  }
   return { base: recipePath.slice(0, -RECIPE_EXT.length), recipe, sourcePath };
 }
 
@@ -102,7 +110,9 @@ export function runRecipe(base, recipe) {
   const { pixels } = readPixels(sourcePath, "the source image");
   const extra = {};
   if (typeof recipe.subject === "object" && "mask" in recipe.subject) {
-    extra.maskPixels = readPixels(resolve(dir, recipe.subject.mask), "the mask").pixels;
+    const mask = readPixels(resolve(dir, recipe.subject.mask), "the mask");
+    extra.maskPixels = mask.pixels;
+    recipe = { ...recipe, maskHash: hashOf(mask.bytes) };
   }
   return { result: traceImage(pixels, recipe, extra), pixels };
 }
@@ -141,12 +151,23 @@ function overlayOf(source, result) {
 export function writeTrace(base, result, { overlayFrom } = {}) {
   const files = { vector: `${base}.vector.json`, recipe: `${base}${RECIPE_EXT}`, preview: `${base}.trace.png` };
   mkdirSync(dirname(resolve(files.vector)), { recursive: true });
-  writeFileSync(files.vector, `${JSON.stringify(result.document)}\n`);
-  writeFileSync(files.recipe, `${JSON.stringify(result.recipe, null, 2)}\n`);
-  writeFileSync(files.preview, toPng(result.preview));
-  if (overlayFrom) {
-    files.overlay = `${base}.trace.overlay.png`;
-    writeFileSync(files.overlay, toPng(overlayOf(overlayFrom, result)));
+  if (overlayFrom) files.overlay = `${base}.trace.overlay.png`;
+  // Everything is made and written under temporary names first, then moved into
+  // place, so a failure part-way (a full disk, a path that cannot be written)
+  // leaves the earlier trace whole.
+  const data = {
+    vector: `${JSON.stringify(result.document)}\n`,
+    recipe: `${JSON.stringify(result.recipe, null, 2)}\n`,
+    preview: toPng(result.preview),
+    ...(overlayFrom ? { overlay: toPng(overlayOf(overlayFrom, result)) } : {}),
+  };
+  const temp = (key) => `${files[key]}.tmp`;
+  const keys = Object.keys(data);
+  try {
+    for (const key of keys) writeFileSync(temp(key), data[key]);
+    for (const key of keys) renameSync(temp(key), files[key]);
+  } finally {
+    for (const key of keys) rmSync(temp(key), { force: true });
   }
   return files;
 }
@@ -173,14 +194,14 @@ export function printTrace(result, files, json, extra = {}) {
   console.log(`wrote ${Object.values(files).join(", ")}`);
 }
 
-/** The edits of the recipe at a path; none when there is no readable recipe there. */
-function editsAt(recipePath) {
-  if (!existsSync(recipePath)) return [];
+/** The edits and source hash of the recipe at a path; no edits when there is no readable recipe there. */
+function earlierAt(recipePath) {
+  if (!existsSync(recipePath)) return { edits: [] };
   try {
-    const edits = JSON.parse(readFileSync(recipePath, "utf8")).edits;
-    return Array.isArray(edits) ? edits : [];
+    const { edits, sourceHash } = JSON.parse(readFileSync(recipePath, "utf8"));
+    return { edits: Array.isArray(edits) ? edits : [], sourceHash: typeof sourceHash === "string" ? sourceHash : "" };
   } catch {
-    return [];
+    return { edits: [] };
   }
 }
 
@@ -238,7 +259,11 @@ export async function runTrace(args, { parse, crash, die }) {
       recipe = { source: slash(relative(dir, resolve(image))), sourceHash: hashOf(bytes), ...overrides(flags, dir) };
       // A trace already at this base keeps its edits: tracing the image again
       // with another option must not throw work away. --reset drops them.
-      const kept = flags.reset ? [] : editsAt(`${base}${RECIPE_EXT}`);
+      const earlier = flags.reset ? { edits: [] } : earlierAt(`${base}${RECIPE_EXT}`);
+      const kept = earlier.edits;
+      if (kept.length && earlier.sourceHash && earlier.sourceHash !== recipe.sourceHash && !flags["accept-source"]) {
+        refuse(`${base}${RECIPE_EXT} is a trace of another image and has ${kept.length} edit${kept.length === 1 ? "" : "s"}, which may not point at the same regions in this one. Pass --reset to drop ${kept.length === 1 ? "it" : "them"}, --accept-source to keep ${kept.length === 1 ? "it" : "them"}, or another --out.`);
+      }
       if (kept.length) {
         recipe.edits = kept;
         console.error(`kept ${kept.length} edit${kept.length === 1 ? "" : "s"} from ${base}${RECIPE_EXT}; pass --reset to drop ${kept.length === 1 ? "it" : "them"}`);

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { applyAlpha, maskFromOutline, maskFromPixels, refineSubject } from "../src/framework/trace/subject.js";
 import { countBits, dilate, erode, fillHoles, largestPiece } from "../src/framework/trace/morph.js";
-import { fullMask, iou, loadFixture, maskAsPixels } from "./helpers/trace-fixtures.js";
+import { fullMask, iou, loadFixture, maskAsPixels, solid } from "./helpers/trace-fixtures.js";
 
 const bit = (m, x, y) => m.bits[y * m.width + x];
 
@@ -89,6 +89,39 @@ describe("trace subject mask", () => {
       [x0 / width - pad, y0 / height - pad], [x1 / width + pad, y0 / height - pad],
       [x1 / width + pad, y1 / height + pad], [x0 / width - pad, y1 / height + pad]]);
     expect(iou(refineSubject(pixels, box), truth)).toBeGreaterThan(0.95);
+  });
+
+  // A drawn scene: discs or a ring on a two-tone ground, soft-edged like a photo.
+  const scene = (w, h, inside) => {
+    const px = solid(w, h);
+    const truth = { width: w, height: h, bits: new Uint8Array(w * h) };
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const rgb = inside(x + 0.5, y + 0.5);
+      if (rgb) truth.bits[y * w + x] = 1;
+      const t = (x + y) / (w + h), wob = 6 * Math.sin(x / 7) * Math.cos(y / 9);
+      px.data.set(rgb ?? [120 + 8 * t + wob, 130 - 6 * t + wob, 140 + wob], (y * w + x) * 4);
+    }
+    return { px, truth };
+  };
+  const BOX = [[0.04, 0.04], [0.96, 0.04], [0.96, 0.96], [0.04, 0.96]];
+
+  test("refineSubject keeps a second, smaller piece of the subject", () => {
+    const disc = (x, y, cx, cy, r) => (x - cx) ** 2 + (y - cy) ** 2 < r * r;
+    const { px, truth } = scene(240, 160, (x, y) => (disc(x, y, 75, 80, 45) ? [210, 60, 40] : disc(x, y, 180, 80, 22) ? [210, 60, 40] : null));
+    const got = refineSubject(px, maskFromOutline(240, 160, BOX));
+    expect(iou(got, truth)).toBeGreaterThan(0.93);
+    expect(bit(got, 180, 80)).toBe(1);
+  });
+
+  test("refineSubject keeps a real opening in the subject", () => {
+    const { px, truth } = scene(200, 200, (x, y) => {
+      const d = Math.sqrt((x - 100) ** 2 + (y - 100) ** 2);
+      return d < 70 && d > 35 ? [40, 90, 200] : null;
+    });
+    const got = refineSubject(px, maskFromOutline(200, 200, BOX));
+    expect(bit(got, 100, 100)).toBe(0);
+    expect(bit(got, 100, 48)).toBe(1);
+    expect(iou(got, truth)).toBeGreaterThan(0.93);
   });
 
   test("refineSubject never returns a pixel outside the limit", () => {

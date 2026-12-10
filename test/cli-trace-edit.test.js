@@ -117,6 +117,22 @@ describe("partforge trace-edit", () => {
     expect(shapes()).toEqual(["silhouette", "red", "white", "blue", "grey"]);
   });
 
+  test("tracing ANOTHER image over a trace with edits is refused; --reset or --accept-source decides", () => {
+    cli("trace-edit", base, "recolor", "--at", "0.5,0.5", "--to", "blue");
+    const before = files();
+    const other = join(dir, "other.png");
+    copyFileSync("test/fixtures/trace/blurred.png", other);
+    const r = run("trace", other, "--out", base, "--colors", COLORS);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(/flat\.trace\.json is a trace of another image and has 1 edit.*--reset.*--accept-source/s);
+    files().forEach((f, i) => expect(f.equals(before[i]), FILES[i]).toBe(true));
+    cli("trace", other, "--out", base, "--colors", COLORS, "--accept-source");
+    expect(recipe()).toMatchObject({ source: "other.png", edits: [{ op: "recolor" }] });
+    copyFileSync("test/fixtures/trace/flat.png", other);
+    cli("trace", other, "--out", base, "--colors", COLORS, "--reset");
+    expect(recipe().edits).toEqual([]);
+  });
+
   test("--json prints one object with changed, regionsBefore, regionsAfter", () => {
     const got = JSON.parse(cli("trace-edit", base, "recolor", "--at", "0.5,0.5", "--to", "red", "--json"));
     expect(got).toMatchObject({ changed: 1592, regionsBefore: 4, regionsAfter: 3 });

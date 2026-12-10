@@ -836,8 +836,8 @@ between the Manifold preview and the OCCT STEP export.
 ## trace-source-changed
 
 - **Symptom:** `has changed since this recipe was written` from `partforge trace --recipe` or `partforge trace-edit`.
-- **Cause:** The image the recipe names is not the file it was traced from (its `sourceHash` differs). The recipe's edits name places in the old image and may not mean the same regions in the new one.
-- **Fix:** Put the old image back, or run `partforge trace --recipe <base>.trace.json --accept-source` to trace the new image with the recipe, then look at the preview: an edit that no longer changes anything is listed as skipped.
+- **Cause:** The image the recipe names is not the file it was traced from (its `sourceHash` differs), or its mask image is not (its `maskHash` differs). The recipe's edits name places in the old image and may not mean the same regions in the new one.
+- **Fix:** Put the old image back, or run `partforge trace --recipe <base>.trace.json --accept-source` to trace the new image or mask with the recipe, then look at the preview: an edit that no longer changes anything is listed as skipped.
 
 ## trace-min-feature-under-pixel
 
