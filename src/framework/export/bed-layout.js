@@ -6,9 +6,13 @@
 // over each piece's XY bounding box — the cut kit's packer (layout.js) without
 // rotation, sheets or margins — `spacing` apart, every piece resting at z = 0.
 // Legacy (array views + place) pieces never come here: their author placed them.
+// The pieces of one multi-colour print (print-groups.js) are placed as ONE item, so
+// they keep their places against each other, the lowest of them on the bed.
 import { resolveProfile } from "../process/registry.js";
 import { formOf } from "../sub-part-views.js";
 import { isSheetPart } from "../sheet/constants.js";
+
+export { groupName, printGroups } from "./print-groups.js";
 
 const EPS = 1e-9;
 export const BED_SPACING = 10;
@@ -56,10 +60,21 @@ export function laidOutOnBed(part, name) {
 
 // `boxes`: [{ name, box }] for the laid-out pieces, in export order → Map(name → offset).
 // Bounds alone are enough, which is what lets the 3MF export free each piece as soon as
-// it is meshed and shift the mesh afterwards (feedback #212).
-export function exportLayoutOffsets(part, boxes) {
+// it is meshed and shift the mesh afterwards (feedback #212). `groups` (printGroups'
+// arrays of names) are each laid out as one box, keyed by their first piece.
+export function exportLayoutOffsets(part, boxes, groups = []) {
   if (boxes.length === 0) return new Map();
-  return bedLayout(boxes.map(({ name, box }) => ({ key: name, ...box })), { width: bedWidthFor(part) });
+  const lead = new Map();
+  for (const group of groups) for (const name of group) lead.set(name, group[0]);
+  const items = new Map();
+  for (const { name, box } of boxes) {
+    const key = lead.get(name) ?? name;
+    const item = items.get(key);
+    if (!item) { items.set(key, { ...box, key, min: [...box.min], max: [...box.max] }); continue; }
+    for (let i = 0; i < 3; i++) { item.min[i] = Math.min(item.min[i], box.min[i]); item.max[i] = Math.max(item.max[i], box.max[i]); }
+  }
+  const placed = bedLayout([...items.values()], { width: bedWidthFor(part) });
+  return new Map(boxes.map(({ name }) => [name, placed.get(lead.get(name) ?? name)]));
 }
 
 // `pieces`: [{ name, solid, ...rest }] in export order. Returns a new array, same order,

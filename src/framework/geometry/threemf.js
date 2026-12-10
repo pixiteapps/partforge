@@ -35,6 +35,9 @@ const FIRST_COLOR_GROUP_ID = 1000;
 // PrusaSlicer's own per-object settings file. It reads no standard 3MF colour;
 // this is the only place it takes a filament slot from.
 const PRUSA_MODEL_CONFIG = "Metadata/Slic3r_PE_model.config";
+// Bambu Studio's own per-object settings file, which OrcaSlicer reads too. It is
+// the only place either takes the filament slot of a PART inside an object.
+const BAMBU_MODEL_CONFIG = "Metadata/model_settings.config";
 // Characters of model XML gathered before each push into the deflate stream.
 const CHUNK_CHARS = 1 << 20;
 const hexColor = (c) => `#${c.toString(16).padStart(6, "0").toUpperCase()}FF`;
@@ -64,7 +67,31 @@ function prusaModelConfig(parts, slot, triangleCounts) {
   return out.join("");
 }
 
-// parts: [{ name, positions, indices, color? }] → ArrayBuffer of the .3mf zip.
+// One <object> per build item: a group with its pieces as parts, or a lone piece
+// as its own single part. `items`: [{ id, name, members: [part index] }].
+function bambuModelConfig(parts, slot, items) {
+  const out = ['<?xml version="1.0" encoding="UTF-8"?>\n<config>\n'];
+  for (const { id, name, members } of items) {
+    out.push(
+      ` <object id="${id}">\n` +
+      `  <metadata key="name" value="${xmlEsc(name)}"/>\n` +
+      `  <metadata key="extruder" value="${slot[members[0]]}"/>\n`
+    );
+    for (const i of members) {
+      out.push(
+        `  <part id="${i + 1}" subtype="normal_part">\n` +
+        `   <metadata key="name" value="${xmlEsc(parts[i].name)}"/>\n` +
+        `   <metadata key="extruder" value="${slot[i]}"/>\n` +
+        "  </part>\n"
+      );
+    }
+    out.push(" </object>\n");
+  }
+  out.push("</config>\n");
+  return out.join("");
+}
+
+// parts: [{ name, positions, indices, color?, group? }] → ArrayBuffer of the .3mf zip.
 // `color` (0xRRGGBB) is optional per part. When NO part carries one, the file is
 // byte-for-byte what it was before colour support — no colour resources, no pid,
 // no slicer config.
@@ -88,12 +115,36 @@ function prusaModelConfig(parts, slot, triangleCounts) {
 //
 // A part with no colour in a coloured export shares slot 1 rather than taking a
 // filament of its own.
+//
+// `group` (a name) marks the pieces of one multi-colour print: parts that share
+// one are a single thing on the bed. In a coloured export, each group of two or
+// more pieces with triangles is written as a components object over its pieces'
+// meshes, and that object is the build item — it stands where the group's first
+// piece would have. The slicers read it differently:
+//
+// - Bambu Studio and OrcaSlicer open the group as ONE object with a part per
+//   piece. Neither takes a part's slot from its colour group, so the file also
+//   carries Metadata/model_settings.config, naming every part's `extruder`.
+// - PrusaSlicer opens each piece as its own object, where it was built against
+//   the others, on the slot its Slic3r_PE_model.config entry gives it.
+//
+// Checked by loading a file in Bambu Studio 2.9.2, OrcaSlicer 2.4.2 and
+// PrusaSlicer 2.9.4 from the command line and reading back what each saved. An
+// export with no group is byte-for-byte what it was before groups.
 export function meshTo3MF(parts) {
   const colored = parts.some((p) => p.color != null);
+  const grouped = new Map(); // group → part indices, in order
+  if (colored) parts.forEach((p, i) => {
+    if (p.group == null) return;
+    if (!grouped.has(p.group)) grouped.set(p.group, []);
+    grouped.get(p.group).push(i);
+  });
+  for (const [group, members] of grouped) if (members.length < 2) grouped.delete(group);
   const palette = []; // slot - 1 → colour
   for (const p of parts) if (p.color != null && !palette.includes(p.color)) palette.push(p.color);
   const slot = colored ? parts.map((p) => (p.color == null ? 1 : palette.indexOf(p.color) + 1)) : [];
-  const firstGroupId = Math.max(FIRST_COLOR_GROUP_ID, parts.length + 1);
+  // Components objects take the ids after the meshes', so colour groups start past both.
+  const firstGroupId = Math.max(FIRST_COLOR_GROUP_ID, parts.length + grouped.size + 1);
 
   // The model XML is written straight into the zip in chunks, never joined
   // into one string. A print-quality mesh writes ~45 characters per vertex and
@@ -145,12 +196,30 @@ export function meshTo3MF(parts) {
     for (let k = 0; k < t.length; k += 3) write(`<triangle v1="${t[k]}" v2="${t[k + 1]}" v3="${t[k + 2]}"/>`);
     write("</triangles></mesh></object>");
   });
+  // Build items, in part order. A group is written here, after every mesh it names
+  // (a component must cite an object already defined), from the pieces that kept
+  // triangles; one left with fewer than two is plain objects again. A piece of a
+  // written group that kept no triangles is no item at all.
+  const items = [];
+  const seen = new Set();
+  let nextId = parts.length + 1;
+  parts.forEach((p, i) => {
+    const members = grouped.get(p.group)?.filter((m) => triangleCounts[m] > 0);
+    if (!members || members.length < 2) { items.push({ id: i + 1, name: p.name, members: [i] }); return; }
+    if (seen.has(p.group)) return;
+    seen.add(p.group);
+    const id = nextId++;
+    write(`<object id="${id}" type="model" name="${xmlEsc(p.group)}"><components>${members.map((m) => `<component objectid="${m + 1}"/>`).join("")}</components></object>`);
+    items.push({ id, name: p.group, members });
+  });
+  const anyGroup = seen.size > 0;
   write("</resources><build>");
-  parts.forEach((p, i) => write(`<item objectid="${i + 1}"/>`));
+  for (const { id } of items) write(`<item objectid="${id}"/>`);
   write("</build></model>");
   flush();
   model.push(new Uint8Array(0), true);
   if (colored) addFile(PRUSA_MODEL_CONFIG, prusaModelConfig(parts, slot, triangleCounts));
+  if (anyGroup) addFile(BAMBU_MODEL_CONFIG, bambuModelConfig(parts, slot, items.filter(({ members }) => members.some((m) => triangleCounts[m] > 0))));
   zip.end();
   // fflate's synchronous ZipDeflate reports through the callback before end()
   // returns, so the archive is complete here.
