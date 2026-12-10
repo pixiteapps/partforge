@@ -82,3 +82,47 @@ export function maskAsPixels(mask) {
   }
   return { width: mask.width, height: mask.height, data };
 }
+
+/** Twice-signed shoelace area of a ring in pixel coordinates: positive when clockwise on screen. */
+export function ringArea(ring) {
+  let a = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const p = ring[i], q = ring[(i + 1) % ring.length];
+    a += p[0] * q[1] - q[0] * p[1];
+  }
+  return a / 2;
+}
+
+/** The net area of a label's regions (outers less holes), in px². */
+export function shapeArea(regions) {
+  let a = 0;
+  for (const region of regions) for (const ring of region) a += ringArea(ring);
+  return a;
+}
+
+/**
+ * Tiling check (a): every directed segment of every ring has its reverse in
+ * exactly one other ring, or lies on the silhouette (the NONE side). Returns
+ * { unmatched, doubled, silhouette }: the first two must be 0.
+ */
+export function segmentPairing(shapes) {
+  const key = (p, q) => `${p[0]},${p[1]}>${q[0]},${q[1]}`;
+  const count = new Map();
+  for (const regions of shapes.values()) {
+    for (const region of regions) {
+      for (const ring of region) {
+        for (let i = 0; i < ring.length; i++) {
+          const k = key(ring[i], ring[(i + 1) % ring.length]);
+          count.set(k, (count.get(k) ?? 0) + 1);
+        }
+      }
+    }
+  }
+  let doubled = 0, silhouette = 0, paired = 0;
+  for (const [k, n] of count) {
+    if (n > 1) doubled++;
+    const [p, q] = k.split(">");
+    if (count.has(`${q}>${p}`)) paired++; else silhouette++;
+  }
+  return { doubled, silhouette, paired };
+}

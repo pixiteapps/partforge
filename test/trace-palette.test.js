@@ -21,6 +21,7 @@ describe("trace palette", () => {
     ["a=#111,a=#222", /"a" is given twice/],
     ["a=#111,b=red", /"red".*#rrggbb/],
     ["a=#111,none=#222", /"none" is reserved/],
+    ["a=#111,silhouette=#222", /"silhouette" is reserved/],
     ["auto:1", /auto:2 to auto:8/],
     ["auto:9", /auto:2 to auto:8/],
     ["auto:x", /auto:2 to auto:8/],

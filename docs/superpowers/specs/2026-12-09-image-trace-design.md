@@ -81,7 +81,7 @@ It writes three files and prints the region list:
 
 | File | What it is |
 |---|---|
-| `butterfly.vector.json` | The `partforge-vector` document. Shapes `orange`, `cream`, `black`. |
+| `butterfly.vector.json` | The `partforge-vector` document. Shapes `orange`, `cream`, `black`, and `silhouette` (all of them as one). |
 | `butterfly.trace.json` | The recipe: source file name, every input, the edit list. |
 | `butterfly.trace.png` | The preview: the regions in flat colour, at the source's size. |
 
@@ -186,13 +186,15 @@ between two labels is one chain of points that both labels use.
    labels. A boundary with no junction is a closed chain.
 3. Simplify each chain once: smooth it (junctions fixed), then drop points while the chain
    stays within `--smooth` of the smoothed one (Ramer–Douglas–Peucker). A closed chain
-   keeps at least 3 points.
+   keeps at least 3 points. The four corners of the image are fixed like junctions.
 4. Build each label's regions from its chains, outer rings counter-clockwise and holes
    clockwise. Both neighbours get the same points, one of them in reverse order.
 
 Because a chain is simplified once and used twice, two colours meet exactly, at any
-`--smooth`. A simplification that makes two chains cross is undone for those two chains
-(they keep their smoothed points), and the count of such chains is printed.
+`--smooth`. A simplification that makes two chains cross, flattens a ring to nothing,
+turns one inside out or carries a hole out of its ring is undone for the chains involved
+(they keep their smoothed points, or failing that the pixel edges), and the count of such
+chains is printed.
 
 The diagonal case, where two pixels of one label touch only at a corner, is always read as
 not connected, for every label. That keeps a region from pinching to zero width.
@@ -207,6 +209,7 @@ not connected, for every label. That keeps a region from pinching to zero width.
   "note": "Traced from butterfly.png by partforge trace. Edit with trace-edit, not by hand: see butterfly.trace.json.",
   "source": "butterfly.png",
   "shapes": {
+    "silhouette": { "role": "add", "regions": [] },
     "orange": { "role": "add", "regions": [ { "outer": { "kind": "polygon", "points": [] }, "holes": [] } ] },
     "cream":  { "role": "add", "regions": [] },
     "black":  { "role": "add", "regions": [] }
@@ -222,8 +225,14 @@ not connected, for every label. That keeps a region from pinching to zero width.
 - To change the size from a parameter, a part scales every fetched shape by the same
   factor about the origin: `k.vector2d("wings", { shape: "black" }).scale(p.width / 80)`.
   `Shape2D.scale` exists (`shape2d.js`), and one factor about one centre keeps the frame.
-- Every shape is `"add"`, so `k.vector2d("wings")` with no `shape` is the whole
-  silhouette: the base plate under the colours.
+- The document also holds a shape named `silhouette`: every colour taken as one, the
+  subject's outline. It is built from the same chains as the colours, so its points are
+  the colours' own outer points. A part fetches it for the base plate under the colours:
+  `k.vector2d("wings", { shape: "silhouette" })`. A part must not get the base by calling
+  `k.vector2d("wings")` with no `shape`: that unions every shape, and the 2-D union
+  (paper.js) is slow and not exact on shapes that share whole edges (measured on the
+  test images: the union came out 0.5% short of the colours' sum). `silhouette` and
+  `none` are not allowed as colour names.
 - A colour with no pixels left is left out of the document, because the loader refuses a
   shape with no regions (`vector-format.js`). The run names it in a warning, since a
   part's `{ shape }` call for it will now fail (`vector-unknown-shape`). A trace that

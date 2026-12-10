@@ -8,6 +8,8 @@ import { labOfHex, labToHex } from "./lab.js";
 
 export const MIN_COLORS = 2;
 export const MAX_COLORS = 8;
+/** The name of the document shape that is every colour taken as one. */
+export const SILHOUETTE = "silhouette";
 export const COLOR_NAME_RE = /^[a-z][a-z0-9_-]*$/i;
 
 const FORM = "name=#rrggbb,name=#rrggbb,… (2 to 8 colours) or auto:N (auto:2 to auto:8)";
@@ -29,6 +31,7 @@ export function checkColors(colors) {
   const seen = new Set();
   for (const { name } of colors) {
     if (name.toLowerCase() === "none") refuse(`"none" is reserved for what is not subject; give that colour another name`);
+    if (name.toLowerCase() === SILHOUETTE) refuse(`"${SILHOUETTE}" is reserved for the shape that holds every colour as one; give that colour another name`);
     if (seen.has(name)) refuse(`"${name}" is given twice; each colour needs its own name`);
     seen.add(name);
   }
