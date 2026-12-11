@@ -5,6 +5,7 @@ import { ORIENTATIONS, cameraOrbitProblem, cameraPoseForView, cameraCueLabel } f
 import { buildView } from "../framework/oracle/build.js";
 import { renderStyled } from "../framework/softrender/index.js";
 import { getRenderStyle } from "../framework/renderStyles.js";
+import { withNamedDisplay } from "../framework/materials/named-display.js";
 import { loadMeshFieldBuilder } from "../framework/geometry/implicit/mesh-field-loader.js";
 
 // Canonical view directions in MODEL space (Z-up). `dir` is the direction from
@@ -64,6 +65,7 @@ export async function renderViewImages(kernel, part, view = Object.keys(part.vie
   style = "cad", supersample = 2,
 } = {}) {
   const { PNG } = await import("pngjs");
+  part = withNamedDisplay(part);
   const resolved = getRenderStyle(style); // a bad style fails here, before the kernel build
   // No size given: a style with its own aspect (the thumbnail's 4:3) sets the
   // shape — 640 wide, the viewer's thumbnail size — else the 800×600 default.
