@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   cutawayOptions: null,
   renderer: null,
   resize: null,
+  lifted: false, // the fake cutaway's lift is in effect
 }));
 
 const OriginalResizeObserver = globalThis.ResizeObserver;
@@ -43,11 +44,14 @@ vi.mock("three", async (importOriginal) => {
     getPixelRatio() { return this.pixelRatio; }
     setSize() {}
     setAnimationLoop(callback) { this.animationLoop = callback; }
-    render(scene, camera) { this.calls.push({ type: "main", scene, camera }); }
+    render(scene, camera) {
+      if (state.renderThrows) throw new Error("render failed");
+      this.calls.push({ type: "main", scene, camera, lifted: state.lifted, offscreen: this.bound != null });
+    }
     // Offscreen capture surface: record every target the viewer renders into so
     // a test can assert what was allocated, and leave the pixel buffer zeroed.
     get capabilities() { return { maxTextureSize: 8192 }; }
-    setRenderTarget(target) { if (target) this.renderTargets.push(target); }
+    setRenderTarget(target) { this.bound = target; if (target) this.renderTargets.push(target); }
     readRenderTargetPixels() {}
     dispose() {}
   }
@@ -108,6 +112,8 @@ beforeEach(() => {
   state.cutawayOptions = null;
   state.renderer = null;
   state.resize = null;
+  state.lifted = false;
+  state.renderThrows = false;
   stubCanvas2D();
   globalThis.ResizeObserver = class {
     constructor(callback) { state.resize = callback; }
@@ -481,5 +487,122 @@ test("captureCurrent shares the cutaway catch-up", () => {
   state.cutaway.isEnabled = true;
   viewer.captureCurrent({ width: 64, height: 48 });
   expect(state.cutaway.updateForCamera).toHaveBeenCalledOnce();
+  viewer.dispose();
+});
+
+// --- the per-capture cutaway choice ------------------------------------------
+// The agent's renders draw the whole part unless the caller asks for the user's
+// cutaway (partforge-cloud feedback #308: a plane past the part left every
+// render empty). The lift is the cutaway's own (cutaway.test.js pins what it
+// does); here, that each capture path takes it or leaves it, and gives it back.
+function viewerWithCutawayOn() {
+  const viewer = createViewer(createContainer(), { meta: {}, parts: { body: {} } });
+  viewer.setSubGeometry("body", {
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    triangles: 1,
+  });
+  viewer.showAssembly(["body"], { frame: true });
+  state.cutaway.isEnabled = true;
+  state.cutaway.lift = vi.fn(() => {
+    state.lifted = true;
+    return () => { state.lifted = false; };
+  });
+  state.cutaway.clipsAll = vi.fn(() => false);
+  state.renderer.calls.length = 0;
+  return viewer;
+}
+const offscreenRenders = () => state.renderer.calls.filter((c) => c.type === "main" && c.offscreen);
+
+test("captureCanonicalViews draws the whole part by default: the cutaway is lifted for the pass and back after", () => {
+  const viewer = viewerWithCutawayOn();
+
+  const shots = viewer.captureCanonicalViews(["iso", "front"]);
+
+  expect(state.cutaway.lift).toHaveBeenCalledOnce(); // one lift for the whole pass, not per view
+  expect(offscreenRenders().length).toBeGreaterThanOrEqual(2);
+  expect(offscreenRenders().every((c) => c.lifted)).toBe(true);
+  expect(state.lifted).toBe(false);
+  expect(shots.map((s) => [s.view, s.cutaway, s.cutawayHidesPart])).toEqual([["iso", false, false], ["front", false, false]]);
+  expect(state.cutaway.clipsAll).not.toHaveBeenCalled(); // nothing was cut, so nothing to ask
+  viewer.dispose();
+});
+
+test("captureCanonicalViews({ cutaway: true }) keeps the user's cutaway and says so", () => {
+  const viewer = viewerWithCutawayOn();
+
+  const shots = viewer.captureCanonicalViews(["iso"], { cutaway: true });
+
+  expect(state.cutaway.lift).not.toHaveBeenCalled();
+  expect(offscreenRenders().every((c) => !c.lifted)).toBe(true);
+  expect(shots).toEqual([{ view: "iso", dataUrl: expect.any(String), cutaway: true, cutawayHidesPart: false }]);
+  viewer.dispose();
+});
+
+test("a kept cutaway that leaves none of the part reports it, and the default render of the same scene does not", () => {
+  const viewer = viewerWithCutawayOn();
+  state.cutaway.clipsAll = vi.fn(() => true); // the plane sits past the part
+
+  const kept = viewer.captureCanonicalViews(["iso"], { cutaway: true });
+  expect(kept[0]).toMatchObject({ cutaway: true, cutawayHidesPart: true });
+  // Asked about the part's own world-space vertices: one triangle, nine numbers.
+  expect(state.cutaway.clipsAll.mock.calls[0][0]).toHaveLength(9);
+
+  const whole = viewer.captureCanonicalViews(["iso"]);
+  expect(whole[0]).toMatchObject({ cutaway: false, cutawayHidesPart: false });
+  expect(offscreenRenders().at(-1).lifted).toBe(true);
+  viewer.dispose();
+});
+
+test("with the cutaway off, a capture reports no cutaway whichever value was asked", () => {
+  const viewer = viewerWithCutawayOn();
+  state.cutaway.isEnabled = false;
+
+  expect(viewer.captureCanonicalViews(["iso"], { cutaway: true })[0]).toMatchObject({ cutaway: false, cutawayHidesPart: false });
+  expect(viewer.captureCanonicalViews(["iso"])[0]).toMatchObject({ cutaway: false, cutawayHidesPart: false });
+  expect(state.cutaway.lift).not.toHaveBeenCalled();
+  viewer.dispose();
+});
+
+test("a capture that throws still gives the cutaway back", () => {
+  const viewer = viewerWithCutawayOn();
+  state.renderThrows = true;
+
+  expect(() => viewer.captureCanonicalViews(["iso"])).toThrow("render failed");
+
+  expect(state.cutaway.lift).toHaveBeenCalledOnce();
+  expect(state.lifted).toBe(false);
+  state.renderThrows = false;
+  viewer.dispose();
+});
+
+test("renderViews takes the same choice", async () => {
+  const viewer = viewerWithCutawayOn();
+
+  const whole = await viewer.renderViews(["iso"]);
+  expect(whole[0]).toMatchObject({ cutaway: false });
+  expect(state.cutaway.lift).toHaveBeenCalledTimes(1);
+
+  const kept = await viewer.renderViews(["iso"], { cutaway: true });
+  expect(kept[0]).toMatchObject({ cutaway: true });
+  expect(state.cutaway.lift).toHaveBeenCalledTimes(1);
+
+  expect(state.lifted).toBe(false);
+  viewer.dispose();
+});
+
+test("captureCurrent keeps the user's cutaway unless asked for the whole part", () => {
+  const viewer = viewerWithCutawayOn();
+
+  viewer.captureCurrent({ size: 256 });
+  expect(state.cutaway.lift).not.toHaveBeenCalled();
+  expect(offscreenRenders().every((c) => !c.lifted)).toBe(true);
+
+  state.renderer.calls.length = 0;
+  viewer.captureCurrent({ size: 256, cutaway: false });
+  expect(state.cutaway.lift).toHaveBeenCalledOnce();
+  expect(offscreenRenders().length).toBeGreaterThan(0);
+  expect(offscreenRenders().every((c) => c.lifted)).toBe(true);
+  expect(state.lifted).toBe(false);
   viewer.dispose();
 });

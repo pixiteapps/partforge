@@ -413,8 +413,13 @@ export interface SubPartDefinition<P = ResolvedParams, D = Derived> {
     anisotropy?: number;
     textureScale?: number;
   };
-  /** Filename / object name on export; defaults to the key. */
-  export?: { name: string };
+  /**
+   * `name`: filename / object name on export; defaults to the key.
+   * `group`: the multi-colour print this sub-part is one colour of. Sub-parts that
+   * share a group export to 3MF as one object with that name and a part per
+   * sub-part, kept in place against each other.
+   */
+  export?: { name?: string; group?: string };
   /**
    * Set by `sheetPart()` (partforge/geometry) on a sub-part cut from flat stock: its
    * cut/score/engrave declaration, and the one marker framework code recognizes a

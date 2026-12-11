@@ -8,6 +8,7 @@
 
 import { mount, mountPreview, resolveDefaultView, listViewAnimations, EXPORT_FORMATS, KIT_OPTIONS_ERROR, KIT_DEFAULTS, validateKitOptions } from "partforge";
 import type {
+  CanonicalCapture,
   PreviewRuntime,
   ExportableSheetInfo,
   ExportFormatInfo,
@@ -274,8 +275,11 @@ const runtime: PartRuntime = mount(spacer, options);
 expectType<Promise<void>>(runtime.ready);
 expectType<void>(runtime.dispose());
 expectType<void>(runtime.setParams({ h: 20, note: "hi" }));
-expectType<Array<{ view: string; dataUrl: string }>>(runtime.captureViews(["iso", "front"]));
-expectType<Array<{ view: string; dataUrl: string }>>(runtime.captureViews());
+expectType<CanonicalCapture[]>(runtime.captureViews(["iso", "front"]));
+expectType<CanonicalCapture[]>(runtime.captureViews());
+expectType<CanonicalCapture[]>(runtime.captureViews(["iso"], { cutaway: true }));
+expectType<boolean>(runtime.captureViews()[0].cutawayHidesPart);
+expectType<string | null>(runtime.captureCurrent({ cutaway: false }));
 expectType<string | null>(runtime.captureCurrent({ size: 2048, hideGrid: false, quality: 0.9 }));
 expectType<string | null>(runtime.captureCurrent());
 expectType<string | null>(runtime.captureCurrent({ renderMode: "cad" }));
@@ -374,7 +378,8 @@ expectType<() => void>(runtime.renderMode.onChange((e) => void [e.mode, e.busy, 
 expectType<Promise<string>>(runtime.environment.set("workshop"));
 expectType<Array<{ id: string; label: string }>>(runtime.environment.list());
 expectType<boolean>(runtime.declaresMaterials);
-expectType<Promise<Array<{ view: string; dataUrl: string }>>>(runtime.renderViews(["iso"], { renderMode: "realistic" }));
+expectType<Promise<CanonicalCapture[]>>(runtime.renderViews(["iso"], { renderMode: "realistic" }));
+expectType<Promise<CanonicalCapture[]>>(runtime.renderViews(["iso"], { renderMode: "realistic", cutaway: true }));
 expectType<"cad" | "realistic" | "cel" | undefined>(runtime.getViewerState().renderMode);
 expectType<SelectionRuntime | null>(runtime.selection);
 expectType<{ subPart: string | null; point: [number, number, number]; page: "spot" | "appearance" } | undefined>(runtime.getViewerState().selection);
