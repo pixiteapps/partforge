@@ -15,7 +15,7 @@ import handling.
 
 This directory is its **own git repo** (`pixiteapps/partforge`), independent of
 the surrounding Robot KB wiki. The retired `drum.js` example now lives in the
-separate Drum-Machine repo; `src/parts/` now has twenty-nine: `demo.js` (minimal
+separate Drum-Machine repo; `src/parts/` now has thirty: `demo.js` (minimal
 spacer), `planter.js` (rich - facets/taper/twist/verify block), `filleted-box.js`
 (fillet/chamfer dress-ups, mesh-native since contract v3), `bracket.js` (Shape2D union/intersect/cut toolkit),
 `gasket.js` (the profile-editing reference part - curve-native `pathProfile`,
@@ -42,6 +42,7 @@ reused rounded-square ring, resample-mode square-to-circle shoulder), and
 authored millimetre plate, exercising both units modes, per-shape add/subtract
 roles, and all four contour kinds; the `{ shape }` selector is covered by
 test/vector2d.test.js rather than by the part),
+`traced-badge.js` (the `partforge trace` reference part - an image traced to three colours, one sub-part per colour over a base cut from the trace's `silhouette` shape; its image, recipe and vector file are in `src/parts/assets/`, and `test/traced-badge.test.js` holds the vector file equal to what the recipe makes; no demo page),
 `relief.js` (the `images`/`k.heightfield` reference part - depth map to
 relief plate, swappable source), and `laser-box.js` (the sheet-parts reference
 part - five `fingerBox` panels and a lid as `sheetPart` sub-parts, two printed
@@ -118,6 +119,8 @@ npx partforge measure src/parts/<part>.js [view] --drag <handle> (--to x,y,z | -
 npx partforge render  src/parts/<part>.js [view]   # canonical-angle PNGs -> render/
 npx partforge pick-serve                           # request-a-pick: agent asks user to click geometry
 npx partforge ingest   <file> --out <output-file>  # SVG -> partforge-vector JSON, PNG pass-through, font validation - no browser
+npx partforge trace    <image.png> --out <base> --colors name=#rrggbb,…   # an image -> colour regions that tile (a partforge-vector file + recipe + preview)
+npx partforge trace-edit <base> <recolor|erase|fill|despeckle|smooth|merge|undo> …   # one change to a trace; rewrites its files
 ```
 
 CI (`.github/workflows/ci.yml`) runs in parallel jobs: `unit` (lint, typecheck,
@@ -565,6 +568,31 @@ the installed package, so let the publish finish before bumping the dep there.
   behind `type: "image"`/`"vector"`/`"font"`, and the `onAssetUpload` mount
   option — is documented in `docs/AUTHORING-PARTS.md`'s "Getting files into a
   part".
+- **`src/framework/trace/`** + **`bin/trace-cli.js`** - the image tracer (spec
+  `docs/superpowers/specs/2026-12-09-image-trace-design.md`; guide "Tracing a photo into
+  colour regions"). `traceImage(pixels, recipe)` (`index.js`) reduces an image to a few
+  chosen colours and returns a `partforge-vector` document with one shape per colour and
+  a `silhouette` shape (all of them as one). The steps are one file each: `lab.js`
+  (colour space, scaling), `subject.js` (the subject mask; `refineSubject` removes the
+  ground a rough outline lets in - a mixture model on colour and sharpness, seeded by
+  which kinds of pixel live at the outline's edge), `palette.js`, `label-map.js` (the
+  COLOUR MAP: nearest colour a pixel, then `cleanLabels` so nothing is narrower than the
+  smallest feature), `edits.js` (edits on the colour map, by place), `outline.js`,
+  `recipe.js`, `preview.js`. The promise is that colours TILE: `outline.js` cuts the
+  boundaries between pixels into chains at the points where three regions meet,
+  simplifies each chain ONCE, and builds every ring (each colour's and the silhouette's)
+  from those chains, so two colours hold the same points along their shared edge.
+  `test/trace-tiling.test.js` is the contract, on extruded Manifold solids: partforge's
+  2-D booleans (paper.js) are not exact on shapes that share whole edges, which is also
+  why a part takes its base from `{ shape: "silhouette" }` and never from a union of the
+  colours. The recipe (`<base>.trace.json`) is the source of truth; the vector file and
+  preview are made from it, and an edit is a recipe entry replayed on every run. The
+  whole folder is pure: no DOM, no `node:`, no clock, no `Math.random`, no `Math.hypot`,
+  so the same pixels and recipe give the same bytes (`test/trace-entry.test.js`). It is
+  published as `partforge/trace` and stays OUT of the worker graph
+  (`test/worker-layering.test.js`): a build reads the traced file, it never traces. PNG
+  decoding and files are `bin/trace-cli.js`'s (the `trace` and `trace-edit` verbs).
+  `scripts/make-trace-fixtures.mjs` draws the test images (outputs committed).
 - **`src/framework/oracle/`** - the geometric oracle: `measure.js`, `verify.js`,
   `build.js`, `gaps.js`, `min-wall.js`, `overhang.js`, `bed-contact.js` (bed contact, and
   the posed `base` extent and `lowestAt` that `measure.js` turns into `footprintPct`), `bvh.js`, `mesh.js`, `assert-dsl.js`,

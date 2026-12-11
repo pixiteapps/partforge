@@ -833,6 +833,30 @@ between the Manifold preview and the OCCT STEP export.
 - **Cause:** A size option (`width`/`height`/`fit`) scales the geometry being placed against **that geometry's own** tight bounding box. For a single shape that is right — `{ shape }` is a request for that shape, and nothing else is in the frame. But two `{ shape }` calls on one document get two *different* scale factors whenever the shapes have different extents, which destroys the shared coordinate frame `units: "mm"` exists to provide. Each call is individually well-formed; they are just no longer registered with each other, so nothing throws.
 - **Fix:** Don't size a millimetre drawing per shape. In order of preference: let the file compose itself — `k.vector2d(name)` with no `shape` and no size returns every `"add"` shape minus every `"subtract"` one, placed as authored; or, if you need per-shape composition, drop the size options and let the millimetre coordinates place as drawn; or, if the drawing genuinely needs rescaling, compose it first and scale the finished `Shape2D` (or the extruded solid) once, so one transform applies to every shape together. `src/parts/emblem.js`'s `plate` build carries a comment on exactly this. Note that a size on the **composed** call is safe — the whole document is measured and placed as one — and that `units: "artwork"` documents, which have a single shape, are unaffected.
 
+## trace-subject-empty
+
+- **Symptom:** `the subject is empty after refinement` from `partforge trace` (or `traceImage`), with a `--subject` outline.
+- **Cause:** The background remover kept nothing inside the outline. The outline does not hold the subject (its points are fractions of the image, `0,0` top left, not pixels), or the subject has the colours and focus of the ground round it.
+- **Fix:** Check the outline against the image and give it room round the subject; a plain box is enough. If the subject is still lost, pass `--no-refine` to use the outline as drawn, or `--subject mask:<file.png>` with a mask image.
+
+## trace-source-changed
+
+- **Symptom:** `has changed since this recipe was written` from `partforge trace --recipe` or `partforge trace-edit`.
+- **Cause:** The image the recipe names is not the file it was traced from (its `sourceHash` differs), or its mask image is not (its `maskHash` differs). The recipe's edits name places in the old image and may not mean the same regions in the new one.
+- **Fix:** Put the old image back, or run `partforge trace --recipe <base>.trace.json --accept-source` to trace the new image or mask with the recipe, then look at the preview: an edit that no longer changes anything is listed as skipped.
+
+## trace-min-feature-under-pixel
+
+- **Symptom:** `is under one pixel` from `partforge trace`, as in `--min-feature 0.05 is under one pixel (0.25 mm) at --width 80`.
+- **Cause:** The smallest feature asked for is smaller than one pixel of the image at that width, so the image cannot show it. An image is traced at 1024 px on its long side at most.
+- **Fix:** Give the `--min-feature` the message names or a larger one (for a print, two nozzle widths), or an image with more pixels. Left out, `--min-feature` is 1% of the width and never under a pixel, so the plain command works on a small image.
+
+## trace-not-png
+
+- **Symptom:** `images can't be read headlessly` from `partforge trace`, naming a JPEG or WebP file.
+- **Cause:** The CLI decodes PNG only. Decoding a JPEG or WebP needs a browser's image decoder.
+- **Fix:** Convert the image to PNG (any image tool; or drop it onto an app's Image control, which re-encodes it), then trace the PNG.
+
 ## svg-stroke-collapsed
 
 - **Symptom:** `svg: stroke outline collapsed — stroke-width is too large for this shape` thrown during ingest (`partforge/ingest`'s `ingestSvg`).

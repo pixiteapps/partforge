@@ -44,7 +44,7 @@ const CLI_SWEEP_BUDGET_MS = parseSweepBudget(process.env.PARTFORGE_SWEEP_BUDGET_
 
 const die = (msg) => { console.error(msg); process.exit(1); };
 
-const USAGE = "usage: partforge <lint|measure|render|pick-serve|pick|ingest> …";
+const USAGE = "usage: partforge <lint|measure|render|pick-serve|pick|ingest|trace|trace-edit> …";
 
 // Where a finding's `pattern` points: an ERROR-PATTERNS.md entry — or, for a sheet-part
 // finding, the authoring guide's "Sheet parts" section, which rides the same field.
@@ -670,6 +670,21 @@ const commands = {
     } catch (e) {
       crash("ingest", e, false);
     }
+  },
+
+  // An image to colour regions that tile, as a partforge-vector document
+  // (bin/trace-cli.js; the tracer is src/framework/trace/). Imported on demand:
+  // no other verb needs the PNG decoder.
+  async trace(args) {
+    const { runTrace } = await import("./trace-cli.js");
+    await runTrace(args, { parse, crash, die });
+  },
+
+  // One change to a trace: recolour or erase a region, fill a hole, drop specks,
+  // smooth, merge two colours, or undo the last change.
+  async "trace-edit"(args) {
+    const { runTraceEdit } = await import("./trace-cli.js");
+    await runTraceEdit(args, { parse, crash, die });
   },
 };
 

@@ -33620,5 +33620,97 @@
     "unevaluated": [],
     "declared": 0,
     "evaluated": 0
+  },
+  "traced-badge.js#badge": {
+    "ok": true,
+    "view": "badge",
+    "cases": [
+      {
+        "name": "defaults",
+        "params": {
+          "size": 60,
+          "base_t": 1.2,
+          "color_t": 0.6
+        },
+        "checks": [
+          {
+            "scope": "view",
+            "subpart": null,
+            "metric": "overlaps",
+            "kind": "gate",
+            "expr": "0",
+            "actual": 0,
+            "status": "pass",
+            "pass": true,
+            "message": "0 == 0"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "base",
+            "metric": "watertight",
+            "kind": "gate",
+            "expr": "true",
+            "actual": true,
+            "status": "pass",
+            "pass": true,
+            "message": "true == true"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "base",
+            "metric": "bbox",
+            "kind": "gate",
+            "expr": "<=[52,52,1.3]",
+            "actual": [
+              50.0015984,
+              50.0015106,
+              1.20000005
+            ],
+            "status": "pass",
+            "pass": true,
+            "message": "[50.0015983581543,50.00151062011719,1.2000000476837158] <= [52,52,1.3]"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "cream",
+            "metric": "watertight",
+            "kind": "gate",
+            "expr": "true",
+            "actual": true,
+            "status": "pass",
+            "pass": true,
+            "message": "true == true"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "green",
+            "metric": "watertight",
+            "kind": "gate",
+            "expr": "true",
+            "actual": true,
+            "status": "pass",
+            "pass": true,
+            "message": "true == true"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "dark",
+            "metric": "watertight",
+            "kind": "gate",
+            "expr": "true",
+            "actual": true,
+            "status": "pass",
+            "pass": true,
+            "message": "true == true"
+          }
+        ]
+      }
+    ],
+    "failures": [],
+    "warnings": [],
+    "costs": [],
+    "unevaluated": [],
+    "declared": 6,
+    "evaluated": 6
   }
 }
