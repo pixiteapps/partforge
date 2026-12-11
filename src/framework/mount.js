@@ -17,6 +17,7 @@ import { declaresMaterials, resolveMaterial } from "./materials/resolve.js";
 import { printFrameMatrix } from "./materials/print-frame.js";
 import { realisticDisplay, sheetFrameFor, wantsSheetFrame } from "./materials/sheet-look.js";
 import { pruneOverrides } from "./materials/overrides.js";
+import { withNamedDisplay } from "./materials/named-display.js";
 import { subPartRows } from "./sub-part-list.js";
 import { buildControls } from "./controls.js";
 import { recordedRelevantKeys, subPartParamKeys, RELEVANT_ALL } from "./param-deps.js";
@@ -675,6 +676,9 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
                               cacheBudgetMB,
                               progressiveBuild = false,
                               container: legacyContainer, controls: legacyControls } = {}) {
+  // The top-level `display` map, merged into each named sub-part's own block
+  // once, here: everything below reads `part.parts[name].display` as before.
+  part = withNamedDisplay(part);
   // --- element resolution (the only getElementById calls in the framework, save the ?pickserver client's optional #viewbar lookup) ----
   const byId = (id) => document.getElementById(id);
   const els = {

@@ -8,6 +8,8 @@ export type { PreviewAnimationInput };
 /** The slice of a part `encodePreviewGlb` reads; any `PartDefinition` satisfies it, so does a plain object. */
 export interface PreviewPart {
   parts?: Record<string, { display?: SubPartDisplay }>;
+  /** The top-level look-by-name map; merged over each named sub-part's `display`. */
+  display?: Record<string, Omit<SubPartDisplay, "opacity">>;
   meta?: { background?: number; environment?: string };
 }
 

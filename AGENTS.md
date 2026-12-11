@@ -266,6 +266,7 @@ the installed package, so let the publish finish before bumping the dep there.
   zero and resize/collapse are refused — including keyboard seam resize, which
   `rail.js` now also refuses below the breakpoint (previously reachable only
   with custom host CSS, since the seam is `display: none` there).
+- **`src/framework/materials/named-display.js`** - the part's top-level `display` map (a look by sub-part name). `withNamedDisplay(part)` merges it into each named sub-part's own block with `effectiveDisplay`, once, at the four entries that take a part (`mount`, `jobs.js` `handle`, `encodePreviewGlb`, `renderViewImages`); everything inside keeps reading `part.parts[name].display`. A new entry that takes a part and reads a look must call it. Lint reads the raw part, so its paths name where a value is written.
 - **`src/framework/materials/overrides.js`** (the per-sub-part display override model), **`sub-part-list.js`**, **`parts-list.js`**, **`appearance-card.js`** - the Parts section and appearance card inside the View style popover (spec 2026-10-13); viewing keys never reach exports or agent captures.
   The selection popover (`selection-popover.js`) also has a controls region: up to three sliders for the clicked face's params, resolved by the pure `selection/spot-keys.js` (face keys, else the piece's reads; a key a pose handle drags is offered like any other; capped, "More in the panel" when cut) from per-face provenance the worker records (`geometry/provenance.js` wraps the kernel at each author op boundary, `geometry/run-lineage.js` keys face runs; Manifold only, OCCT falls back to piece reads) and `derive-nudge.js` (nudge-sampled derive attribution, ranking only - never gates a rebuild). `selectionPopover: { controls: false }` opts out; `runtime.selection.onReveal` reports the "More" press when the host holds the pane lease.
 - **`src/framework/materials/`** - the material library and realistic-mode
@@ -797,7 +798,7 @@ the installed package, so let the publish finish before bumping the dep there.
   `docs/superpowers/specs/2026-11-20-lines-rope-and-cable-design.md`): flexible lines
   routed over elements, shared by domains because a domain may not import another.
   `taut.js` (`solveTaut`: a rope pulled tight over anchors and drums, open or `closed`,
-  closed form for parallel axes and, since 0.223.0, `solveSkew` for any other; lengths, wraps, fleet angles and the sampled centreline)
+  closed form for parallel axes and, since 0.224.0, `solveSkew` for any other; lengths, wraps, fleet angles and the sampled centreline)
   and `materials.js` (rope presets, every value sourced in a comment; explicit numbers
   win and an unknown material throws). Pure and worker-safe: it imports `geometry/errors.js`
   and nothing else, never a domain (`test/lines-taut.test.js`). Its callers are
@@ -815,7 +816,7 @@ the installed package, so let the publish finish before bumping the dep there.
   largest drift; withheld when a line cannot be read along a sweep, and on a quick lap) and
   `lineBend` (the smallest bend ratio; withheld when any line cannot be read). Lint:
   `line-bad-source` (an error) and `line-unswept` (a warning only - an unswept line never
-  withholds `verify.ok`), in `lint/rules-lines.js`. Phase 3a (0.223.0) draws a readable line as a tube:
+  withholds `verify.ok`), in `lint/rules-lines.js`. Phase 3a (0.224.0) draws a readable line as a tube:
   `tube.js` (`tubeMesh`, `LINE_COLOR`, `LINE_TUBE_SIDES` 12) and `meshes.js` (`lineMeshes`,
   `lineReadings`, `lineDriftBound`; it imports the import-free `oracle/assert-dsl.js` for the
   `lineDrift` bound) are pure and three-free. A line's `display: { color }` is a 0xRRGGBB
@@ -827,12 +828,12 @@ the installed package, so let the publish finish before bumping the dep there.
   `partforge render` (they count toward framing and the contact shadow). A pose drag adds
   one readout item per line (length and drift since the press); a line is tinted when its bend
   ratio is under its minimum, or during a drag when its drift passes the view's `lineDrift`
-  bound; the tints clear when the drag ends or the hold is released. Phase 3b (0.223.0) puts
+  bound; the tints clear when the drag ends or the hold is released. Phase 3b (0.224.0) puts
   the tube in the cached preview: `exportPreview` writes each line at the file's params as a
   `line:<name>` node (encoder version 8, extras `partforgeLine`), the decoder returns it in
   `lines`, never as a sub-part, and `mountPreview` draws the file's still tube without the part
   and, with it, re-solves every line from derive at its params on each write and each frame of
-  the baked animation (the player's `onApply`), with the drag readout and tints. Phase 3c (0.223.0): drums on any axes.
+  the baked animation (the player's `onApply`), with the drag readout and tints. Phase 3c (0.224.0): drums on any axes.
   `solveSkew` (in `taut.js`; the parallel closed form is untouched, bit for bit) solves each
   drum-to-drum span on its own by scanning the angle it leaves the first drum and bisecting
   sign changes (plus dips and nearly-reachable windows), keeps the combination of a pair's
