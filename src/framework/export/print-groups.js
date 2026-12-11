@@ -11,7 +11,7 @@
 // - they TOUCH: somewhere a face of one lies on a face of the other, the two
 //   facing opposite ways, over more than CONTACT_MIN_AREA;
 // - they do not overlap: no point just inside one piece's surface is inside
-//   the other. This holds across the whole group — a piece joins only when it
+//   the other as well. This holds across the whole group — a piece joins only when it
 //   overlaps none of the pieces already in it, whatever their colours, so a
 //   group never holds two pieces that claim the same space.
 //
@@ -24,6 +24,10 @@
 // carry the same planes — true when one piece was cut by the other's shape, the
 // way an inlay's pocket is made. Two curved walls tessellated differently do
 // not register, and those pieces are laid out apart as before.
+//
+// A part can also say which pieces are one print: sub-parts that share an
+// `export.group` are one group, whatever their colours and whether or not they
+// touch, and the rule above is then applied only to the pieces that name none.
 //
 // Pure and import-free.
 
@@ -176,7 +180,10 @@ const inside = (m, x, y, z) => RAYS.every((dir) => crossings(m, x, y, z, dir) % 
 
 // True when some point just beneath `from`'s surface lies inside `into`. Samples
 // are spread over the triangles of `from` that reach the region the two boxes
-// share, so a small overlap between two large pieces is still looked at.
+// share, so a small overlap between two large pieces is still looked at. The
+// point must be inside `from` too: where `from` is thinner than INSIDE_STEP (a
+// sliver beside a sharp edge), the point comes out of its far side into whatever
+// it rests on, which is contact and not overlap (feedback #309).
 function reachesInto(from, into, region) {
   const tri = newTriangle();
   const near = [];
@@ -191,7 +198,7 @@ function reachesInto(from, into, region) {
     const y = (v[1] + v[4] + v[7]) / 3 - tri.n[1] * INSIDE_STEP;
     const z = (v[2] + v[5] + v[8]) / 3 - tri.n[2] * INSIDE_STEP;
     if (x < into.box.min[0] || x > into.box.max[0] || y < into.box.min[1] || y > into.box.max[1] || z < into.box.min[2] || z > into.box.max[2]) continue;
-    if (inside(into, x, y, z)) return true;
+    if (inside(into, x, y, z) && inside(from, x, y, z)) return true;
   }
   return false;
 }
@@ -201,13 +208,21 @@ function overlapping(a, b) {
   return reachesInto(a, b, region) || reachesInto(b, a, region);
 }
 
-// pieces: [{ name, color, box, positions, indices }] in export order, `box` null
-// for a piece the bed layout leaves alone. Returns the groups of two or more, as
-// arrays of names in export order, ordered by their first piece.
+// pieces: [{ name, color, box, positions, indices, group? }] in export order, `box`
+// null for a piece the bed layout leaves alone, `group` the piece's declared
+// `export.group`. Returns the groups of two or more, as arrays of names in export
+// order, ordered by their first piece.
 export function printGroups(pieces) {
   const parent = pieces.map((_, i) => i);
   const find = (i) => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
-  const eligible = (p) => p.box && p.color != null;
+  const declared = (p) => p.box && p.group != null;
+  const firstOf = new Map();
+  pieces.forEach((p, i) => {
+    if (!declared(p)) return;
+    if (firstOf.has(p.group)) parent[i] = firstOf.get(p.group);
+    else firstOf.set(p.group, i);
+  });
+  const eligible = (p) => p.box && p.color != null && p.group == null;
   const membersOf = (root) => pieces.filter((_, i) => find(i) === root);
   // Joining i's group to j's must not put two overlapping pieces in one group. Every
   // pair across the two is checked, the touching pair included.

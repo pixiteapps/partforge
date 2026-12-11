@@ -100,7 +100,8 @@ export default {
       views: { <view>: true | (s, p, d) => s },  // each view the piece appears in: true = as built, or a rigid pose — see Rules
       enabled?: (p) => boolean,            // optional — gate a conditional sub-part
       display?: { color?, opacity?, material?, …overrides }, // viewer-only appearance — see "Materials and appearance"
-      export?: { name },                   // filename/object name on export; defaults to the key
+      export?: { name?, group? },          // name: filename/object name on export, defaults to the key.
+                                           // group: the multi-colour print this piece is one colour of — see "Printing in several colours"
       reference?: string,                  // name of another sub-part (e.g. one that imports a scan) — measure() computes a deviation fact against it (see below)
     },
   },
@@ -136,7 +137,8 @@ export default {
   stay out of `print` — they are cut, not printed, and export assembled.
 - Exports write the checked pieces as built. STL is one file per piece; a 3MF or STEP of
   several printed (non-sheet) pieces lays them out on the bed automatically, 10 mm apart.
-  In a 3MF, the colours of one multi-colour print stay together (see "3MF and STEP export").
+  In a 3MF, sub-parts that share an `export.group` are one multi-colour print and stay
+  together (see "Printing in several colours").
   In a STEP, a piece whose build calls `k.implicit` is a tessellated (mesh) solid beside
   the others' exact B-rep. A piece that calls `k.subdiv` and not `k.implicit` is exact
   B-rep too, or its mesh with a note when the exact build fails
@@ -561,16 +563,12 @@ match) before the pieces land on their filaments. Two things follow:
   filament exactly the same `color`.
 - A sub-part with no colour, beside others that have one, prints from slot 1.
 
-**One print in several colours** is one sub-part per colour, each built where it
-prints: the base with a pocket cut for each inlay (`base.cut(inlay)`), the inlay
-filling that pocket, lettering resting on the plate it sits on. Sub-parts of
-different colours that touch as built, without overlapping, are exported to 3MF as
-one print: they keep their places against each other on the bed, and Bambu Studio
-and OrcaSlicer open them as one object with a part per colour (PrusaSlicer asks
-whether to load one object with several parts, or separate objects in place). Pieces that overlap as built — a box and a
-lid both modelled at the origin — are separate prints, laid out apart, as are
-touching pieces of one colour. Cut the pocket with the inlay's own shape: a gap
-between the two, or an inlay pushed into an uncut base, is not touching.
+**One print in several colours** is one sub-part per colour, grouped with
+`export.group` ("Printing in several colours" has the rules). Bambu Studio and
+OrcaSlicer open each group as one object with a part per colour; PrusaSlicer asks
+whether to load one object with several parts, or separate objects in place.
+Sub-parts in no group are separate prints, laid out apart — except that sub-parts of
+different colours that touch as built, without overlapping, are still exported as one.
 
 | Preset | Name | Tintable | Use |
 | --- | --- | --- | --- |
@@ -2225,6 +2223,46 @@ z = 0. A piece resting on a point, a line or a curve is reported as a footprint 
 ([piece-stands-on-nothing](ERROR-PATTERNS.md#piece-stands-on-nothing)): lay it on a
 flat face, add a pad, or record the user's brim with `accept: ["footprint"]`. Never
 emboss text on the underside; deboss it, or put it on a side or the top.
+
+### Printing in several colours
+
+For a printer that changes filament (a tool changer, an AMS, an MMU), one printed
+object in several colours is **one sub-part per colour**, and the 3MF is the file
+that carries them as one object:
+
+- Give each colour's sub-part a `display.color`. Each distinct colour is one filament,
+  so sub-parts meant for the same filament get exactly the same `color`.
+- Build every colour where it prints, and never let two share space. Cut the base with
+  the inlay's own shape (`base.cut(inlay)`) so the two meet face to face, with no gap
+  and no overlap. One colour's sub-part may be many separate islands (every red panel
+  on a box is one sub-part); they are held by the colour they sit on.
+- Name the print each sub-part belongs to: `export: { group: "lid" }`. Sub-parts that
+  share a group export to 3MF as ONE object with that name and a part per colour,
+  kept in place against each other. A slicer puts each part on its own filament.
+- Separate prints get separate groups. A box and its lid in three colours is six
+  sub-parts in two groups (`"box"`, `"lid"`); the two objects are laid out apart on
+  the bed like any two pieces. A single-colour piece needs no group.
+
+```js
+parts: {
+  body:      { display: { color: 0x9aa7ad }, export: { group: "box" }, views: { assembly: true, print: true }, build: (k, p) => bodyBase(k, p).cut(bodyPanels(k, p)) },
+  bodyRed:   { display: { color: 0xe53935 }, export: { group: "box" }, views: { assembly: true, print: true }, build: (k, p) => bodyPanels(k, p) },
+  lid:       { display: { color: 0x9aa7ad }, export: { group: "lid" }, views: { assembly: lidPose, print: lidOnBed }, build: (k, p) => lidBase(k, p).cut(lidPanels(k, p)) },
+  lidRed:    { display: { color: 0xe53935 }, export: { group: "lid" }, views: { assembly: lidPose, print: lidOnBed }, build: (k, p) => lidPanels(k, p) },
+},
+```
+
+Every sub-part of a group needs the same pose in each view, so the colours stay
+together on screen as they do in the file.
+
+Tell the user to download the **3MF**: it opens as one object per group, each colour
+already a separate part to assign a filament to ("3MF and STEP export" says what each
+slicer shows). STL is one file per sub-part, so a colour arrives as loose islands that
+must be loaded together and lined up by hand; a STEP lays every sub-part out on its own.
+
+Sub-parts that name no group are still grouped when they have different colours and
+touch as built without overlapping. Declare the group instead of relying on that: it
+reads the meshes, and pieces that only nearly meet are laid out apart.
 
 ## Sheet parts
 
