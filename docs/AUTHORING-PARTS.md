@@ -47,7 +47,7 @@ description, read that guide first.
 | Domain | Use it for | Import | Guide |
 |---|---|---|---|
 | Kinematics | jointed limbs, fingers, arms, robot hands; posing links about joints; reach and grip | `import { … } from "partforge/kinematics"` | [`docs/domains/kinematics.md`](domains/kinematics.md) |
-| Mechanisms | gears, gear trains, pulleys and belts, racks, cranks and sliders; parts that move together | `import { … } from "partforge/mechanisms"` | [`docs/domains/mechanisms.md`](domains/mechanisms.md) |
+| Mechanisms | gears, gear trains, pulleys and belts, capstan rope drives, racks, cranks and sliders; parts that move together | `import { … } from "partforge/mechanisms"` | [`docs/domains/mechanisms.md`](domains/mechanisms.md) |
 | Organic | smooth organic bodies: hands, paws, creatures, blobby or sculpted forms; blended signed-distance shapes with surface detail; one smooth skin box-modelled from a subdivision cage (k.cage, k.subdiv) | `import { … } from "partforge/organic"` | [`docs/domains/organic.md`](domains/organic.md) |
 <!-- end generated -->
 
@@ -4128,7 +4128,8 @@ number, which the sweep would replace with the declared default —
 build changes along the motion, so the sweep rebuilds geometry at every step) and `motion-unswept` (a warning: a param moves one piece
 against another in some view and no sweep moves it there; the hint gives the sweep to add,
 always with `clearance: 0` —
-[motion-unswept](ERROR-PATTERNS.md#motion-unswept)).
+[motion-unswept](ERROR-PATTERNS.md#motion-unswept)). The lint rules for declared `lines`
+are in [Lines](#lines-ropes-read-along-a-motion).
 
 ### How a sweep steps
 
@@ -4404,6 +4405,206 @@ would pass. Whether the detent's arm survives the bend is `verify.flex`'s check,
 sweep's. Depth is read as the distance to the other piece's surface, so it is at most about
 half the thinner wall: keep a detent's allowance well under half the thinnest moving wall,
 and keep the `travel` sweep's allowance tight.
+
+## Lines: ropes read along a motion
+
+A rope drive works only if the rope keeps its length as the joint turns: a rope that grows
+goes slack, and one that shrinks pulls itself tight. A top-level `lines` block names the
+ropes so measure reads them at the pose and along every declared sweep. Each entry names a
+key of `derive`'s output that is a line source (anything with a plain-data `lineInfo()`,
+a `capstan` from `partforge/mechanisms`, [docs/domains/mechanisms.md](domains/mechanisms.md), or a `line()` from `partforge/lines`, below):
+
+```js
+derive: (p) => ({ drive: capstan({ rope: { d: 1.2, material: "uhmwpe" }, … , drive: { member: "drum", angle: p.motorAngle } }) }),
+lines: { rope: { on: "drive" } },      // line: "<name>" picks one of the source's lines (default: the entry's name)
+verify: {
+  sweeps: { drive: { param: "motorAngle" } },
+  expect: { _view: { lineDrift: "<=0.2", sweepContacts: 0 } },
+},
+```
+
+`views: [...]` limits an entry to those views; without it the line is read in every view.
+The reference part is `src/parts/capstan-joint.js`.
+
+**At the pose.** `measure().lines` has one entry per line in the view: `{ name, on, mode,
+length, bendRatio, minBendRatio }` (mm; the bend ratio is the smallest drum diameter over
+the rope diameter), or `{ name, on, error }` when the source cannot be read. The CLI prints
+`lines: rope 286.51mm, bend 10.0`.
+
+**Along a sweep.** Each sweep row gains `lines`, one reading per line: `{ name, lengthMin,
+lengthMinAt, lengthMax, lengthMaxAt, drift, bendMin, bendMinAt, samples }`, where `drift` is
+`lengthMax − lengthMin` over the motion and each `…At` is the swept value where it happens;
+or `{ name, error, at }` at the first value where the source throws. The row says
+`linesSampled: true`: a line is read at 33 even samples (each interior extreme then refined),
+not proved between them. Readings call `derive` only, never the kernel: one `derive` per even
+sample serves every line in the view. They have their own time budget, 2000 ms per measure
+(`LINE_SWEEP_BUDGET_MS`), apart from the sweeps' deadline, so a sweep the deadline stops (or
+whose contact pass throws) still gets its lines, but never past the deadline plus 1000 ms
+(`LINE_GRACE_MS`), so an inspect report still finishes in time; a reading the budget stops is
+`{ name, error: "timeout", at }`. Only length readings spend this budget: the clearance readings
+below have their own. A row's `ms` leaves the line pass out. The CLI adds them to the sweep's
+line: `sweeps: drive clear (min 1.00mm drum×pulley), rope drift 0.03mm`.
+
+A sweep that moves no piece in the view has no sweep row (there is nothing to collide), but a
+rope can still change length through `derive` alone — a pulley centre that moves in `derive`
+while the wheels' placements stay fixed. Such a sweep is still read for the view's lines, in
+`measure().lineSweeps` (`{ name, lines, linesSampled }` each, present only when there is one;
+the CLI prints `line sweeps: drive skipped (moves no piece), rope drift 20.17mm`). The line
+gates read it with the rows; `sweepContacts` never does.
+
+Two view gates read them:
+
+- **`lineDrift`**: the largest `drift` over the declared sweeps, mm. `"<=0.2"` is the capstan
+  gate ([line-drift](ERROR-PATTERNS.md#line-drift)). A skip with no line in the view or no
+  declared sweep; 0 when no declared sweep runs in the view at all (each one's `views` leaves
+  it out); withheld when a line could not be read along a sweep (its budget ran out included),
+  and on a quick lap (which never sweeps).
+- **`lineBend`**: the smallest bend ratio, at the pose and along the sweeps. Gate it against
+  the rope maker's minimum (`lineBend: ">=12"`, [line-bend](ERROR-PATTERNS.md#line-bend)).
+  Withheld when any declared line could not be read. A quick lap (no sweeps) reads it at the
+  pose alone, so a bend that tightens elsewhere along the motion fails only the full verify.
+- **`lineContacts`**: the number of (line, piece) pairs where a line comes within its `clearance`
+  of a piece it does not `allow` (`lineContacts: 0`, [line-contacts](ERROR-PATTERNS.md#line-contacts)).
+  A quick lap reads it at the pose alone. Withheld when a clearance could not be read, unless a
+  contact is already known.
+
+Lint adds `line-bad-source` (an error: an entry whose `on`, `line` or `views` cannot be read,
+or whose `views: []` shows it in no view —
+[line-bad-source](ERROR-PATTERNS.md#line-bad-source)) and `line-unswept` (a warning: a line
+moves with a slider or number param and no sweep moves it in a view the line shows in; the
+hint gives the sweep and a `lineDrift` gate —
+[line-unswept](ERROR-PATTERNS.md#line-unswept)). An unswept line is only a warning: it never
+withholds `verify.ok`. A line may also name `clearance` (mm, at least 0) and `allow` (the
+sub-parts it runs on, keys of `parts`), which `line-bad-source` checks too, and `line-unchecked-contacts`
+(a warning: the line shows among other pieces, the part declares sweeps and no
+`verify.expect._view.lineContacts` gates them —
+[line-unchecked-contacts](ERROR-PATTERNS.md#line-unchecked-contacts)) points at the gate.
+
+**Where a line may touch.** An entry may also say how close its tube may come to the part's
+other pieces:
+
+```js
+lines: { rope: { on: "drive", clearance: 1, allow: ["drum", "pulley"] } },
+verify: { sweeps: { drive: { param: "motorAngle" } }, expect: { _view: { lineContacts: 0 } } },
+```
+
+- `allow`: the sub-parts the line runs on (its drums and termination blocks), keys of `parts`.
+  Each is left out of the check. A drum or pulley the rope sits in is inside the tube by
+  construction, so a wheel left out of `allow` reads as a contact; the gate's hint says to list it.
+- `clearance` (mm, at least 0, default 0): the line is in contact with a piece when the tube's
+  surface comes within `clearance` of it. At 0 that means touching (the distance is under
+  0.001 mm).
+- Every other sub-part of the view that has a mesh is checked, `reference` and
+  `exportable: false` ones included. Leave one out with `allow`.
+
+At the pose, a line with something to check gains `clearance: { b, distance, at }` (the nearest
+piece, the gap in mm between the tube and it, and the nearest point on the piece; `null` when
+`allow` covers every piece) and `contact: true | false`. The CLI prints `lines: rope 286.51mm,
+bend 10.0, clear 3.20mm of post` (`touches post` for a contact). If the query throws, the entry
+has `clearanceError` in its place (`"timeout"` when the pose reading's own budget,
+`LINE_CLEARANCE_BUDGET_MS`, ran out; the CLI prints `clearance unread: timeout`). The quick
+lap reads no pose clearance at all: the entry has neither, and `lineContacts` reads `not
+measured (quick check)`. On a sweep row each line gains `minClearance` (`{ distance, b, at, value }`: the nearest
+approach and the swept value where it happens), `contacts` (one entry per piece in contact, at
+the value where it came nearest, nearest first; at most 8, then `contactsCapped: true`),
+`clearanceSamples`, and `clearanceError` (`"timeout"` when the clearance budget ran out; what was
+read before stays). A sweep that rebuilds geometry checks the line against the rebuilt pieces at
+its rebuild steps only. These clearance readings run after every sweep's length readings, on
+their own budget, 2000 ms per measure (`LINE_CLEARANCE_BUDGET_MS`), with the same end as the
+length budget, so clearance work never times a length reading out; a clearance the budget
+stops can only withhold `lineContacts`.
+
+`lineContacts` counts the (line, piece) pairs in contact, at the pose and at any sampled value.
+A line the source cannot read, or a reading with `clearanceError`, withholds the gate, unless a
+contact is already known, in which case it fails. What it does not see: the pose reading keeps
+only the nearest piece; a tube wholly inside a piece reads a positive gap (the distance is
+between surfaces), so it is not a contact; and nothing is read between the 33 samples. A drag
+in Pose mode does not stop at a line, and the viewer draws no contact tint.
+
+**`line()`: a rope over any drums.** `capstan` is one rope on parallel axes. For any other
+layout, `line()` from `partforge/lines` lays a taut rope over named anchors and drums, in
+order, whatever their axes, and is a line source like `capstan`. The rope sits in each drum's
+groove, so a span leaves a drum tangent to its circle as seen along that drum's own axis, and may lean
+out of the drum's plane (the span's `fleet` at each end):
+
+```js
+import { line } from "partforge/lines";
+
+derive: () => ({
+  rope: line({
+    rope: { d: 1.2, material: "uhmwpe" },
+    name: "rope",
+    through: [
+      { kind: "anchor", at: [-40, -10, 0] },
+      { kind: "drum", name: "spool", center: [0, 0, 0], axis: [0, 0, 1], radius: 8, side: "ccw" },
+      { kind: "drum", name: "idler", center: [30, 20, 15], axis: [1, 0, 0], radius: 6, side: "cw" },
+      { kind: "anchor", at: [30, 60, 40] },
+    ],
+  }),
+}),
+lines: { rope: { on: "rope", allow: ["spool", "idler"] } },
+```
+
+Here the idler's axis is at right angles to the spool's. `through` takes anchors
+(`{ kind: "anchor", at }`) and drums (`{ kind: "drum", name, center, axis, radius, side, turns?,
+lead?, w?, fixed? }`, radii are groove radii; `closed: true` makes a loop of drums). `line()`
+returns `{ lineInfo, report, handleInfo }`. Its one line is named `name` (default `"line"`),
+and a `lines` entry reads the line named after the entry, so give `name` the entry's name (as
+above), or set the entry's `line: "line"`. An element's `name` keys its handle points
+(`<drum>.center`, `<anchor>`) and a drum's axis: it may not contain `"."`, and no two elements
+share one (`line()` throws a `line:` SpecError on `through[i].name`); unnamed elements are fine.
+`report()` has `length`, `spans`
+(`from`, `to`, `length`, `fleet`, `fleetFrom`, `fleetTo`), `wraps` and `bend`, as plain JSON a
+probe can return. It places nothing and drives nothing: the pieces it lies over move by their
+own `place`. The solver throws a `line:` error naming the pair when no span can sit in both
+grooves (one drum inside the other's shadow along its axis, an anchor inside a drum's circle).
+
+How a skew line is solved, and what to expect from it:
+
+- On a line with any non-parallel pair, a drum's `w` is measured along its own axis (along the
+  first drum's otherwise). Axes within about 4.5e-5 rad of parallel are solved as parallel.
+- A pair of drums can have several groove-tangent spans. The solver keeps the combination whose whole line, spans and wraps together,
+  is shortest, as a taut rope would settle. That choice is not continuous: the length can jump
+  where a pair's spans are born (a fold), where a window of reachable angles opens, and where
+  a wrap passes a whole turn. A sweep across one reads as `lineDrift` the size of the jump; that
+  is the rope changing which way round it lies, not noise.
+- An explicit `w` on a drum whose axis is reversed (pointing against the first drum's) changes
+  meaning across the parallel threshold: on the parallel path it is along the first drum's
+  axis, on the skew path along the drum's own, so as such a drum tilts through about 4.5e-5 rad
+  the rope moves to the other side of its centre and the length jumps. Give an explicit `w`
+  only with axes pointing the same way, or keep such drums clearly skew.
+- A very narrow window of reachable exit angles can be missed (the solver says the pair has no span), and
+  the search over combinations grows with the number of multi-root spans. A skew solve costs
+  about a millisecond a span (1–1.5 ms for a two-drum line, a few ms for a leaded or closed line
+  of three or four drums); a sweep samples each line 33 times.
+- `capstan()` still requires parallel axes.
+
+**Drawing.** A readable line is drawn as a tube: 12 sides, the rope's diameter. Set its colour
+with `display: { color: 0xc8a96e }` on the entry (a 0xRRGGBB integer, the same as a sub-part's
+`display.color`; the default is a pale rope colour). The tube is redrawn on every param change:
+a slider, a pose drag or a playing animation. It follows the live params at once, so it can
+move before the pieces that must rebuild catch up. It hides while a view waits for its builds.
+It shows in captures, in `runtime.captureView` thumbnails and in `partforge render`, and the
+framing counts it. The cutaway clips it, with no cap on the cut. In CAD and realistic it has
+CAD's plain material (realistic lights it like a matte plastic, and it casts no contact
+shadow); in cel it has cel's band shading and an ink outline. It is never exported: the STL,
+STEP, 3MF and the kit do not hold it. It cannot be picked: hover, measure and select see the
+piece behind it.
+
+The cached preview carries it too. `runtime.exportPreview()` writes each line of the view at
+the file's params. `mountPreview` without the part shows that tube as it is. With `part`, it
+solves the rope again from `derive` at the preview's params. The rope then follows each
+drag and each frame of the baked animation, as in the editor, with the same drag readout
+and tints.
+
+A line with no `views` is drawn in every view, at `derive`'s frame: the frame where `derive`
+places the pieces, normally the assembly. If another view lays the pieces out differently
+(a print layout, an exploded view), give the line `views`, or the rope floats where the
+pieces are not.
+During a pose drag the readout adds one item for each line, such as `rope 286.51 (+0.03)`: the
+length, and how far it moved since the press. A line shows in a red tint when its bend ratio is
+under its minimum, or, during a drag, when its drift passes the view's `lineDrift` bound. The
+tint clears when the drag ends.
 
 ## Probes: measuring geometry into the report
 

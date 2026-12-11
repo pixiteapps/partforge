@@ -65,6 +65,9 @@ import { applyMat, cornerTravel } from "../collide/motion.js";
 import { invertRigid, mulMat4 } from "../geometry/pose.js";
 import { motionOf, sweepsInView } from "../collide/sweep-targets.js";
 import { TOUCH_TOL_MM } from "../collide/depth.js";
+import { linesInView, readLine } from "../lines/read.js";
+import { lineBudget, sweepLines, LINE_SWEEP_SAMPLES, LINE_CLEARANCE_BUDGET_MS } from "./lines.js";
+import { clearanceTally, lineDistances, queriedPieces } from "./line-contacts.js";
 
 export const SWEEP_REBUILD_STEPS = 24;
 export const SWEEP_MAX_STEPS = 2000;
@@ -116,15 +119,16 @@ const clockNow = () => globalThis.performance?.now?.() ?? Date.now();
  * cannot be read (an unknown param, preset or animation; a handle whose point cannot be
  * located) keeps `skip: "unreadable"`, a zero-length animation `skip: "no-motion"`;
  * a sweep that moves nothing in this view, or whose `views` leave it out, is dropped.
- * The reading lives in collide/sweep-targets.js, which lint shares.
+ * The reading lives in collide/sweep-targets.js, which lint shares. `keepStill` keeps a sweep
+ * that moves nothing in this view as `{ …, still: true }` (for the line pass) instead.
  */
-export function normalizeSweeps(part, view, params = {}) {
+export function normalizeSweeps(part, view, params = {}, { keepStill = false } = {}) {
   const decl = part?.verify?.sweeps;
   if (!decl || typeof decl !== "object" || Array.isArray(decl)) return [];
   const full = { ...part.defaults, ...params };
   const declClear = normalizeCollisions(part)?.clearance ?? CONTACT_EPS;
   // `why` (lint's wording) and `animViews` are the reader's; a sweep entry carries neither.
-  return Object.entries(decl).flatMap(([name, spec]) => sweepsInView(part, view, name, spec, full, declClear)
+  return Object.entries(decl).flatMap(([name, spec]) => sweepsInView(part, view, name, spec, full, declClear, undefined, { keepStill })
     .map(({ why: _w, animViews: _v, ...s }) => s));
 }
 
@@ -143,25 +147,194 @@ const emptyRow = (s, extra) => ({
  * steps, as SWEEP_MAX_STEPS does. `entries` (normalizeSweeps' entries for this view,
  * already filtered) runs exactly those instead of reading the declarations again: verify,
  * in another view, runs only the entries no view already swept alike.
+ *
+ * In a view that declares lines, each row also gets `lines` (oracle/lines.js sweepLines),
+ * read on `lineBudget` (default a fresh lineBudget on `now`), apart from the deadline: a row
+ * the deadline stopped, or whose contact pass threw, still gets them while that budget lasts.
+ * A row's `ms` is its contact pass alone, never the line pass. `stillRows` (an array, and
+ * only when `entries` is not given) receives `{ name, lines, linesSampled }` for each sweep
+ * that moves no piece in this view, since a line can change through derive alone; those
+ * never join the returned rows, so the contact rows are what they are without lines.
+ *
+ * Then, after every row's length readings, each line reading also gets its clearance to the
+ * pieces (lineClearances, oracle/line-contacts.js): `minClearance`, `contacts`,
+ * `clearanceSamples`, read against the pieces the contact pass built, placed by its matrices.
+ * These clearance walks run in a second pass, on their own `clearanceBudget` (default a fresh
+ * lineBudget of LINE_CLEARANCE_BUDGET_MS on `now`), so clearance work never times a length
+ * reading out; a walk that budget stops is `clearanceError: "timeout"`. The pieces each row
+ * built are kept for its walk and freed after it (and, on any throw, in this call's finally);
+ * a view whose lines query no piece keeps nothing. A row whose contact pass never ran (its
+ * deadline) has no pieces: `clearanceError: "timeout"`; one whose pass threw building them,
+ * that error. A still sweep's pieces are built once at the measured pose, in the second pass,
+ * and only when some line has a piece to read.
  */
-export function runSweeps(kernel, part, view, params = {}, { deadline = Infinity, now = clockNow, skipStill = true, maxSteps = SWEEP_MAX_STEPS, entries = null } = {}) {
+export function runSweeps(kernel, part, view, params = {}, { deadline = Infinity, now = clockNow, skipStill = true, maxSteps = SWEEP_MAX_STEPS, entries = null, lineBudget: budget = null, clearanceBudget = null, stillRows = null } = {}) {
   const rows = [];
   const full = { ...part.defaults, ...params };
   const decl = normalizeCollisions(part);
-  for (const s of entries ?? normalizeSweeps(part, view, params)) {
-    if (s.skip) { rows.push(emptyRow(s, { skipped: s.skip })); continue; }
-    if (now() > deadline) { rows.push(emptyRow(s, { skipped: "timeout" })); continue; }
-    const t0 = now();
-    let row;
+  const lineDecls = linesInView(part, view);
+  const lineClock = lineDecls.length ? budget ?? lineBudget({ now }) : null;
+  const clearClock = lineDecls.length ? clearanceBudget ?? lineBudget({ now, ms: LINE_CLEARANCE_BUDGET_MS }) : null;
+  // whether some line is checked against some piece: else the contact pass keeps nothing for it
+  const queries = lineDecls.some((l) => queriedPieces(l, Object.keys(part.parts ?? {})).length);
+  // The clearance walks, run after every row's length pass: `{ motion, out, pieces, noPieces,
+  // owned }`, `pieces` STILL for a still sweep (built in the second pass), `owned` the indexes
+  // kept for the walk (freed after it, or in the finally below).
+  const walks = [];
+  // The view's declared lines read along the motion (derive only, no kernel), in their own
+  // try: a row the deadline stopped, or whose contact pass threw, still gets them.
+  // `pieces` (sweepOne's keep.pieces, or the still pieces) is what each line's clearance is
+  // read against in the second pass; null when there are none to read (`noPieces` says why).
+  const withLines = (row, s, pieces = null, noPieces = "timeout", owned = null) => {
+    if (!lineDecls.length) return row;
+    if (!queries) pieces = NO_PIECES;
+    let motion = null;
     try {
-      row = sweepOne(kernel, part, view, full, decl, s, { deadline, now, skipStill, maxSteps });
+      motion = motionOf(part, view, full, s);
+      row.lines = sweepLines(part, view, motion, lineDecls, { budget: lineClock });
     } catch (e) {
-      row = emptyRow(s, { skipped: "unreadable", error: String(e?.message ?? e) });
+      const error = errText(e);
+      row.lines = lineDecls.map((l) => ({ name: l.name, error, at: null }));
     }
-    row.ms = now() - t0;
-    rows.push(row);
+    if (motion) walks.push({ motion, out: row.lines, pieces, noPieces, owned });
+    row.linesSampled = true;
+    return row;
+  };
+  // A still sweep's pieces sit at the measured pose: built once for every still row, and only
+  // when a line has a piece to read.
+  let still = null;
+  const stillPieces = () => {
+    if (still) return still.pieces;
+    still = { pieces: null, owned: [] };
+    const pos = resolveParams(part, full);
+    if (!lineDecls.some((l) => queriedPieces(l, viewSubParts(part, view, pos.p)).length)) return (still.pieces = NO_PIECES);
+    clearClock.run((over) => {
+      if (over()) return;
+      kernel.beginSubPart?.(`oracle:lines:${view}`);
+      try {
+        const indexes = new Map();
+        for (const [name, mesh] of buildMeshes(kernel, part, view, pos.p, pos.d)) {
+          const ix = buildIndex(mesh); still.owned.push(ix); indexes.set(name, ix);
+        }
+        still.pieces = { ...NO_PIECES, indexes };
+      } finally { kernel.endSubPart?.(); }
+    });
+    return still.pieces;
+  };
+  const keepStill = !!stillRows && !entries && lineDecls.length > 0;
+  try {
+    for (const s of entries ?? normalizeSweeps(part, view, params, { keepStill })) {
+      if (s.still) {
+        if (keepStill) stillRows.push(withLines({ name: s.name }, s, STILL));
+        continue;
+      }
+      if (s.skip) { rows.push(emptyRow(s, { skipped: s.skip })); continue; }
+      // the contact pass never ran: no pieces were built, so the clearance is not read
+      if (now() > deadline) { rows.push(withLines(emptyRow(s, { skipped: "timeout" }), s)); continue; }
+      const t0 = now();
+      const keep = queries ? {} : null;
+      let row;
+      try {
+        row = sweepOne(kernel, part, view, full, decl, s, { deadline, now, skipStill, maxSteps, keep });
+      } catch (e) {
+        row = emptyRow(s, { skipped: "unreadable", error: String(e?.message ?? e) });
+      } finally {
+        // kept for the row's clearance walk; freed after it, or below
+        if (keep?.owned) walks.push({ owned: keep.owned });
+      }
+      row.ms = now() - t0;
+      rows.push(withLines(row, s, keep?.pieces ?? null, row.error ? errText(row.error) : "timeout", keep?.owned ?? null));
+    }
+    // the second pass: every row's clearance walk, on the clearance budget
+    for (const w of walks) {
+      if (!w.motion) continue;
+      let { pieces, noPieces } = w;
+      if (pieces === STILL) {
+        pieces = null; noPieces = "timeout";
+        try { pieces = stillPieces(); } catch (e) { noPieces = errText(e); }
+      }
+      try {
+        lineClearances(kernel, part, view, w.motion, w.out, lineDecls, pieces, noPieces, clearClock);
+      } finally { if (w.owned) { disposeIndexes(w.owned); w.owned.length = 0; } }
+    }
+  } finally {
+    for (const w of walks) if (w.owned?.length) { disposeIndexes(w.owned); w.owned.length = 0; }
+    if (still) disposeIndexes(still.owned);
   }
   return rows;
+}
+
+const errText = (e) => String(e?.message || e).split("\n")[0].slice(0, 200);
+// The pieces of a sweep no line queries: none, at the identity. Read only, never mutated.
+const NO_PIECES = Object.freeze({ indexes: new Map(), matsAt: () => new Map(), rebuildSet: new Set(), rebuilt: new Map() });
+// A still sweep's pieces, built at the measured pose in the second pass (stillPieces).
+const STILL = Symbol("still");
+
+/**
+ * Each line's clearance to the pieces along `motion`, added to its sweep reading `out[i]` (a
+ * reading with an `error` is left as it is): lineDistances at LINE_SWEEP_SAMPLES even values
+ * (ends included), or, on a sweep that rebuilds, at its SWEEP_REBUILD_STEPS steps against
+ * that step's rebuilt meshes (sweepOne's, else built here). Each sample derives once for
+ * every line and places the pieces by the sweep's own matrices. Adds clearanceTally's fields;
+ * `clearanceError` the first line of what threw, "timeout" when `budget` (the clearance walks') ran
+ * out first (what was read before stays), or `noPieces` when the sweep built no pieces.
+ * A line with no piece to query gets `minClearance: null, contacts: []` and no sample.
+ */
+function lineClearances(kernel, part, view, motion, out, decls, pieces, noPieces, budget) {
+  const names = pieces ? [...pieces.indexes.keys(), ...pieces.rebuildSet] : null;
+  const live = [];
+  decls.forEach((decl, i) => {
+    const reading = out[i];
+    if (!reading || reading.error) return;
+    if (!pieces) { reading.clearanceError = noPieces; return; }
+    if (!queriedPieces(decl, names).length) { Object.assign(reading, clearanceTally(decl).result()); return; }
+    live.push({ decl, reading, tally: clearanceTally(decl), error: null });
+  });
+  if (!live.length) return;
+  const { lo, hi } = motion;
+  const rebuild = pieces.rebuildSet.size > 0;
+  const n = rebuild ? SWEEP_REBUILD_STEPS : LINE_SWEEP_SAMPLES;
+  budget.run((over) => {
+    for (let i = 0; i < n; i++) {
+      const going = live.filter((x) => !x.error);
+      if (!going.length) break;
+      if (over()) { for (const x of going) x.error = "timeout"; break; }
+      const v = i === n - 1 ? hi : lo + ((hi - lo) * i) / (n - 1);
+      let step = pieces.indexes;
+      const stepOwned = [];
+      try {
+        const { p, d } = resolveParams(part, motion.at(v));
+        const mats = pieces.matsAt(p, d);
+        if (rebuild) {
+          let built = pieces.rebuilt.get(i);
+          if (!built) {
+            // a step the contact pass did not reach (its deadline)
+            built = new Map();
+            kernel.beginSubPart?.(`oracle:lines:${view}`);
+            try {
+              for (const name of pieces.rebuildSet) built.set(name, buildPosed(kernel, part, name, { purpose: "display", view, p, d }).toMesh());
+            } finally { kernel.endSubPart?.(); }
+          }
+          step = new Map(pieces.indexes);
+          for (const [name, mesh] of built) {
+            if (!mesh?.positions?.length) continue;
+            const ix = buildIndex(mesh); stepOwned.push(ix); step.set(name, ix);
+          }
+        }
+        for (const x of going) {
+          try {
+            x.tally.add(v, lineDistances(readLine(d, x.decl), x.decl, step, mats, names));
+          } catch (e) { x.error = errText(e); }
+        }
+      } catch (e) {
+        for (const x of going) x.error = errText(e);
+      } finally { disposeIndexes(stepOwned); }
+    }
+  });
+  for (const x of live) {
+    Object.assign(x.reading, x.tally.result());
+    if (x.error) x.reading.clearanceError = x.error;
+  }
 }
 
 /** AABB of `box` placed by m. */
@@ -203,7 +376,11 @@ function pairTravel(world, a, b, matsL, matsR, clearance) {
   return { T: Math.min(full, worst * f), theta };
 }
 
-function sweepOne(kernel, part, view, full, decl, s, { deadline, now, skipStill, maxSteps }) {
+// `keep` (an object, when the view declares lines): the pieces this sweep built are handed to
+// the line pass on it, as `keep.pieces` (`{ indexes, matsAt(p, d), rebuildSet, rebuilt }`,
+// `rebuilt` the rebuild steps' meshes by step), and `keep.owned` (their indexes) is the
+// caller's to free, even when the sweep throws.
+function sweepOne(kernel, part, view, full, decl, s, { deadline, now, skipStill, maxSteps, keep = null }) {
   const motion = motionOf(part, view, full, s);
   const { lo, hi } = motion;
   const tol = BISECT_TOL * (hi - lo);
@@ -216,39 +393,37 @@ function sweepOne(kernel, part, view, full, decl, s, { deadline, now, skipStill,
   const rigid = rebuildSet.size === 0;
   const active = [...s.moving, ...s.rebuild];
   const owned = [];   // indexes this sweep built
+  if (keep) keep.owned = owned;
   let shared = null;  // the rigid path's one world
   kernel.beginSubPart?.(`oracle:sweep:${view}`);
   try {
     const start = resolveParams(part, motion.at(lo));
-    // the sub-parts built once, at the start; a rebuilt one is built per step instead
-    const meshes = new Map();
-    for (const name of viewSubParts(part, view, start.p)) {
-      if (rebuildSet.has(name)) continue;
-      const mesh = buildPosed(kernel, part, name, { purpose: "display", view, p: start.p, d: start.d }).toMesh();
-      if (mesh?.positions?.length) meshes.set(name, mesh); // an empty sub-part touches nothing (as Pose mode skips it)
-    }
+    // the sub-parts built once, at the start, and indexed once; a rebuilt one is built per step instead
+    const meshes = buildMeshes(kernel, part, view, start.p, start.d, rebuildSet);
+    const indexes = new Map();
+    for (const [name, mesh] of meshes) { const ix = buildIndex(mesh); owned.push(ix); indexes.set(name, ix); }
     const relMats = relativeMatsAt(part, view, start.p, start.d);
-    const matsOf = (q) => {
-      const { p, d } = resolveParams(part, q);
+    const matsAt = (p, d) => {
       const mats = relMats(p, d);
       for (const n of rebuildSet) mats.set(n, undefined); // rebuilt posed: the identity
       return mats;
     };
+    const matsOf = (q) => { const { p, d } = resolveParams(part, q); return matsAt(p, d); };
+    // the line pass reads the same pieces (runSweeps frees `owned` after it)
+    if (keep) keep.pieces = { indexes, matsAt, rebuildSet, rebuilt: new Map() };
     let poseAt;
     if (rigid) {
-      shared = createCollisionWorld({ meshes, decl });
+      shared = createCollisionWorld({ indexes, decl });
       const bounds = new Map();
       poseAt = (v) => ({ world: shared, mats: matsOf(motion.at(v)), bounds, release() {} });
     } else {
-      const indexes = new Map();
-      for (const [name, mesh] of meshes) { const ix = buildIndex(mesh); owned.push(ix); indexes.set(name, ix); }
       poseAt = (v) => {
         const q = motion.at(v);
         const { p, d } = resolveParams(part, q);
         const built = new Map();
         for (const n of rebuildSet) built.set(n, buildPosed(kernel, part, n, { purpose: "display", view, p, d }).toMesh());
         const world = createCollisionWorld({ meshes: built, indexes, decl });
-        return { world, mats: matsOf(q), bounds: new Map(), release: () => world.dispose() };
+        return { world, mats: matsOf(q), built, bounds: new Map(), release: () => world.dispose() };
       };
     }
 
@@ -447,6 +622,7 @@ function sweepOne(kernel, part, view, full, decl, s, { deadline, now, skipStill,
         if (now() > deadline) { timedOut = true; break; }
         const v = i === SWEEP_REBUILD_STEPS - 1 ? hi : lo + ((hi - lo) * i) / (SWEEP_REBUILD_STEPS - 1);
         const pose = poseAt(v);
+        keep?.pieces.rebuilt.set(i, pose.built); // the line pass reads these steps' meshes
         try {
           const cur = measure(v, pose);
           transitions(last, cur);
@@ -532,9 +708,20 @@ function sweepOne(kernel, part, view, full, decl, s, { deadline, now, skipStill,
     return capContacts(row);
   } finally {
     shared?.dispose();
-    disposeIndexes(owned);
+    if (!keep) disposeIndexes(owned);
     kernel.endSubPart?.();
   }
+}
+
+/** Each sub-part of `view` (but `skip`'s) built posed at (p, d): name → mesh. An empty one touches nothing, so it is left out (as Pose mode skips it). */
+function buildMeshes(kernel, part, view, p, d, skip = null) {
+  const meshes = new Map();
+  for (const name of viewSubParts(part, view, p)) {
+    if (skip?.has(name)) continue;
+    const mesh = buildPosed(kernel, part, name, { purpose: "display", view, p, d }).toMesh();
+    if (mesh?.positions?.length) meshes.set(name, mesh);
+  }
+  return meshes;
 }
 
 /**

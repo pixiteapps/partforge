@@ -15,7 +15,7 @@ import handling.
 
 This directory is its **own git repo** (`pixiteapps/partforge`), independent of
 the surrounding Robot KB wiki. The retired `drum.js` example now lives in the
-separate Drum-Machine repo; `src/parts/` now has twenty-nine: `demo.js` (minimal
+separate Drum-Machine repo; `src/parts/` now has thirty-one: `demo.js` (minimal
 spacer), `planter.js` (rich - facets/taper/twist/verify block), `filleted-box.js`
 (fillet/chamfer dress-ups, mesh-native since contract v3), `bracket.js` (Shape2D union/intersect/cut toolkit),
 `gasket.js` (the profile-editing reference part - curve-native `pathProfile`,
@@ -80,7 +80,11 @@ crank, all writing one `wrap: true` `driveAngle`, and a `spin` animation that ne
 rebuilds, swept for contact and gated, its meshing and bearing pairs in `collisions.allow`; `gearbox.html`), `drawer-box.js` (shape and motion handles on one part - a
 corner `plane` handle writing width and depth, which rebuilds, and an `axis` handle per
 drawer, which only re-places it - each opening a percentage of its `depth - 10` travel, so
-no value of it is dead, and each drawer's handle swept and gated; `drawer-box.html`, dev-only and not in `rollupOptions.input`), and `material-swatches.js` (not a reference part: the dev-only
+no value of it is dead, and each drawer's handle swept and gated; `drawer-box.html`, dev-only and not in `rollupOptions.input`), `capstan-joint.js` (the lines reference part and the
+worked example of the capstan section of `docs/domains/mechanisms.md` - a motor drum and an
+output pulley placed by one `capstan` in `derive`, the rope declared in `lines`, a
+`motorAngle` sweep gated by `lineDrift` and `sweepContacts`, a rotary handle on the drum,
+the rope report in a `rope` probe; the dev-only `capstan-joint.html`, not in `rollupOptions.input`), and `material-swatches.js` (not a reference part: the dev-only
 contact sheet of material presets behind `materials.html`), and `offset-demo.js`
 (not a reference part either: the dev-only `Solid.offset` skin/cage viewer behind
 `offset-demo.html`).
@@ -373,7 +377,9 @@ the installed package, so let the publish finish before bumping the dep there.
   them would get their own vertex array back. Empty or absent `edges` writes none
   and decodes to an EMPTY array, never undefined, which would make the viewer
   derive lines by angle. Materials from `cadAppearance`, the sub-part's `display`
-  block in node extras). Since version 7 a k.subdiv body's `ties` ride along: two
+  block in node extras). Since version 8 a declared line's tube is a `line:<name>` node
+  with extras `partforgeLine` (and its own `partforgeDisplay`), decoded into `lines`, never a
+  sub-part, and never animated. Since version 7 a k.subdiv body's `ties` ride along: two
   application attributes (`_PARTFORGE_TIE_TRI`, two u16 halves of the limit triangle;
   `_PARTFORGE_TIE_W`, two normalized u16 weights) in the file's own vertex order, mapped
   after weld + reorder and added after quantize like the lines, plus the node extra
@@ -771,7 +777,8 @@ the installed package, so let the publish finish before bumping the dep there.
   registry before it exists. `DOMAINS` lists three domains. Kinematics
   (`domains/kinematics/`, `partforge/kinematics`) and mechanisms
   (`domains/mechanisms/`, `partforge/mechanisms`: gear trains, belts, racks and
-  crank-sliders as derive-time point sources that also place sub-parts) tag no kernel
+  crank-sliders as derive-time point sources that also place sub-parts; `capstan`, a rope
+  drive, also returns its rope's path as `lineInfo()` and a `report()`) tag no kernel
   op. Organic (`domains/organic/`, `partforge/organic`) is registered IN PLACE: it tags
   `implicit`, `implicitFrames`, `subdiv` and `cage`, but the engines stay in
   `geometry/implicit/` and `geometry/subdiv/`, since both backends (and, for implicit,
@@ -787,6 +794,78 @@ the installed package, so let the publish finish before bumping the dep there.
   tagged op; prose, string literals and dynamic `import()` never count). Sheet, print,
   text, vector, image and import are NOT domains yet; they migrate one design at a
   time.
+- **`src/framework/lines/`** - the lines core (spec
+  `docs/superpowers/specs/2026-11-20-lines-rope-and-cable-design.md`): flexible lines
+  routed over elements, shared by domains because a domain may not import another.
+  `taut.js` (`solveTaut`: a rope pulled tight over anchors and drums, open or `closed`,
+  closed form for parallel axes and, since 0.224.0, `solveSkew` for any other; lengths, wraps, fleet angles and the sampled centreline)
+  and `materials.js` (rope presets, every value sourced in a comment; explicit numbers
+  win and an unknown material throws). Pure and worker-safe: it imports `geometry/errors.js`
+  and nothing else, never a domain (`test/lines-taut.test.js`). Its callers are
+  `domains/mechanisms/capstan.js` (parallel axes only) and `line.js` (`line()`, published as
+  `partforge/lines` from `src/lines.js`: a core entry, not a domain; it imports only `taut.js`,
+  `materials.js` and `geometry/errors.js`). A line is recognised by plain data,
+  `lineInfo().kind === "partforge.lines"`. Phase 2 reads it: `read.js` (`normalizeLines`,
+  `linesInView`, `readLine`; pure, imports only the error type) reads a part's top-level
+  `lines` block (`{ <name>: { on, line?, views? } }`, `on` a derive key), and
+  `oracle/lines.js` reads each declared line derive-only - at the pose for `measure().lines`
+  (the CLI's `lines:` line, `bin/sweep-text.js`'s `lineText`), and at `LINE_SWEEP_SAMPLES` (33)
+  values along each sweep, each interior extreme refined, for the row's `lines` (`lengthMin`/
+  `lengthMinAt`, `lengthMax`/`lengthMaxAt`, `drift`, `bendMin`; `linesSampled: true`). The
+  readings ignore the sweep deadline. Two core `VIEW_METRICS` gate them: `lineDrift` (the
+  largest drift; withheld when a line cannot be read along a sweep, and on a quick lap) and
+  `lineBend` (the smallest bend ratio; withheld when any line cannot be read). Lint:
+  `line-bad-source` (an error) and `line-unswept` (a warning only - an unswept line never
+  withholds `verify.ok`), in `lint/rules-lines.js`. Phase 3a (0.224.0) draws a readable line as a tube:
+  `tube.js` (`tubeMesh`, `LINE_COLOR`, `LINE_TUBE_SIDES` 12) and `meshes.js` (`lineMeshes`,
+  `lineReadings`, `lineDriftBound`; it imports the import-free `oracle/assert-dsl.js` for the
+  `lineDrift` bound) are pure and three-free. A line's `display: { color }` is a 0xRRGGBB
+  integer, like a sub-part's (lint `line-bad-source`). The live scene is `src/framework/line-scene.js`
+  (main thread, three.js, so NOT under `lines/`; `LINE_LIMIT_COLOR`): mount re-meshes every line
+  on each param change (slider, pose drag, animation) from the derive it already resolves, hides
+  them while a view waits for its builds, shows them in captures and clips them with the cutaway.
+  The material is the CAD one in every render mode. `src/testing/render.js` draws them in
+  `partforge render` (they count toward framing and the contact shadow). A pose drag adds
+  one readout item per line (length and drift since the press); a line is tinted when its bend
+  ratio is under its minimum, or during a drag when its drift passes the view's `lineDrift`
+  bound; the tints clear when the drag ends or the hold is released. Phase 3b (0.224.0) puts
+  the tube in the cached preview: `exportPreview` writes each line at the file's params as a
+  `line:<name>` node (encoder version 8, extras `partforgeLine`), the decoder returns it in
+  `lines`, never as a sub-part, and `mountPreview` draws the file's still tube without the part
+  and, with it, re-solves every line from derive at its params on each write and each frame of
+  the baked animation (the player's `onApply`), with the drag readout and tints. Phase 3c (0.224.0): drums on any axes.
+  `solveSkew` (in `taut.js`; the parallel closed form is untouched, bit for bit) solves each
+  drum-to-drum span on its own by scanning the angle it leaves the first drum and bisecting
+  sign changes (plus dips and nearly-reachable windows), keeps the combination of a pair's
+  groove-tangent spans whose WHOLE line is shortest, and is stateless; a `lead` is swept for
+  a loop at most `TAUT_MAX_ITER` times. That choice jumps where spans are born or a wrap
+  passes a whole turn (the header comment lists the limits), and a `w` is along each drum's own
+  axis. `tube.js` spreads a closed loop's holonomy over its rings, so the seam has no twist
+  (`seamTwist`). A `lines` entry also takes `clearance` and `allow` (`normalizeLines`);
+  `oracle/line-contacts.js` reads the tube against the view's pieces (every in-view sub-part
+  with a mesh, `reference` and `exportable: false` included, less `allow`) through
+  `collide/world.js`, at the pose (`measure().lines[i].clearance`, `contact`) and at the 33
+  sweep samples (`minClearance`, `contacts`, `clearanceSamples`; `runSweeps` runs these
+  clearance walks after every row's length readings, on their own `LINE_CLEARANCE_BUDGET_MS`
+  with the length budget's end, so they never starve a length reading, and frees the pieces
+  kept for them in its `finally`); it is imported only from
+  `oracle/measure.js` and `oracle/sweep.js`, never from lint or the worker's eager closure.
+  The core `lineContacts` gate counts the (line, piece) pairs in contact (`lineContacts: 0`,
+  a bare value: the assertion DSL has no `"==0"`); a `clearanceError` withholds it unless a
+  contact is already known. The pose reading is skipped on the quick lap (`gaps: false`: the
+  line keeps no `clearance` and no `clearanceError`, and the gate is withheld) and otherwise
+  runs on its own `LINE_CLEARANCE_BUDGET_MS` on measure's clock, each piece indexed once per
+  call (JS BVHs) and freed on every path; a spent budget is `clearanceError: "timeout"`. The
+  budget is checked between samples and between pieces, so one heavy sample can overrun it,
+  and a `lineContacts` verdict near the budget can differ with machine load (withheld, never
+  wrongly passed). Lint `line-unchecked-contacts` warns when the part declares `verify.sweeps`,
+  a line shares a view with a piece it does not `allow`, and no `verify.expect._view.lineContacts`
+  (function-form `expect` resolved) gates it. The contact tube is the
+  12-flat tube at `contactRadius(d)`, its flats on the rope's surface, so a gap reads at most
+  3.5% of the rope's radius too small and never too large. Known limits: the pose reading keeps the nearest
+  piece only, a tube wholly inside a piece reads a positive gap, nothing is read between
+  samples, a drag does not stop at a line and the viewer draws no contact tint. Still to
+  come: phase 4 (`partforge/wiring`, slack lines) and phase 5.
 - **`src/framework/solve/`** + **`src/framework/pose/`** - inverse kinematics
   outside the domain (spec `docs/superpowers/specs/2026-10-30-inverse-kinematics-design.md`).
   `solve/dls.js` is the pure damped-least-squares core, shared by the kinematics

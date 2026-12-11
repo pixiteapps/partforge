@@ -1,6 +1,6 @@
 {
   "name": "partforge",
-  "version": "0.223.0",
+  "version": "0.224.0",
   "description": "Turn a declarative part definition into a parametric-CAD web app (three.js + Manifold/Replicad). Requires a Vite-based consumer.",
   "type": "module",
   "license": "MIT",
@@ -71,6 +71,10 @@
       "types": "./types/kinematics.d.ts",
       "default": "./src/framework/domains/kinematics/index.js"
     },
+    "./lines": {
+      "types": "./types/lines.d.ts",
+      "default": "./src/lines.js"
+    },
     "./mechanisms": {
       "types": "./types/mechanisms.d.ts",
       "default": "./src/framework/domains/mechanisms/index.js"
@@ -113,6 +117,9 @@
       ],
       "kinematics": [
         "./types/kinematics.d.ts"
+      ],
+      "lines": [
+        "./types/lines.d.ts"
       ],
       "mechanisms": [
         "./types/mechanisms.d.ts"

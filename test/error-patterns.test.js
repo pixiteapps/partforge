@@ -106,6 +106,12 @@ const BASELINE_IDS = [
   "implicit-solid-open",
   "motion-unswept",
   "sweep-bad-clearance",
+  "line-drift",
+  "line-bend",
+  "line-contacts",
+  "line-bad-source",
+  "line-unswept",
+  "line-unchecked-contacts",
 ];
 
 const entries = parsePatterns(doc);

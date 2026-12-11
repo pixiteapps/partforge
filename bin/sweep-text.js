@@ -2,6 +2,7 @@
 // function so a test can hold its wording. A row's `ms` is never printed.
 import { pairKey, sweepContactBlocks } from "../src/framework/collide/pairs.js";
 import { TOUCH_TOL_MM } from "../src/framework/collide/depth.js";
+import { lineErrorWhy } from "../src/framework/lines/read.js";
 
 const fmtV = (v) => (Number.isInteger(v) ? String(v) : v.toFixed(2));
 const mm = (d) => `${d.toFixed(2)}mm`;
@@ -11,9 +12,25 @@ const moreText = (n) => (n > 0 ? ` (+${n} more)` : "");
  * Clear with its tightest pair, then (a sweep that may touch or press in) its first allowed
  * rub deeper than TOUCH_TOL_MM, with its depth; or a contact with where it starts, its pair
  * (and, on a sweep that may touch, how deep it presses), the param driving it and (a param
- * sweep) the contact-free range; or why it stopped short.
+ * sweep) the contact-free range; or why it stopped short. Then each declared line's drift
+ * along the motion (`, rope drift 0.03mm`, or `, rope unreadable`).
  */
+// The nearest piece a line touched along the motion (contacts are nearest first), with the motion
+// value where it came nearest: `, rope touches post at 41.5`.
+const touchText = (l) => (l.contacts?.length ? `, ${l.name} touches ${l.contacts[0].b} at ${+l.contacts[0].value.toFixed(2)}` : "");
+// A clearance walk that stopped short (its budget): `, rope clearance unread: timeout`.
+const unreadClearance = (l) => (l.clearanceError != null ? `, ${l.name} clearance unread: ${l.clearanceError}` : "");
 export function sweepText(s) {
+  const lines = (s.lines ?? []).map((l) => (l.error ? `, ${l.name} unreadable` : `, ${l.name} drift ${mm(l.drift)}${touchText(l)}${unreadClearance(l)}`));
+  return rowText(s) + lines.join("");
+}
+
+/** A sweep that moves no piece in the view, read for its lines alone (measure's `lineSweeps`). */
+export function lineSweepText(s) {
+  return sweepText({ ...s, skipped: "moves no piece" });
+}
+
+function rowText(s) {
   if (s.skipped) return `${s.name} skipped (${s.skipped})`;
   const capped = s.capped ? " (capped)" : "";
   // contacts the row's cap left off (oracle/sweep.js capContacts) are more of them too
@@ -34,4 +51,21 @@ export function sweepText(s) {
   const more = moreText(blocking.length - 1 + omitted);
   const deep = touching && c.depth != null ? ` (${mm(c.depth)} deep)` : "";
   return `${s.name} CONTACT at ${fmtV(c.from)} ${pairKey(c.a, c.b)}${deep}${c.unresolved ? " (unresolved)" : ""} driven by ${c.driver ?? "?"}${free}${more}${capped}`;
+}
+
+/**
+ * One declared line's reading: `rope 212.40mm, bend 10.0 (min 8)`, then its nearest piece
+ * (`, clear 3.20mm of post`, or `, touches post` for a contact, as the sweep rows word one, or
+ * `, clearance unread: timeout`), or why the line could not be read.
+ */
+export function lineText(l) {
+  if (l.error) return `${l.name} unreadable: ${lineErrorWhy(l)}`;
+  const bend = l.bendRatio != null
+    ? `, bend ${l.bendRatio.toFixed(1)}${l.minBendRatio != null ? ` (min ${l.minBendRatio})` : ""}`
+    : "";
+  const clear = l.clearanceError != null ? `, clearance unread: ${l.clearanceError}`
+    : !l.clearance ? ""
+      : l.contact ? `, touches ${l.clearance.b}`
+        : `, clear ${mm(l.clearance.distance)} of ${l.clearance.b}`;
+  return `${l.name} ${mm(l.length)}${bend}${clear}`;
 }
