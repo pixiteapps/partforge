@@ -201,9 +201,14 @@ export function createSectionRenderSet({
   let enabled = false;
   let visible = mesh.visible;
   let disposed = false;
+  // Lifted for one capture pass (cutaway.js's lift): the stencil passes, the cap
+  // and the outline step out, and nothing else changes. The clipped materials
+  // stay assigned; the controller turns the renderer's local clipping off, so
+  // they draw the whole surface for the pass.
+  let lifted = false;
 
   function updateHelperVisibility() {
-    const on = enabled && visible && !disposed;
+    const on = enabled && visible && !disposed && !lifted;
     back.visible = on;
     front.visible = on;
     cap.visible = on;
@@ -238,6 +243,12 @@ export function createSectionRenderSet({
   function setVisible(on) {
     if (disposed) return;
     visible = Boolean(on);
+    updateHelperVisibility();
+  }
+
+  function setLifted(on) {
+    if (disposed) return;
+    lifted = Boolean(on);
     updateHelperVisibility();
   }
 
@@ -345,6 +356,7 @@ export function createSectionRenderSet({
     outline,
     setEnabled,
     setVisible,
+    setLifted,
     setGeometry,
     setCapPose,
     setHatchInk,

@@ -4753,7 +4753,9 @@ pane's pixel size:
   just part of the rendered frame. With the cutaway on, the capture shows the section
   the way the user sees it — the part clipped, its cut faces hatched — but never the
   cutaway's translucent plane or its handles, which are controls, not the part (the
-  same holds for `captureViews` and the view style popover's thumbnails).
+  same holds for the view style popover's thumbnails). A plane the user left past
+  the part hides all of it, and the capture is then empty, as their view is;
+  `cutaway: false` draws the whole part instead, and leaves the live view as it was.
   `recenter: true` centres the part: the capture becomes the largest centred
   sub-window of the current framing that still holds every visible vertex (equal
   margins on both axes, rendered at the full `size` resolution through a view
@@ -4768,6 +4770,15 @@ pane's pixel size:
   counterpart (fixed view directions, each fitted so the visible assembly's projected
   geometry fills 90% of the frame and sits centred in it; 1024², grid hidden). Sized
   for feeding a vision model, not for display; use `captureCurrent` for showcase images.
+  `runtime.captureViews(viewNames, { cutaway })` chooses what the user's cutaway does
+  to these renders, per call. `cutaway: false` (the default) draws the whole part:
+  no clipping, no section caps, whatever plane the user has on, so an agent's render
+  is never empty because of where that plane sits. `cutaway: true` keeps the section
+  as the live view shows it, for a question about what the cut shows. The live view
+  is the same before and after either one. Each entry also carries `cutaway` (the
+  user's cutaway is drawn in this image) and `cutawayHidesPart` (it is, and it leaves
+  none of the part, so the image shows no part). To know whether a cutaway is on
+  before asking, read `runtime.getViewerState().cutaway?.enabled`.
 
 ### `runtime.projection`
 
@@ -4847,7 +4858,8 @@ addition to) the generated view style button above:
   for the capture — waiting on the chosen environment's assets — **without**
   switching the live view. Rejects if the realistic assets fail to load.
   `{ renderMode: "cel" }` borrows the cel look the same way and never rejects
-  for assets.
+  for assets. It takes `captureViews`' `cutaway` option with the same default
+  (the whole part) and returns the same entries.
 
 Both preferences round-trip through `mount()`'s `viewerState`: a previous
 mount's `runtime.getViewerState()` carries `viewerState.renderMode` (`"cad"`,

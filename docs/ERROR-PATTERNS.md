@@ -324,6 +324,12 @@ Variant literals under this entry: `extrude: unknown bevel option`, `extrude: be
 - **Cause:** Cutaway masks its section caps with the stencil buffer, and a `THREE.WebGLRenderTarget` has none unless it asks for one — so the mask no-ops in offscreen renders even though the visible canvas (created with `stencil: true`) is fine.
 - **Fix:** Allocate offscreen render targets with `stencilBuffer: true` (`renderOffscreen` in `src/framework/viewer.js`); `scripts/check-app.mjs` measures hatch coverage in a real-GL capture to keep it that way.
 
+## capture-empty-behind-cutaway
+
+- **Symptom:** A capture of the live scene comes back with the background and no part (an embedding agent reports its renders as blank), turn after turn, while builds succeed.
+- **Cause:** The user's cutaway plane sits past the part, so it cuts all of it away, and the capture kept the cutaway. Before 0.221.0 `captureViews`/`renderViews` always kept it, and a cutaway carried across a remount (`viewerState.cutaway`) could land past a part an edit had made smaller.
+- **Fix:** From 0.221.0 `captureViews` and `renderViews` draw the whole part unless called with `{ cutaway: true }`, and a kept pass that hides the whole part says so (`cutawayHidesPart` on each entry). `captureCurrent` keeps the user's cutaway by default; pass `{ cutaway: false }` for the whole part. A restored plane that would hide the whole part is slid to its centre (`setState` in `src/framework/cutaway.js`).
+
 ## options-unknown-key
 
 - **Symptom:** `unknown option` — e.g. `cylinder: unknown option "radius" — did you mean r?`

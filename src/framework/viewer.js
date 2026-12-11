@@ -3153,6 +3153,28 @@ export function createViewer(container, part, {
   }
   const hasVisibleBounds = () => { const b = getVisibleWorldBounds(); return !!b && !b.isEmpty(); };
 
+  // Run one synchronous capture with the user's cutaway kept (`keep`) or lifted:
+  // lifted, the whole part is drawn with no clipping, caps or outlines, and the
+  // live view gets its cutaway back exactly — even if `fn` throws (cutaway.lift).
+  // `look` is the look the capture draws in. The realistic contact shadow is a
+  // baked texture the cut clips, so when the capture draws the LIVE realistic
+  // scene it is rendered whole for the pass and clipped again after; a borrowed
+  // realistic look renders its own on entry (placeGround), and cel's ground
+  // shadow re-renders for every capture anyway (prepareCelGround).
+  function withCutaway(keep, look, fn) {
+    if (keep || !cutaway.isEnabled || !cutaway.lift) return fn();
+    const liveRealistic = look === "realistic" && renderMode === "realistic" && !!realisticRig;
+    const movedAt = shadowMovedAt;
+    const restore = cutaway.lift();
+    try {
+      if (liveRealistic) renderShadow(undefined, { force: true });
+      return fn();
+    } finally {
+      restore();
+      if (liveRealistic) { renderShadow(undefined, { force: true }); shadowMovedAt = movedAt; }
+    }
+  }
+
   // Render the canonical camera angles offscreen, framed to whatever is visible,
   // without disturbing the user's live view. Returns [{ view, dataUrl }].
   //
@@ -3162,12 +3184,17 @@ export function createViewer(container, part, {
   // capture and gets it back exactly (captureIn). renderViews is the one way
   // to ask for realistic canonical views. Feature lines are CAD-only, so
   // borrowing CAD for this capture draws them for free.
-  function captureCanonicalViews(viewNames) {
+  //
+  // `cutaway` picks what the user's cutaway does to these renders: false (the
+  // default) draws the whole part, true keeps the section as the live view
+  // shows it. Each entry says which it got (`cutaway`), and whether that kept
+  // cut left nothing of the part to draw (`cutawayHidesPart`).
+  function captureCanonicalViews(viewNames, { cutaway: keep = false } = {}) {
     if (disposed) return [];
     // Asked with the hidden pieces revealed, or a part whose every sub-part the
     // user hid would return [] instead of its render.
     if (!withRevealed(true, hasVisibleBounds)) return []; // nothing to draw: don't swap the look for it
-    return captureIn("cad", null, () => canonicalViewsInCurrentLook(viewNames));
+    return withCutaway(keep === true, "cad", () => captureIn("cad", null, () => canonicalViewsInCurrentLook(viewNames, keep === true)));
   }
   // The canonical views in whatever look the scene has right now — the body
   // both captureCanonicalViews and renderViews wrap in captureIn.
@@ -3175,10 +3202,10 @@ export function createViewer(container, part, {
   // framing included: getVisibleWorldBounds reads mesh.visible before
   // captureViewsFromScene runs (whose own `reveal` option stays for a caller
   // that frames itself).
-  function canonicalViewsInCurrentLook(viewNames) {
-    return withRevealed(true, () => canonicalViewsRevealed(viewNames));
+  function canonicalViewsInCurrentLook(viewNames, keepCutaway = false) {
+    return withRevealed(true, () => canonicalViewsRevealed(viewNames, keepCutaway));
   }
-  function canonicalViewsRevealed(viewNames) {
+  function canonicalViewsRevealed(viewNames, keepCutaway) {
     const box = getVisibleWorldBounds();
     if (!box || box.isEmpty()) return [];
     const center = box.getCenter(new THREE.Vector3()).toArray();
@@ -3188,6 +3215,11 @@ export function createViewer(container, part, {
     // frame by its own silhouette rather than a fixed distance from its box.
     const styleBox = { min: box.min.toArray(), max: box.max.toArray() };
     const points = visibleWorldPositions();
+    // What the caller is told about the cut: whether these images have it, and
+    // whether it leaves none of the part (the frame is then empty, by the
+    // user's cutaway and not by a fault).
+    const applied = keepCutaway && !!cutaway.isEnabled;
+    const cut = { cutaway: applied, cutawayHidesPart: applied && (cutaway.clipsAll?.(points) ?? false) };
     return captureViewsFromScene(viewNames, {
       poseFor: (view) => stylePose(RENDER_STYLES.cad, view, styleBox, { aspect: 1, points }).pose,
       renderer: { renderOffscreen },
@@ -3200,7 +3232,7 @@ export function createViewer(container, part, {
       // box's corners, not just its faces). A realistic capture keeps
       // its ground disc, which is several part radii across, so it counts too.
       sceneBounds: (realisticRig && sceneDepthBounds()) || { center, radius: size.length() / 2 || 10 },
-    });
+    }).map((shot) => ({ ...shot, ...cut }));
   }
 
   // One offscreen render of the user's CURRENT framing (live camera pose +
@@ -3217,6 +3249,9 @@ export function createViewer(container, part, {
   //
   // `includeHidden: true` (build sight) renders the user's hidden and faded
   // sub-parts as if untouched; omitted, the capture is what the user sees.
+  //
+  // `cutaway: false` draws the whole part where the user has a cutaway on;
+  // omitted (or true), the capture keeps the section the user sees.
   function captureCurrent(opts) {
     // `output` is renderCurrent's; captureCurrent always answers a data URL.
     const { output: _output, ...rest } = opts ?? {};
@@ -3236,18 +3271,20 @@ export function createViewer(container, part, {
   }
   function captureLiveFraming(opts) {
     if (disposed) return null;
-    const { renderMode: want, includeHidden = false, ...rest } = opts ?? {};
+    const { renderMode: want, includeHidden = false, cutaway: keep = true, ...rest } = opts ?? {};
     if (!withRevealed(includeHidden, hasVisibleBounds)) return null;
     catchUpForCapture(want);
     // Revealed inside the capture, so inside any borrowed look (revealEntries).
     const capture = () => withRevealed(includeHidden, () => currentFramingInCurrentLook(rest));
-    if (want === "cad") return captureIn("cad", null, capture);
-    if (want === "cel") return captureIn("cel", null, capture);
-    if (want === "realistic" && renderMode !== "realistic") {
-      const rig = loadedRigs.get(environmentId);
+    // A realistic look that cannot be borrowed falls back to the live one.
+    const rig = want === "realistic" && renderMode !== "realistic" ? loadedRigs.get(environmentId) : null;
+    const look = want === "cad" || want === "cel" || rig ? want : renderMode;
+    return withCutaway(keep !== false, look, () => {
+      if (want === "cad") return captureIn("cad", null, capture);
+      if (want === "cel") return captureIn("cel", null, capture);
       if (rig) return captureIn("realistic", rig, capture);
-    }
-    return capture();
+      return capture();
+    });
   }
   // What a live frame refreshes and a capture would otherwise draw stale: a host
   // rendering video seeks and captures with no live frame in between (a pose-only
@@ -3457,14 +3494,17 @@ export function createViewer(container, part, {
   // capture only if the live view is not already realistic. A rig that fails
   // to load rejects rather than silently returning CAD images. Feature lines
   // are CAD-only, so borrowing the realistic look draws without them for free.
-  async function renderViews(viewNames, { renderMode: want = "cad" } = {}) {
+  // `cutaway` is captureCanonicalViews': false (the default) draws the whole
+  // part, true keeps the user's section.
+  async function renderViews(viewNames, { renderMode: want = "cad", cutaway: keepCutaway = false } = {}) {
     if (disposed) return [];
+    const keep = keepCutaway === true;
     if (want === "cel") {
       await compileCel();
       if (disposed) return [];
-      return captureIn("cel", null, () => canonicalViewsInCurrentLook(viewNames));
+      return withCutaway(keep, "cel", () => captureIn("cel", null, () => canonicalViewsInCurrentLook(viewNames, keep)));
     }
-    if (want !== "realistic") return captureCanonicalViews(viewNames);
+    if (want !== "realistic") return captureCanonicalViews(viewNames, { cutaway: keep });
     // Borrowed like a thumbnail's rig, so a thumbnail of the same environment
     // finishing first cannot dispose it mid-capture (and, in CAD, it is freed
     // once this is done — it is not on screen).
@@ -3477,7 +3517,7 @@ export function createViewer(container, part, {
       if (disposed) return [];
       await whenTexturesSettled();
       if (disposed) return [];
-      return captureIn("realistic", rig, () => canonicalViewsInCurrentLook(viewNames));
+      return withCutaway(keep, "realistic", () => captureIn("realistic", rig, () => canonicalViewsInCurrentLook(viewNames, keep)));
     } finally {
       releaseRig(id, p);
     }

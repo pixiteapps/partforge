@@ -41,6 +41,7 @@ const BASELINE_IDS = [
   "occt-holes-watertight-na",
   "html-page-missing-in-prod",
   "cutaway-capture-hatch-flood",
+  "capture-empty-behind-cutaway",
   "animation-plays-choppy",
   "duplicate-preset-name-throws",
   "when-condition-never-true",

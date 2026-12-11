@@ -411,6 +411,34 @@ export interface MountOptions {
   controls?: HTMLElement | null;
 }
 
+/**
+ * 0.221.0: one canonical-angle capture (`captureViews`, `renderViews`). The two
+ * cutaway fields say what the user's cutaway did to THIS image, so a host can
+ * tell its agent what it is looking at.
+ */
+export interface CanonicalCapture {
+  view: string;
+  dataUrl: string;
+  /** The user's cutaway is drawn in this image: the capture asked for it (`cutaway: true`) and one is on. */
+  cutaway: boolean;
+  /**
+   * The kept cutaway leaves none of the part: every vertex is on the side it
+   * cuts away, so the image shows no part. Only ever true with `cutaway`.
+   */
+  cutawayHidesPart: boolean;
+}
+
+/** 0.221.0: what a canonical capture does with the user's cutaway. */
+export interface CanonicalCaptureOptions {
+  /**
+   * `false` (the default) draws the whole part, with no clipping and no section
+   * caps, whatever cutaway the user has on. `true` keeps the user's cutaway as
+   * the live view shows it. Either way the live view is untouched. Whether a
+   * cutaway is on at all is `getViewerState().cutaway?.enabled`.
+   */
+  cutaway?: boolean;
+}
+
 /** A cut plane, as `ViewerState` carries it across a remount. */
 export interface CutawayState {
   /** Whether the cutaway was on. `false` means there is nothing to restore. */
@@ -421,7 +449,9 @@ export interface CutawayState {
    * The plane's world pose: `position` as `[x, y, z]`, `quaternion` as
    * `[x, y, z, w]`. `null` while disabled. The plane's on-screen SIZE is
    * deliberately absent — it follows the part's bounds, and the part is what
-   * changed, so a restore re-derives it from the geometry it lands on.
+   * changed, so a restore re-derives it from the geometry it lands on. Since
+   * 0.221.0 a restore whose plane would cut away the whole of the new part
+   * slides it along its normal to the part's centre (direction and flip kept).
    */
   pose: { position: [number, number, number]; quaternion: [number, number, number, number] } | null;
 }
@@ -557,6 +587,12 @@ export interface CaptureCurrentOptions {
    * `renderViews` is the async path that guarantees realistic.
    */
   renderMode?: RenderMode;
+  /**
+   * 0.221.0: `false` draws the whole part where the user has a cutaway on.
+   * Default true: the capture is the user's view, so it keeps their cutaway
+   * (and is empty where their plane hides the whole part).
+   */
+  cutaway?: boolean;
 }
 
 /**
@@ -583,6 +619,8 @@ export interface RenderCurrentOptions {
   height?: number;
   /** Draw sub-parts the user hid or faded in the appearance controls. Default false. */
   includeHidden?: boolean;
+  /** As `captureCurrent`'s `cutaway` (0.221.0). Default true. */
+  cutaway?: boolean;
 }
 
 /** 0.204.0: the host's click-to-select switch (`runtime.picking`). */
@@ -863,8 +901,13 @@ export interface PartRuntime {
    * "captureViews: the view on screen is not fully built" while an organic
    * union's provisional first stage (its pieces, not yet joined) is in view;
    * retry once the build lands. During a pose drag it draws the last exact mesh.
+   *
+   * 0.221.0: the whole part is drawn even when the user has a cutaway on, so
+   * these never come back empty because of where the plane sits (before, the
+   * cutaway was always kept). `{ cutaway: true }` keeps it; each entry reports
+   * what it got (`CanonicalCapture`).
    */
-  captureViews(viewNames?: CanonicalView[] | string[]): Array<{ view: string; dataUrl: string }>;
+  captureViews(viewNames?: CanonicalView[] | string[], opts?: CanonicalCaptureOptions): CanonicalCapture[];
   /**
    * One offscreen render of the user's CURRENT framing at a chosen resolution —
    * the showcase capture. Returns a `data:image/jpeg;base64,…` string, or `null`
@@ -1099,8 +1142,8 @@ export interface PartRuntime {
   };
   /** True when any sub-part names a display.material. */
   declaresMaterials: boolean;
-  /** Canonical-view renders in a chosen appearance, without switching the live view; "cad" (the default) is exactly captureViews(), CAD in either live mode. Rejects as captureViews throws, while a provisional stage is in view. */
-  renderViews(viewNames?: CanonicalView[] | string[], opts?: { renderMode?: RenderMode }): Promise<Array<{ view: string; dataUrl: string }>>;
+  /** Canonical-view renders in a chosen appearance, without switching the live view; "cad" (the default) is exactly captureViews(), CAD in either live mode. Rejects as captureViews throws, while a provisional stage is in view. `cutaway` is `captureViews`' option (0.221.0): the whole part by default, the user's cutaway when `true`. */
+  renderViews(viewNames?: CanonicalView[] | string[], opts?: CanonicalCaptureOptions & { renderMode?: RenderMode }): Promise<CanonicalCapture[]>;
 }
 
 /** Mount a full parametric-part app from a `PartDefinition`. */
