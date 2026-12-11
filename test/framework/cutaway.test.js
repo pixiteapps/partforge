@@ -1420,3 +1420,182 @@ test("captureExcluded names the gizmo's in-scene group (the ghost plane), not th
   expect(fixture.controller.captureExcluded).toEqual([findGizmo(fixture.scene)]);
   expect(fixture.controller.captureExcluded).not.toContain(findCap(fixture.scene));
 });
+
+describe("lift: the whole part for one capture pass", () => {
+  // viewer.js lifts the section around a capture that asked for the whole part.
+  // What must hold: nothing is clipped or capped meanwhile, and afterwards the
+  // user's cutaway is exactly what it was.
+  function liftedFixture() {
+    const fixture = createFixture();
+    const part = addSubpart(fixture);
+    fixture.controller.setVisible(["body"]);
+    fixture.controller.setEnabled(true);
+    return { ...fixture, part };
+  }
+  const snapshot = ({ controller, renderer, scene, part }) => ({
+    state: JSON.stringify(controller.getState()),
+    plane: controller.getPlane()?.toArray?.() ?? [controller.getPlane()?.normal.toArray(), controller.getPlane()?.constant],
+    clipping: renderer.localClippingEnabled,
+    meshMaterial: part.mesh.material,
+    edgeMaterial: part.edgeLines.material,
+    meshOrder: part.mesh.renderOrder,
+    helpers: stencilPasses(part.mesh).map((m) => m.visible),
+    cap: findCap(scene).visible,
+  });
+
+  test("turns clipping, the stencil passes and the cap off, and reports no plane", () => {
+    const fixture = liftedFixture();
+    const { controller, renderer, scene, part } = fixture;
+    expect(findCap(scene).visible).toBe(true);
+    const clippedMaterial = part.mesh.material;
+
+    const restore = controller.lift();
+
+    expect(renderer.localClippingEnabled).toBe(false);
+    expect(findCap(scene).visible).toBe(false);
+    expect(stencilPasses(part.mesh).every((m) => !m.visible)).toBe(true);
+    expect(controller._renderSetFor("body").outline.object.visible).toBe(false);
+    expect(controller.getPlane()).toBe(null); // the shadow and cel passes clip by this
+    // The mode itself, and what the mesh is drawn with, are untouched.
+    expect(controller.isEnabled).toBe(true);
+    expect(part.mesh.material).toBe(clippedMaterial);
+    restore();
+  });
+
+  test("puts everything back exactly, and fires no change listener either way", () => {
+    const fixture = liftedFixture();
+    const before = snapshot(fixture);
+    const changed = vi.fn();
+    fixture.controller.onChange(changed);
+
+    const restore = fixture.controller.lift();
+    restore();
+
+    expect(snapshot(fixture)).toEqual(before);
+    expect(changed).not.toHaveBeenCalled();
+    restore(); // a second call is a no-op
+    expect(snapshot(fixture)).toEqual(before);
+  });
+
+  test("restores a plane that hides the whole part to that same plane", () => {
+    const fixture = liftedFixture();
+    const { controller } = fixture;
+    // Slide the plane far past the part, on the side that cuts everything away
+    // (bounds wide enough that setState's own guard leaves the plane there).
+    fixture.setBounds(new THREE.Box3(new THREE.Vector3(-1000, -1000, -1000), new THREE.Vector3(1000, 1000, 1000)));
+    const state = controller.getState();
+    const normal = controller.getPlane().normal.clone();
+    controller.setState({ ...state, pose: { ...state.pose, position: normal.multiplyScalar(500).toArray() } });
+    const positions = fixture.part.geometry.attributes.position.array;
+    expect(controller.clipsAll(positions)).toBe(true);
+    const before = snapshot(fixture);
+
+    const restore = controller.lift();
+    expect(fixture.renderer.localClippingEnabled).toBe(false);
+    restore();
+
+    expect(snapshot(fixture)).toEqual(before);
+    expect(controller.clipsAll(positions)).toBe(true);
+  });
+
+  test("is a no-op while the cutaway is off, and nests harmlessly", () => {
+    const off = createFixture();
+    addSubpart(off);
+    off.controller.lift()();
+    expect(off.renderer.localClippingEnabled).toBe(false);
+    expect(off.controller.isEnabled).toBe(false);
+
+    const fixture = liftedFixture();
+    const outer = fixture.controller.lift();
+    const inner = fixture.controller.lift(); // already lifted: nothing to give back
+    inner();
+    expect(fixture.renderer.localClippingEnabled).toBe(false);
+    outer();
+    expect(fixture.renderer.localClippingEnabled).toBe(true);
+  });
+
+  test("a subpart set while lifted joins the lift and comes back with it", () => {
+    const fixture = liftedFixture();
+    const restore = fixture.controller.lift();
+    addSubpart(fixture, "lid");
+    fixture.controller.setVisible(["body", "lid"]);
+    expect(findCaps(fixture.scene).every((cap) => !cap.visible)).toBe(true);
+    restore();
+    expect(findCaps(fixture.scene).every((cap) => cap.visible)).toBe(true);
+  });
+
+  test("a disable during the lift is not undone by the restore", () => {
+    const fixture = liftedFixture();
+    const restore = fixture.controller.lift();
+    fixture.controller.setEnabled(false);
+    restore();
+    expect(fixture.renderer.localClippingEnabled).toBe(false);
+    expect(fixture.controller.isEnabled).toBe(false);
+  });
+});
+
+describe("clipsAll", () => {
+  test("is true only when no point survives the cut", () => {
+    const fixture = createFixture();
+    addSubpart(fixture);
+    const { controller } = fixture;
+    expect(controller.clipsAll([0, 0, 0])).toBe(false); // off: nothing is cut
+    controller.setEnabled(true);
+    const n = controller.getPlane().normal; // the kept side
+    const kept = n.clone().multiplyScalar(2).toArray();
+    const cut = n.clone().multiplyScalar(-2).toArray();
+    expect(controller.clipsAll(cut)).toBe(true);
+    expect(controller.clipsAll([...cut, ...kept])).toBe(false);
+    expect(controller.clipsAll([])).toBe(false);
+  });
+});
+
+describe("setState on a part the carried plane would hide", () => {
+  // The pose is world-space and each mount centres its part's box on the origin,
+  // so an edit that shrinks the part can leave the carried plane past all of it.
+  const centred = (half) => new THREE.Box3(new THREE.Vector3(-half, -half, -half), new THREE.Vector3(half, half, half));
+  const corners = (box) => [box.min, box.max].flatMap((p) => p.toArray());
+
+  function carriedNearTheEdge() {
+    const before = createFixture({ box: centred(50) });
+    addSubpart(before);
+    before.controller.setEnabled(true);
+    const state = before.controller.getState();
+    const normal = before.controller.getPlane().normal.clone();
+    // 40 mm toward the kept side: a thin slice of the 100 mm part is left.
+    return { normal, state: { ...state, pose: { ...state.pose, position: normal.clone().multiplyScalar(40).toArray() } } };
+  }
+
+  test("slides the plane to the new bounds' centre, keeping its direction and flip", () => {
+    const { normal, state } = carriedNearTheEdge();
+    const small = centred(10); // the edit: the part is now 20 mm across
+    const after = createFixture({ box: small });
+    addSubpart(after);
+
+    expect(after.controller.setState(state)).toBe(true);
+
+    expect(after.controller.clipsAll(corners(small))).toBe(false);
+    const restored = after.controller.getState();
+    expect(restored.pose.quaternion).toEqual(state.pose.quaternion);
+    expect(restored.flipped).toBe(state.flipped);
+    expect(after.controller.getPlane().normal.dot(normal)).toBeCloseTo(1);
+    expect(after.controller.getPlane().distanceToPoint(new THREE.Vector3())).toBeCloseTo(0);
+  });
+
+  test("leaves a plane that still cuts through the part exactly where the user put it", () => {
+    const { state } = carriedNearTheEdge();
+    const after = createFixture({ box: centred(45) });
+    addSubpart(after);
+    after.controller.setState(state);
+    expect(after.controller.getState().pose.position).toEqual(state.pose.position);
+  });
+
+  test("leaves a plane that cuts nothing away where it is", () => {
+    const { normal, state } = carriedNearTheEdge();
+    const outside = { ...state, pose: { ...state.pose, position: normal.clone().multiplyScalar(-40).toArray() } };
+    const after = createFixture({ box: centred(10) });
+    addSubpart(after);
+    after.controller.setState(outside);
+    expect(after.controller.getState().pose.position).toEqual(outside.pose.position);
+  });
+});

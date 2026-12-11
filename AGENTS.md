@@ -1212,6 +1212,22 @@ statement of this rule.
   site that can leave the loop idle**, or a waiter hangs until dispose. The
   host's picking switch is the `pickingOn` flag in mount.js, read per click by
   the picker's `suppressed` gate and by the hover label's hint.
+- **Captures and the cutaway (0.221.0)**: the canonical captures (`captureViews`,
+  `renderViews`: the agent's renders) draw the WHOLE part unless called with
+  `{ cutaway: true }`; `captureCurrent`/`renderCurrent` (the user's view) keep the
+  cutaway unless called with `{ cutaway: false }`. A whole-part pass runs inside
+  `withCutaway` (viewer.js), which borrows `cutaway.lift()`: the renderer's local
+  clipping goes off (three then ignores every material's `clippingPlanes`, so no
+  material is reassigned), the caps, stencil passes and outlines hide, and
+  `getPlane()` answers null so the contact shadow and cel's ink and ground shadow
+  draw whole too; all of it is put back in a `finally`, and no change listener
+  fires. A pass that draws the LIVE realistic scene re-renders the baked contact
+  shadow whole, then clipped again. Anything new that clips by the cutaway must
+  read `cutaway.getPlane()` (or a registered material), or a lifted capture will
+  still be cut. Each canonical entry reports `cutaway` and `cutawayHidesPart`.
+  `cutaway.setState` slides a restored plane that would hide the whole of the
+  new bounds to their centre (the pose is world-space and each mount centres the
+  part's box on the origin, so an edit that shrinks the part moved the plane off it).
 - `type: "custom"` controls (`panel/widgets/custom.js`, `panel/scoped-params.js`,
   `panel/json-value.js`) run PART-AUTHORED functions in the panel's realm. The value
   contract is `isJsonValue`, shared with hosts through `partforge/panel-values`; a

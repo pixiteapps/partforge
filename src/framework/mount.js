@@ -146,7 +146,8 @@ export function makeHandle({ ready, dispose, viewer, setParams, whenSettled, lis
     // Offscreen render of a named view (default when omitted, or on an unknown name).
     captureView,
     // Always CAD, whatever the live render mode: these are the agent's renders.
-    captureViews: (viewNames) => prepared(() => viewer.captureCanonicalViews(viewNames)),
+    // `{ cutaway: true }` keeps the user's cutaway; the default draws the whole part.
+    captureViews: (viewNames, opts) => prepared(() => viewer.captureCanonicalViews(viewNames, opts)),
     // captureViews in a chosen appearance: renderMode "cad" (the default) is
     // exactly captureViews() in either live mode; "realistic" borrows the realistic look for the
     // capture (waiting on the environment's assets) without switching the live
@@ -154,7 +155,7 @@ export function makeHandle({ ready, dispose, viewer, setParams, whenSettled, lis
     renderViews: async (viewNames, opts) => {
       const release = prepare();
       try {
-        return await (renderViews ? renderViews(viewNames, opts) : viewer.captureCanonicalViews(viewNames));
+        return await (renderViews ? renderViews(viewNames, opts) : viewer.captureCanonicalViews(viewNames, opts));
       } finally {
         release();
       }
