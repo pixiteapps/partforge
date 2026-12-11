@@ -107,6 +107,7 @@ import { quantize, reorder, weld } from "@gltf-transform/functions";
 import { PREVIEW_POSITION_BITS } from "./preview-format.js";
 import { MeshoptEncoder } from "meshoptimizer/encoder";
 import { cadAppearance, DISPLAY_KEYS } from "../materials/resolve.js";
+import { withNamedDisplay } from "../materials/named-display.js";
 import { invertRigid, isRigid, mulMat4 } from "../geometry/pose.js";
 
 // 2: feature edges as a LINES primitive; 3: sharing the surface's vertices;
@@ -548,6 +549,7 @@ function animationExtras(animation, animated, drawn) {
 
 export async function encodePreviewGlb({ meshes, part = null, view = null, params = null, animation = null } = {}) {
   if (!Array.isArray(meshes) || meshes.length === 0) throw new TypeError("encodePreviewGlb: meshes must be a non-empty array");
+  part = withNamedDisplay(part);
   const seen = new Set();
   for (const m of meshes) checkMesh(m, seen);
   const drawn = new Set(meshes.filter((m) => m.positions.length > 0).map((m) => m.name));

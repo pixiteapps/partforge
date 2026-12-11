@@ -24,6 +24,7 @@ import { probeSubPartPose } from "./pose-probe-core.js";
 import { concatMeshPayloads } from "./geometry/mesh-concat.js";
 import { NEEDS_FULL_CORE, setFullCoreRequired } from "./core/core-status.js";
 import { NEEDS_MESH_FIELD } from "./geometry/implicit/mesh-field-slot.js";
+import { withNamedDisplay } from "./materials/named-display.js";
 
 export const FONT_SOURCE_CACHE_MAX = 4;
 
@@ -212,6 +213,7 @@ const LOADERS = {
 };
 
 export async function handle(kernel, part, msg, post, opts = {}) {
+  part = withNamedDisplay(part); // export colours and the kit's material column read the merged look
   const was = setFullCoreRequired(true);
   const retryable = new Set(Object.keys(LOADERS));
   try {

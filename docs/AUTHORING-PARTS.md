@@ -106,6 +106,8 @@ export default {
     },
   },
   views: { <name>: { label, default?, animations? } },  // view tabs; a view may own animations (below)
+  display?: { <sub-part name>: { material?, color?, …overrides } },  // a look by sub-part name, over that sub-part's own
+                                           // `display` — see "Materials and appearance"
   probes?,                                 // { name: (k, p, d) => Solid | Shape2D | plain JSON } — measurements reported by
                                            // measure/inspect, never rendered or exported (see "Probes" below)
   handles?,                                // { name: { on | point, at?, drag?, params, ... } } — draggable points on a
@@ -471,6 +473,24 @@ meta: { title: "…", units: "mm", environment: "studio" },
 - **One material per sub-part.** Something that needs two finishes (a knurled
   grip in rubber on an aluminium body) is two sub-parts.
 
+**A look by name.** The part's top-level `display` is a map from sub-part name
+to the same block, laid over that sub-part's own `display`:
+
+```js
+parts: buildLinks(),                        // link0, link1, … made in a loop, all the same grey
+display: { link3: { color: 0xb3261e } },    // link3 is red; the others are untouched
+```
+
+A key written here wins over the same key on the sub-part; keys it does not name
+keep the sub-part's value. It takes `material`, `color` and the six overrides,
+not `opacity`. A `material` here whose colour is its own (brass, oak) and no
+`color` beside it drops the sub-part's own `color`, as a pick in the viewer
+does. The merged look is the sub-part's look everywhere: both view modes, the
+parts list, export colours, the kit and `renderViews`. Write a look on the
+sub-part itself when you can; the map is for a sub-part whose block is built by
+code, and it is where a host saves a look the user picked for one. A name that
+is not a sub-part draws nothing (lint: `display-unknown-sub-part`).
+
 **Sheet parts default to their stock.** A laser `sheetPart` or a `routedPart` that names no material (or
 one the library does not know) is not drawn as a PLA print: realistic mode shows it as the
 sheet its stock label names — the first row with a stem that starts a word of the label,
@@ -621,7 +641,7 @@ nothing to author and it needs no assets.
 section lets a user pick a material and colour per sub-part, fade it, or hide
 it, live and without a rebuild (`runtime.setSubPartDisplay` below). Material
 and colour draw exactly as if authored, and a host may write them back into
-`display`; hiding and see-through are only ever how the screen looks — exports,
+`display` (the sub-part's own, or the top-level map by name); hiding and see-through are only ever how the screen looks — exports,
 `captureViews` and `renderViews` never see them.
 
 ---
@@ -4927,7 +4947,8 @@ drive the same state:
   preset (brass, oak, …) with no override `color` beside it drops the authored
   `color` from the effective look — picking brass means brass, not red brass —
   while a tintable pick keeps the authored colour; a host saving the pick into
-  source should remove `color` alongside writing `material`. Appearance keys (`material`, `color`, `roughness`,
+  source should remove `color` alongside writing `material` (the top-level
+  `display` map needs no removal: it drops the tint by the same rule). Appearance keys (`material`, `color`, `roughness`,
   `metalness`, `clearcoat`, `clearcoatRoughness`, `anisotropy`, `textureScale`)
   merge over the authored `display` for every render — CAD, realistic and the
   `captureView` thumbnail — so a tile picked here is drawn exactly as if it had
@@ -4945,7 +4966,8 @@ drive the same state:
 - `runtime.onSubPartDisplayChange(cb)` — `cb({ name, override })` after a
   change, `cb(null)` after a clear; returns the unsubscribe. A host that
   persists overrides into source (partforge-cloud writes the sub-part's
-  `display` literal) listens here.
+  `display` literal, or the top-level `display` map when that block is built
+  by code) listens here.
 - `runtime.listSubParts({ view? })` — every sub-part as `{ name, label, inView,
   hidden, opacity, effective, color, materialLabel, tintable, overridden }`, in
   definition order, for the active view unless `view` names another.
@@ -5484,7 +5506,10 @@ or one of the six overrides; ignored), `material-override-clamped` (an override
 outside its range, or not a number; clamped), `material-tint-textured` (a
 `display.color` on a textured preset that is not tintable — `oak`, `walnut`,
 `plywood`, `pine-plywood`: the colour multiplies the scanned wood and dulls its
-grain; drop it unless a stain is intended).
+grain; drop it unless a stain is intended), `display-unknown-sub-part` (the
+top-level `display` map names something that is not a sub-part, or is not a map
+of display blocks; ignored). The four value rules read the top-level map's
+entries too, with `display.<name>` paths; `opacity` there is an unknown key.
 
 **Geometry imports** — `import-unknown-name` (a build calls `k.import` with a
 name the part's `imports` field doesn't declare — this throws at build time;

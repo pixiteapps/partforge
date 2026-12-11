@@ -949,6 +949,12 @@ export interface PartDefinition<P = ResolvedParams, D = Derived> {
   parts: Record<string, SubPartDefinition<P, D>>;
   /** The view tabs. A view is a set of sub-parts, and owns its own `animations`. */
   views: Record<string, ViewDefinition>;
+  /**
+   * A look by sub-part name, laid over that sub-part's own `display` (a key here
+   * wins). For a sub-part whose block is built by code. See docs/AUTHORING-PARTS.md
+   * "Materials and appearance".
+   */
+  display?: Record<string, Omit<NonNullable<SubPartDefinition<P, D>["display"]>, "opacity">>;
   /** Self-verification, co-located with the schema. */
   verify?: VerifyBlock<P, D>;
   /**
