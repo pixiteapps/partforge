@@ -146,7 +146,9 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
   const readableMs = new WeakMap();
   const readable = (mm) => {
     let r = readableMs.get(mm);
-    if (r === undefined) {
+    // A cached primitive outlives the round's cleanup() and its T()-tracked reading does
+    // not, so a reading that has been freed is made again.
+    if (r === undefined || r.isDeleted?.()) {
       r = mm;
       if (mm.status() !== "NoError") { const unit = Manifold.cube([1, 1, 1]); try { r = T(unit.subtract(unit)); } finally { unit.delete?.(); } }
       readableMs.set(mm, r);
@@ -1360,6 +1362,9 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
       const body = fresh(() => Manifold.cylinder(height, od / 2, od / 2, segsAt(od / 2), false));
       const tool0 = fresh(() => Manifold.cylinder(height + 4, bore / 2, bore / 2, segsAt(bore / 2), false));
       const tool = T(tool0.translate([0, 0, -2])); // raw ops: track each result
+      // A bad od, h or bore: `fresh` handed back its error-state stand-in, which has no id
+      // to read. The cut carries the error state on, with no runs, like the stand-in.
+      if (body.status() !== "NoError" || tool0.status() !== "NoError") return noteRuns(T(body.subtract(tool)), []);
       return noteRuns(T(body.subtract(tool)),
         [{ id: body.originalID(), mat: null }, { id: tool0.originalID(), mat: translateAffine([0, 0, -2]) }]);
     }),
