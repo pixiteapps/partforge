@@ -109,12 +109,70 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
   // (manifests as "Out of bounds memory access").
   const tracked = [];
   const T = (obj) => { tracked.push(obj); return obj; };
+  // A primitive Manifold builds itself (cube, cylinder, sphere, extrude, revolve) carries
+  // originalID 0 since manifold-3d 4: it is untracked until asOriginal() gives it an id of
+  // its own. Every run-keyed fact here (lineage, shading policy, feature labels, the
+  // provenance of a face) needs one id per primitive, so each is stamped as it is made.
+  //
+  // Bad sizes (a radius, height or size driven to 0 or below) make the constructor throw
+  // since manifold-3d 4, where it used to hand back an empty solid in an error state. The
+  // contract here is the old one: the primitive builds, and the first boolean it reaches
+  // names it as the invalid operand (`judged`, below), so the stand-in is a solid in that
+  // same error state, which transforms and booleans carry along and status() reports.
+  // trimByPlane with a NaN normal is the one lazy call that yields InvalidConstruction.
+  // It has no runs; `readable` (below) is how its geometry is read.
+  const fresh = (make) => {
+    let m;
+    try { m = make(); } catch (e) {
+      if (e?.name !== "ManifoldError" || e.code !== "InvalidConstruction") throw e;
+      const unit = Manifold.cube([1, 1, 1]);
+      try { return noteRuns(T(unit.trimByPlane([NaN, 0, 0], 0)), []); } finally { unit.delete?.(); }
+    }
+    // Precision too: a primitive now starts at float epsilon (1.2e-7 of its size) where it
+    // had 1e-12, and a boolean takes the finest among its operands. At float epsilon a part
+    // a metre from the origin loses a 0.01 mm slot (test/union-seam-gap.test.js).
+    const stamped = m.asOriginal();
+    m.delete?.();
+    const o = stamped.withPrecision(wasm.MIN_RELATIVE_PRECISION);
+    stamped.delete?.();
+    return T(o);
+  };
+  // Reading a solid in an error state (the stand-in above, or anything built from one by
+  // transforms alone). manifold-3d 3.5 answered every query on one as an empty solid: no
+  // triangles, zero volume. 4 throws instead, so the read methods of `wrap` go through
+  // here and read an empty solid in its place; a part that returns such a primitive
+  // unjoined still builds, to nothing, as it did. Booleans do not come here: `judged`
+  // names the bad operand. status() evaluates a lazy node, which every read does anyway.
+  const readableMs = new WeakMap();
+  const readable = (mm) => {
+    let r = readableMs.get(mm);
+    if (r === undefined) {
+      r = mm;
+      if (mm.status() !== "NoError") { const unit = Manifold.cube([1, 1, 1]); try { r = T(unit.subtract(unit)); } finally { unit.delete?.(); } }
+      readableMs.set(mm, r);
+    }
+    return r;
+  };
+  // Which precision a boolean runs at. manifold-3d 4 takes the FINEST among its operands;
+  // 3.5 took the coarsest, and the mesh fillet's tools were tuned against that: a tool
+  // built from a mesh sits at float epsilon, and cutting it from a body at 1e-12 leaves
+  // handles on the coarse dome boss (test/mesh-fillet-general.test.js). So the operands
+  // of every boolean here are first raised to the coarsest among them. Reading a
+  // precision evaluates a lazy node, so a deferred union's is recorded when it is built.
+  const precisions = new WeakMap();
+  const precisionOf = (mm) => precisions.get(mm) ?? mm.getPrecision();
+  const coarsest = (ms) => { let p = 0; for (const mm of ms) p = Math.max(p, precisionOf(mm)); return p; };
+  const level = (ms) => {
+    let p;
+    try { p = coarsest(ms); } catch { return ms; } // an operand in an error state: `judged` names it
+    return ms.map((mm) => (precisionOf(mm) === p ? mm : T(mm.withPrecision(p))));
+  };
   // n-ary union in ONE batch op. This must never be a pairwise reduce: a hundred-tool
   // cutAll (a text rim's fillet) reduced sequentially runs a hundred booleans on an
   // ever-growing intermediate — measured 12 s and a 4 GB peak on a lettering part —
   // while Manifold's own batch operator evaluates the same union as a balanced tree.
   // A one-solid "union" returns the operand's own Manifold untouched (see union below).
-  const unionRaw = (ms) => (ms.length === 1 ? ms[0] : T(Manifold.union(ms)));
+  const unionRaw = (ms) => (ms.length === 1 ? ms[0] : T(Manifold.union(level(ms))));
   // Boolean result gate (boolean-gate.js): every author-facing boolean's result is
   // judged by volume against its operands before it enters the cache, and an
   // impossible result throws instead of shipping. Mesh CSG is exact arithmetic,
@@ -214,7 +272,8 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
   const onFileGrid = (mm) => {
     const g = mm.getMesh();
     let next;
-    try { next = new Manifold(g); } finally { g.delete?.(); }
+    // The constructor throws on a mesh that is not an oriented 2-manifold (manifold-3d 4).
+    try { next = new Manifold(g); } catch { return null; } finally { g.delete?.(); }
     if (next.status() !== "NoError") { next.delete?.(); return null; }
     return T(next);
   };
@@ -245,7 +304,9 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
     const deferrable = provisionalUnions && quality === "preview" && ms.length >= 2
       && solids.some((s) => implicitMs.has(s._canon?.m) || deferredMs.has(s._canon?.m));
     if (!deferrable) { for (const s of solids) settleSolid(s); return judgedUnion(ms); }
+    let p; try { p = coarsest(ms); } catch { p = undefined; }
     const node = unionRaw(ms);
+    if (p !== undefined) precisions.set(node, p);
     pendingJudge.set(node, () => { for (const s of solids) settleSolid(s); judged("union", ms, node); });
     deferredMs.add(node);
     lastDeferred = { m: node, pieces: solids };
@@ -444,7 +505,7 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
   };
 
   // Contour-IR region list -> flat point rings at `nSeg` (outer + holes, even/odd
-  // fill sorts them out). The one place the IR meets CrossSection.ofPolygons.
+  // fill sorts them out). The one place the IR meets CrossSection.evenOdd.
   const regionPolys = (regions, nSeg) => regions.flatMap((rg) =>
     [tessellateContour(rg.outer, nSeg), ...rg.holes.map((hl) => tessellateContour(hl, nSeg))]);
 
@@ -464,7 +525,7 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
   // once, and the cache's pin/dispose keeps the WASM object alive exactly as long as
   // the entry (cleanup() skips pinned objects).
   const csFor = (shape) => cache.lookup(h("cs2d", shape._hash, segs), () => {
-    const cs = T(CrossSection.ofPolygons(regionPolys(shape._regions, segsAt), "EvenOdd"));
+    const cs = T(CrossSection.evenOdd(regionPolys(shape._regions, segsAt)));
     return { value: cs, pin: cs, dispose: () => del(cs) };
   });
   // The same shape as a LATHE profile: its arcs sampled at the double-curvature count
@@ -472,7 +533,7 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
   // describes), memoized apart from the extrude-facing tessellation above under its
   // own key. Keyed on the tier, not a count: the count varies per arc radius.
   const csForLathe = (shape) => cache.lookup(h("cs2d-lathe", shape._hash, quality), () => {
-    const cs = T(CrossSection.ofPolygons(regionPolys(shape._regions, dcAt), "EvenOdd"));
+    const cs = T(CrossSection.evenOdd(regionPolys(shape._regions, dcAt)));
     return { value: cs, pin: cs, dispose: () => del(cs) };
   });
 
@@ -636,9 +697,10 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
       const { dropped: _dropped, ...fields } = kept;
       const mesh = new wasm.Mesh(fields);
       let next;
-      try { next = new Manifold(mesh); } finally { mesh.delete?.(); }
       // The kept triangles are whole components of a valid manifold, so the rebuild
-      // cannot fail in principle; if it ever does, keep the debris rather than the build.
+      // cannot fail in principle; if it ever does (the constructor throws, manifold-3d 4),
+      // keep the debris rather than the build.
+      try { next = new Manifold(mesh); } catch { return m; } finally { mesh.delete?.(); }
       if (next.status() !== "NoError") { next.delete?.(); return m; }
       m = T(next);
     }
@@ -823,6 +885,8 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
       let raw;
       try {
         raw = new Manifold(mesh);
+      } catch {
+        return null; // not an oriented 2-manifold: the constructor throws (manifold-3d 4)
       } finally {
         mesh.delete?.();
       }
@@ -939,7 +1003,7 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
           cur = cleaned;
         }
         if (!(cur.area() > 0)) return null; // everything melted — reference path owns the empty result
-        let base = T(Manifold.extrude(cur, height));
+        let base = fresh(() => Manifold.extrude(cur, height));
         if (z0 !== 0) base = T(base.translate([0, 0, z0]));
         const wrapped = wrap(base, h("roundAllPrismBase", mHash, r, quality));
         // selector-free: every sharp edge of the mitered prism gets its radius here.
@@ -1074,7 +1138,7 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
     _canon: canon,
     _runs: () => runsOf(m),
     ...(idMaps.has(m) ? { _idMap: idMaps.get(m) } : {}),
-    cut: (t) => { S(); settleSolid(t); return cached(h("cut", hash, t._hash), () => noteRuns(judged("cut", [m, t._m], T(m.subtract(t._m))), runsOfAll([self, t]))); },
+    cut: (t) => { S(); settleSolid(t); return cached(h("cut", hash, t._hash), () => noteRuns(judged("cut", [m, t._m], T(Manifold.difference(level([m, t._m])))), runsOfAll([self, t]))); },
     // THROWING forms. These are the composition primitives — internal callers
     // that have their own recovery (prismRoundAllFast, which answers a failed
     // fillet by falling back to the reference Minkowski roundAll) must use
@@ -1166,11 +1230,11 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
       S(); for (const t of tools) settleSolid(t);
       return cached(h("cutAll", hash, tools.map((t) => t._hash)), () => {
         const ms = [m, ...tools.map((t) => t._m)];
-        return noteRuns(judged("cutAll", ms, T(Manifold.difference(ms))), runsOfAll([self, ...tools]));
+        return noteRuns(judged("cutAll", ms, T(Manifold.difference(level(ms)))), runsOfAll([self, ...tools]));
       });
     },
     intersect: (t) => { S(); settleSolid(t); return cached(h("intersect", hash, t._hash), () =>
-      noteRuns(judged("intersect", [m, t._m], T(m.intersect(t._m))), runsOfAll([self, t]))); },
+      noteRuns(judged("intersect", [m, t._m], T(Manifold.intersection(level([m, t._m])))), runsOfAll([self, t]))); },
     union: (t) => { S(); settleSolid(t); return cached(h("union", [hash, t._hash]), () =>
       noteRuns(judgedUnion([m, t._m]), runsOfAll([self, t]))); },
     clone: () => wrap(m, hash),
@@ -1239,12 +1303,12 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
     },
     boundingBox: () => {
       S();
-      const b = m.boundingBox();           // { min: Vec3, max: Vec3 } — addSugar derives center/size
+      const b = readable(m).boundingBox(); // { min: Vec3, max: Vec3 } — addSugar derives center/size
       return { min: [...b.min], max: [...b.max] };
     },
-    volume: () => { S(); return m.volume(); },
-    genus: () => { S(); return m.genus(); },
-    isEmpty: () => { S(); return m.isEmpty(); },
+    volume: () => { S(); return readable(m).volume(); },
+    genus: () => { S(); return readable(m).genus(); },
+    isEmpty: () => { S(); return readable(m).isEmpty(); },
     translate: (v) => wrap(T(m.translate(v)), h("translate", hash, v),
       { m: canon.m, hash: canon.hash, chain: [...canon.chain, { op: "translate", v }] },
       { runs: runsThrough(m, translateAffine(v)), idMap: idMaps.get(m) }),
@@ -1271,9 +1335,9 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
         { runs: runsThrough(m, scaleAffine(factor, center)), idMap: idMaps.get(m) });
     },
     // `ties: true` adds a k.subdiv body's ties (skinTies) when it has them.
-    toMesh: (opts) => { S(); return meshOut(m, false, opts); },
-    toSTL: () => { S(); return Promise.resolve(meshOut(m, true)); },
-    toIndexedMesh: () => { S(); return indexedMeshOut(m); },
+    toMesh: (opts) => { S(); return meshOut(readable(m), false, opts); },
+    toSTL: () => { S(); return Promise.resolve(meshOut(readable(m), true)); },
+    toIndexedMesh: () => { S(); return indexedMeshOut(readable(m)); },
     });
     return self;
   };
@@ -1287,14 +1351,14 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
     // with one id, for as long as anything built from it is retained.
     cylinder: (rb, rt, h2, { center = false } = {}) => {
       const n = segsAt(Math.max(rb, rt)); // a cone is sized by its wider end
-      return cached(h("cylinder", rb, rt, h2, center, n), () => T(Manifold.cylinder(h2, rb, rt, n, center)));
+      return cached(h("cylinder", rb, rt, h2, center, n), () => fresh(() => Manifold.cylinder(h2, rb, rt, n, center)));
     },
     // Compound op: hashed ATOMICALLY from its own args, so it is a single cache
     // node — its internal cylinders/cut are never retained. The template for
     // future compounds: build internals with T(), return the final tracked solid.
     boredCylinder: ({ od, h: height, bore }) => cached(h("boredCylinder", od, height, bore, segsAt(od / 2), segsAt(bore / 2)), () => {
-      const body = T(Manifold.cylinder(height, od / 2, od / 2, segsAt(od / 2), false));
-      const tool0 = T(Manifold.cylinder(height + 4, bore / 2, bore / 2, segsAt(bore / 2), false));
+      const body = fresh(() => Manifold.cylinder(height, od / 2, od / 2, segsAt(od / 2), false));
+      const tool0 = fresh(() => Manifold.cylinder(height + 4, bore / 2, bore / 2, segsAt(bore / 2), false));
       const tool = T(tool0.translate([0, 0, -2])); // raw ops: track each result
       return noteRuns(T(body.subtract(tool)),
         [{ id: body.originalID(), mat: null }, { id: tool0.originalID(), mat: translateAffine([0, 0, -2]) }]);
@@ -1316,9 +1380,9 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
     // Sized by the double-curvature rule (circle-segs.js: a sphere spends the per-circle
     // count squared), on both tiers — the hash carries the count, so a sphere built at
     // one tier never masquerades as the other's in the cache.
-    sphere: (r) => cached(h("sphere", r, dcAt(r)), () => T(Manifold.sphere(r, dcAt(r)))),
+    sphere: (r) => cached(h("sphere", r, dcAt(r)), () => fresh(() => Manifold.sphere(r, dcAt(r)))),
     box: (min, max) => cached(h("box", min, max), () => {
-      const cube = T(Manifold.cube([max[0] - min[0], max[1] - min[1], max[2] - min[2]]));
+      const cube = fresh(() => Manifold.cube([max[0] - min[0], max[1] - min[1], max[2] - min[2]]));
       return noteRuns(T(cube.translate(min)), runsThrough(cube, translateAffine(min)));
     }),
     prism: (pts, height, { twist = 0, scaleTop = 1 } = {}) =>
@@ -1328,13 +1392,13 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
         // CLOCKWISE outline filled nothing: the extrude came back
         // InvalidConstruction and the next boolean reported an "impossible
         // result" (118 production builds in two weeks, every one a 0 mm³ result).
-        const cs = T(CrossSection.ofPolygons([tessellateContour(pts, segsAt)], "EvenOdd"));
+        const cs = T(CrossSection.evenOdd([tessellateContour(pts, segsAt)]));
         if (cs.isEmpty()) throw emptyProfile("prism");
-        if (twist === 0 && scaleTop === 1) return T(cs.extrude(height));
+        if (twist === 0 && scaleTop === 1) return fresh(() => cs.extrude(height));
         const nDiv = Math.max(1, Math.ceil(Math.abs(twist) / 5));
         // Manifold's extrude scaleTop is a Vec2 — a scalar is NOT broadcast (it scales
         // X and drives Y to 0, squishing the top to a line). Broadcast for a uniform taper.
-        return T(cs.extrude(height, nDiv, twist, [scaleTop, scaleTop]));
+        return fresh(() => cs.extrude(height, nDiv, twist, [scaleTop, scaleTop]));
       }),
     // Height-map relief. The grid → triangle conversion is a pure leaf shared with
     // the OCCT backend (heightfield.js), so both kernels build from identical
@@ -1407,7 +1471,7 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
             size: [0, 1, 2].map((i) => max[i] - min[i]),
           });
         }
-        return { m: kept.length ? T(Manifold.compose(kept)) : null, volume: total };
+        return { m: kept.length ? T(Manifold.union(kept)) : null, volume: total };
       };
       const missing = thick(T(b._m.subtract(a._m)), "missing");
       const excess = thick(T(a._m.subtract(b._m)), "excess");
@@ -1477,12 +1541,12 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
       return cached(h("extrude", shape ? shape._hash : profile, height, twist, scaleTop, segs, ...divKey), () => {
         const cs = shape ? csFor(shape) : (() => {
           const { outer, holes } = tessellateProfile(profile, segsAt);
-          return T(CrossSection.ofPolygons([outer, ...holes], "EvenOdd"));
+          return T(CrossSection.evenOdd([outer, ...holes]));
         })();
         if (cs.isEmpty()) throw emptyProfile("extrude");
-        if (twist === 0 && scaleTop === 1) return T(cs.extrude(height));
+        if (twist === 0 && scaleTop === 1) return fresh(() => cs.extrude(height));
         const nDiv = _twistDivisions ?? Math.max(1, Math.ceil(Math.abs(twist) / 5));
-        return T(cs.extrude(height, nDiv, twist, [scaleTop, scaleTop]));
+        return fresh(() => cs.extrude(height, nDiv, twist, [scaleTop, scaleTop]));
       });
     },
     // Ring loft: hand-meshed via the shared ring-mesh helpers (helix-tube recipe).
@@ -1663,26 +1727,29 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
     // dephase and horn-containment arithmetic assume it), bounded only by the tier's
     // cap: it may still never EXCEED kernel quality, but it is not re-bounded by the
     // part-scale rule meant for circles nobody sized by hand.
-    // A partial sweep spends the circle count in proportion to its angle: Manifold takes
-    // `density` as the slice count for the sweep it is given, so handing it the full-circle
-    // count put 116 slices into a 36° lug (932 triangles where 100 carry the same facet
-    // angle). Floored at 3, below which Manifold substitutes its own default.
+    // A partial sweep spends the circle count in proportion to its angle, so a 36° lug
+    // gets a tenth of the circle's slices, not all of them (932 triangles where 100 carry
+    // the same facet angle). Floored at 3, as Manifold's own default once was below it.
+    // `density` is the slice count of the sweep itself. Manifold reads a bare number as
+    // the count for a FULL circle (manifold-3d 4), so a partial sweep asks for its exact
+    // count through forDivisions.
     revolve: (pts, { degrees = 360, segs: segsOverride } = {}) => {
       const turn = Math.abs(degrees);   // a negative sweep is the same angle the other way
       const sweep = (n) => (turn >= 360 ? n : Math.max(3, Math.ceil((n * turn) / 360)));
       const densityFor = (maxR) => segsOverride != null ? Math.min(segs, segsOverride) : sweep(segsAt(maxR));
+      const slices = (n) => (turn >= 360 ? n : wasm.forDivisions(n, degrees));
       if (pts && pts._shape2d) {
         // Keyed on the override, not the resolved density, so a cache hit never
         // materializes the CrossSection just to measure its bounds.
         return cached(h("revolve", pts._hash, degrees, segsOverride ?? null, quality), () => {
           const cs = csForLathe(pts); // profile arcs at the double-curvature count; the sweep below stays on the circle rule
           const b = cs.bounds();
-          return T(cs.revolve(densityFor(Math.max(Math.abs(b.min[0]), Math.abs(b.max[0]))), degrees));
+          return fresh(() => cs.revolve(slices(densityFor(Math.max(Math.abs(b.min[0]), Math.abs(b.max[0])))), degrees));
         });
       }
       const maxR = Array.isArray(pts) ? pts.reduce((m, p) => Math.max(m, Math.abs(p?.[0] ?? 0)), 0) : 0;
       const density = densityFor(maxR);
-      return cached(h("revolve", pts, degrees, density), () => T(Manifold.revolve([pts], density, degrees)));
+      return cached(h("revolve", pts, degrees, density), () => fresh(() => Manifold.revolve([pts], slices(density), degrees)));
     },
     // A one-solid union is an identity — no new WASM / cache entry (avoids double-free):
     // unionRaw's reduce returns the operand's own Manifold untouched, so caching it

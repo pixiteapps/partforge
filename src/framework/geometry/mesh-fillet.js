@@ -433,7 +433,7 @@ function buildGeneralPath(edges, path) {
 // MAX_MEMBER_STATIONS per member. The median is by COUNT, so a path that is mostly
 // slivers has a tiny median and, uncapped, one long member between them asked for
 // ceil(L / 2·median) − 1 stations: 500 003 for a sliver(1e-5)–10 mm–sliver path, which
-// smoothing cannot merge and every ring of which went through ofMesh (and a zero
+// smoothing cannot merge and every ring of which went through the mesh import (and a zero
 // median — duplicate points — asked for infinitely many). The cap sits above every
 // count the fixtures and the fillet census ask for (largest: 329, on a knob; 71
 // public forges + 56 eval parts, preview and print), so no real part's stations

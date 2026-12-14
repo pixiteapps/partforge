@@ -33,8 +33,8 @@ beforeAll(async () => {
 // Reconstruct exactly what k.text2d does: each {outer,holes} region goes through
 // k.shape2d's EvenOdd region semantics, then all regions are unioned.
 function resolvedArea(regions) {
-  const parts = regions.map((r) => CrossSection.ofPolygons(
-    [r.outer, ...r.holes].map((c) => tessellateContour(c, 120)), "EvenOdd"));
+  const parts = regions.map((r) => CrossSection.evenOdd(
+    [r.outer, ...r.holes].map((c) => tessellateContour(c, 120))));
   if (parts.length === 0) return 0;
   let acc = parts[0];
   for (const part of parts.slice(1)) {
@@ -43,9 +43,8 @@ function resolvedArea(regions) {
   const a = acc.area(); acc.delete?.(); return a;
 }
 function oracleArea(contours, fillRule = "nonzero") {
-  const cs = CrossSection.ofPolygons(
-    contours.map((c) => tessellateContour(c, 300)),
-    fillRule === "nonzero" ? "NonZero" : "EvenOdd");
+  const polys = contours.map((c) => tessellateContour(c, 300));
+  const cs = fillRule === "nonzero" ? CrossSection.nonZero(polys) : CrossSection.evenOdd(polys);
   const a = cs.area(); cs.delete?.(); return a;
 }
 

@@ -120,7 +120,7 @@ const JOIN = { round: ["Round", SEGS], sharp: ["Miter", SEGS], chamfer: ["Round"
 // knows them, so a hardcoded 348/408/928.274 is a copy that can silently go stale.
 const clipperRings = (regions, delta, corners) => {
   const [joinType, circularSegments] = JOIN[corners];
-  return CrossSection.ofPolygons(rings(regions), "EvenOdd").offset(delta, joinType, 2, circularSegments).toPolygons();
+  return CrossSection.evenOdd(rings(regions)).offset(delta, joinType, 2, circularSegments).toPolygons();
 };
 const clipperArea = (regions, delta, corners) => Math.abs(totalArea(clipperRings(regions, delta, corners)));
 

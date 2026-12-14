@@ -62,7 +62,11 @@ describe("a flat face under another solid's fillet shades flat", () => {
         try {
           const { worst, tris } = sideFaceError(k.union([plate(), mount()]).toMesh());
           expect(tris).toBeGreaterThan(20); // the seam fan is there
-          expect(worst).toBeLessThan(0.05); // was 58-90° before the fix
+          // Was 58-90° before the fix. 0.5 and not 0.05: on manifold-3d 4 the cylinder's
+          // seam has one vertex whose only side-face triangles are two slivers 1.6e-4 mm
+          // tall, and their own float-rounded facets (0.09° and 0.42° off the face) are
+          // all it has to shade with: 0.26°, measured. Every other vertex is under 0.02°.
+          expect(worst).toBeLessThan(0.5);
         } finally { setCoreEnabled(true); }
       });
     }

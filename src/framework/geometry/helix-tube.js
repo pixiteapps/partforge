@@ -2,7 +2,7 @@
 // its frenet frame, then imports it as a Manifold solid. The profile stays
 // perpendicular to the helix tangent (unlike twist-extrude), so it matches an
 // exact frenet sweep. Winding is consistent-outward; the ring stitching + caps +
-// ofMesh import are the shared ring-mesh helpers in mesh-build.js (also used by loft).
+// mesh import are the shared ring-mesh helpers in mesh-build.js (also used by loft).
 import { sideQuads, fanCap, manifoldFromMesh } from "./mesh-build.js";
 
 const norm = (v) => { const m = Math.hypot(...v); return [v[0] / m, v[1] / m, v[2] / m]; };
