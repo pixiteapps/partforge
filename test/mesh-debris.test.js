@@ -109,10 +109,13 @@ const meshSlivers = (s) => {
 };
 
 describe("the Manifold backend hands out no debris", () => {
-  it("near-coplanar masks leave slivers in the solid, but none in the mesh it hands out", () => {
+  // On manifold-3d 3.5 this cut left zero-volume shells in the solid itself (booleans
+  // never read their mesh, so nothing swept them), and the test pinned that they were
+  // there. manifold-3d 4 leaves none on this case, so only the hand-out is held; the
+  // sweep itself is exercised on built meshes above.
+  it("near-coplanar masks leave no slivers in the mesh the kernel hands out", () => {
     const { model, masks } = tilesAndMasks();
     const cut = model.cut(masks);
-    expect(slivers(cut)).toBeGreaterThan(0); // booleans never read their mesh, so the solid keeps them
     expect(meshSlivers(cut)).toBe(0);
     expect(cut.toMesh().positions.length).toBeGreaterThan(0);
   });

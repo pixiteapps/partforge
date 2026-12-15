@@ -162,8 +162,11 @@ describe("double-curvature primitives follow the rule on both tiers", () => {
   test("a rounded box: small corners at the double-curvature density, large ones unchanged", () => {
     expect(tris(rboxS(preview))).toBeLessThan(4092 / 3);
     expect(tris(rboxS(print))).toBe(tris(rboxS(preview)));
-    expect(tris(rboxL(preview))).toBe(3884);
-    expect(tris(rboxL(print))).toBe(10444);
+    // The ring stack's own triangle count. manifold-3d 3.5 merged a few coplanar
+    // triangles of the flat faces as it imported the mesh (3884 and 10444);
+    // 4 imports a mesh as it is given.
+    expect(tris(rboxL(preview))).toBe(4092);
+    expect(tris(rboxL(print))).toBe(10812);
   });
 
   test("roundedBoxArcSamples: quarter-arc samples from the double-curvature count, never finer than before", () => {

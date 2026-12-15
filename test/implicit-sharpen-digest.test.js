@@ -72,23 +72,31 @@ const SPECS = {
 // density rule began measuring candidates per cell of area (those change the stage's input and its
 // skips), and once when a corner point began to be solved on its three faces (a moved corner, and
 // two new counts in the stats).
+// And once for manifold-3d 4 (0.224): it lists a cylinder's triangles in another order and
+// cuts its caps differently, with every vertex where it was, so each case that takes a
+// k.cylinder as a mesh field reads the same surface through different float sums. Checked
+// against the 3.5 outputs before re-recording: plate-edge 0.6, bracket-corner (both), cylinder-side
+// 0.6, cage, knurl and knurl-and-box at 0.6 have every vertex within 2e-11 mm of an old one;
+// plate-edge 1.0 and cylinder-side 1.0 mesh the same solid with about a tenth more vertices
+// (volume +0.002% and +0.0005%, both toward their 0.6 mm answers). Cases with no cylinder
+// leaf kept their digests.
 const CASES = [
   ["box", 0.6, "preview", "69fdeae954de8c9a16dc3faef88ff7eb", "4bcf24881880651a185f1948d9c91f5b"],
   ["box", 1.0, "preview", "ab7f9c0465a66ddcba9c46525d76421c", "6538a78fff6a9f03122c12d0ef4d93b7"],
-  ["plate-edge", 0.6, "preview", "d991d460532b92277e7599d920d46fd4", "dd89150f3e2b3780f2b49e03ca7368ef"],
-  ["plate-edge", 1.0, "preview", "5480d2937d3374701e91deaec10f045f", "d5567c89d2b070be96a540d72f4f81f8"],
-  ["bracket-corner", 0.6, "preview", "d53c4eea2d9ae42305fd33270c248832", "93bc1c581fd50b81fd9900704d03fe68"],
-  ["bracket-corner", 1.0, "preview", "601c0179f27b9c0215ed3dae28683231", "a65bea3259956407cb209bb2cc06a755"],
-  ["cylinder-side", 0.6, "preview", "2cb576ca3a801e187ca89d63daf411f5", "eef2b7a1a78e7be9cf264c7654a019a2"],
-  ["cylinder-side", 1.0, "preview", "5fa3e2353b83a35df748d9529edfd69b", "a11547ab23510af24d69b0f975873383"],
+  ["plate-edge", 0.6, "preview", "d79ef714db234fc398bafd06df422523", "dd89150f3e2b3780f2b49e03ca7368ef"],
+  ["plate-edge", 1.0, "preview", "554f3538a228649ef28a5d59e40d1a98", "23ef7af5c9153ad1a5eb0b5cf99deeba"],
+  ["bracket-corner", 0.6, "preview", "18fcf11c84d30104345e01433e0fbd21", "d8b0ba511852ab379da0baf55fcaea5b"],
+  ["bracket-corner", 1.0, "preview", "076c32a5e7b8677ecce152e7bc49079d", "a65bea3259956407cb209bb2cc06a755"],
+  ["cylinder-side", 0.6, "preview", "b30e30f5db1379902cd10968bcaad22c", "eef2b7a1a78e7be9cf264c7654a019a2"],
+  ["cylinder-side", 1.0, "preview", "c1966bbe2e4c79097edfe576faa237fc", "3537a956b9fc052b7c6bc5fb56338c03"],
   ["curved-crease", 0.6, "preview", "c59a7bf8c0dc9dba4443331c101dad22", "0809c17b44134731d05d0d16309421fd"],
   ["curved-crease", 1.0, "preview", "8bc0f777d01f4f22f713f4898d8a42b9", "65a10b737d357046c5d4471ccbf74c68"],
-  ["cage", 0.6, "preview", "7e42ac5aed6f6f2067c79a0bb257668d", "5e8bc7fc9911b212ef36ee73889b128f"],
+  ["cage", 0.6, "preview", "916922c119700ac96dfcacc19690ee67", "5e8bc7fc9911b212ef36ee73889b128f"],
   ["offset -2", 0.6, "preview", "8434dffc1c858b8546ae2f400ed784b3", "ec13fa3f175f870b5d8f452639f3d846"],
   ["offset +2", 0.6, "preview", "bed5f1c485920c1e7aca21f67b5200dd", "0afe80435e51f9a48d473dcc583a2157"],
-  ["knurl", 0.6, "preview", "2e805f62a6327cff76ef60b8a6f01458", "ca27528b5ebb7c777f408140c04277f5"],
-  ["knurl", 0.3, "print", "32953166b2299435b78284b1931be636", "6609c000b9daca821ed539e332c3fa75"],
-  ["knurl and box", 0.6, "preview", "232323d3de16e9f5f187a6003de6245a", "e26fa8bf703d055ba5caebae7c42b6e2"],
+  ["knurl", 0.6, "preview", "d9145ceb7ee7c48fe73db33feca47f87", "ca27528b5ebb7c777f408140c04277f5"],
+  ["knurl", 0.3, "print", "a3ddd9840e501ecd564341176692ef17", "6609c000b9daca821ed539e332c3fa75"],
+  ["knurl and box", 0.6, "preview", "792a66235e390177680ea30bb9c97819", "e26fa8bf703d055ba5caebae7c42b6e2"],
   ["posed gap 0", 0.6, "preview", "8dba7d483af6305202e3a98a00f032a8", "12cc3061deb04c0490a42e28e11512af"],
   ["posed gap 0.05", 0.6, "preview", "39d1dae984e01ad02baa011c38376478", "b5cfb6a3fea80828ee3be1ce24410764"],
   ["posed gap 0", 1.0, "preview", "6d7ab5f30474f92bd42ad440075a01ca", "2b60eaad62222d99b572eca2b4df357b"],

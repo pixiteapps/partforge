@@ -223,7 +223,7 @@ export function contourToPoints(contour, segs = CURVE_POINT_SEGS) {
 }
 
 // Normalize + tessellate a whole region to { outer:[[x,y],…], holes:[[[x,y],…],…] } of
-// point rings, ready for CrossSection.ofPolygons on the Manifold path.
+// point rings, ready for CrossSection.evenOdd on the Manifold path.
 export function tessellateProfile(profile, segs) {
   const { outer, holes } = normalizeProfile(profile);
   return { outer: tessellateContour(outer, segs), holes: holes.map((hl) => tessellateContour(hl, segs)) };

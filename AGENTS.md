@@ -1170,6 +1170,17 @@ statement of this rule.
 - **replicad (OCCT) transforms consume their operand** -
   `translate`/`rotate`/`cut`/etc. delete the input and return a new solid. Never
   reuse a solid after transforming it; use `.clone()`.
+- **manifold-3d is 4.x, and `manifold-backend.js` keeps four of 3.5's behaviours by
+  hand.** Break one and labels, shading or fillets fail far from the edit:
+  a primitive gets an id only through `fresh()` (4 leaves it at originalID 0);
+  every boolean goes through `level()`, which raises its operands to the coarsest
+  precision among them (4 uses the finest, and the mesh fillet's tools leave
+  handles at it); a bad size throws in 4, so `fresh()` returns an error-state
+  stand-in that `judged` names at the first boolean and `readable()` reads as
+  empty; a partial revolve asks for its count through `wasm.forDivisions`. A mesh
+  import (`mesh-build.js`) must carry a run id of its own, and `mesh.merge()`
+  returns the welded copy. `test/mesh-roundtrip-volume.test.js` holds the reason
+  for the upgrade: 3.5 lost volume rebuilding a valid mesh.
 - **OCCT and Manifold must not boot in the same process.** Keep OCCT-booting
   tests in their own files (vitest isolates per file); boot OCCT via
   `bootOcctKernel()`.

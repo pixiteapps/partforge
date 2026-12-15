@@ -56,8 +56,7 @@ function stitch(contours, opts) {
     const out = stitchRimRound(wasm, cs, opts);
     if (!out) return { out };
     const mesh = new wasm.Mesh({ numProp: 3, vertProperties: Float32Array.from(out.positions), triVerts: out.indices });
-    mesh.merge();
-    const m = new wasm.Manifold(mesh);
+    const m = new wasm.Manifold(mesh.merge());
     const plain = wasm.Manifold.extrude(cs, opts.h);
     const res = {
       out,

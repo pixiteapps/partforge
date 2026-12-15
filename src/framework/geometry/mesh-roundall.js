@@ -34,6 +34,16 @@ import { SMOOTH, cosDeg } from "./shading-policy.js";
 // Sphere tessellation from the facet sagitta r·(1 − cos(π/segs)): pick the
 // fewest segments that keep it under the quality tier's tolerance — its own
 // tolerance table and 12..64 window, on the shared formula.
+// Ceiling on every simplify tolerance here. manifold-3d 4's simplify measures its error
+// against nearby face planes and may move a plane by a fraction of the tolerance, where
+// 3.5's kept a subset of the vertices and left planes where they were. At the 0.02 mm
+// the rules below allow, an off-axis box's faces came back 2.3 µm off their planes
+// (1.1 µm at 0.01), past the 1 µm within which the backend matches a result's flat
+// faces to the input's (manifold-backend.js markFlatFaces). At 2 µm they return to
+// 4e-7 mm. All three steps of the chain need it: a plane moved by the first dilate
+// stays moved. Cost, measured: nothing on a box or an L, 6.6 s to 9.4 s on the
+// rib-and-hole torture case in test/mesh-roundall.test.js.
+const FACE_HOLD = 2e-3; // mm
 const SAGITTA_TOL = { preview: 0.05, print: 0.01 }; // mm
 export function roundAllSegs(r, quality) {
   return segsForSagitta(r, SAGITTA_TOL[quality] ?? SAGITTA_TOL.preview, 12, 64);
@@ -48,7 +58,8 @@ export function meshRoundAll(wasm, m, r, quality) {
   // face at its exact position; collapsing it shaves the face inward (print
   // tier, r = 2: segs 45 puts the ring 0.0195 mm up, and a flat 0.02 tolerance
   // pulled every face of a box in by 0.034 mm). Half that spacing keeps margin.
-  const tol = Math.min(Math.max(r / 100, 0.01), 0.5 * r * (1 - Math.cos((2 * Math.PI) / segs)));
+  // FACE_HOLD (above) caps it on top of that.
+  const tol = Math.min(FACE_HOLD, Math.max(r / 100, 0.01), 0.5 * r * (1 - Math.cos((2 * Math.PI) / segs)));
   const step = (input, sphere, op) => {
     const raw = op === "sum" ? input.minkowskiSum(sphere) : input.minkowskiDifference(sphere);
     let orig;
@@ -102,7 +113,7 @@ export function meshOffset(wasm, m, d, quality) {
   if (!Number.isFinite(d) || d === 0) throw new Error("offset: d must be a finite non-zero number (d = 0 is handled as the identity by the caller)");
   const r = Math.abs(d);
   const segs = roundAllSegs(r, quality);
-  const tol = Math.min(Math.max(r / 100, 0.01), 0.5 * r * (1 - Math.cos((2 * Math.PI) / segs)));
+  const tol = Math.min(FACE_HOLD, Math.max(r / 100, 0.01), 0.5 * r * (1 - Math.cos((2 * Math.PI) / segs)));
   const ball = wasm.Manifold.sphere(r, segs);
   try {
     const raw = d > 0 ? m.minkowskiSum(ball) : m.minkowskiDifference(ball);
