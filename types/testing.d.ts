@@ -655,7 +655,10 @@ export interface SweepRow {
   contacts: SweepContact[];
   /** A param sweep only: the contact-free interval around the param's current value. */
   freeRange: [number, number] | null;
-  /** Wall time in ms. Not deterministic: never compare or hash it. */
+  /**
+   * Wall time in ms of the contact pass alone: the line pass (`lines`) is never counted.
+   * Not deterministic: never compare or hash it.
+   */
   ms: number;
   /** The step cap forced steps longer than the travel bound. */
   capped?: true;
@@ -665,6 +668,68 @@ export interface SweepRow {
   error?: string;
   /** How many contacts the row left off past its cap (32), allowed and unread ones first. */
   contactsOmitted?: number;
+  /**
+   * Each declared line of the view read along the motion (derive only), present only when
+   * the view declares a line and the entry ran (a timed-out row included). A row that is
+   * `skipped: "unreadable"` carries each line as an error: it was never read along the sweep.
+   */
+  lines?: SweepLineReading[];
+  /** `true` exactly when `lines` is present. */
+  linesSampled?: true;
+}
+
+/**
+ * One declared line along a sweep's motion (src/framework/oracle/lines.js `sweepLines`). The
+ * `…At` values are motion values (the param's own value, or t for a path or an animation).
+ */
+export type SweepLineReading =
+  | {
+      name: string;
+      /** mm, the shortest and longest the line reads along the motion. */
+      lengthMin: number;
+      lengthMinAt: number;
+      lengthMax: number;
+      lengthMaxAt: number;
+      /** mm: lengthMax − lengthMin, the line's range over the motion. */
+      drift: number;
+      /** The smallest bend ratio read, `null` when the line reports none. */
+      bendMin: number | null;
+      bendMinAt: number | null;
+      /** How many readings it took: 33 even ones (one derive each, shared by every line) plus the extremes' refinement. */
+      samples: number;
+      /**
+       * The line's tube against the view's pieces along the motion (a second pass, on its own
+       * budget). The closest it came: `null` when no piece is left to query, absent with
+       * `clearanceError`. `value` is the motion value, `at` the nearest point on piece `b`.
+       */
+      minClearance?: LineClearance & { value: number } | null;
+      /** The pieces it came within its `clearance` of, nearest first, at most 8. */
+      contacts?: Array<LineClearance & { value: number }>;
+      /** `true` when more than 8 pieces were in contact. */
+      contactsCapped?: true;
+      /** How many motion values the clearance was read at. */
+      clearanceSamples?: number;
+      /** Why the clearance was not read: the first line of what threw, or `"timeout"`. */
+      clearanceError?: string;
+    }
+  /**
+   * The line could not be read along the motion: the thrown message, or `"timeout"` when the
+   * line pass's own budget (2000 ms per measure() call) ran out first; `at` is the motion
+   * value being read.
+   */
+  | { name: string; error: string; at: number | null };
+
+/** A line's distance to one piece: mm, the piece's name, and the nearest point on it. */
+export interface LineClearance { distance: number; b: string; at: [number, number, number] | null }
+
+/**
+ * A declared sweep that moves no piece in the view, read for the view's lines alone
+ * (`MeasureReport.lineSweeps`): a line can change through derive alone.
+ */
+export interface LineSweepRow {
+  name: string;
+  lines: SweepLineReading[];
+  linesSampled: true;
 }
 
 export interface SweepContact {
@@ -733,6 +798,22 @@ export interface MeasureReport {
    * absent when the part declares none.
    */
   handles?: HandleFacts[];
+  /** Declared lines read at the measured pose; present only when the view declares one. */
+  lines?: Array<
+    | {
+        name: string; on: string; mode: string; length: number; bendRatio: number | null; minBendRatio: number | null;
+        /**
+         * The nearest piece to the line's tube at this pose: `null` when no piece is left to
+         * query; absent on the quick lap (`gaps: false`) and with `clearanceError`.
+         */
+        clearance?: LineClearance | null;
+        /** Whether `clearance` is within the line's declared `clearance`; present with a non-null `clearance`. */
+        contact?: boolean;
+        /** Why the clearance was not read: the first line of what threw, or `"timeout"`. */
+        clearanceError?: string;
+      }
+    | { name: string; on: string; error: string }
+  >;
   /**
    * Which of `handles` a kernel-free cached preview of this view would let a visitor
    * drag (`mountPreview({ part })`), and why each other one is hidden. Present only
@@ -745,6 +826,12 @@ export interface MeasureReport {
    * folded into `ok` (`sweepContacts` gates it).
    */
   sweeps?: SweepRow[];
+  /**
+   * The declared sweeps that move no piece in this view (so have no `sweeps` row), each read
+   * for the view's declared lines; `lineDrift` and `lineBend` read them with the rows. Present
+   * only when the view declares a line and such a sweep exists.
+   */
+  lineSweeps?: LineSweepRow[];
   /**
    * For each posed limb the part's `derive` returns (a limb with a parent is skipped), by
    * name: each joint's posed position, its bone's length, and the body's cross-section size
