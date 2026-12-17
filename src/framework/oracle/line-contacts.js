@@ -37,14 +37,17 @@ export function queriedPieces(decl, names) {
  * the nearest point on the piece. `pieces`: name → buildIndex's `{ bvh, box }` in the mesh's
  * own frame; `mats`: world.js's mats contract (missing = identity). The tube is read in part
  * coordinates, at the identity. null when no piece is left to query. Throws when the line has
- * no diameter.
+ * no diameter, or no centreline to draw a tube around (fewer than two distinct points).
  */
 export function lineDistances(reading, decl, pieces, mats, names) {
   const queried = queriedPieces(decl, names).filter((n) => pieces.has(n) && mats.get(n) !== null);
   if (!queried.length) return null;
   if (!(Number.isFinite(reading.d) && reading.d > 0)) throw new Error(`line "${decl.name}" has no diameter`);
   const tubeName = `line:${decl.name}`;
-  const tube = buildIndex(tubeMesh(reading.points, { radius: contactRadius(reading.d), closed: reading.closed }));
+  const mesh = tubeMesh(reading.points, { radius: contactRadius(reading.d), closed: reading.closed });
+  // no tube (a source with no centreline): nothing was checked, which is not "clear"
+  if (!mesh.indices.length) throw new Error(`line "${decl.name}" has no centreline to check`);
+  const tube = buildIndex(mesh);
   try {
     const indexes = new Map([[tubeName, tube], ...queried.map((n) => [n, pieces.get(n)])]);
     // every piece is borrowed and the tube is first, so each pair reads (tube, piece)

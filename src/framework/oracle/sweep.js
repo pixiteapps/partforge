@@ -132,6 +132,9 @@ export function normalizeSweeps(part, view, params = {}, { keepStill = false } =
     .map(({ why: _w, animViews: _v, ...s }) => s));
 }
 
+/** A line reading's `error` on a row whose sweep is `skipped: "unreadable"`. */
+export const SWEEP_UNREADABLE = "the sweep itself could not be read, so the line was not read along it";
+
 const emptyRow = (s, extra) => ({
   name: s.name, clear: null, clearance: s.clearance, steps: 0, rebuilds: !!s.rebuild?.length,
   minClearance: null, contacts: [], freeRange: null, ms: 0, ...extra,
@@ -228,7 +231,18 @@ export function runSweeps(kernel, part, view, params = {}, { deadline = Infinity
         if (keepStill) stillRows.push(withLines({ name: s.name }, s, STILL));
         continue;
       }
-      if (s.skip) { rows.push(emptyRow(s, { skipped: s.skip })); continue; }
+      if (s.skip) {
+        const row = emptyRow(s, { skipped: s.skip });
+        // An unreadable sweep was never stepped, so its lines were never read along it: say
+        // so on the row, or the line gates would pass on the measured pose alone. (A
+        // zero-length animation, "no-motion", moves nothing: the pose reading is all of it.)
+        if (s.skip === "unreadable" && lineDecls.length) {
+          row.lines = lineDecls.map((l) => ({ name: l.name, error: SWEEP_UNREADABLE, at: null }));
+          row.linesSampled = true;
+        }
+        rows.push(row);
+        continue;
+      }
       // the contact pass never ran: no pieces were built, so the clearance is not read
       if (now() > deadline) { rows.push(withLines(emptyRow(s, { skipped: "timeout" }), s)); continue; }
       const t0 = now();

@@ -326,8 +326,8 @@ come then: 3b (the cached preview, below) and 3c (skew-axis taut solve, `lineCon
 - `lineReadings` is new: it gives the length and bend ratio of each readable line from one
   derive, for the readout and the tint.
 - The tints clear when a drag ends and also when the hold is released (`hold(false)`).
-- The tube uses the CAD material in every render mode. Realistic and cel looks for lines
-  come later.
+- The tube uses the CAD material in CAD and realistic modes, and a cel band material (on the
+  ink layer) in cel. A realistic look for lines comes later.
 
 Phase 3b as built (0.225.0): the cached preview carries each line. `exportPreview` writes
 the view's lines at the file's params (`openingParams`) as `line:<name>` nodes, encoder

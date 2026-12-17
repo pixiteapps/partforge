@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { bootManifoldKernel } from "../src/testing.js";
 import { measure } from "../src/framework/oracle/measure.js";
 import { measureLines, sweepLines, lineBudget, LINE_SWEEP_SAMPLES, LINE_SWEEP_BUDGET_MS, LINE_GRACE_MS } from "../src/framework/oracle/lines.js";
-import { runSweeps } from "../src/framework/oracle/sweep.js";
+import { runSweeps, SWEEP_UNREADABLE } from "../src/framework/oracle/sweep.js";
 import { VIEW_METRICS } from "../src/framework/verify-metrics.js";
 import { collideBar } from "./fixtures/collide-bar.js";
 import { concentricCapstan, slackCapstan, staticSlackCapstan, make, makeSlack } from "./fixtures/capstan-fixtures.js";
@@ -122,10 +122,11 @@ describe("line readings on sweep rows", () => {
     expect("lines" in row).toBe(false);
     expect("linesSampled" in row).toBe(false);
   });
-  it("a skipped entry gets no lines", () => {
+  it("an unreadable entry marks each line unread along it, so the line gates are withheld", () => {
     const part = { ...concentricCapstan, verify: { sweeps: { bad: { param: "nope" } } } };
     const rows = runSweeps(k, part, "assembly");
-    for (const r of rows) expect("lines" in r).toBe(false);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ skipped: "unreadable", linesSampled: true, lines: [{ name: "rope", error: SWEEP_UNREADABLE, at: null }] });
   });
   it("sweepLines reads endpoints exactly and a motion's values as …At", () => {
     const motion = { lo: 0, hi: 10, at: (v) => ({ motorAngle: v }) };

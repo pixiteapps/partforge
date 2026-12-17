@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { bootManifoldKernel } from "../src/testing.js";
 import { verify, VIEW_METRICS } from "../src/framework/oracle/verify.js";
 import { measure } from "../src/framework/oracle/measure.js";
-import { runSweeps } from "../src/framework/oracle/sweep.js";
+import { runSweeps, SWEEP_UNREADABLE } from "../src/framework/oracle/sweep.js";
 import { concentricCapstan, slackCapstan, staticSlackCapstan, make } from "./fixtures/capstan-fixtures.js";
 import { collideBar } from "./fixtures/collide-bar.js";
 import { lineContactsPart } from "./fixtures/line-contacts-fixture.js";
@@ -202,6 +202,18 @@ describe("lineContacts", () => {
     const part = lineContactsPart({ postIn: 0 });
     const v = run({ ...part, lines: { rope: { ...part.lines.rope, on: "nope" } }, verify: { ...part.verify, expect: { _view: { lineContacts: "0" } } } });
     expect(gateOf(v, "lineContacts")).toMatchObject({ status: "skip", unevaluated: true });
+    expect(v.ok).toBe(null);
+  });
+  it("is withheld, with lineBend and lineDrift, when a declared sweep cannot be read", () => {
+    // the sweep names no param of the part: it is never stepped, so the rope is never read along it
+    const part = lineContactsPart({ postIn: 0, verify: { sweeps: { drive: { param: "nope" } } } });
+    const row = runSweeps(k, part, "assembly")[0];
+    expect(row.skipped).toBe("unreadable");
+    expect(row.lines).toEqual([{ name: "rope", error: SWEEP_UNREADABLE, at: null }]);
+    const v = run({ ...part, verify: { ...part.verify, expect: { _view: { lineContacts: "0", lineBend: ">=1", lineDrift: "<=100" } } } });
+    for (const metric of ["lineContacts", "lineBend", "lineDrift"]) {
+      expect(gateOf(v, metric), metric).toMatchObject({ status: "skip", unevaluated: true });
+    }
     expect(v.ok).toBe(null);
   });
   it("is a plain skip with no lines", () => {

@@ -30,6 +30,17 @@ describe("lineClearance", () => {
   const reading = { name: "rope", d: 1, closed: false, points: [[0, 0, 0], [10, 0, 0]] };
   const decl = { name: "rope", clearance: 0, allow: ["near"] };
 
+  it("throws for a line with no centreline: no tube was checked, which is not clear", () => {
+    const pieces = new Map([["far", buildIndex(box([0, 5, -1], [10, 6, 1]))]]);
+    try {
+      for (const points of [[], [[1, 1, 1]], [[1, 1, 1], [1, 1, 1]]]) {
+        expect(() => lineClearance({ ...reading, points }, decl, pieces, new Map(), ["far"])).toThrow(/no centreline/);
+      }
+      // with no piece left to query nothing is checked either way: still null
+      expect(lineClearance({ ...reading, points: [] }, decl, pieces, new Map(), ["near"])).toBe(null);
+    } finally { disposeIndexes(pieces.values()); }
+  });
+
   it("is the nearest piece not allowed, with the point on it; null when none is left", () => {
     const pieces = new Map([["near", buildIndex(box([0, 1, -1], [10, 2, 1]))], ["far", buildIndex(box([0, 5, -1], [10, 6, 1]))]]);
     try {

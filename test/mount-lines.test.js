@@ -323,6 +323,25 @@ describe("mount draws a part's declared lines", () => {
     runtime.dispose();
   });
 
+  test("a view with no sub-part draws its own lines and never keeps the last view's rope", async () => {
+    const inAssembly = Object.fromEntries(Object.entries(concentricCapstan.parts).map(([n, sp]) => [n, { ...sp, views: ["assembly"] }]));
+    const base = { ...concentricCapstan, parts: inAssembly, views: { assembly: { label: "Assembly" }, bare: { label: "Bare" } } };
+    // the rope is declared for the assembly alone: the bare view must not show it
+    const only = withBackend({ ...base, lines: { rope: { ...concentricCapstan.lines.rope, views: ["assembly"] } } });
+    let s = await setup(only, "assembly");
+    expect(s.parts.getObjectByName("line:rope").visible).toBe(true);
+    s.runtime.setView("bare");
+    expect(s.parts.getObjectByName("line:rope").visible).toBe(false);
+    s.runtime.setView("assembly");
+    expect(s.parts.getObjectByName("line:rope").visible).toBe(true);
+    s.runtime.dispose();
+    // declared for every view: the bare view draws it with nothing else to show
+    s = await setup(withBackend(base), "assembly");
+    s.runtime.setView("bare");
+    expect(s.parts.getObjectByName("line:rope").visible).toBe(true);
+    s.runtime.dispose();
+  });
+
   // The slack drive with a handle on the drum and the rope's drift gated under 0.2 mm.
   const posedSlack = (extra = {}) => withBackend({
     ...slackCapstan,
@@ -395,6 +414,38 @@ describe("mount draws a part's declared lines", () => {
     const [want] = lineMeshes(part, "assembly", resolveDerived(part, { ...part.defaults, ...decoded.params }));
     expect(decoded.lines[0].mesh.positions.length).toBeGreaterThan(0);
     expect(decoded.lines[0].display).toEqual(want.display);
+    runtime.dispose();
+  });
+
+  test("a cached preview shows its own rope until the live build lands", async () => {
+    // the file is written at motorAngle 30; the mount that reads it opens at 0
+    const at30 = { ...capstanPart(), defaults: { ...capstanPart().defaults, motorAngle: 30 } };
+    const first = await setup(at30, "assembly");
+    const glb = await first.runtime.exportPreview();
+    first.runtime.dispose();
+    const fileRope = Array.from((await decodePreviewGlb(glb)).lines[0].mesh.positions);
+
+    const part = capstanPart();
+    vi.useRealTimers();
+    const meshes = await gen(part, "assembly", { ...part.defaults });
+    const workers = {};
+    const createWorker = (name) => (workers[name] = { postMessage: vi.fn(), terminate: vi.fn(), onmessage: null });
+    const runtime = mount(part, { createWorker, elements: makeElements(), preview: glb });
+    const v = fakeViewers.at(-1);
+    const parts = new THREE.Group();
+    for (const o of v.displayObjects) parts.add(o);
+    const rope = () => parts.getObjectByName("line:rope");
+    const drawn = () => Array.from(rope().geometry.getAttribute("position")?.array ?? []);
+    await vi.waitFor(() => expect(runtime.previewActive).toBe(true), { timeout: 5000 });
+    expect(rope().visible).toBe(true);
+    expect(drawn()).toEqual(fileRope);
+
+    const [live] = lineMeshes(part, "assembly", resolveDerived(part, { ...part.defaults }));
+    expect(Array.from(live.mesh.positions)).not.toEqual(fileRope);
+    workers.manifold.onmessage({ data: { type: "ready" } });
+    workers.manifold.onmessage({ data: { type: "meshes", meshes, ms: 5 } });
+    expect(runtime.previewActive).toBe(false);
+    expect(drawn()).toEqual(Array.from(live.mesh.positions));
     runtime.dispose();
   });
 

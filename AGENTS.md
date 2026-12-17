@@ -824,7 +824,10 @@ the installed package, so let the publish finish before bumping the dep there.
   (main thread, three.js, so NOT under `lines/`; `LINE_LIMIT_COLOR`): mount re-meshes every line
   on each param change (slider, pose drag, animation) from the derive it already resolves, hides
   them while a view waits for its builds, shows them in captures and clips them with the cutaway.
-  The material is the CAD one in every render mode. `src/testing/render.js` draws them in
+  A view with no sub-part still draws its lines. While `mount({ preview })`'s file is on screen
+  mount draws the file's own tubes (its meshes sit at the file's params), and solves again when
+  the live build lands or a param changes.
+  The material is the CAD one in CAD and realistic modes; in cel it is a cel band material on the ink layer. `src/testing/render.js` draws them in
   `partforge render` (they count toward framing and the contact shadow). A pose drag adds
   one readout item per line (length and drift since the press); a line is tinted when its bend
   ratio is under its minimum, or during a drag when its drift passes the view's `lineDrift`
@@ -852,7 +855,9 @@ the installed package, so let the publish finish before bumping the dep there.
   `oracle/measure.js` and `oracle/sweep.js`, never from lint or the worker's eager closure.
   The core `lineContacts` gate counts the (line, piece) pairs in contact (`lineContacts: 0`,
   a bare value: the assertion DSL has no `"==0"`); a `clearanceError` withholds it unless a
-  contact is already known. The pose reading is skipped on the quick lap (`gaps: false`: the
+  contact is already known. A line with no centreline to draw a tube around is a `clearanceError`
+  too, and a sweep that is `skipped: "unreadable"` stamps each line of its row with an error
+  (`SWEEP_UNREADABLE`), so the three line gates are withheld. The pose reading is skipped on the quick lap (`gaps: false`: the
   line keeps no `clearance` and no `clearanceError`, and the gate is withheld) and otherwise
   runs on its own `LINE_CLEARANCE_BUDGET_MS` on measure's clock, each piece indexed once per
   call (JS BVHs) and freed on every path; a spent budget is `clearanceError: "timeout"`. The

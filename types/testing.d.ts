@@ -670,7 +670,8 @@ export interface SweepRow {
   contactsOmitted?: number;
   /**
    * Each declared line of the view read along the motion (derive only), present only when
-   * the view declares a line and the entry ran (a timed-out or unreadable row included).
+   * the view declares a line and the entry ran (a timed-out row included). A row that is
+   * `skipped: "unreadable"` carries each line as an error: it was never read along the sweep.
    */
   lines?: SweepLineReading[];
   /** `true` exactly when `lines` is present. */
@@ -696,6 +697,20 @@ export type SweepLineReading =
       bendMinAt: number | null;
       /** How many readings it took: 33 even ones (one derive each, shared by every line) plus the extremes' refinement. */
       samples: number;
+      /**
+       * The line's tube against the view's pieces along the motion (a second pass, on its own
+       * budget). The closest it came: `null` when no piece is left to query, absent with
+       * `clearanceError`. `value` is the motion value, `at` the nearest point on piece `b`.
+       */
+      minClearance?: LineClearance & { value: number } | null;
+      /** The pieces it came within its `clearance` of, nearest first, at most 8. */
+      contacts?: Array<LineClearance & { value: number }>;
+      /** `true` when more than 8 pieces were in contact. */
+      contactsCapped?: true;
+      /** How many motion values the clearance was read at. */
+      clearanceSamples?: number;
+      /** Why the clearance was not read: the first line of what threw, or `"timeout"`. */
+      clearanceError?: string;
     }
   /**
    * The line could not be read along the motion: the thrown message, or `"timeout"` when the
@@ -703,6 +718,9 @@ export type SweepLineReading =
    * value being read.
    */
   | { name: string; error: string; at: number | null };
+
+/** A line's distance to one piece: mm, the piece's name, and the nearest point on it. */
+export interface LineClearance { distance: number; b: string; at: [number, number, number] | null }
 
 /**
  * A declared sweep that moves no piece in the view, read for the view's lines alone
@@ -782,7 +800,18 @@ export interface MeasureReport {
   handles?: HandleFacts[];
   /** Declared lines read at the measured pose; present only when the view declares one. */
   lines?: Array<
-    | { name: string; on: string; mode: string; length: number; bendRatio: number | null; minBendRatio: number | null }
+    | {
+        name: string; on: string; mode: string; length: number; bendRatio: number | null; minBendRatio: number | null;
+        /**
+         * The nearest piece to the line's tube at this pose: `null` when no piece is left to
+         * query; absent on the quick lap (`gaps: false`) and with `clearanceError`.
+         */
+        clearance?: LineClearance | null;
+        /** Whether `clearance` is within the line's declared `clearance`; present with a non-null `clearance`. */
+        contact?: boolean;
+        /** Why the clearance was not read: the first line of what threw, or `"timeout"`. */
+        clearanceError?: string;
+      }
     | { name: string; on: string; error: string }
   >;
   /**

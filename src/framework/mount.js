@@ -29,7 +29,7 @@ import { createGeometryService } from "./geometry-service.js";
 import { viewSubParts, resolveParams } from "./part-model.js";
 import { resolveDerived } from "./derive.js";
 import { withDeriveMemo } from "./derive-memo.js";
-import { normalizeLines } from "./lines/read.js";
+import { normalizeLines, linesInView } from "./lines/read.js";
 import { lineMeshes } from "./lines/meshes.js";
 import { createLineScene } from "./line-scene.js";
 import { lineReadings, lineDriftBound } from "./lines/meshes.js";
@@ -1514,9 +1514,21 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
     // memoized derive.
     const lineScene = normalizeLines(part).length ? createLineScene(viewer, part) : null;
     let lineView = null;
-    if (lineScene) cleanup.defer(() => lineScene.dispose());
+    // A cached preview's own tubes (decodePreviewGlb's `lines`), drawn in place of a solve
+    // while the preview is on screen: its sub-parts sit at the FILE's params, which need not
+    // be the live ones. Dropped when the live build lands or a param changes.
+    let previewLines = null;
+    if (lineScene) {
+      cleanup.defer(() => lineScene.dispose());
+      cleanup.defer(previewGate.onChange((active) => {
+        if (active || !previewLines) return;
+        previewLines = null;
+        if (lineView === view()) updateLines();
+      }));
+    }
     function updateLines() {
       if (!lineScene) return;
+      if (previewLines && previewGate.isActive()) { lineScene.draw(previewLines); return; }
       let d = {};
       try { d = resolveDerived(part, params); } catch { /* each line reads as unreadable */ }
       lineScene.update(view(), d);
@@ -1824,10 +1836,11 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
         partialView = null;
         if (frame && partialCameraKept) { frame = false; framedView = view(); cameraRestored = true; }
       }
-      // The first show and every view switch draw the view's lines (only with a sub-part
-      // to show; a param change draws them itself) BEFORE the assembly is shown, so its
-      // framing, floor and contact shadow see this view's lines, not none or the last view's.
-      if (lineScene && needed.length && lineView !== view()) {
+      // The first show and every view switch draw the view's lines (a param change draws
+      // them itself) BEFORE the assembly is shown, so its framing, floor and contact shadow
+      // see this view's lines, not none or the last view's. A view with no sub-part draws
+      // them too: it may declare a line, and the last view's rope must not stay.
+      if (lineScene && lineView !== view()) {
         lineView = view();
         updateLines();
       }
@@ -2544,7 +2557,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       // The lines follow the pose from this change's derive (memoized: updateRelevance
       // above derived the same params). Only while the view's lines are shown: hidden, or
       // not shown yet, the next showView draws them.
-      if (lineView === view()) updateLines();
+      if (lineView === view()) { previewLines = null; updateLines(); }
     }
 
     // Write `values` into the params as a panel edit does (no commit), the panel showing them.
@@ -2871,7 +2884,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
         disposed ? null : decodePreviewGlb(preview)
       )).then((decoded) => {
         if (decoded == null) return;
-        const { view: previewView, meshes } = decoded;
+        const { view: previewView, meshes, lines: fileLines = [] } = decoded;
         if (disposed || liveDelivered) return; // live geometry always wins
         const current = view();
         if (previewView != null && previewView !== current) {
@@ -2889,6 +2902,13 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
         // Posing has no toggle to turn back on: the preview gate suppresses it
         // (syncPoseSuppression) and lets it go when the live build lands.
         previewGate.start();
+        // The file's tubes for the lines this view declares, shown with its meshes.
+        if (lineScene) {
+          const declared = new Set(linesInView(part, current).map((l) => l.name));
+          previewLines = fileLines.filter((l) => declared.has(l.line));
+          if (!previewLines.length) previewLines = null;
+          lineView = null; // the showView below draws them
+        }
         for (const m of shown) { viewer.setSubGeometry(m.name, m); skin.forget(m.name); provisional.delete(m.name); lastExact.set(m.name, m); }
         refreshView();
       }).catch((error) => {
