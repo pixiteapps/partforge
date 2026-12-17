@@ -1,8 +1,8 @@
 // Shared triangle-mesh assembly for ring-based Manifold primitives. Both helix-tube
 // (a circular profile swept up a helix) and loft (stacked polygon cross-sections)
 // build the same way: N-vertex rings stacked in order, stitched with side quads and
-// closed with fan caps, then imported via Manifold.ofMesh. The winding convention is
-// CCW = outward (getting it wrong makes ofMesh throw or import an inverted solid), so
+// closed with fan caps, then imported via new Manifold(mesh). The winding convention is
+// CCW = outward (getting it wrong makes the import throw or come out inverted), so
 // these helpers own the winding once for every ring-mesh primitive.
 
 // Stitch side walls between consecutive rings. `V` already holds ringCount rings of
@@ -47,7 +47,7 @@ export function reverseWinding(Tr) {
 // no caps), otherwise each end ring is capped by a fan from ITS vertex 0 — valid for
 // rings star-shaped about vertex 0, which every fillet/chamfer section is (vertex 0
 // is the section's corner). Ring orientation is arbitrary: the winding is normalized
-// by the mesh's signed volume, because ofMesh throws or imports an inverted solid
+// by the mesh's signed volume, because the import throws or comes out inverted
 // when it is wrong (see this file's header).
 export function ringStackManifold(wasm, rings, { closed = false } = {}) {
   const n = rings[0]?.length ?? 0;
@@ -123,24 +123,32 @@ export function manifoldFromWeldedMesh(wasm, V, Tr, originalID, triOwner = null,
     if (sortedFace) opts.faceID = sortedFace;
     opts.runIndex = Uint32Array.from(runIndex);
     opts.runOriginalID = Uint32Array.from(runIds);
-  } else if (originalID !== undefined) {
+  } else {
+    // No id given: reserve one, since a mesh with no run ids imports as originalID 0, the
+    // id every untracked solid shares (manifold-3d 4).
     opts.runIndex = Uint32Array.of(0, Tr.length);
-    opts.runOriginalID = Uint32Array.of(originalID);
+    opts.runOriginalID = Uint32Array.of(originalID !== undefined ? originalID : wasm.Manifold.reserveIDs(1));
   }
   const mesh = new wasm.Mesh(opts);
-  const out = wasm.Manifold.ofMesh(mesh);
+  const out = new wasm.Manifold(mesh);
   mesh.delete?.();
   return out;
 }
 
 // Import a flat vertex array + triangle indices as a watertight Manifold. merge() welds
-// coincident vertices so ofMesh sees a closed manifold; ofMesh consumes the mesh handle,
-// so free it here and let the caller track the returned Manifold.
+// coincident vertices so the constructor sees a closed manifold. Both mesh handles are
+// freed here; the caller tracks the returned Manifold.
 export function manifoldFromMesh(wasm, V, Tr) {
-  const mesh = new wasm.Mesh({ numProp: 3, vertProperties: Float32Array.from(V), triVerts: Uint32Array.from(Tr) });
-  mesh.merge();
-  const out = wasm.Manifold.ofMesh(mesh);
-  mesh.delete?.(); // input mesh is consumed by ofMesh; free it (caller tracks `out`)
+  // One run with an id of its own: a mesh with no run ids imports as originalID 0, the id
+  // every untracked solid shares (manifold-3d 4).
+  const mesh = new wasm.Mesh({
+    numProp: 3, vertProperties: Float32Array.from(V), triVerts: Uint32Array.from(Tr),
+    runIndex: Uint32Array.of(0, Tr.length), runOriginalID: Uint32Array.of(wasm.Manifold.reserveIDs(1)),
+  });
+  const merged = mesh.merge(); // merge() returns a welded copy (manifold-3d 4)
+  mesh.delete?.();
+  const out = new wasm.Manifold(merged);
+  merged.delete?.();
   return out;
 }
 
@@ -154,8 +162,9 @@ export function manifoldFromMeshRuns(wasm, V, Tr, runIndex, runOriginalID) {
     numProp: 3, vertProperties: Float32Array.from(V), triVerts: Uint32Array.from(Tr),
     runIndex: Uint32Array.from(runIndex), runOriginalID: Uint32Array.from(runOriginalID),
   });
-  mesh.merge();
-  const out = wasm.Manifold.ofMesh(mesh);
+  const merged = mesh.merge(); // merge() returns a welded copy (manifold-3d 4)
   mesh.delete?.();
+  const out = new wasm.Manifold(merged);
+  merged.delete?.();
   return out;
 }

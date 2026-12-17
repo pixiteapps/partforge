@@ -129,8 +129,9 @@ describe("stitched rim round in the Manifold backend", () => {
   it("band boundary lines are drawn", () => {
     const s = k.extrude({ profile: ngon(64, 8), h: 8 }).fillet(1, { inPlane: "XY", at: 8 });
     const w = kSweep.extrude({ profile: ngon(64, 8), h: 8 }).fillet(1, { inPlane: "XY", at: 8 });
+    // Never heavier than the sweep (ranStitch). On manifold-3d 3.5 it was lighter, 2284
+    // against 2516; on 4 the sweep simplifies down to the stitch's own 2172.
     ranStitch(s, w);
-    expect(tris(s)).toBeLessThan(tris(w)); // 2284 vs 2516 at preview, measured
     const { edges } = s.toMesh();
     let seam = 0, cap = 0;
     for (let i = 0; i + 5 < edges.length; i += 6) {

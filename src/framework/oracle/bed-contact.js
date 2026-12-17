@@ -74,12 +74,18 @@ const SILHOUETTE_CELLS = 512;
 // lies inside it. Each grid row is filled as one span — the x-range where the row's
 // centre line crosses the triangle — so the work is the cells the triangle covers plus
 // one intersection per row, never its whole bounding rectangle (a fine fan of slivers
-// over the same floor used to rescan that rectangle once per sliver). A triangle too
-// thin to contain any centre (a wall thinner than a cell) marks the cells along its
-// outline instead (sampled at half a pitch), so it is never dropped between centres.
-// Marking edge cells for EVERY triangle was tried and over-covered a 1 mm tube wall by
-// a third; centre sampling is unbiased along an edge.
-function shadow(P, a, b, c, minX, minY, pitch, gx, gy, grid, mark) {
+// over the same floor used to rescan that rectangle once per sliver).
+//
+// A triangle too thin to contain any centre (a wall thinner than a cell, a sliver of a
+// disc's bottom) is not dropped, and does not mark whole cells either: it deposits its
+// own shadow area into `thin`, spread over the cells it lies along, and a cell no centre
+// sample marked counts for what was deposited in it, up to one cell. Marking cells for
+// these was tried twice and is biased by the triangulation: along every triangle's
+// outline it over-covered a 1 mm tube wall by a third, and along the half-shrunk
+// outline it read a Ø5 pin 8% low once manifold-3d 4 cut the pin's bottom into slivers
+// that hug the rim (3.5 fanned it from inside). Area does not depend on how a face is
+// cut up; centre sampling is unbiased along an edge.
+function shadow(P, a, b, c, minX, minY, pitch, gx, gy, grid, thin) {
   const ax = P[a], ay = P[a + 1], bx = P[b], by = P[b + 1], cx = P[c], cy = P[c + 1];
   const area2 = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
   let hit = false;
@@ -106,17 +112,21 @@ function shadow(P, a, b, c, minX, minY, pitch, gx, gy, grid, mark) {
       if (i1 >= i0) hit = true;
     }
   }
-  if (hit) return;
-  // The fallback samples the triangle shrunk by half toward its centroid, not its own
-  // edges: a fan sliver of a disc's bottom then marks cells inside the disc, never the
-  // cells its rim crosses (which over-covered a Ø5 pin by a tenth).
+  if (hit || area2 === 0) return;
+  // Sampled along the triangle shrunk by half toward its centroid (points well inside
+  // it), at half a pitch, each sample carrying an equal share of the shadow's area.
   const gxc = (ax + bx + cx) / 3, gyc = (ay + by + cy) / 3;
   const h = ([x, y]) => [(x + gxc) / 2, (y + gyc) / 2];
   const [pa, pb, pc] = [h([ax, ay]), h([bx, by]), h([cx, cy])];
-  for (const [x0, y0, x1, y1] of [[...pa, ...pb], [...pb, ...pc], [...pc, ...pa]]) {
-    const steps = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / (pitch / 2)) + 1;
-    for (let t = 0; t <= steps; t++) mark(x0 + ((x1 - x0) * t) / steps, y0 + ((y1 - y0) * t) / steps);
-  }
+  const sides = [[...pa, ...pb], [...pb, ...pc], [...pc, ...pa]]
+    .map(([x0, y0, x1, y1]) => [x0, y0, x1, y1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / (pitch / 2)) + 1]);
+  const share = Math.abs(area2) / 2 / sides.reduce((n, sd) => n + sd[4] + 1, 0);
+  for (const [x0, y0, x1, y1, steps] of sides)
+    for (let t = 0; t <= steps; t++) {
+      const i = Math.min(gx - 1, Math.max(0, Math.floor((x0 + ((x1 - x0) * t) / steps - minX) / pitch)));
+      const j = Math.min(gy - 1, Math.max(0, Math.floor((y0 + ((y1 - y0) * t) / steps - minY) / pitch)));
+      thin[j * gx + i] += share;
+    }
 }
 
 /**
@@ -167,11 +177,7 @@ export function bedContact(mesh, { bedZ, bedEps, bedBand = 1 } = {}) {
   const pitch = Math.max(SILHOUETTE_MIN_PITCH, Math.max(base[0], base[1]) / SILHOUETTE_CELLS);
   const gx = Math.max(1, Math.ceil(base[0] / pitch) + 1), gy = Math.max(1, Math.ceil(base[1] / pitch) + 1);
   const grid = new Uint8Array(gx * gy);
-  const mark = (x, y) => {
-    const i = Math.min(gx - 1, Math.max(0, Math.floor((x - minX) / pitch)));
-    const j = Math.min(gy - 1, Math.max(0, Math.floor((y - minY) / pitch)));
-    grid[j * gx + i] = 1;
-  };
+  const thin = new Float32Array(gx * gy); // shadow area (mm²) of triangles no cell centre fell in
 
   let contactArea = 0, hoverArea = 0, largest = 0, gap = null, at = null;
   for (let i = 0; i < n; i += 3) {
@@ -182,7 +188,7 @@ export function bedContact(mesh, { bedZ, bedEps, bedBand = 1 } = {}) {
     const vx = positions[c] - positions[a], vy = positions[c + 1] - positions[a + 1], vz = cz - az;
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
     if (nz >= 0) continue;                                                    // not facing down
-    shadow(positions, a, b, c, minX, minY, pitch, gx, gy, grid, mark);        // its shadow joins the silhouette
+    shadow(positions, a, b, c, minX, minY, pitch, gx, gy, grid, thin);        // its shadow joins the silhouette
     if (cenZ > bandTop) continue;                                             // above the band: not the underside
     const len = Math.hypot(nx, ny, nz);
     if (len < 1e-9) continue;                                                 // degenerate: no normal
@@ -201,9 +207,9 @@ export function bedContact(mesh, { bedZ, bedEps, bedBand = 1 } = {}) {
             cenZ];
     }
   }
-  let cells = 0;
-  for (let i = 0; i < grid.length; i++) cells += grid[i];
-  const downArea = cells * pitch * pitch;
+  const cell = pitch * pitch;
+  let downArea = 0;
+  for (let i = 0; i < grid.length; i++) downArea += grid[i] ? cell : Math.min(cell, thin[i]);
   if (hoverArea < HOVER_FLOOR) return { pct: 100, contactArea, hoverArea, downArea, gap: null, at: null, base, lowestAt };
   return { pct: (100 * contactArea) / (contactArea + hoverArea), contactArea, hoverArea, downArea, gap, at, base, lowestAt };
 }

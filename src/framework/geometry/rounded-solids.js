@@ -126,7 +126,7 @@ export function roundedRectContour(w, d, r) {
 // centered at [rMajor, 0], as four quarter arcs. The loop ends exactly on its
 // start: replicad's close() skips the closing line when the pen is already
 // home (verified in _closeSketch), and the Manifold tessellator's duplicated
-// seam point is cleaned by Clipper2 (CrossSection.ofPolygons).
+// seam point is cleaned by the even-odd fill (CrossSection.evenOdd).
 export function torusContour(rMajor, rMinor) {
   const R = rMajor, r = rMinor, c = r * COS45;
   return { start: [R + r, 0], segments: [

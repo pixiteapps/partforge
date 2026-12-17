@@ -557,7 +557,7 @@ function ringsCross(a, b, boxA = ringBox(a), boxB = ringBox(b)) {
 // is satisfied by a hole that has grown most of the way out through its own outer boundary
 // as long as its first vertex happens to still be inside — and a hole ring poking outside
 // its outer is not merely inaccurate, it becomes real material: fed through toRegions() and
-// CrossSection.ofPolygons(…,"EvenOdd"), the escaped part of the ring extrudes to a solid tab
+// CrossSection.evenOdd(…), the escaped part of the ring extrudes to a solid tab
 // hanging off the plate below its own boundary.
 function ringInsideRing(inner, outer, outerBox) {
   for (const p of inner) {

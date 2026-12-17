@@ -1,6 +1,6 @@
 // Repair + diagnostics for imported meshes (STL/3MF soup, or already-indexed). Files in the
 // wild are inconsistently wound and sometimes non-manifold, so the import path runs these
-// before handing a mesh to Manifold.ofMesh: orient it outward, then measure how far it is
+// before handing a mesh to new Manifold(mesh): orient it outward, then measure how far it is
 // from watertight so the caller can decide whether to warn or refuse the import.
 
 import { reverseWinding } from "./mesh-build.js";
