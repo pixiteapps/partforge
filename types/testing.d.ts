@@ -6,7 +6,7 @@
 // geometry worker. Only the two kernel booters and the PNG renderer are
 // Node-bound.
 
-import type { GeometryKernel, Mesh, Point3, Solid } from "./kernel.js";
+import type { GeometryKernel, Mesh, Point2, Point3, Region2D, Solid } from "./kernel.js";
 import type { Derived, FontSource, PartDefinition, ResolvedParams } from "./part.js";
 import type { KitOptions } from "./index.js";
 import type { LimbFacts } from "./oracle.js";
@@ -794,6 +794,21 @@ export interface MeasureReport {
    */
   probes?: Record<string, unknown>;
   /**
+   * The flat shapes the profile probes returned, as drawing data: present only when the
+   * run passed `profileSheets: true` and a probe returned a Shape2D (or a plain object
+   * holding some). At most 2 sheets; the probes past them are named in
+   * `profileDrawingsSkipped`. The `inspect` job never ships these: it draws them
+   * (`profileDrawings`) instead.
+   */
+  profileSheets?: ProfileSheet[];
+  /** Present with `profileSheets` (or `profileDrawings`): drawn probes that were left out. */
+  profileDrawingsSkipped?: string[];
+  /**
+   * The `inspect` job's drawings of `profileSheets`, present only when the job was sent
+   * `profileDrawings: true` and a probe returned a shape. Never set by `measure()` itself.
+   */
+  profileDrawings?: ProfileDrawing[];
+  /**
    * Pose-mode handles shown in this view, in declaration order, at the measured params;
    * absent when the part declares none.
    */
@@ -903,8 +918,38 @@ export function measure(
      * only a caller that prints it (the CLI's `measure` verb) asks.
      */
     previewHandles?: boolean;
+    /**
+     * Also keep the shapes profile probes return as drawing data, `profileSheets`
+     * (default false). Measuring their pairs shares a 1500 ms budget per call, on `now`.
+     */
+    profileSheets?: boolean;
   },
 ): MeasureReport;
+
+// --- profile sheets and their drawings -----------------------------------------
+
+/** One profile probe's flat shapes as plain drawing data (`measure`'s `profileSheets`). */
+export interface ProfileSheet {
+  probe: string;
+  /** The first six non-empty shapes, keyed by the probe value's keys (a lone shape by the probe's name). */
+  shapes: { key: string; regions: Region2D[]; corners: Point2[] }[];
+  /** One per measured pair: the distance and the closest points `pa` (on `a`) and `pb` (on `b`). */
+  gaps: { a: string; b: string; distance: number; pa: Point2; pb: Point2; overlap: boolean }[];
+  /** The area each overlapping pair shares. */
+  overlaps: { a: string; b: string; regions: Region2D[] }[];
+  /** The pairs the time budget or a failed measurement left out; absent when there are none. */
+  unmeasured?: { a: string; b: string }[];
+  bbox: { min: Point2; max: Point2 };
+}
+
+/** A profile sheet drawn: `image` is a `data:image/png;base64,` URL. */
+export interface ProfileDrawing { probe: string; image: string }
+
+/**
+ * Draw profile sheets as square PNGs, `size` pixels a side (default 1024; a drawing whose
+ * data URL would pass 200,000 characters is drawn smaller, down to 256).
+ */
+export function drawProfileSheets(sheets: ProfileSheet[], opts?: { size?: number }): Promise<ProfileDrawing[]>;
 
 // --- verify -----------------------------------------------------------------
 

@@ -44,6 +44,26 @@ const loadInspect = () => Promise.all([
   import("./oracle/changes.js"),
 ]);
 
+// The profile drawer loads the same way, on the first inspect that asks for drawings
+// (`profileDrawings: true`): an inspect without the option never pays for it.
+const loadProfileDraw = () => import("./oracle/profile-draw/index.js");
+
+// `profileDrawings: true` on an inspect: measure() captured the profile probes as sheets
+// (`profileSheets`); draw them and ship the drawings in their place, in the measure block
+// beside `profileDrawingsSkipped`. The raw sheets never leave the worker. A drawing failure
+// costs only the drawings: the report ships without `profileDrawings`, every sheet's probe
+// named in `profileDrawingsSkipped`.
+async function attachProfileDrawings(report) {
+  const { profileSheets, ...rest } = report.measure;
+  if (!profileSheets) return;
+  try {
+    const { drawProfileSheets } = await loadProfileDraw();
+    report.measure = { ...rest, profileDrawings: await drawProfileSheets(profileSheets) };
+  } catch {
+    report.measure = { ...rest, profileDrawingsSkipped: [...(rest.profileDrawingsSkipped ?? []), ...profileSheets.map((s) => s.probe)] };
+  }
+}
+
 // The change tracker's baseline lives for the worker's lifetime (a tab, a headless
 // pool member) — one per worker, not per job, so an `inspect` can diff against the
 // PREVIOUS one under the same `changesKey`. Created lazily on first use so a
@@ -742,6 +762,9 @@ async function runJob(kernel, part, msg, post, opts, retryable) {
       // unrecognized value must never quietly buy less checking than the caller
       // asked for.
       const quick = msg.checks === "quick";
+      // Profile drawings are opt-in, and only the literal `true` asks: without it measure()
+      // captures no sheets and the report is exactly what it always was.
+      const drawProfiles = msg.profileDrawings === true;
       // The report's deadline counts from here (the inspect's start). Change tracking
       // and the sweeps share it, in that order: measure() calls beforeSweeps (below)
       // before it sweeps, the diffs run there, and the sweeps get only what is left —
@@ -775,7 +798,8 @@ async function runJob(kernel, part, msg, post, opts, retryable) {
       const measured = measure(kernel, part, view, msg.params ?? {},
         // A quick lap does not sweep (verify withholds a declared sweep gate there).
         { minWall: !quick, gaps: !quick, sweeps: !quick, deadline: inspectStart + REPORT_SHARE_MS, built, reads,
-          beforeSweeps: finishChanges, ...(tracking ? { memo: changeTracker.memo } : {}) });
+          beforeSweeps: finishChanges, ...(tracking ? { memo: changeTracker.memo } : {}),
+          ...(drawProfiles ? { profileSheets: true } : {}) });
       finishChanges(measured); // a no-op once beforeSweeps has run
       const report = {
         measure: measured,
@@ -802,6 +826,7 @@ async function runJob(kernel, part, msg, post, opts, retryable) {
       // an inspect with no `matchTargets` answers on exactly the shape it always has.
       const match = await scoreMatchTargets(built, msg.matchTargets, onProgress);
       if (match) report.match = match;
+      if (drawProfiles) await attachProfileDrawings(report);
       post({ type: "report", ...report, ...changeFields }, match?.map((m) => m.delta.data.buffer) ?? []);
     } else if (opts.jobs && Object.hasOwn(opts.jobs, msg.type)) {
       await opts.jobs[msg.type](kernel, part, msg, post, { isStale: opts.isStale });

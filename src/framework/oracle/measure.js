@@ -699,7 +699,7 @@ export function measure(kernel, part, view = Object.keys(part.views)[0], params 
     : Object.keys(part.probes);
   // `opts.profileSheets === true` also keeps the flat shapes those probes returned as
   // drawing data (profile-sheets.js); otherwise no sheet work is done at all.
-  const sheets = opts.profileSheets === true && probeNames.length ? createSheetCollector(isShape2D) : null;
+  const sheets = opts.profileSheets === true && probeNames.length ? createSheetCollector(isShape2D, { now: opts.now ?? Date.now }) : null;
   const probes = probeNames.length ? evaluateProbes(kernel, part, probeNames, params, reads, sheets) : undefined;
   const sheetReport = sheets?.report() ?? null;
 

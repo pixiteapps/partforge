@@ -12,6 +12,8 @@ export {
   // measurement + verification
   measure, verify, buildView,
   type MeasureReport, type SubPartFacts, type SheetFacts, type AggregateFacts, type BuiltSubPart,
+  // profile probes drawn as PNGs
+  drawProfileSheets, type ProfileSheet, type ProfileDrawing,
   type VerifyReport, type VerifyCaseResult, type VerifyCheck, type CheckStatus,
   // change tracking
   createChangeTracker,

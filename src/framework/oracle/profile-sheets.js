@@ -7,7 +7,18 @@
 //   { probe, shapes: [{ key, regions, corners: [x,y][] }],
 //     gaps: [{ a, b, distance, pa, pb, overlap }],   // one per pair of shapes
 //     overlaps: [{ a, b, regions }],                 // the area a pair shares
+//     unmeasured: [{ a, b }],                        // absent when every pair was measured
 //     bbox: { min: [x,y], max: [x,y] } }
+//
+// A sheet keeps the first MAX_SHEET_SHAPES NON-EMPTY shapes, in the probe value's own key
+// order: an empty shape is dropped before the cap is applied, so it never takes a slot.
+//
+// Measuring the pairs (up to 15 distanceTo calls a sheet, plus an intersect for each
+// overlapping pair) shares one budget, PROFILE_SHEET_BUDGET_MS, across every sheet of one
+// measure() call, charged for the pair measurements alone and read on the call's own clock
+// (measure's `now`, as the sheet checks' SHEET_CHECK_BUDGET_MS is). Once it is spent, the
+// remaining pairs are not measured: they are listed in `unmeasured`, as is a pair whose
+// measurement throws or reads no finite distance, so a pair is never silently missing.
 //
 // `a`/`b` in gaps and overlaps are shape keys; `pa`/`pb` the closest points on them
 // (Shape2D.distanceTo's a/b, which profileDistance computes). A lone Shape2D is keyed by
@@ -19,6 +30,7 @@
 
 export const MAX_PROFILE_SHEETS = 2;
 export const MAX_SHEET_SHAPES = 6;
+export const PROFILE_SHEET_BUDGET_MS = 1500;
 
 const isPlainObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v)
   && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
@@ -35,7 +47,7 @@ function drawableEntries(name, value, isShape2D) {
 const isEmptyShape = (shape) => (typeof shape.isEmpty === "function" ? shape.isEmpty() : shape.toContours().length === 0);
 
 // The gap between two shapes (rounded by distanceTo) and, when they overlap, the area
-// they share. Null when the pair cannot be measured.
+// they share. Null when the pair cannot be measured; a throw is the caller's to catch.
 function pairFacts(A, B) {
   const r = A.shape.distanceTo(B.shape);
   if (!Number.isFinite(r?.distance)) return null;
@@ -45,17 +57,22 @@ function pairFacts(A, B) {
 }
 
 // One sheet from the drawable entries, or null when every shape is empty. Shapes past
-// MAX_SHEET_SHAPES are dropped; an empty shape is left out of the sheet.
-function buildSheet(name, entries) {
+// MAX_SHEET_SHAPES are dropped; an empty shape is left out of the sheet. `budget` is the
+// collector's `{ left, now }`, charged here for each pair measured.
+function buildSheet(name, entries, budget) {
   const kept = entries.filter(([, shape]) => !isEmptyShape(shape)).slice(0, MAX_SHEET_SHAPES);
   if (kept.length === 0) return null;
   const read = kept.map(([key, shape]) => ({ key, shape }));
-  const gaps = [], overlaps = [];
+  const gaps = [], overlaps = [], unmeasured = [];
   for (let i = 0; i < read.length; i++) {
     for (let j = i + 1; j < read.length; j++) {
       let facts = null;
-      try { facts = pairFacts(read[i], read[j]); } catch { /* a pair that cannot be measured has no gap */ }
-      if (!facts) continue;
+      if (budget.left > 0) {
+        const start = budget.now();
+        try { facts = pairFacts(read[i], read[j]); } catch { /* listed as unmeasured below */ }
+        budget.left -= budget.now() - start;
+      }
+      if (!facts) { unmeasured.push({ a: read[i].key, b: read[j].key }); continue; }
       gaps.push(facts.gap);
       if (facts.overlap) overlaps.push(facts.overlap);
     }
@@ -68,15 +85,17 @@ function buildSheet(name, entries) {
   const shapes = kept.map(([key, shape]) => ({
     key, regions: shape.toContours(), corners: shape.corners().map((c) => [c.point[0], c.point[1]]),
   }));
-  return { probe: name, shapes, gaps, overlaps, bbox };
+  return { probe: name, shapes, gaps, overlaps, ...(unmeasured.length ? { unmeasured } : {}), bbox };
 }
 
 // Collects sheets in probe order as evaluateProbes hands it each probe's raw value.
 // `report()` is null when no probe was a drawing, else both keys: a probe past
 // MAX_PROFILE_SHEETS, one whose shapes are all empty, or one that could not be read is
-// named in `profileDrawingsSkipped`. Never throws.
-export function createSheetCollector(isShape2D) {
+// named in `profileDrawingsSkipped`. Never throws. `now` is measure()'s clock (default
+// Date.now); the pair budget runs on it.
+export function createSheetCollector(isShape2D, { now = Date.now } = {}) {
   const sheets = [], skipped = [];
+  const budget = { left: PROFILE_SHEET_BUDGET_MS, now };
   let seen = false;
   return {
     add(name, value) {
@@ -86,7 +105,7 @@ export function createSheetCollector(isShape2D) {
       seen = true;
       if (sheets.length >= MAX_PROFILE_SHEETS) { skipped.push(name); return; }
       let sheet = null;
-      try { sheet = buildSheet(name, entries); } catch { /* left undrawn, and named */ }
+      try { sheet = buildSheet(name, entries, budget); } catch { /* left undrawn, and named */ }
       if (sheet) sheets.push(sheet); else skipped.push(name);
     },
     report() {

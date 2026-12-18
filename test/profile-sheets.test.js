@@ -3,7 +3,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { bootManifoldKernel } from "../src/testing/manifold.js";
 import { measure } from "../src/framework/oracle/measure.js";
-import { MAX_PROFILE_SHEETS, MAX_SHEET_SHAPES } from "../src/framework/oracle/profile-sheets.js";
+import { MAX_PROFILE_SHEETS, MAX_SHEET_SHAPES, PROFILE_SHEET_BUDGET_MS, createSheetCollector } from "../src/framework/oracle/profile-sheets.js";
 
 let kernel;
 beforeAll(async () => { kernel = await bootManifoldKernel(); });
@@ -126,5 +126,65 @@ describe("profile sheets", () => {
     }), undefined, {}, ON);
     expect(m).not.toHaveProperty("profileSheets");
     expect(m).not.toHaveProperty("profileDrawingsSkipped");
+  });
+});
+
+// Sheet capture's time budget: PROFILE_SHEET_BUDGET_MS across one measure() call, on the
+// call's own clock (`measure(..., { now })`), charged for the pair measurements alone.
+describe("profile sheet budget", () => {
+  const three = (k) => ({ a: k.shape2d(sq(0, 0, 4)), b: k.shape2d(sq(5, 0, 4)), c: k.shape2d(sq(10, 0, 4)) });
+  // A clock that moves `step` ms every time it is read.
+  const jumping = (step) => { let t = 0; return () => (t += step); };
+
+  it("is 1500 ms", () => { expect(PROFILE_SHEET_BUDGET_MS).toBe(1500); });
+
+  it("measures every pair on a stopped clock, with no unmeasured key", () => {
+    const m = measure(kernel, partWith({ arms: three }), undefined, {}, { ...ON, now: () => 0 });
+    expect(m.profileSheets[0].gaps).toHaveLength(3);
+    expect(m.profileSheets[0]).not.toHaveProperty("unmeasured");
+  });
+
+  it("stops measuring pairs once the clock passes the budget, and lists the rest", () => {
+    const m = measure(kernel, partWith({ arms: three }), undefined, {}, { ...ON, now: jumping(2000) });
+    const s = m.profileSheets[0];
+    expect(s.gaps.map((g) => [g.a, g.b])).toEqual([["a", "b"]]);
+    expect(s.unmeasured).toEqual([{ a: "a", b: "c" }, { a: "b", b: "c" }]);
+    expect(s.shapes.map((x) => x.key)).toEqual(["a", "b", "c"]);
+  });
+
+  it("shares one budget across the sheets of one call", () => {
+    const m = measure(kernel, partWith({ first: three, second: three }), undefined, {}, { ...ON, now: jumping(1000) });
+    expect(m.profileSheets[0].gaps).toHaveLength(2);
+    expect(m.profileSheets[0].unmeasured).toEqual([{ a: "b", b: "c" }]);
+    expect(m.profileSheets[1].gaps).toEqual([]);
+    expect(m.profileSheets[1].unmeasured).toHaveLength(3);
+  });
+
+  // A stand-in Shape2D: enough surface for the collector, with a distanceTo that can fail.
+  const fake = (x, { throws = false } = {}) => ({
+    toContours: () => [{ outer: { start: [x, 0], segments: [{ to: [x + 1, 0] }, { to: [x + 1, 1] }, { to: [x, 0] }] }, holes: [] }],
+    area: () => 0.5, isEmpty: () => false,
+    boundingBox: () => ({ min: [x, 0], max: [x + 1, 1] }),
+    corners: () => [],
+    distanceTo: (o) => {
+      if (throws || o.throws) throw new Error("Shape2D: distanceTo boom");
+      return { distance: 1, a: [x + 1, 0], b: [x + 2, 0], overlap: false };
+    },
+    throws,
+  });
+  const isShape = (v) => typeof v?.toContours === "function";
+
+  it("lists a pair whose distanceTo throws as unmeasured", () => {
+    const c = createSheetCollector(isShape, { now: () => 0 });
+    c.add("p", { a: fake(0), b: fake(2), bad: fake(4, { throws: true }) });
+    const s = c.report().profileSheets[0];
+    expect(s.gaps.map((g) => [g.a, g.b])).toEqual([["a", "b"]]);
+    expect(s.unmeasured).toEqual([{ a: "a", b: "bad" }, { a: "b", b: "bad" }]);
+  });
+
+  it("runs on Date.now when no clock is given", () => {
+    const c = createSheetCollector(isShape);
+    c.add("p", { a: fake(0), b: fake(2) });
+    expect(c.report().profileSheets[0].gaps).toHaveLength(1);
   });
 });

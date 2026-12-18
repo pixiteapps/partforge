@@ -1,0 +1,178 @@
+// The profile drawer (oracle/profile-draw/): a profile sheet from measure(..., { profileSheets })
+// drawn as a PNG an agent can look at, and the `inspect` job's `profileDrawings` option.
+import { beforeAll, describe, expect, it } from "vitest";
+import { PNG } from "pngjs";
+import { bootManifoldKernel } from "../src/testing/manifold.js";
+import { handle } from "../src/framework/jobs.js";
+import { measure } from "../src/framework/oracle/measure.js";
+import { pathProfile } from "../src/framework/geometry/polygon.js";
+import { encodePng } from "../src/framework/oracle/profile-draw/png.js";
+import { drawProfileSheets } from "../src/framework/oracle/profile-draw/index.js";
+import { drawProfileSheets as fromEntry } from "../src/oracle.js";
+
+const decode = (dataUrl) => PNG.sync.read(Buffer.from(dataUrl.split(",")[1], "base64"));
+const px = (img, x, y) => [...img.data.subarray((y * img.width + x) * 4, (y * img.width + x) * 4 + 3)];
+
+const square = (x, y, w) => ({
+  outer: { start: [x, y], segments: [{ to: [x + w, y] }, { to: [x + w, y + w] }, { to: [x, y + w] }, { to: [x, y] }] },
+  holes: [],
+});
+const cornersOf = (x, y, w) => [[x, y], [x + w, y], [x + w, y + w], [x, y + w]];
+const oneSquareSheet = {
+  probe: "plate",
+  shapes: [{ key: "plate", regions: [square(0, 0, 10)], corners: cornersOf(0, 0, 10) }],
+  gaps: [], overlaps: [],
+  bbox: { min: [0, 0], max: [10, 10] },
+};
+// Two 10 mm squares sharing a 4 x 10 mm strip, [6, 10] x [0, 10].
+const overlapSheet = {
+  probe: "arms",
+  shapes: [
+    { key: "a", regions: [square(0, 0, 10)], corners: cornersOf(0, 0, 10) },
+    { key: "b", regions: [square(6, 0, 10)], corners: cornersOf(6, 0, 10) },
+  ],
+  gaps: [{ a: "a", b: "b", distance: 0, pa: [8, 5], pb: [8, 5], overlap: true }],
+  overlaps: [{ a: "a", b: "b", regions: [{ outer: { start: [6, 0], segments: [{ to: [10, 0] }, { to: [10, 10] }, { to: [6, 10] }, { to: [6, 0] }] }, holes: [] }] }],
+  bbox: { min: [0, 0], max: [16, 10] },
+};
+
+let kernel;
+beforeAll(async () => { kernel = await bootManifoldKernel(); });
+
+const partWith = (probes) => ({
+  meta: { title: "t", units: "mm" }, parameters: [], defaults: {},
+  parts: { a: { label: "A", views: { v: true }, build: (k) => k.box({ size: [1, 1, 1] }) } },
+  views: { v: { label: "V" } },
+  probes,
+});
+const sheetsOf = (probes) => measure(kernel, partWith(probes), undefined, {}, { profileSheets: true }).profileSheets;
+// 900 degrees of Archimedean spiral, stroked 0.4 mm wide.
+const spiral = (k) => k.shape2d(pathProfile([2, 0]).spiralTo([0, 0], { sweep: 900, pitch: 1.2 }).stroke(0.4));
+
+describe("encodePng", () => {
+  it("round-trips through pngjs", async () => {
+    const rgba = new Uint8Array(4 * 4 * 4).fill(255); rgba.set([255, 0, 0, 255], 0);
+    const img = PNG.sync.read(Buffer.from(await encodePng(rgba, 4, 4)));
+    expect([img.width, img.height]).toEqual([4, 4]);
+    expect(px(img, 0, 0)).toEqual([255, 0, 0]);
+    expect(px(img, 3, 3)).toEqual([255, 255, 255]);
+  });
+  it("keeps alpha when a pixel is not opaque", async () => {
+    const rgba = new Uint8Array(2 * 1 * 4).fill(255); rgba.set([0, 128, 255, 64], 4);
+    const img = PNG.sync.read(Buffer.from(await encodePng(rgba, 2, 1)));
+    expect([...img.data]).toEqual([255, 255, 255, 255, 0, 128, 255, 64]);
+  });
+});
+
+describe("drawProfileSheets", () => {
+  it("is the oracle entry's export", () => { expect(fromEntry).toBe(drawProfileSheets); });
+
+  it("draws one 1024 px PNG per sheet, named by probe", async () => {
+    const out = await drawProfileSheets([oneSquareSheet]);
+    expect(out).toHaveLength(1);
+    expect(out[0].probe).toBe("plate");
+    expect(out[0].image.startsWith("data:image/png;base64,")).toBe(true);
+    const img = decode(out[0].image);
+    expect([img.width, img.height]).toEqual([1024, 1024]);
+  });
+
+  it("takes a size", async () => {
+    const img = decode((await drawProfileSheets([oneSquareSheet], { size: 256 }))[0].image);
+    expect([img.width, img.height]).toEqual([256, 256]);
+  });
+
+  it("tints the inside of a shape and leaves the outside white", async () => {
+    const img = decode((await drawProfileSheets([oneSquareSheet]))[0].image);
+    const inside = px(img, 530, 480); // clear of the grid lines, the dots and the labels
+    expect(inside[2]).toBeGreaterThan(inside[0]);
+    expect(px(img, 6, 6)).toEqual([255, 255, 255]);
+  });
+
+  it("paints an overlap red", async () => {
+    const img = decode((await drawProfileSheets([overlapSheet]))[0].image);
+    // The view fits [0,16] x [0,10] with a 6 % margin: scale 0.88 * 1024 / 16, centred.
+    const s = (0.88 * 1024) / 16;
+    const x = Math.round(512 + (8 - 8) * s) + 3, y = Math.round(512 - (5 - 5) * s) + 3;
+    expect(px(img, x, y)).toEqual([220, 38, 38]);
+  });
+
+  it("draws a gap as a red line with its distance beside it", async () => {
+    const gapSheet = {
+      probe: "pair",
+      shapes: [
+        { key: "a", regions: [square(0, 0, 10)], corners: cornersOf(0, 0, 10) },
+        { key: "b", regions: [square(14, 0, 10)], corners: cornersOf(14, 0, 10) },
+      ],
+      gaps: [{ a: "a", b: "b", distance: 4, pa: [10, 5], pb: [14, 5], overlap: false }],
+      overlaps: [], bbox: { min: [0, 0], max: [24, 10] },
+    };
+    const img = decode((await drawProfileSheets([gapSheet]))[0].image);
+    // The gap line runs along y = 5 mm, the image's middle row, from x = 10 to 14 mm.
+    const s = (0.88 * 1024) / 24, x = Math.round(512 + (12 - 12) * s);
+    expect(px(img, x, 512)).toEqual([220, 38, 38]);
+    const plain = { ...gapSheet, gaps: [] };
+    expect((await drawProfileSheets([plain]))[0].image).not.toBe((await drawProfileSheets([gapSheet]))[0].image);
+  });
+
+  it("captions pairs it could not measure", async () => {
+    const plain = { ...overlapSheet, gaps: [], overlaps: [] };
+    const withUnmeasured = { ...plain, unmeasured: [{ a: "a", b: "b" }] };
+    const [a, b] = await Promise.all([drawProfileSheets([plain]), drawProfileSheets([withUnmeasured])]);
+    expect(a[0].image).not.toBe(b[0].image);
+  });
+
+  it("is deterministic", async () => {
+    const [a, b] = await Promise.all([drawProfileSheets([overlapSheet]), drawProfileSheets([overlapSheet])]);
+    expect(a[0].image).toBe(b[0].image);
+  });
+
+  it("stays under 200,000 characters for a dense sheet", async () => {
+    const sheets = sheetsOf({ coil: spiral });
+    const out = await drawProfileSheets(sheets);
+    expect(out[0].probe).toBe("coil");
+    expect(out[0].image.length).toBeLessThan(200_000);
+  });
+
+  it("draws a sheet too dense for 200,000 characters smaller, rather than not at all", async () => {
+    // Six tight 12-turn coils, 0.12 mm wide: at 1024 px the PNG runs past the cap.
+    const coil = (k, i) => {
+      const c = [(i % 3) * 9, Math.floor(i / 3) * 9];
+      return k.shape2d(pathProfile([c[0] + 0.5, c[1]]).spiralTo(c, { sweep: 4320 + 60 * i, pitch: 0.3 }).stroke(0.12));
+    };
+    const sheets = sheetsOf({ coils: (k) => Object.fromEntries([0, 1, 2, 3, 4, 5].map((i) => [`c${i}`, coil(k, i)])) });
+    const out = await drawProfileSheets(sheets);
+    expect(out[0].image.length).toBeLessThan(200_000);
+    const img = decode(out[0].image);
+    expect(img.width).toBe(img.height);
+    expect(img.width).toBeLessThan(1024);
+    expect(img.width).toBeGreaterThanOrEqual(256);
+  });
+
+  it("returns [] for no sheets", async () => { expect(await drawProfileSheets([])).toEqual([]); });
+});
+
+describe("inspect job profileDrawings", () => {
+  const part = partWith({ plate: (k) => k.shape2d([[0, 0], [10, 0], [10, 10], [0, 10]]) });
+  const run = async (extra) => {
+    const posts = [];
+    await handle(kernel, part, { type: "inspect", view: "v", params: {}, ...extra }, (m) => posts.push(m));
+    const report = posts.find((m) => m.type === "report");
+    expect(report, JSON.stringify(posts.find((m) => m.type === "error"))).toBeTruthy();
+    return report;
+  };
+
+  it("draws the profile probes and never ships the raw sheets", async () => {
+    const r = await run({ profileDrawings: true });
+    expect(r.measure.profileDrawings.map((d) => d.probe)).toEqual(["plate"]);
+    expect(r.measure.profileDrawings[0].image.startsWith("data:image/png;base64,")).toBe(true);
+    expect(r.measure.profileDrawingsSkipped).toEqual([]);
+    expect(JSON.stringify(r)).not.toContain("profileSheets");
+  });
+
+  it("adds neither key without the option", async () => {
+    const r = await run({});
+    expect(r.measure).not.toHaveProperty("profileDrawings");
+    expect(r.measure).not.toHaveProperty("profileDrawingsSkipped");
+    expect(JSON.stringify(r)).not.toContain("profileSheets");
+  });
+});
