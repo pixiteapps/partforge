@@ -87,6 +87,7 @@ function makeProbe(onCall, onQuery = () => {}) {
       index: i, position: i, point: [...square[i]], interiorAngleDeg: 90, convex: true, segTypes: ["line", "line"],
     })),
     contains: () => false,
+    distanceTo: () => ({ distance: 1, a: [0, 0], b: [1, 0], overlap: false }),
     regions: () => [shape2d],
   };
   const kernelQueries = {
