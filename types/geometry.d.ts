@@ -149,12 +149,17 @@ export interface PathProfileBuilder {
   /** Close the contour and return it. Needs at least one segment. */
   close(): ArcContour;
   /**
-   * The path as an open centre line `width` mm wide (constant width; > 0, finite),
-   * returned as its finished filled outline: ONE region (`holes` is `[]` when there are
-   * none; a path that closes on itself encloses one). Arcs stay arcs. Caps default to
-   * "round", joins to "round". Needs at least one segment.
+   * The path as an open centre line `width` mm wide (> 0, finite), returned as its
+   * finished filled outline: ONE region (`holes` is `[]` when there are none; a path that
+   * closes on itself encloses one). Arcs stay arcs. Caps default to "round", joins to
+   * "round". Needs at least one segment.
+   *
+   * `width` may instead be a list of `[t, width]` stops (at least two, `t` from 0 to 1
+   * along the path's length, strictly increasing): the width eases smoothly between stops
+   * and is constant outside them, and each cap takes its own end's width. A variable-width
+   * outline is not exact arcs: its edges are cubics within 0.001 mm of the true offset.
    */
-  stroke(width: number, opts?: { cap?: "round" | "butt" | "square"; join?: "round" | "sharp" | "chamfer" }): ContourRegion;
+  stroke(width: number | [number, number][], opts?: { cap?: "round" | "butt" | "square"; join?: "round" | "sharp" | "chamfer" }): ContourRegion;
 }
 
 /**

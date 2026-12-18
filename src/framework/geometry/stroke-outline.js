@@ -16,6 +16,7 @@ import { resolveOffsetWinding, CHAIN_INCOMPLETE_MESSAGE } from "./contour-windin
 import { SMOOTH_JOINT_DEG, segTangent } from "./contour-ops.js";
 import { closeContourGap, reverseContour } from "./profile.js";
 import { resolveCurveFill } from "./curve-fill.js";
+import { taperedStrokeRegions } from "./stroke-taper.js";
 
 const JOIN_EPS = 1e-6;
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1]];
@@ -31,8 +32,8 @@ const rightOf = ([x, y]) => [y, -x];        // matches contour-offset.js:31 exac
 const CORNERS = { miter: "sharp", round: "round", bevel: "chamfer" };
 
 // Each segment's start point, with zero-length lines dropped (no direction, so
-// no offset).
-function chainParts(contour) {
+// no offset). Shared with stroke-taper.js.
+export function chainParts(contour) {
   const segs = [], froms = [];
   let p = contour.start;
   for (const s of contour.segments) {
@@ -73,8 +74,9 @@ function offsetOpenChain(contour, delta, corners) {
 
 // Bridge to `to` around the path endpoint `tip`, where `tangent` points OUT of
 // the path at that end and `hw` is the half stroke width. The current position
-// on entry is tip + hw*rightOf(tangent).
-function capSegments(tip, tangent, hw, linecap, to) {
+// on entry is tip + hw*rightOf(tangent). Shared with stroke-taper.js, which passes each
+// end's own half width.
+export function capSegments(tip, tangent, hw, linecap, to) {
   if (linecap === "round") return [{ via: add(tip, scl(tangent, hw)), to }];
   if (linecap === "square") {
     const ext = scl(tangent, hw), n = scl(rightOf(tangent), hw);
@@ -132,9 +134,11 @@ export function outlineStroke(contour, closed, style) {
 
 // An open path { start, segments } stroked with { width, cap, join } → its filled area as
 // [{ outer, holes }] (pathProfile(...).stroke() picks the region). Always an open path
-// with two caps, even when its end meets its start. Never throws for a width
-// the path cannot take; a path with no length fills nothing ([]). The join vocabulary is
-// already contour-offset.js's `corners` ("round" | "sharp" | "chamfer").
+// with two caps, even when its end meets its start. Does not throw on fold-over (a width
+// past a curve's radius) or self-crossing — other engine errors still propagate; a path
+// with no length fills nothing ([]). The join vocabulary is already contour-offset.js's
+// `corners` ("round" | "sharp" | "chamfer"). A `width` that is a list of [t, w] stops goes
+// to stroke-taper.js's taperedStrokeRegions instead.
 //
 // Resolved curve-natively so arcs stay arcs (true circles on OCCT): a ring that does not
 // cross itself IS the answer; one that does goes through the offset engine's winding
@@ -142,6 +146,7 @@ export function outlineStroke(contour, closed, style) {
 // where the path overlaps itself the winding is 2 and stays filled). Only an arrangement
 // that resolver cannot close falls back to paper's nonzero fill, which returns cubics.
 export function strokeRegions(contour, { width, cap, join }) {
+  if (Array.isArray(width)) return taperedStrokeRegions(contour, { width, cap, join });
   const ring = openStrokeRing(contour, width / 2, join, cap);
   if (!ring) return [];
   const raw = [{ outer: closeContourGap(ring), holes: [] }];

@@ -66,11 +66,18 @@ describe("pathProfile.stroke (constant width)", () => {
   });
 
   // Beyond the brief's list.
-  it("refuses a non-finite or array width (variable width is not here yet)", () => {
+  it("refuses a non-finite or non-number width", () => {
     const b = () => pathProfile([0, 0]).lineTo([10, 0]);
     expect(() => b().stroke(Infinity)).toThrow(/pathProfile: stroke width must be > 0 and finite/);
     expect(() => b().stroke(NaN)).toThrow(/pathProfile: stroke width must be > 0 and finite/);
-    expect(() => b().stroke([[0, 1], [1, 2]])).toThrow(/pathProfile: stroke width must be > 0 and finite/);
+    expect(() => b().stroke("2")).toThrow(/pathProfile: stroke width must be > 0 and finite/);
+  });
+  it("refuses options that are not an object", () => {
+    const b = () => pathProfile([0, 0]).lineTo([10, 0]);
+    expect(() => b().stroke(2, "butt")).toThrow("pathProfile: stroke options must be an object");
+    expect(() => b().stroke(2, 3)).toThrow("pathProfile: stroke options must be an object");
+    expect(() => b().stroke(2, ["butt"])).toThrow("pathProfile: stroke options must be an object");
+    expect(() => b().stroke(2, null)).not.toThrow();
   });
   it("chaining after stroke() does not change the stroke", () => {
     const b = pathProfile([0, 0]).lineTo([10, 0]);
@@ -85,6 +92,10 @@ describe("pathProfile.stroke (constant width)", () => {
   it("goes straight into the existing profile functions", () => {
     const st = pathProfile([0, 0]).lineTo([10, 0]).stroke(2, { cap: "butt" });
     expect(() => filletProfile(st, 0.2)).not.toThrow();
+    // Rounding the four 90 degree corners by 0.2 removes 4 * (1 - pi/4) * 0.04 = 0.034.
+    const filleted = profileArea(filletProfile(st, 0.2));
+    expect(filleted).toBeLessThan(20);
+    expect(filleted).toBeGreaterThan(19.5);
     expect(profileArea(st)).toBeCloseTo(20, 6);
     expect(k.shape2d(st).offset(0.1).area()).toBeGreaterThan(k.shape2d(st).area());
   });

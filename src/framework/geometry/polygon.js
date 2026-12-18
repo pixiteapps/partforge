@@ -372,12 +372,27 @@ export function pathProfile(start) {
     // as its finished filled outline — ONE region { outer, holes } (holes [] when none),
     // usable anywhere a profile is (k.shape2d, k.extrude, the *Profile helpers). A path
     // whose end meets its start is still stroked as an open path with two caps; a path that
-    // closes on itself encloses a hole.
+    // closes on itself encloses a hole. `width` may instead be a list of [t, width] stops,
+    // t running 0 to 1 along the path's length: the width eases smoothly between stops and
+    // is constant outside them. A variable-width outline is cubics within OFFSET_TOL of the
+    // true offset, never exact arcs.
     stroke(width, opts) {
       if (segments.length < 1) throw new Error("pathProfile: need ≥1 segment before stroke()");
-      if (typeof width !== "number" || !(width > 0) || !Number.isFinite(width))
-        throw new Error("pathProfile: stroke width must be > 0 and finite");
+      const badWidth = (w) => typeof w !== "number" || !(w > 0) || !Number.isFinite(w);
+      if (Array.isArray(width)) {
+        if (width.length < 2) throw new Error("pathProfile: stroke needs at least two width stops");
+        let prev = -Infinity;
+        for (const stop of width) {
+          if (!Array.isArray(stop) || stop.length !== 2) throw new Error("pathProfile: stroke stop must be a [t, width] pair");
+          const [t, w] = stop;
+          if (typeof t !== "number" || !(t >= 0 && t <= 1)) throw new Error("pathProfile: stroke stop positions must be within 0 to 1");
+          if (!(t > prev)) throw new Error("pathProfile: stroke stop positions must increase");
+          if (badWidth(w)) throw new Error("pathProfile: stroke width must be > 0 and finite");
+          prev = t;
+        }
+      } else if (badWidth(width)) throw new Error("pathProfile: stroke width must be > 0 and finite");
       opts = opts ?? {};
+      if (typeof opts !== "object" || Array.isArray(opts)) throw new Error("pathProfile: stroke options must be an object");
       for (const key of Object.keys(opts))
         if (key !== "cap" && key !== "join") throw new Error(`pathProfile: stroke has unknown key ${JSON.stringify(key)} — the keys are cap, join`);
       const { cap = "round", join = "round" } = opts;
