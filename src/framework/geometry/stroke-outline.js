@@ -11,37 +11,17 @@
 //           one closed ring.
 //
 // Pure leaf: DOM-free, node:-free.
-import { _joinSegs, _offsetContour, _offsetSegment, validateRawOffset } from "./contour-offset.js";
+import { _offsetContour, _offsetSegment, validateRawOffset } from "./contour-offset.js";
 import { resolveOffsetWinding, CHAIN_INCOMPLETE_MESSAGE } from "./contour-winding.js";
-import { SMOOTH_JOINT_DEG, segTangent } from "./contour-ops.js";
+import { segTangent } from "./contour-ops.js";
 import { closeContourGap, reverseContour } from "./profile.js";
 import { resolveCurveFill } from "./curve-fill.js";
 import { taperedStrokeRegions } from "./stroke-taper.js";
-
-const JOIN_EPS = 1e-6;
-const sub = (a, b) => [a[0] - b[0], a[1] - b[1]];
-const add = (a, b) => [a[0] + b[0], a[1] + b[1]];
-const scl = (v, s) => [v[0] * s, v[1] * s];
-const cross = (a, b) => a[0] * b[1] - a[1] * b[0];
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
-const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-const rightOf = ([x, y]) => [y, -x];        // matches contour-offset.js:31 exactly
+import { chainParts, capSegments, vertexJoin } from "./stroke-join.js";
 
 // SVG's linejoin vocabulary is contour-offset.js's `corners` vocabulary under
 // different names.
 const CORNERS = { miter: "sharp", round: "round", bevel: "chamfer" };
-
-// Each segment's start point, with zero-length lines dropped (no direction, so
-// no offset). Shared with stroke-taper.js.
-export function chainParts(contour) {
-  const segs = [], froms = [];
-  let p = contour.start;
-  for (const s of contour.segments) {
-    if (s.c1 || s.via || dist(p, s.to) > 1e-9) { segs.push(s); froms.push(p); }
-    p = s.to;
-  }
-  return { segs, froms, end: p };
-}
 
 // Offset an OPEN chain, joining at interior vertices only. Mirrors
 // _offsetContour's join decision (gap side gets a join, overlap side gets a
@@ -53,36 +33,11 @@ function offsetOpenChain(contour, delta, corners) {
   const pieces = segs.map((s, i) => _offsetSegment(froms[i], s, delta));
   const out = [];
   for (let i = 0; i < pieces.length; i++) {
-    if (i > 0) {
-      const aEnd = pieces[i - 1].segments.at(-1).to, bStart = pieces[i].start;
-      const inTan = segTangent(froms[i - 1], segs[i - 1], false);
-      const outTan = segTangent(froms[i], segs[i], true);
-      const turn = cross(inTan, outTan);
-      const turnDeg = (Math.atan2(Math.abs(turn), Math.max(-1, Math.min(1, dot(inTan, outTan)))) * 180) / Math.PI;
-      if (dist(aEnd, bStart) > JOIN_EPS && turnDeg >= SMOOTH_JOINT_DEG) {
-        // turn === 0 with a large turnDeg is an exact 180 degree reversal — the
-        // same ambiguity _offsetContour calls out; treat it as gap side so a
-        // round join is honored rather than flat-capped.
-        if (turn * delta > 0 || turn === 0) out.push(..._joinSegs(froms[i], aEnd, bStart, inTan, outTan, delta, corners));
-        else out.push({ to: [bStart[0], bStart[1]] });
-      }
-    }
+    // A smooth vertex with a gap is not bridged: the next piece starts from aEnd.
+    if (i > 0) out.push(...vertexJoin(segs, froms, i, pieces[i - 1].segments.at(-1).to, pieces[i].start, delta, corners, false));
     out.push(...pieces[i].segments);
   }
   return { start: pieces[0].start, segments: out };
-}
-
-// Bridge to `to` around the path endpoint `tip`, where `tangent` points OUT of
-// the path at that end and `hw` is the half stroke width. The current position
-// on entry is tip + hw*rightOf(tangent). Shared with stroke-taper.js, which passes each
-// end's own half width.
-export function capSegments(tip, tangent, hw, linecap, to) {
-  if (linecap === "round") return [{ via: add(tip, scl(tangent, hw)), to }];
-  if (linecap === "square") {
-    const ext = scl(tangent, hw), n = scl(rightOf(tangent), hw);
-    return [{ to: add(add(tip, n), ext) }, { to: add(sub(tip, n), ext) }, { to }];
-  }
-  return [{ to }];                                            // butt
 }
 
 // The raw outline of an OPEN path stroked at half width `hw`: the two offsets joined end

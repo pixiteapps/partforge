@@ -5,36 +5,29 @@
 // smooth function of the segment parameter τ even where the side folds over (a width
 // past the curve's radius makes a cusp in the CURVE, not in the function), so it is
 // fitted per span by cubic Hermite pieces — end points and end derivatives of q — split
-// in half until every piece is within OFFSET_TOL of q at matching parameters (an upper
-// bound on the distance to the true side). Spans break at every source segment end and
-// at every stop position, where w is only C1. A constant stop list takes this path too:
-// the outline is cubics, never exact arcs.
+// in half until every piece is within FIT_TOL (half of OFFSET_TOL) of q at matching
+// parameters. The fit is CHECKED at FIT_SAMPLES sample points per piece, not proven
+// between them: the margin under OFFSET_TOL is headroom for what the samples miss, not a
+// bound. A piece still above FIT_TOL at MAX_DEPTH subdivisions is accepted as it is.
+// Spans break at every source segment end and at every stop position, where w is only C1.
+// A constant stop list takes this path too: the outline is cubics, never exact arcs.
 //
-// The two sides, the joins at interior corners and the end caps are assembled exactly as
-// stroke-outline.js does for a constant width — the right side of the path, the end cap
+// The two sides, the joins at interior corners and the end caps are assembled as
+// stroke-outline.js does for a constant width, from the pieces in stroke-join.js — the right side of the path, the end cap
 // at the end's own width, the right side of the reversed path, the start cap — and the
 // ring is resolved with resolveCurveFill under the nonzero rule.
 //
 // Pure leaf: DOM-free, node:-free.
-import { _joinSegs } from "./contour-offset.js";
-import { SMOOTH_JOINT_DEG, segTangent, cubicAt, cubicDeriv } from "./contour-corners.js";
+import { segTangent, cubicAt, cubicDeriv } from "./contour-corners.js";
 import { OFFSET_TOL, arcGeometry, closeContourGap, reverseContour } from "./profile.js";
 import { resolveCurveFill } from "./curve-fill.js";
-import { chainParts, capSegments } from "./stroke-outline.js";
+import { sub, add, scl, dist, rightOf, chainParts, capSegments, vertexJoin } from "./stroke-join.js";
 
-const JOIN_EPS = 1e-6;
 const FIT_TOL = OFFSET_TOL / 2;               // headroom: the error is sampled, not bounded
 const FIT_SAMPLES = 16;
 const MAX_DEPTH = 14;
 const MAX_ARC_SPAN = Math.PI / 2;
 const DIFF_STEP = 1e-6;                       // in segment-parameter units
-const sub = (a, b) => [a[0] - b[0], a[1] - b[1]];
-const add = (a, b) => [a[0] + b[0], a[1] + b[1]];
-const scl = (v, s) => [v[0] * s, v[1] * s];
-const cross = (a, b) => a[0] * b[1] - a[1] * b[0];
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
-const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-const rightOf = ([x, y]) => [y, -x];        // matches stroke-outline.js and contour-offset.js
 
 // The width at path fraction t: constant before the first stop and after the last, eased
 // by smoothstep between neighbours.
@@ -148,10 +141,9 @@ function offsetTaperedSegment(from, seg, s0, total, stops, halfAt) {
   return { start: q(0), segments, length: C.length };
 }
 
-// The right-hand side of an OPEN chain, joining at interior vertices. Mirrors
-// stroke-outline.js's offsetOpenChain (gap side gets a join, overlap side a bevel the
-// winding rule then cancels), with the half width read at each vertex's own t. A
-// smooth vertex with a gap between the pieces is bridged by a line.
+// The right-hand side of an OPEN chain, joining at interior vertices by stroke-join.js's
+// vertexJoin, with the half width read at each vertex's own t. Unlike the constant-width
+// builder, a smooth vertex with a gap between the pieces is bridged by a line.
 function offsetTaperedChain(contour, stops, corners) {
   const { segs, froms } = chainParts(contour);
   if (segs.length === 0) return null;
@@ -171,15 +163,7 @@ function offsetTaperedChain(contour, stops, corners) {
     if (i > 0) {
       s0 += pieces[i - 1].length;
       const aEnd = pieces[i - 1].segments.at(-1).to, bStart = pieces[i].start;
-      const inTan = segTangent(froms[i - 1], segs[i - 1], false);
-      const outTan = segTangent(froms[i], segs[i], true);
-      const turn = cross(inTan, outTan);
-      const turnDeg = (Math.atan2(Math.abs(turn), Math.max(-1, Math.min(1, dot(inTan, outTan)))) * 180) / Math.PI;
-      if (dist(aEnd, bStart) > JOIN_EPS) {
-        if (turnDeg >= SMOOTH_JOINT_DEG && (turn > 0 || turn === 0))
-          out.push(..._joinSegs(froms[i], aEnd, bStart, inTan, outTan, halfAt(s0 / total), corners));
-        else out.push({ to: [bStart[0], bStart[1]] });
-      }
+      out.push(...vertexJoin(segs, froms, i, aEnd, bStart, halfAt(s0 / total), corners, true));
     }
     out.push(...pieces[i].segments);
   }

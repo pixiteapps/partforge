@@ -92,7 +92,13 @@ describe("pathProfile.stroke (stops)", () => {
   it("resolves a fold-over (a width past the curve's radius) without throwing", () => {
     const st = pathProfile([0, 0]).arcTo([0.4, 0], [0.2, 0.2]).stroke([[0, 0.5], [1, 2]]);
     expect(st.holes).toEqual([]);
-    expect(k.shape2d(st).area()).toBeGreaterThan(0);
+    // Lower bound from two disjoint pieces the stroke must cover: the round end cap, a
+    // half disc of radius 1 below y = 0 about [0.4, 0]; and above y = 0, the half disc of
+    // radius 0.45 about the arc's centre [0.2, 0], since every normal crosses the centre
+    // and reaches at least 0.2 + 0.5/2 beyond it. Not the whole end disc: the cap adds
+    // only a half disc, and the narrower stroke behind it does not fill the other half.
+    const bound = (Math.PI * 1 ** 2) / 2 + (Math.PI * 0.45 ** 2) / 2;
+    expect(k.shape2d(st).area()).toBeGreaterThan(bound * 0.99);
   });
   it("closes on itself into a ring with a hole", () => {
     const st = pathProfile([5, 0]).arcTo([-5, 0], [0, 5]).arcTo([5, 0], [0, -5]).stroke([[0, 1], [1, 2]]);
