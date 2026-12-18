@@ -23,7 +23,7 @@ import {
 } from "./contour-ops.js";
 
 const deepCopy = (regions) => JSON.parse(JSON.stringify(regions));
-const round4 = (v) => Math.round(v * 1e4) / 1e4 || 0;          // `|| 0` folds -0 into 0
+const round4 = (v) => Math.round(v * 1e4) / 1e4 + 0;          // `+ 0` folds -0 into 0; NaN stays NaN
 
 // Degenerate-input guard, carried over from the tessellation path the Manifold
 // backend used to lift through: a 2-point "polygon" bounds no area, and silently
@@ -107,6 +107,7 @@ export function makeShape2dFactory({ segs, extrude, revolve, recordWarning, warn
         const other = liftRegions(o);
         if (regions.length === 0 || other.length === 0) throw new Error("Shape2D: distanceTo needs two non-empty shapes");
         const r = profileDistance(regions, other);
+        if (!Number.isFinite(r.distance)) throw new Error("Shape2D: distanceTo could not measure these shapes");
         return { distance: round4(r.distance), a: r.a.map(round4), b: r.b.map(round4), overlap: r.overlap };
       },
     };

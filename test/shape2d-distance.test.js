@@ -98,6 +98,10 @@ describe("Shape2D.distanceTo", () => {
     expect(r.distance).toBe(0.1235);
     expect(r.b[0]).toBe(10.1235);
   });
+  it("reads two circles that touch at one point as distance 0 without overlap", () => {
+    expect(k.shape2d(circleProfile(5)).distanceTo(k.shape2d(circleProfile(5, [10, 0]))))
+      .toMatchObject({ distance: 0, overlap: false });
+  });
   it("refuses an empty shape on either side", () => {
     const empty = sq(0, 0, 1).cut(sq(-1, -1, 3));
     expect(() => empty.distanceTo(sq(0, 0, 1))).toThrow(/Shape2D: distanceTo needs two non-empty shapes/);
