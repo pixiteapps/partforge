@@ -238,3 +238,62 @@ test("a part posing a limb with grip in derive lints clean through partforge/kin
   const rules = [...r.errors, ...r.warnings].map((f) => f.rule);
   for (const bad of ["build-throws", "probe-throws", "derive-throws", "unknown-kernel-op", "animation-track-rebuilds"]) expect(rules).not.toContain(bad);
 });
+
+// ── sampled-curve-profile ────────────────────────────────────────────────────
+// A dense point list that turns gently all the way round is a curve sampled by hand;
+// pathProfile draws it smooth. A note: never an error, never a warning.
+const spiral = (n) => Array.from({ length: n }, (_, i) => {
+  const a = (i / 80) * 2 * Math.PI, r = 5 + i * 0.02;
+  return [r * Math.cos(a), r * Math.sin(a)];
+});
+const sampledNotes = (r) => r.notes.filter((f) => f.rule === "sampled-curve-profile");
+
+test("notes a hand-sampled curve given to prism", () => {
+  const r = lintPart(partWith((k) => k.prism({ points: spiral(80), h: 1 })));
+  const notes = sampledNotes(r);
+  expect(notes).toHaveLength(1);
+  expect(notes[0].message).toBe('sub-part "body" passes a hand-sampled curve (80 points) to k.prism. Draw it with pathProfile: arcTo, smoothTo or spiralTo keep the curve smooth, and stroke(width) gives a centreline a width.');
+  expect(notes[0].path).toBe("parts.body.build");
+  expect(r.errors).toHaveLength(0);
+  expect(r.warnings.map((f) => f.rule)).not.toContain("sampled-curve-profile");
+});
+
+test("notes a hand-sampled curve given to extrude, positionally, and to shape2d as a region", () => {
+  expect(sampledNotes(lintPart(partWith((k) => k.extrude(spiral(80), 2))))[0].message).toContain("to k.extrude.");
+  expect(sampledNotes(lintPart(partWith((k) => k.shape2d({ outer: spiral(80), holes: [] }).extrude(2))))[0].message)
+    .toContain("to k.shape2d.");
+});
+
+test("notes a sub-part at most once", () => {
+  const r = lintPart(partWith((k) => k.union([k.prism({ points: spiral(80), h: 1 }), k.prism({ points: spiral(90), h: 2 })])));
+  expect(sampledNotes(r)).toHaveLength(1);
+});
+
+test("stays quiet under 48 points", () => {
+  expect(sampledNotes(lintPart(partWith((k) => k.prism({ points: spiral(40), h: 1 }))))).toHaveLength(0);
+});
+
+test("stays quiet on a real polygon", async () => {
+  const { starPolygon } = await import("../src/framework/geometry/polygon.js");
+  // 80 points, every turn sharp: a star, not a curve. A fresh copy, so no helper mark.
+  const star = starPolygon(40, 10, 6).map((q) => [...q]);
+  expect(star).toHaveLength(80);
+  expect(sampledNotes(lintPart(partWith((k) => k.prism({ points: star, h: 1 }))))).toHaveLength(0);
+});
+
+test("stays quiet on partforge's own helpers", async () => {
+  const { circlePolygon, offsetPolygon } = await import("../src/framework/geometry/polygon.js");
+  const r = lintPart(partWith((k) => k.union([
+    k.prism({ points: circlePolygon(10, [0, 0], 96), h: 1 }),
+    k.extrude({ profile: offsetPolygon(circlePolygon(10, [0, 0], 96), 1), h: 1 }),
+    k.shape2d({ outer: circlePolygon(12, [0, 0], 96), holes: [circlePolygon(8, [0, 0], 96)] }).extrude(1),
+  ])));
+  expect(sampledNotes(r)).toHaveLength(0);
+});
+
+test("stays quiet on a curve contour", async () => {
+  const { pathProfile } = await import("../src/framework/geometry/polygon.js");
+  const ribbon = pathProfile([5, 0]).spiralTo([0, 0], { sweep: 720, pitch: 2 }).stroke(1);
+  expect(sampledNotes(lintPart(partWith((k) => k.shape2d(ribbon).extrude(1))))).toHaveLength(0);
+  expect(sampledNotes(lintPart(partWith((k) => k.extrude({ profile: ribbon, h: 1 }))))).toHaveLength(0);
+});

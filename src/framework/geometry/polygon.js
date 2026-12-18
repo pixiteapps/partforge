@@ -2,6 +2,7 @@
 import { isPathContour, contourToPoints, OFFSET_TOL } from "./profile.js";
 import { strokeRegions } from "./stroke-outline.js";
 import { profileArea } from "./contour-ops.js";
+import { markHelperPoints } from "./helper-points.js";
 
 // CCW polygon points for a circular-sector "pie" from the origin, radius tipR.
 export function piePolygon(tipR, arcDeg, segs = 32) {
@@ -12,7 +13,7 @@ export function piePolygon(tipR, arcDeg, segs = 32) {
     const t = (a * i) / steps;
     pts.push([tipR * Math.cos(t), tipR * Math.sin(t)]);
   }
-  return pts;
+  return markHelperPoints(pts);
 }
 
 // Vertex-up regular hexagon, circumradius r (flats facing ±X).
@@ -22,14 +23,14 @@ export function hexPolygon(r) {
     const a = Math.PI / 2 + (i * Math.PI) / 3;
     pts.push([r * Math.cos(a), r * Math.sin(a)]);
   }
-  return pts;
+  return markHelperPoints(pts);
 }
 
 // Rectangle w×h centred at the origin with radius-r corners (r clamped to min(w,h)/2).
 export function roundedRectPolygon(w, h, r, segs = 8) {
   r = Math.min(r, Math.min(w, h) / 2);
   const hw = w / 2, hh = h / 2;
-  if (r <= 0) return [[hw, -hh], [hw, hh], [-hw, hh], [-hw, -hh]];
+  if (r <= 0) return markHelperPoints([[hw, -hh], [hw, hh], [-hw, hh], [-hw, -hh]]);
   const corners = [
     [hw - r, hh - r, 0],                 // top-right
     [-(hw - r), hh - r, Math.PI / 2],    // top-left
@@ -42,7 +43,7 @@ export function roundedRectPolygon(w, h, r, segs = 8) {
       const a = a0 + (Math.PI / 2) * (i / segs);
       pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
     }
-  return pts;
+  return markHelperPoints(pts);
 }
 
 // Regular n-gon, circumradius r. Vertex up by default; flat:true puts a flat edge up.
@@ -53,7 +54,7 @@ export function regularPolygon(n, r, { flat = false } = {}) {
     const a = base + (2 * Math.PI * i) / n;
     pts.push([r * Math.cos(a), r * Math.sin(a)]);
   }
-  return pts;
+  return markHelperPoints(pts);
 }
 
 // Ellipse with semi-axes rx, ry.
@@ -63,7 +64,7 @@ export function ellipsePolygon(rx, ry, segs = 48) {
     const a = (2 * Math.PI * i) / segs;
     pts.push([rx * Math.cos(a), ry * Math.sin(a)]);
   }
-  return pts;
+  return markHelperPoints(pts);
 }
 
 // Stadium/obround slot: two r-radius semicircles whose centres are `length` apart
@@ -73,7 +74,7 @@ export function slotPolygon(length, r, segs = 16) {
   const pts = [];
   for (let i = 0; i <= segs; i++) { const a = -Math.PI / 2 + Math.PI * (i / segs); pts.push([hl + r * Math.cos(a), r * Math.sin(a)]); }
   for (let i = 0; i <= segs; i++) { const a = Math.PI / 2 + Math.PI * (i / segs); pts.push([-hl + r * Math.cos(a), r * Math.sin(a)]); }
-  return pts;
+  return markHelperPoints(pts);
 }
 
 // Star with `points` tips, alternating outer/inner radius. First tip points up.
@@ -84,7 +85,7 @@ export function starPolygon(points, outerR, innerR) {
     const rr = i % 2 === 0 ? outerR : innerR;
     pts.push([rr * Math.cos(a), rr * Math.sin(a)]);
   }
-  return pts;
+  return markHelperPoints(pts);
 }
 
 // Annular sector as a single closed contour (outer arc, then inner arc back).
@@ -97,7 +98,7 @@ export function ringSectorPolygon(innerR, outerR, arcDeg, segs = 32) {
   const pts = [];
   for (let i = 0; i <= steps; i++) { const t = (a * i) / steps; pts.push([outerR * Math.cos(t), outerR * Math.sin(t)]); }
   for (let i = steps; i >= 0; i--) { const t = (a * i) / steps; pts.push([innerR * Math.cos(t), innerR * Math.sin(t)]); }
-  return pts;
+  return markHelperPoints(pts);
 }
 
 // Per-corner rounding geometry, shared verbatim by filletPolygon (which tessellates it)
@@ -156,7 +157,7 @@ export function filletPolygon(points, r, { segs = 8 } = {}) {
       out.push([c[0] + rr * Math.cos(ang), c[1] + rr * Math.sin(ang)]);
     }
   }
-  return out;
+  return markHelperPoints(out);
 }
 
 // Unit direction a path is heading at its current end, from the segments so far
@@ -576,7 +577,7 @@ export function circlePolygon(r, center = [0, 0], segs = 48) {
     const a = (2 * Math.PI * i) / segs;
     pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
   }
-  return pts;
+  return markHelperPoints(pts);
 }
 
 // An exact circle of radius r centred at [cx, cy]: a path contour of two three-point
@@ -705,7 +706,7 @@ export function offsetPolygon(profile, delta, opts = {}) {
   if (pts.length < 3) throw new Error("offsetPolygon: need at least 3 points");
   if (polySignedArea(pts) < 0) pts.reverse();                     // work in CCW
   if (!isSimplePolygon(pts)) throw new Error("offsetPolygon: input polygon self-intersects");
-  if (delta === 0) return pts;
+  if (delta === 0) return markHelperPoints(pts);
 
   // Each edge i (pts[i] → pts[i+1]): unit direction and endpoints displaced
   // along the outward normal (CCW ⇒ outward = (dy, −dx)).
@@ -777,7 +778,7 @@ export function offsetPolygon(profile, delta, opts = {}) {
     throw new Error("offsetPolygon: offset collapses the polygon");
   if (!isSimplePolygon(cleaned))
     throw new Error("offsetPolygon: offset result self-intersects (reduce |delta| or simplify the profile)");
-  return cleaned;
+  return markHelperPoints(cleaned);
 }
 
 // The 2-D editing surface (transforms, corner ops, queries, cleanup, validation) lives in

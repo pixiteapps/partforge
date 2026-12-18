@@ -5659,6 +5659,15 @@ did not check them (unknown ops, option keys, the Manifold pin, determinism). A
 declared probe that throws stays a `probe-throws` error whatever it read — at
 runtime a throwing probe only degrades quietly to `{ error }`.
 
+The same probe run reads the point lists the build hands to `k.prism`,
+`k.extrude` and `k.shape2d`: a list of 48 or more points that turns gently
+almost everywhere (at least 80 percent of its turns under 15°) is a curve sampled
+by hand, reported as a `sampled-curve-profile` **note** — at most one per
+sub-part — pointing at `pathProfile`'s `arcTo`, `smoothTo` and `spiralTo` and at
+`stroke(width)`. Lists returned by partforge's own point helpers
+(`circlePolygon`, `offsetPolygon`, …) are not reported. See
+[ERROR-PATTERNS.md](ERROR-PATTERNS.md#sampled-curve-profile).
+
 **Verify block** — `verify-unknown-metric`, `verify-unknown-subpart`,
 `verify-bad-expr`, `verify-bad-pair-check`, `verify-unknown-process`,
 `verify-unknown-orientation`, `verify-unknown-accept`, `verify-bad-flex`,

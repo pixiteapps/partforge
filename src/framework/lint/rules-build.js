@@ -23,6 +23,37 @@ const stubbedThrow = (rule, what, message, queried, path) =>
   note(rule, `${what} threw after reading ${queried.join(", ")}, so it could not be evaluated geometry-free: ${message}`,
     STUB_HINT(queried), path);
 
+// A point list of SAMPLED_CURVE_MIN_POINTS or more whose consecutive turns are nearly all
+// gentle (at least SAMPLED_CURVE_SHARE of them under SAMPLED_CURVE_MAX_TURN_DEG) is a
+// curve the author sampled by hand: its facets are built and exported exactly as
+// written. A polygon with real corners (a star turns ~100° at every tip) stays below the
+// share; partforge's own point helpers mark their output and are never recorded
+// (geometry/helper-points.js). Turns are taken round the closed ring, ignoring repeated
+// points, so an explicitly closed list reads the same as an open one.
+const SAMPLED_CURVE_MIN_POINTS = 48;
+const SAMPLED_CURVE_MAX_TURN_DEG = 15;
+const SAMPLED_CURVE_SHARE = 0.8;
+function isSampledCurve(ring) {
+  if (ring.length < SAMPLED_CURVE_MIN_POINTS) return false;
+  const pts = [];
+  for (const q of ring) {
+    if (!Array.isArray(q) || !Number.isFinite(q[0]) || !Number.isFinite(q[1])) return false;
+    const last = pts[pts.length - 1];
+    if (!last || last[0] !== q[0] || last[1] !== q[1]) pts.push(q);
+  }
+  while (pts.length > 1 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) pts.pop();
+  const n = pts.length;
+  if (n < 3) return false;
+  const maxTurn = (SAMPLED_CURVE_MAX_TURN_DEG * Math.PI) / 180;
+  let gentle = 0;
+  for (let i = 0; i < n; i++) {
+    const [ax, ay] = pts[(i - 1 + n) % n], [bx, by] = pts[i], [cx, cy] = pts[(i + 1) % n];
+    const turn = Math.abs(Math.atan2((bx - ax) * (cy - by) - (by - ay) * (cx - bx), (bx - ax) * (cx - bx) + (by - ay) * (cy - by)));
+    if (turn < maxTurn) gentle++;
+  }
+  return gentle >= SAMPLED_CURVE_SHARE * n;
+}
+
 export const BUILD_RULES = [
   {
     id: "derive-throws",
@@ -73,6 +104,21 @@ export const BUILD_RULES = [
       err("probe-throws", `probe "${name}" threw during a geometry-free run: ${message}`,
         "Fix the error in the probe function. This was raised with no kernel attached, so it is a fault in the probe's own logic (bad arithmetic, a missing param, a null dereference) rather than a geometry failure — at runtime it would report `{ error }` instead of a measurement.",
         `probes.${name}`)),
+  },
+  {
+    // A note, never an error or a warning: a sampled curve builds and prints as
+    // written; pathProfile only draws it better. One per sub-part, its first such list.
+    id: "sampled-curve-profile",
+    run: ({ probe }) => {
+      const noted = new Map();
+      for (const { subpart, op, ring } of probe().pointProfiles ?? []) {
+        if (!noted.has(subpart) && isSampledCurve(ring)) noted.set(subpart, { op, n: ring.length });
+      }
+      return [...noted].map(([subpart, { op, n }]) => note("sampled-curve-profile",
+        `sub-part "${subpart}" passes a hand-sampled curve (${n} points) to k.${op}. Draw it with pathProfile: arcTo, smoothTo or spiralTo keep the curve smooth, and stroke(width) gives a centreline a width.`,
+        "Nothing is broken: the points build and export exactly as written, facets included. A pathProfile contour carries the curve itself, so the kernel facets it finely at export. Points from partforge's own helpers (circlePolygon, offsetPolygon, …) are not reported.",
+        `parts.${subpart}.build`, "sampled-curve-profile"));
+    },
   },
   {
     id: "manifold-backend-uses-occt-op",
