@@ -11,7 +11,8 @@
 //           one closed ring.
 //
 // Pure leaf: DOM-free, node:-free.
-import { _joinSegs, _offsetContour, _offsetSegment } from "./contour-offset.js";
+import { _joinSegs, _offsetContour, _offsetSegment, validateRawOffset } from "./contour-offset.js";
+import { resolveOffsetWinding, CHAIN_INCOMPLETE_MESSAGE } from "./contour-winding.js";
 import { SMOOTH_JOINT_DEG, segTangent } from "./contour-ops.js";
 import { closeContourGap, reverseContour } from "./profile.js";
 import { resolveCurveFill } from "./curve-fill.js";
@@ -82,6 +83,31 @@ function capSegments(tip, tangent, hw, linecap, to) {
   return [{ to }];                                            // butt
 }
 
+// The raw outline of an OPEN path stroked at half width `hw`: the two offsets joined end
+// to end by caps into one ring — self-intersecting wherever the path crosses itself or
+// folds over (a width past a curve's radius). null when the path has no length to offset.
+// Shared by outlineStroke (SVG) and strokeRegions, which resolve it differently.
+function openStrokeRing(contour, hw, corners, linecap) {
+  const fwd = offsetOpenChain(contour, hw, corners);
+  const rev = offsetOpenChain(reverseContour(contour), hw, corners);
+  if (!fwd || !rev) return null;
+
+  const { segs, froms, end } = chainParts(contour);
+  const endTan = segTangent(froms.at(-1), segs.at(-1), false);
+  const startTanIn = segTangent(contour.start, segs[0], true);
+  const startTanOut = [-startTanIn[0], -startTanIn[1]];
+
+  return {
+    start: fwd.start,
+    segments: [
+      ...fwd.segments,
+      ...capSegments(end, endTan, hw, linecap, rev.start),
+      ...rev.segments,
+      ...capSegments(contour.start, startTanOut, hw, linecap, fwd.start),
+    ],
+  };
+}
+
 export function outlineStroke(contour, closed, style) {
   const hw = style.strokeWidth / 2;
   if (!(hw > 0)) throw new Error("svg: cannot outline a stroke of zero width");
@@ -96,24 +122,35 @@ export function outlineStroke(contour, closed, style) {
     return resolveCurveFill(rings, { fillRule: "nonzero" });
   }
 
-  const fwd = offsetOpenChain(contour, hw, corners);
-  const rev = offsetOpenChain(reverseContour(contour), hw, corners);
-  if (!fwd || !rev) throw new Error("svg: stroke path has no length to outline");
-
-  const { segs, froms, end } = chainParts(contour);
-  const endTan = segTangent(froms.at(-1), segs.at(-1), false);
-  const startTanIn = segTangent(contour.start, segs[0], true);
-  const startTanOut = [-startTanIn[0], -startTanIn[1]];
-
-  const segments = [
-    ...fwd.segments,
-    ...capSegments(end, endTan, hw, style.linecap, rev.start),
-    ...rev.segments,
-    ...capSegments(contour.start, startTanOut, hw, style.linecap, fwd.start),
-  ];
-
+  const ring = openStrokeRing(contour, hw, corners, style.linecap);
+  if (!ring) throw new Error("svg: stroke path has no length to outline");
   // A stroke path that crosses itself makes this ring self-intersecting.
   // resolveCurveFill under nonzero is exactly the normalizer for that — the same
   // one the fill path uses, not a second mechanism.
-  return resolveCurveFill([{ start: fwd.start, segments }], { fillRule: "nonzero" });
+  return resolveCurveFill([ring], { fillRule: "nonzero" });
+}
+
+// A pathProfile(...).stroke() contour → its filled area as [{ outer, holes }]. Always an
+// open path with two caps, even when its end meets its start. Never throws for a width
+// the path cannot take; a path with no length fills nothing ([]). The join vocabulary is
+// already contour-offset.js's `corners` ("round" | "sharp" | "chamfer").
+//
+// Resolved curve-natively so arcs stay arcs (true circles on OCCT): a ring that does not
+// cross itself IS the answer; one that does goes through the offset engine's winding
+// resolver (contour-winding.js, positive winding — the ring runs counter-clockwise, so
+// where the path overlaps itself the winding is 2 and stays filled). Only an arrangement
+// that resolver cannot close falls back to paper's nonzero fill, which returns cubics.
+export function strokeRegions(strokeContour) {
+  const { start, segments, stroke } = strokeContour;
+  const ring = openStrokeRing({ start, segments }, stroke.width / 2, stroke.join, stroke.cap);
+  if (!ring) return [];
+  const raw = [{ outer: closeContourGap(ring), holes: [] }];
+  if (validateRawOffset(raw)) return raw;
+  try {
+    const out = resolveOffsetWinding(raw);
+    if (out.length) return out;
+  } catch (err) {
+    if (err?.message !== CHAIN_INCOMPLETE_MESSAGE) throw err;
+  }
+  return resolveCurveFill([raw[0].outer], { fillRule: "nonzero" });
 }

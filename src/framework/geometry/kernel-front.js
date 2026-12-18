@@ -19,7 +19,7 @@ import { normalizeOpentype, parseFont } from "./opentype-interop.js";
 const opentype = normalizeOpentype(opentypeNamespace);
 import { KernelCapabilityError } from "./errors.js";
 import { isPlainOptions, KERNEL_OP_SPECS } from "./op-options.js";
-import { isPathContour, contourToPoints } from "./profile.js";
+import { isPathContour, isStrokeContour, contourToPoints } from "./profile.js";
 import { textGlyphs } from "./text2d.js";
 import { unionMany } from "./union-many.js";
 import { placeRegions } from "./vector2d.js";
@@ -208,11 +208,31 @@ export function finishKernel(k) {
   // The bevel tessellates the author's curves itself (at its own LOD) before calling the
   // wrapped extrude/loft, so its sampled arcs are quieted — they are not the author's —
   // and the author's own outline is checked for sampled arcs up front instead.
+  //
+  // A pathProfile stroke (an open centre line with a width) is lifted to a Shape2D first,
+  // so k.shape2d's lift is the one place it is resolved to a filled outline — for extrude,
+  // prism and (below, through liftLathe) revolve alike, on both backends.
+  const liftStroke = (p) => (isStrokeContour(p) ? k.shape2d(p) : p);
   const specExtrude = k.extrude;
   k.extrude = (...a) => {
+    if (a.length === 1 && isPlainOptions(a[0])) {
+      if (isStrokeContour(a[0].profile)) a = [{ ...a[0], profile: liftStroke(a[0].profile) }];
+    } else if (isStrokeContour(a[0])) a = [liftStroke(a[0]), ...a.slice(1)];
     if (!(a.length === 1 && isPlainOptions(a[0]) && a[0].bevel !== undefined)) return specExtrude(...a);
     k._warnProfile?.("extrude: profile", a[0].profile, { sampledArcs: true, crossings: false });
     return quietArcs(() => beveledExtrude(k, a[0]));
+  };
+
+  // prism's backends take ONE ring, and a stroke's filled outline can hold holes (a path
+  // that closes on itself), so a stroke prism is the same extrude of its Shape2D. prism's
+  // own key validation and check still run first, so its errors name prism.
+  const specPrism = k.prism;
+  k.prism = (...a) => {
+    const opts = a.length === 1 && isPlainOptions(a[0]);
+    if (!isStrokeContour(opts ? a[0].points : a[0])) return specPrism(...a);
+    const pos = opts ? KERNEL_OP_SPECS.prism.toArgs(a[0]) : a;
+    KERNEL_OP_SPECS.prism.check?.(...pos);
+    return k.extrude(liftStroke(pos[0]), ...pos.slice(1));
   };
 
   // revolve takes a {start, segments} path contour (pathProfile, roundedProfile, the

@@ -3,7 +3,7 @@
 // its booleans/transforms) doesn't pull in paper-core through contour-ops.js's own
 // paper-bridge.js import. Imports only profile.js, shape2d-regions.js and arc-math.js — never
 // paper-bridge.js or contour-ops.js, which is what keeps this leaf paper-free.
-import { isPathContour, tessellateContour, pointsToContour, closeContourGap } from "./profile.js";
+import { isPathContour, isStrokeContour, tessellateContour, pointsToContour, closeContourGap } from "./profile.js";
 import { ringArea } from "./shape2d-regions.js";
 import { arcCenterAndSweep } from "./arc-math.js";
 
@@ -19,6 +19,11 @@ export const liftContour = (c) => (isPointList(c) ? pointsToContour(c) : closeCo
 export function liftProfile(input) {
   if (input && input._shape2d) return { kind: "regions", regions: input.toContours() };
   if (isPointList(input)) return { kind: "points", regions: [{ outer: pointsToContour(input), holes: [] }] };
+  // A stroke is an open centre line, not a ring: closing it here would silently make the
+  // wrong shape. Its outline needs paper.js (stroke-outline.js), which this leaf must not
+  // reach, so it is resolved only where the kernel lifts a profile (shape2d.js).
+  if (isStrokeContour(input))
+    throw new Error("contour-ops: a pathProfile stroke() is an open path with a width — pass it to k.shape2d, k.extrude, k.prism or k.revolve, which turn it into a filled outline");
   if (isPathContour(input)) return { kind: "contour", regions: [{ outer: closeContourGap(input), holes: [] }] };
   if (Array.isArray(input) && input.every((r) => r && r.outer))
     return { kind: "regions", regions: input.map((r) => ({ outer: liftContour(r.outer), holes: (r.holes ?? []).map(liftContour) })) };

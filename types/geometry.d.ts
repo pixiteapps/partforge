@@ -5,6 +5,7 @@
 
 import type {
   ArcContour,
+  StrokeContour,
   Contour,
   Corner2D,
   CornerSelector,
@@ -28,7 +29,7 @@ import type {
   SubPartDefinition,
 } from "./part.js";
 
-export type { ArcContour, Contour, Corner2D, CornerSelector, MirrorAxis2, Point2, Point3, PointsContour, Region2D, Solid };
+export type { ArcContour, StrokeContour, Contour, Corner2D, CornerSelector, MirrorAxis2, Point2, Point3, PointsContour, Region2D, Solid };
 export type { AxisWord, SheetPose };
 
 /**
@@ -147,6 +148,12 @@ export interface PathProfileBuilder {
   cubicTo(to: Point2, c1: Point2, c2: Point2): PathProfileBuilder;
   /** Close the contour and return it. Needs at least one segment. */
   close(): ArcContour;
+  /**
+   * The path as an open centre line `width` mm wide (constant width; > 0, finite).
+   * Returns plain data the kernel turns into the filled outline. Caps default to
+   * "round", joins to "round". Needs at least one segment.
+   */
+  stroke(width: number, opts?: { cap?: "round" | "butt" | "square"; join?: "round" | "sharp" | "chamfer" }): StrokeContour;
 }
 
 /**

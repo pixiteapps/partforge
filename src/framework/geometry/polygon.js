@@ -366,6 +366,25 @@ export function pathProfile(start) {
       if (segments.length < 1) throw new Error("pathProfile: need ≥1 segment before close()");
       return { start: [s[0], s[1]], segments: segments.slice() }; // snapshot — chaining after close() must not mutate the returned contour
     },
+    // stroke(width, { cap?, join? }): the path as an open centre line with a width. Returns
+    // plain data { start, segments, stroke: { width, cap, join } } and computes nothing:
+    // the kernel resolves it to a filled outline where it lifts a profile (k.shape2d,
+    // k.extrude, k.prism, k.revolve, a Shape2D boolean operand). A path whose end meets
+    // its start is still stroked as an open path with two caps.
+    stroke(width, opts) {
+      if (segments.length < 1) throw new Error("pathProfile: need ≥1 segment before stroke()");
+      if (typeof width !== "number" || !(width > 0) || !Number.isFinite(width))
+        throw new Error("pathProfile: stroke width must be > 0 and finite");
+      opts = opts ?? {};
+      for (const key of Object.keys(opts))
+        if (key !== "cap" && key !== "join") throw new Error(`pathProfile: stroke has unknown key ${JSON.stringify(key)} — the keys are cap, join`);
+      const { cap = "round", join = "round" } = opts;
+      if (cap !== "round" && cap !== "butt" && cap !== "square")
+        throw new Error(`pathProfile: stroke cap must be "round", "butt" or "square", got ${JSON.stringify(cap)}`);
+      if (join !== "round" && join !== "sharp" && join !== "chamfer")
+        throw new Error(`pathProfile: stroke join must be "round", "sharp" or "chamfer", got ${JSON.stringify(join)}`);
+      return { start: [s[0], s[1]], segments: segments.slice(), stroke: { width, cap, join } };
+    },
   };
   return api;
 }

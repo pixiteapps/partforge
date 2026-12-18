@@ -11,7 +11,8 @@
 // operand is ever mutated.
 import { addShape2dSugar } from "./shape2d-sugar.js";
 import { assembleRegions } from "./shape2d-regions.js";
-import { tessellateContour } from "./profile.js";
+import { tessellateContour, isStrokeContour } from "./profile.js";
+import { strokeRegions } from "./stroke-outline.js";
 import { booleanRegions } from "./paper-bridge.js";
 import { offsetRegions } from "./contour-offset.js";
 import { h } from "./solid-hash.js";
@@ -56,9 +57,14 @@ export function makeShape2dFactory({ segs, extrude, revolve, recordWarning, warn
   // profile is also the one place a hand-authored outline enters 2-D storage — from
   // k.shape2d(x) or as a boolean operand — so it is where a self-crossing one is
   // reported (profile-warnings.js). `trusted` skips that for the kernel's own
-  // machine-resolved lifts (text2d glyphs, vector2d documents).
+  // machine-resolved lifts (text2d glyphs, vector2d documents). A pathProfile stroke is
+  // resolved to its filled regions FIRST: it is an open centre line, not a ring, and its
+  // resolved outline is machine-made, so it is never checked as a hand-authored one.
+  // This is the stroke's one resolution site for k.shape2d and every boolean operand;
+  // kernel-front.js routes k.extrude/k.prism/k.revolve strokes through k.shape2d.
   const liftRegions = (x, { trusted = false } = {}) => {
     if (x && x._shape2d) return deepCopy(x._regions);
+    if (isStrokeContour(x)) return liftProfile(strokeRegions(x)).regions.map(ensureRegionWinding);
     checkProfile(x);
     if (!trusted) warnProfile?.("shape2d: profile", x, { sampledArcs: true });
     return liftProfile(x).regions.map(ensureRegionWinding);

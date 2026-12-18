@@ -20,6 +20,12 @@ export function isArcContour(c) {
 // Curves generalize arcs; the symbolic-form predicate is the same. Prefer this name.
 export const isPathContour = isArcContour;
 
+// A pathProfile(...).stroke() result: a path contour that is an open centre line with a
+// width, not a closed outline. It is resolved to filled regions (stroke-outline.js's
+// strokeRegions) where the kernel lifts a profile; anything else must not read it as a ring.
+export const isStrokeContour = (c) =>
+  isPathContour(c) && !!c.stroke && typeof c.stroke === "object" && !Array.isArray(c.stroke);
+
 function validateContour(c, role) {
   if (isArcContour(c)) {
     if (!Array.isArray(c.start) || c.start.length < 2)

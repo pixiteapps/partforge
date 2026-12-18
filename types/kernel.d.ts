@@ -33,6 +33,16 @@ export interface ArcContour {
 /** Either contour form. */
 export type Contour = PointsContour | ArcContour;
 
+/**
+ * `pathProfile(...).stroke(width, opts)` — the path as an open centre line with a width.
+ * Plain data: the kernel resolves it to its filled outline where it lifts a profile
+ * (`k.shape2d`, `k.extrude`, `k.prism`, `k.revolve`, a Shape2D boolean operand). Always
+ * stroked as an open path with two caps, even when its end meets its start.
+ */
+export interface StrokeContour extends ArcContour {
+  stroke: { width: number; cap: "round" | "butt" | "square"; join: "round" | "sharp" | "chamfer" };
+}
+
 /** A polygon-with-holes region: one outer contour and any number of hole contours. */
 export interface Region2D {
   outer: Contour;
@@ -40,7 +50,7 @@ export interface Region2D {
 }
 
 /** Anything the kernel accepts where a 2-D profile is wanted. */
-export type ProfileInput = Contour | Region2D | Shape2D;
+export type ProfileInput = Contour | StrokeContour | Region2D | Shape2D;
 
 /** Mesh level of detail. Manifold bakes this in at primitive creation. */
 export type MeshQuality = "preview" | "print";
@@ -338,7 +348,7 @@ export interface BoxOptions {
 }
 
 export interface PrismOptions {
-  points: PointsContour | ArcContour;
+  points: PointsContour | ArcContour | StrokeContour;
   h: number;
   /** Degrees of twist over the height. */
   twist?: number;
