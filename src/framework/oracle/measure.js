@@ -144,16 +144,17 @@ function resolveProbeValue(v, depth = 0) {
   return Object.fromEntries(Object.entries(v).map(([key, x]) => [key, resolveProbeValue(x, depth + 1)]));
 }
 
-// Evaluate every declared probe with resolved (p, d). Reads all solid facts
-// eagerly, so the caller may free the kernel's objects afterwards. Never
+// Evaluate the declared probes named in `names` with resolved (p, d). Reads all solid
+// facts eagerly, so the caller may free the kernel's objects afterwards. Never
 // throws: each probe's failure is its own `{ error }` entry.
-function evaluateProbes(kernel, part, params, reads) {
+function evaluateProbes(kernel, part, names, params, reads) {
   const { p, d } = resolveParams(part, params, undefined, reads);
   // Oracle-owned cache round, same reasoning as buildView's: probe geometry must
   // not evict what the viewer is showing, and the next round evicts this one.
   kernel.beginSubPart?.("oracle:probes");
   try {
-    return Object.fromEntries(Object.entries(part.probes).map(([name, fn]) => {
+    return Object.fromEntries(names.map((name) => {
+      const fn = part.probes[name];
       try {
         if (typeof fn !== "function") throw new Error("probe must be a function (k, p, d)");
         return [name, resolveProbeValue(fn(kernel, p, d))];
@@ -684,12 +685,14 @@ export function measure(kernel, part, view = Object.keys(part.views)[0], params 
 
   // Declared probes, evaluated regardless of view (they are part-level facts —
   // per-view probes were exactly the annoyance this replaces) and before
-  // assemblyOverlaps/cleanup below frees the kernel's objects. `opts.probes:
-  // false` skips them: verify's per-case re-measures pass it because no gate
-  // reads probe values, so re-running their booleans per case buys nothing.
-  const probes = opts.probes !== false && part.probes && Object.keys(part.probes).length
-    ? evaluateProbes(kernel, part, params, reads)
-    : undefined;
+  // assemblyOverlaps/cleanup below frees the kernel's objects. `opts.probes` is
+  // `true` or absent (all of them), `false` (none), or a list of probe names (those
+  // alone): verify's per-case re-measures pass the names its `_probes` gates read,
+  // else `false`, so a probe no gate reads never re-runs its booleans per case.
+  const probeNames = !part.probes ? [] : opts.probes === false ? []
+    : Array.isArray(opts.probes) ? Object.keys(part.probes).filter((n) => opts.probes.includes(n))
+    : Object.keys(part.probes);
+  const probes = probeNames.length ? evaluateProbes(kernel, part, probeNames, params, reads) : undefined;
 
   // Pose-mode handles (where each sits and which params it drives), for the view and
   // params measured. Absent on a part with none, so those reports are unchanged; it

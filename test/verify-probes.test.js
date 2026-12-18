@@ -1,0 +1,159 @@
+// verify.expect._probes: a gate on a probe's value (a probe name, then dotted keys into it).
+import { beforeAll, describe, expect, it } from "vitest";
+import { bootManifoldKernel } from "../src/testing/manifold.js";
+import { verify } from "../src/framework/oracle/verify.js";
+import { measure } from "../src/framework/oracle/measure.js";
+import { handle } from "../src/framework/jobs.js";
+import { lintPart } from "../src/lint.js";
+
+let kernel;
+beforeAll(async () => { kernel = await bootManifoldKernel(); });
+
+const sq = (k, x, w) => k.shape2d([[x, 0], [x + w, 0], [x + w, 1], [x, 1]]);
+const part = (gap, expectProbes, extra = {}) => ({
+  meta: { title: "t", units: "mm" }, parameters: [], defaults: {},
+  parts: { a: { label: "A", views: { v: true }, build: (k) => k.box({ size: [1, 1, 1] }) } },
+  views: { v: { label: "V" } },
+  probes: {
+    armGap: (k) => sq(k, 0, 1).distanceTo(sq(k, 1 + gap, 1)),
+    boom: () => { throw new Error("x"); },
+    plain: () => 4,
+  },
+  verify: { expect: { _probes: expectProbes } },
+  ...extra,
+});
+// The brief wrote the equality gates as "==4"; the assertion DSL spells equality as a bare
+// value ("4") and has no "==" form, so they are written that way here.
+const probeRow = (r, metric) => r.cases[0].checks.find((c) => c.scope === "probe" && c.metric === metric);
+
+describe("verify.expect._probes", () => {
+  it("passes when the probe value satisfies the gate", () => {
+    const r = verify(kernel, part(0.3, { "armGap.distance": ">=0.3" }));
+    expect(r.ok).toBe(true);
+    expect(r.cases[0].checks.find((c) => c.scope === "probe")).toMatchObject({ metric: "armGap.distance", pass: true, actual: 0.3 });
+  });
+  it("fails when it does not", () => {
+    expect(verify(kernel, part(0.1, { "armGap.distance": ">=0.3" })).ok).toBe(false);
+  });
+  it("gates a bare numeric probe", () => {
+    expect(verify(kernel, part(0.3, { plain: "4" })).ok).toBe(true);
+  });
+  it("a probe that threw is unevaluated, never a pass", () => {
+    const r = verify(kernel, part(0.3, { boom: ">=1" }));
+    expect(r.ok).not.toBe(true);
+    expect(r.cases[0].checks.find((c) => c.metric === "boom")).toMatchObject({ unevaluated: true, pass: null });
+  });
+  it("a path that is not a number is unevaluated", () => {
+    const r = verify(kernel, part(0.3, { "armGap.a": ">=1" }));
+    expect(r.cases[0].checks.find((c) => c.metric === "armGap.a")).toMatchObject({ unevaluated: true });
+  });
+  it("a sub-part may still be named probes", () => {
+    const p = part(0.3, undefined, {
+      parts: { probes: { label: "P", views: { v: true }, build: (k) => k.box({ size: [1, 1, 1] }) } },
+      verify: { expect: { probes: { volume: ">0" } } },
+    });
+    const r = verify(kernel, p);
+    expect(r.ok).toBe(true);
+    expect(r.cases[0].checks).toContainEqual(expect.objectContaining({ scope: "subpart", subpart: "probes", metric: "volume", pass: true }));
+  });
+  it("the function form of expect may return _probes", () => {
+    const p = part(0.3, undefined, { verify: { expect: () => ({ _probes: { plain: "4" } }) } });
+    expect(verify(kernel, p).ok).toBe(true);
+  });
+
+  // Beyond the brief's cases.
+  it("a check row names the probe path and nothing else", () => {
+    const row = probeRow(verify(kernel, part(0.3, { "armGap.distance": { expr: ">=0.5", hint: "widen the gap" } })), "armGap.distance");
+    expect(row).toMatchObject({ scope: "probe", subpart: null, metric: "armGap.distance", kind: "gate", expr: ">=0.5",
+      actual: 0.3, status: "fail", pass: false, hint: "widen the gap" });
+  });
+  it("counts a probe gate as declared and evaluated", () => {
+    const r = verify(kernel, part(0.3, { plain: "4", "armGap.distance": ">=0.3" }));
+    expect(r).toMatchObject({ declared: 2, evaluated: 2 });
+  });
+  it("a probe name that the part does not declare throws, as an unknown metric does", () => {
+    expect(() => verify(kernel, part(0.3, { nope: ">=1" }))).toThrow(/_probes: "nope" is not a declared probe/);
+  });
+  it("a path past the probe's value is unevaluated", () => {
+    expect(probeRow(verify(kernel, part(0.3, { "plain.x": ">=1" })), "plain.x")).toMatchObject({ unevaluated: true, pass: null });
+  });
+  it("a probe whose own name has a dot is read by its whole name", () => {
+    const p = part(0.3, { "gap.inner.distance": ">=0.3" });
+    p.probes = { "gap.inner": p.probes.armGap };
+    expect(probeRow(verify(kernel, p), "gap.inner.distance")).toMatchObject({ pass: true, actual: 0.3 });
+  });
+  it("re-measures run only the probes a gate reads", () => {
+    const calls = [];
+    const measureFn = (k, pt, view, params, opts) => { calls.push(opts.probes); return measure(k, pt, view, params, opts); };
+    verify(kernel, part(0.3, { "armGap.distance": ">=0.3" }), { measureFn });
+    expect(calls).toEqual([["armGap"]]);
+    calls.length = 0;
+    verify(kernel, part(0.3, undefined, { verify: { expect: { a: { volume: ">0" } } } }), { measureFn });
+    expect(calls).toEqual([false]);
+  });
+  it("a seed measured without the probe a gate reads is not reused", () => {
+    const p = part(0.3, { plain: "4" });
+    const seed = { params: {}, result: measure(kernel, p, "v", {}, { probes: false }) };
+    const r = verify(kernel, p, { seed });
+    expect(probeRow(r, "plain")).toMatchObject({ pass: true });
+    // ... and on a quick lap, which measures nothing, the gate is withheld rather than skipped.
+    const q = verify(kernel, p, { seed, quick: true });
+    expect(probeRow(q, "plain")).toMatchObject({ unevaluated: true, pass: null });
+    expect(q.ok).toBeNull();
+  });
+});
+
+describe("measure({ probes })", () => {
+  it("runs only the named probes, all when true or absent, none when false", () => {
+    const p = part(0.3, {});
+    expect(Object.keys(measure(kernel, p, "v", {}, { probes: ["plain"] }).probes)).toEqual(["plain"]);
+    expect(Object.keys(measure(kernel, p, "v", {}).probes)).toEqual(["armGap", "boom", "plain"]);
+    expect(Object.keys(measure(kernel, p, "v", {}, { probes: true }).probes)).toEqual(["armGap", "boom", "plain"]);
+    expect(measure(kernel, p, "v", {}, { probes: false })).not.toHaveProperty("probes");
+    expect(measure(kernel, p, "v", {}, { probes: [] })).not.toHaveProperty("probes");
+  });
+});
+
+describe("the inspect job", () => {
+  it("evaluates a _probes gate", async () => {
+    const posts = [];
+    await handle(kernel, part(0.1, { "armGap.distance": ">=0.3" }), { type: "inspect", view: "v", params: {} }, (m) => posts.push(m));
+    const report = posts.find((m) => m.type === "report");
+    expect(report.verify.ok).toBe(false);
+    expect(probeRow(report.verify, "armGap.distance")).toMatchObject({ pass: false, actual: 0.1 });
+  });
+});
+
+describe("lint", () => {
+  const ids = (findings) => findings.map((f) => f.rule);
+  // `boom` throws on purpose above, which lint reports (probe-throws): left out here.
+  const lintable = (expectProbes) => { const p = part(0.3, expectProbes); delete p.probes.boom; return p; };
+  it("a part declaring expect._probes lints clean", () => {
+    expect(ids(lintPart(lintable({ "armGap.distance": ">=0.3", plain: "4" })).errors)).toEqual([]);
+  });
+  it("a _probes key naming an undeclared probe is an unknown-metric error", () => {
+    const r = lintPart(lintable({ "armGapp.distance": ">=0.3" }));
+    const f = r.errors.find((e) => e.rule === "verify-unknown-metric");
+    expect(f).toBeTruthy();
+    expect(f.message).toMatch(/armGapp/);
+    expect(f.fix ?? f.hint ?? "").toMatch(/armGap/);
+    expect(ids(r.errors)).not.toContain("verify-unknown-subpart");
+  });
+  it("a _probes expectation that is not a valid scalar assertion is a bad-expr error", () => {
+    expect(ids(lintPart(lintable({ plain: ">=>" })).errors)).toContain("verify-bad-expr");
+    expect(ids(lintPart(lintable({ plain: "<=[1,2,3]" })).errors)).toContain("verify-bad-expr");
+  });
+});
+
+describe("a probe named like a metric", () => {
+  it("is never read as that metric's gate (min wall, the wall band, overhang)", () => {
+    const p = part(0.3, { wall: ">=1", minWall: "<=9", overhangArea: "4" });
+    p.probes = { wall: () => 2, minWall: () => 3, overhangArea: () => 4 };
+    const calls = [];
+    const measureFn = (k, pt, view, params, opts) => { calls.push(opts); return measure(k, pt, view, params, opts); };
+    const r = verify(kernel, p, { measureFn });
+    expect(r.ok).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ minWall: false, overhang: null });
+  });
+});

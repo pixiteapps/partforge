@@ -3,7 +3,7 @@
 // which is also the documented reason CLI stdout isn't pure JSON in that case.
 // Catching them statically removes both the wasted boot and the stdout caveat.
 import { err, warn } from "./finding.js";
-import { SUBPART_METRICS, VIEW_METRICS, BOUNDS_FORM, teachableMetrics, sidesSpecError } from "../verify-metrics.js";
+import { SUBPART_METRICS, VIEW_METRICS, BOUNDS_FORM, teachableMetrics, sidesSpecError, resolveProbePath } from "../verify-metrics.js";
 import { PROFILES, ORIENTATIONS } from "../oracle/dfm-profiles.js";
 import { parseAssertion, bareVectorHint } from "../oracle/assert-dsl.js";
 import { flexMembers } from "../oracle/flex-members.js";
@@ -26,6 +26,7 @@ export function resolveExpect(verify, p, d) {
   catch (e) { return { expect: null, threw: e?.message || String(e) }; }
 }
 
+const isPlainObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const isExpectation = (v) => v !== null && typeof v === "object" && !Array.isArray(v) && "expr" in v;
 const exprOf = (v) => (isExpectation(v) ? v.expr : v);
 
@@ -290,12 +291,12 @@ export const VERIFY_RULES = [
       if (!expect || typeof expect !== "object") return [];
       const names = Object.keys(part?.parts ?? {});
       return Object.keys(expect)
-        .filter((key) => key !== "_view" && !names.includes(key))
+        .filter((key) => key !== "_view" && key !== "_probes" && !names.includes(key))
         .map((key) => {
           const hint = suggest(key, names);
           return err("verify-unknown-subpart",
             `\`verify.expect\` targets "${key}", which is not a sub-part`,
-            `Use one of the sub-part names (${names.join(", ")}) or the literal \`_view\` for whole-assembly metrics${hint ? ` — did you mean "${hint}"?` : "."}`,
+            `Use one of the sub-part names (${names.join(", ")}), the literal \`_view\` for whole-assembly metrics, or \`_probes\` to gate a probe's value${hint ? ` — did you mean "${hint}"?` : "."}`,
             `verify.expect.${key}`);
         });
     },
@@ -307,8 +308,24 @@ export const VERIFY_RULES = [
       if (!expect || typeof expect !== "object") return [];
       const names = Object.keys(part?.parts ?? {});
       const out = [];
+      // `_probes` keys are probe paths (a declared probe's name, then dotted keys into its
+      // value), checked against `probes` — verify throws on a name the part does not declare.
+      if (isPlainObject(expect._probes)) {
+        const probeNames = isPlainObject(part?.probes) ? Object.keys(part.probes) : [];
+        for (const path of Object.keys(expect._probes)) {
+          try { resolveProbePath(path, probeNames); continue; } catch { /* reported below */ }
+          const hint = suggest(path.split(".")[0], probeNames);
+          out.push(err("verify-unknown-metric",
+            `"_probes.${path}" does not name a declared probe`,
+            probeNames.length
+              ? `A \`_probes\` key is a probe's name, then dotted keys into its value. Declared probes are: ${probeNames.join(", ")}${hint ? ` — did you mean "${hint}"?` : "."}`
+              : "A `_probes` key is a probe's name, then dotted keys into its value, and this part declares no `probes`. Declare the probe first: `probes: { name: (k, p, d) => … }`.",
+            `verify.expect._probes.${path}`));
+        }
+      }
       for (const [target, metricsRaw] of Object.entries(expect)) {
         if (target !== "_view" && !names.includes(target)) continue; // reported by verify-unknown-subpart
+        if (target === "_probes") continue; // read as probe gates (above), as verify reads it
         if (!metricsRaw || typeof metricsRaw !== "object") continue;
         // contacts/clearance are pair checks, not scalar view metrics — validated
         // separately by verify-bad-pair-check, and excluded here.
@@ -338,6 +355,11 @@ export const VERIFY_RULES = [
       const out = [];
       for (const [target, metricsRaw] of Object.entries(expect)) {
         if (!metricsRaw || typeof metricsRaw !== "object") continue;
+        // A probe gate reads one number: any scalar assertion, never a vector.
+        if (target === "_probes") {
+          for (const [path, specRaw] of Object.entries(metricsRaw)) out.push(...checkExpr(target, path, specRaw, {}));
+          continue;
+        }
         // `contacts` is pair arrays with no expression to parse, and `clearance`'s
         // values are keyed by pair name rather than metric name — both are peeled
         // from this scalar-metric loop. `clearance`'s values are still assertions
