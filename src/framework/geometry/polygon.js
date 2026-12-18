@@ -157,6 +157,33 @@ export function filletPolygon(points, r, { segs = 8 } = {}) {
   return out;
 }
 
+// Unit direction a path is heading at its current end, from the segments so far
+// (line: its direction; arc: perpendicular to the radius, in the sweep direction;
+// cubic: to - c2). null with no segments or a zero-length final step.
+function pathEndTangent(start, segments) {
+  const n = segments.length;
+  if (n === 0) return null;
+  const seg = segments[n - 1];
+  const prev = n > 1 ? segments[n - 2].to : start;
+  let d;
+  if (seg.c2) d = [seg.to[0] - seg.c2[0], seg.to[1] - seg.c2[1]];
+  else if (seg.via) {
+    const [ax, ay] = prev, [bx, by] = seg.via, [cx, cy] = seg.to;
+    const det = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+    if (Math.abs(det) < 1e-12) d = [cx - bx, cy - by]; // collinear: a straight run
+    else {
+      const a2 = ax * ax + ay * ay, b2 = bx * bx + by * by, c2 = cx * cx + cy * cy;
+      const ox = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / det;
+      const oy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / det;
+      const ccw = (bx - ax) * (cy - by) - (by - ay) * (cx - bx) > 0;
+      const rx = cx - ox, ry = cy - oy;
+      d = ccw ? [-ry, rx] : [ry, -rx];
+    }
+  } else d = [seg.to[0] - prev[0], seg.to[1] - prev[1]];
+  const len = Math.hypot(d[0], d[1]);
+  return len > 0 ? [d[0] / len, d[1] / len] : null;
+}
+
 // Fluent builder for a curve-native path contour { start, segments }. Segment kinds:
 // lineTo → {to}, arcTo → {to,via} (three-point arc) or {to,via} computed from a radius
 // spec, cubicTo → {to,c1,c2} (cubic Bézier). close() returns the plain contour object
@@ -235,6 +262,49 @@ export function pathProfile(start) {
       const p = fin2(to, "cubicTo point");
       segments.push({ to: p, c1: fin2(c1, "cubicTo c1"), c2: fin2(c2, "cubicTo c2") });
       cur = p;
+      return api;
+    },
+    // smoothTo(points, { startTangent?, endTangent? }): a smooth curve through `points`,
+    // one cubic per point (centripetal Catmull-Rom, alpha 0.5, as Béziers). It leaves the
+    // current point along startTangent, else the previous segment's end direction, else
+    // the natural end condition; it arrives along endTangent, else the natural one.
+    smoothTo(points, opts = {}) {
+      if (!Array.isArray(points) || points.length < 1)
+        throw new Error("pathProfile: smoothTo needs at least one point");
+      const pts = points.map((q, i) => fin2(q, `smoothTo point ${i}`));
+      let before = cur;
+      pts.forEach((q, i) => {
+        if (q[0] === before[0] && q[1] === before[1])
+          throw new Error(`pathProfile: smoothTo point ${i} repeats the point before it`);
+        before = q;
+      });
+      const dir = (v, what) => {
+        const f = fin2(v, what), l = Math.hypot(f[0], f[1]);
+        if (!(l > 0)) throw new Error(`pathProfile: ${what} must not be zero`);
+        return [f[0] / l, f[1] / l];
+      };
+      const t0 = opts.startTangent ? dir(opts.startTangent, "smoothTo startTangent") : pathEndTangent(s, segments);
+      const t1 = opts.endTangent ? dir(opts.endTangent, "smoothTo endTangent") : null;
+      const P = [cur, ...pts];
+      const n = P.length;
+      const ph0 = [2 * P[0][0] - P[1][0], 2 * P[0][1] - P[1][1]];
+      const phN = [2 * P[n - 1][0] - P[n - 2][0], 2 * P[n - 1][1] - P[n - 2][1]];
+      const at = (i) => (i < 0 ? ph0 : i >= n ? phN : P[i]);
+      const dist = (a, b) => Math.sqrt(Math.hypot(b[0] - a[0], b[1] - a[1]));
+      for (let i = 0; i < n - 1; i++) {
+        const p0 = at(i - 1), p1 = P[i], p2 = P[i + 1], p3 = at(i + 2);
+        const d1 = dist(p0, p1), d2 = dist(p1, p2), d3 = dist(p2, p3);
+        const chord = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
+        const comb = (a, b, c, ka, kb, kc, k) => [
+          (ka * a[0] + kb * b[0] + kc * c[0]) / k, (ka * a[1] + kb * b[1] + kc * c[1]) / k];
+        let c1, c2;
+        if (i === 0 && t0) c1 = [p1[0] + t0[0] * chord / 3, p1[1] + t0[1] * chord / 3];
+        else c1 = comb(p2, p0, p1, d1 * d1, -d2 * d2, 2 * d1 * d1 + 3 * d1 * d2 + d2 * d2, 3 * d1 * (d1 + d2));
+        if (i === n - 2 && t1) c2 = [p2[0] - t1[0] * chord / 3, p2[1] - t1[1] * chord / 3];
+        else c2 = comb(p1, p3, p2, d3 * d3, -d2 * d2, 2 * d3 * d3 + 3 * d3 * d2 + d2 * d2, 3 * d3 * (d3 + d2));
+        segments.push({ to: [p2[0], p2[1]], c1, c2 });
+      }
+      cur = P[n - 1];
       return api;
     },
     close() {
