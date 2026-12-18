@@ -538,6 +538,9 @@ function probeChecks(facts, gates, probeNames) {
     const { name, keys } = resolveProbePath(path, probeNames);
     const { expr, hint: partHint } = normalizeExpectation(spec);
     const parsed = parseAssertion(expr);
+    if (parsed.op === "vle" || parsed.op === "vge" || parsed.op === "vrange") {
+      throw new Error(`_probes: "${path}" reads one number — a vector comparison does not apply`);
+    }
     const base = { scope: "probe", subpart: null, metric: path, kind: "gate", expr: String(expr) };
     const withheld = (message, hint) => ({ ...base, actual: null, status: "skip", pass: null, unevaluated: true, message, hint: partHint ?? hint });
     if (!facts.probes || !Object.hasOwn(facts.probes, name)) {
@@ -563,7 +566,7 @@ function probesGated(expanded, probeNames) {
   const gated = new Set();
   for (const { expect } of expanded) {
     const gates = expect?._probes;
-    if (gates && typeof gates === "object") for (const path of Object.keys(gates)) gated.add(resolveProbePath(path, probeNames).name);
+    if (gates && typeof gates === "object" && !Array.isArray(gates)) for (const path of Object.keys(gates)) gated.add(resolveProbePath(path, probeNames).name);
   }
   return probeNames.filter((n) => gated.has(n));
 }

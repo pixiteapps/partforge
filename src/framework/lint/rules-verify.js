@@ -353,8 +353,16 @@ export const VERIFY_RULES = [
       const { expect } = resolveExpectOnce();
       if (!expect || typeof expect !== "object") return [];
       const out = [];
+      // verify throws on a `_probes` value that is not an object of "probe.path": expr.
+      if (expect._probes != null && !isPlainObject(expect._probes)) {
+        out.push(err("verify-bad-expr",
+          `the expectation for _probes is malformed: it must be an object of "probe.path": expr, got ${JSON.stringify(expect._probes)}`,
+          "Write `_probes: { \"<probe>.<key>\": \">=0.3\" }` — a declared probe's name, then dotted keys into its value, mapped to an assertion.",
+          "verify.expect._probes"));
+      }
       for (const [target, metricsRaw] of Object.entries(expect)) {
         if (!metricsRaw || typeof metricsRaw !== "object") continue;
+        if (target === "_probes" && !isPlainObject(metricsRaw)) continue; // reported above
         // A probe gate reads one number: any scalar assertion, never a vector.
         if (target === "_probes") {
           for (const [path, specRaw] of Object.entries(metricsRaw)) out.push(...checkExpr(target, path, specRaw, {}));

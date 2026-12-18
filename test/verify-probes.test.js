@@ -74,6 +74,15 @@ describe("verify.expect._probes", () => {
   it("a probe name that the part does not declare throws, as an unknown metric does", () => {
     expect(() => verify(kernel, part(0.3, { nope: ">=1" }))).toThrow(/_probes: "nope" is not a declared probe/);
   });
+  it("a vector comparison on a probe gate throws by name", () => {
+    for (const expr of ["<=[1,2,3]", ">=[1,*,1]", "[0..1,0..1,0..1]"]) {
+      expect(() => verify(kernel, part(0.3, { "armGap.distance": expr })))
+        .toThrow('_probes: "armGap.distance" reads one number — a vector comparison does not apply');
+    }
+  });
+  it("a _probes value that is not an object throws by name", () => {
+    for (const bad of [">=0.3", ["plain"]]) expect(() => verify(kernel, part(0.3, bad))).toThrow(/_probes: must be an object/);
+  });
   it("a path past the probe's value is unevaluated", () => {
     expect(probeRow(verify(kernel, part(0.3, { "plain.x": ">=1" })), "plain.x")).toMatchObject({ unevaluated: true, pass: null });
   });
@@ -142,6 +151,13 @@ describe("lint", () => {
   it("a _probes expectation that is not a valid scalar assertion is a bad-expr error", () => {
     expect(ids(lintPart(lintable({ plain: ">=>" })).errors)).toContain("verify-bad-expr");
     expect(ids(lintPart(lintable({ plain: "<=[1,2,3]" })).errors)).toContain("verify-bad-expr");
+  });
+  it("a _probes value that is not an object is a bad-expr error", () => {
+    for (const bad of [">=0.3", ["plain"]]) {
+      const f = lintPart(lintable(bad)).errors.find((e) => e.rule === "verify-bad-expr");
+      expect(f, JSON.stringify(bad)).toBeTruthy();
+      expect(f.path ?? f.where ?? "").toMatch(/verify\.expect\._probes/);
+    }
   });
 });
 
