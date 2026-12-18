@@ -130,8 +130,9 @@ export function outlineStroke(contour, closed, style) {
   return resolveCurveFill([ring], { fillRule: "nonzero" });
 }
 
-// A pathProfile(...).stroke() contour → its filled area as [{ outer, holes }]. Always an
-// open path with two caps, even when its end meets its start. Never throws for a width
+// An open path { start, segments } stroked with { width, cap, join } → its filled area as
+// [{ outer, holes }] (pathProfile(...).stroke() picks the region). Always an open path
+// with two caps, even when its end meets its start. Never throws for a width
 // the path cannot take; a path with no length fills nothing ([]). The join vocabulary is
 // already contour-offset.js's `corners` ("round" | "sharp" | "chamfer").
 //
@@ -140,9 +141,8 @@ export function outlineStroke(contour, closed, style) {
 // resolver (contour-winding.js, positive winding — the ring runs counter-clockwise, so
 // where the path overlaps itself the winding is 2 and stays filled). Only an arrangement
 // that resolver cannot close falls back to paper's nonzero fill, which returns cubics.
-export function strokeRegions(strokeContour) {
-  const { start, segments, stroke } = strokeContour;
-  const ring = openStrokeRing({ start, segments }, stroke.width / 2, stroke.join, stroke.cap);
+export function strokeRegions(contour, { width, cap, join }) {
+  const ring = openStrokeRing(contour, width / 2, join, cap);
   if (!ring) return [];
   const raw = [{ outer: closeContourGap(ring), holes: [] }];
   if (validateRawOffset(raw)) return raw;

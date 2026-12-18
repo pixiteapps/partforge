@@ -10,7 +10,7 @@ beforeAll(async () => { k = await bootOcctKernel(); });
 test("a butt stroke of a 10 mm line at width 2 extrudes to 60 mm³ on OCCT", () => {
   const st = () => pathProfile([0, 0]).lineTo([10, 0]).stroke(2, { cap: "butt" });
   expect(k.extrude({ profile: st(), h: 3 }).volume()).toBeCloseTo(60, 6);
-  expect(k.prism({ points: st(), h: 3 }).volume()).toBeCloseTo(60, 6);
+  expect(k.prism({ points: st().outer, h: 3 }).volume()).toBeCloseTo(60, 6);
   expect(k.shape2d(st()).extrude({ h: 3 }).volume()).toBeCloseTo(60, 6);
 });
 

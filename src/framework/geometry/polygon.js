@@ -1,5 +1,7 @@
 // 2-D polygon helpers shared by parts that call kernel.prism().
 import { isPathContour, contourToPoints, OFFSET_TOL } from "./profile.js";
+import { strokeRegions } from "./stroke-outline.js";
+import { profileArea } from "./contour-ops.js";
 
 // CCW polygon points for a circular-sector "pie" from the origin, radius tipR.
 export function piePolygon(tipR, arcDeg, segs = 32) {
@@ -366,11 +368,11 @@ export function pathProfile(start) {
       if (segments.length < 1) throw new Error("pathProfile: need ≥1 segment before close()");
       return { start: [s[0], s[1]], segments: segments.slice() }; // snapshot — chaining after close() must not mutate the returned contour
     },
-    // stroke(width, { cap?, join? }): the path as an open centre line with a width. Returns
-    // plain data { start, segments, stroke: { width, cap, join } } and computes nothing:
-    // the kernel resolves it to a filled outline where it lifts a profile (k.shape2d,
-    // k.extrude, k.prism, k.revolve, a Shape2D boolean operand). A path whose end meets
-    // its start is still stroked as an open path with two caps.
+    // stroke(width, { cap?, join? }): the path as an open centre line `width` wide, returned
+    // as its finished filled outline — ONE region { outer, holes } (holes [] when none),
+    // usable anywhere a profile is (k.shape2d, k.extrude, the *Profile helpers). A path
+    // whose end meets its start is still stroked as an open path with two caps; a path that
+    // closes on itself encloses a hole.
     stroke(width, opts) {
       if (segments.length < 1) throw new Error("pathProfile: need ≥1 segment before stroke()");
       if (typeof width !== "number" || !(width > 0) || !Number.isFinite(width))
@@ -383,7 +385,13 @@ export function pathProfile(start) {
         throw new Error(`pathProfile: stroke cap must be "round", "butt" or "square", got ${JSON.stringify(cap)}`);
       if (join !== "round" && join !== "sharp" && join !== "chamfer")
         throw new Error(`pathProfile: stroke join must be "round", "sharp" or "chamfer", got ${JSON.stringify(join)}`);
-      return { start: [s[0], s[1]], segments: segments.slice(), stroke: { width, cap, join } };
+      const regions = strokeRegions({ start: [s[0], s[1]], segments: segments.slice() }, { width, cap, join });
+      if (regions.length === 0) throw new Error("pathProfile: stroke path has no length to outline");
+      // A stroke of a connected path is one connected area, so resolution yields one region.
+      // Should the resolver ever return more (a numerical sliver split off), keep the one
+      // with the largest area — the stroke itself — rather than hand back a list.
+      return regions.length === 1 ? regions[0]
+        : regions.reduce((best, rg) => (profileArea(rg) > profileArea(best) ? rg : best));
     },
   };
   return api;
