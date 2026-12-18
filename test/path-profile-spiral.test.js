@@ -56,4 +56,31 @@ describe("pathProfile.spiralTo", () => {
     expect(into[0] * out[1] - into[1] * out[0]).toBeCloseTo(0, 9);
     expect(into[0] * out[0] + into[1] * out[1]).toBeGreaterThan(0);
   });
+  it("shrinks inward for a negative pitch", () => {
+    const c = pathProfile([5, 0]).spiralTo([0, 0], { sweep: 360, pitch: -2 }).close();
+    const end = c.segments.at(-1).to;
+    expect(end[0]).toBeCloseTo(3, 6);
+    expect(end[1]).toBeCloseTo(0, 6);
+    expect(radiusError(c, [0, 0], 5, -2, 1)).toBeLessThan(1e-3);
+  });
+  it("accepts endRadius with a negative sweep", () => {
+    const c = pathProfile([2, 0]).spiralTo([0, 0], { sweep: -180, endRadius: 5 }).close();
+    const end = c.segments.at(-1).to;
+    expect(end[0]).toBeCloseTo(-5, 6);
+    expect(end[1]).toBeCloseTo(0, 6);
+  });
+  it("refuses a non-finite pitch", () => {
+    expect(() => pathProfile([2, 0]).spiralTo([0, 0], { sweep: 90, pitch: Infinity })).toThrow(/pathProfile: spiralTo pitch or endRadius must be a finite number/);
+    expect(() => pathProfile([2, 0]).spiralTo([0, 0], { sweep: 90, pitch: NaN })).toThrow(/pathProfile: spiralTo/);
+  });
+  it("refuses a sweep over 36000 degrees", () => {
+    expect(() => pathProfile([2, 0]).spiralTo([0, 0], { sweep: 36001, pitch: 1 })).toThrow("pathProfile: spiralTo sweep must be at most 36000 degrees");
+    expect(() => pathProfile([2, 0]).spiralTo([0, 0], { sweep: -36001, pitch: 1 })).toThrow("pathProfile: spiralTo sweep must be at most 36000 degrees");
+    expect(() => pathProfile([2, 0]).spiralTo([0, 0], { sweep: 36000, pitch: 1 })).not.toThrow();
+  });
+  it("subdivides a tight, fast-growing spiral and still meets 0.001 mm", () => {
+    const c = pathProfile([0.5, 0]).spiralTo([0, 0], { sweep: 360, pitch: 40 }).close();
+    expect(c.segments.length).toBeGreaterThan(8);   // 8 quarter-turn-halves without any split
+    expect(radiusError(c, [0, 0], 0.5, 40, 1)).toBeLessThan(1e-3);
+  });
 });

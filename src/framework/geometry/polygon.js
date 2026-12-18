@@ -1,5 +1,5 @@
 // 2-D polygon helpers shared by parts that call kernel.prism().
-import { isPathContour, contourToPoints } from "./profile.js";
+import { isPathContour, contourToPoints, OFFSET_TOL } from "./profile.js";
 
 // CCW polygon points for a circular-sector "pie" from the origin, radius tipR.
 export function piePolygon(tipR, arcDeg, segs = 32) {
@@ -157,10 +157,6 @@ export function filletPolygon(points, r, { segs = 8 } = {}) {
   return out;
 }
 
-// Max radius error (mm) a spiralTo cubic may have. Equals OFFSET_TOL (contour-offset.js);
-// restated here because importing it would pull paper-bridge.js into this module.
-const SPIRAL_TOL = 1e-3;
-
 // Unit direction a path is heading at its current end, from the segments so far
 // (line: its direction; arc: perpendicular to the radius, in the sweep direction;
 // cubic: to - c2). null with no segments or a zero-length final step.
@@ -315,13 +311,15 @@ export function pathProfile(start) {
     // spiralTo(center, { sweep, pitch? | endRadius? }): an Archimedean spiral about `center`,
     // from the current point. `sweep` is degrees, positive counter-clockwise; the radius grows
     // by `pitch` per full turn (or reaches `endRadius` at the end). Emitted as cubic segments
-    // whose end tangents are the spiral's own, split until the radius error is within SPIRAL_TOL.
+    // whose end tangents are the spiral's own, split until the radius error is within OFFSET_TOL.
     spiralTo(center, opts) {
       opts = opts ?? {};
       const c = fin2(center, "spiralTo center");
       const { sweep, pitch, endRadius } = opts;
       if (typeof sweep !== "number" || !Number.isFinite(sweep) || sweep === 0)
         throw new Error("pathProfile: spiralTo sweep must be a non-zero finite number of degrees");
+      if (Math.abs(sweep) > 36000)
+        throw new Error("pathProfile: spiralTo sweep must be at most 36000 degrees");
       if ((pitch === undefined) === (endRadius === undefined))
         throw new Error("pathProfile: spiralTo needs exactly one of pitch, endRadius");
       const r0 = Math.hypot(cur[0] - c[0], cur[1] - c[1]);
@@ -351,7 +349,7 @@ export function pathProfile(start) {
           da = ((da % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI) - Math.PI;
           worst = Math.max(worst, Math.abs(Math.hypot(x - c[0], y - c[1]) - rAt(fa + da)));
         }
-        if (worst > SPIRAL_TOL && depth < 12) {
+        if (worst > OFFSET_TOL && depth < 12) {
           const m = (fa + fb) / 2;
           fit(fa, m, depth + 1);
           fit(m, fb, depth + 1);
