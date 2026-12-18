@@ -157,6 +157,10 @@ export function filletPolygon(points, r, { segs = 8 } = {}) {
   return out;
 }
 
+// Max radius error (mm) a spiralTo cubic may have. Equals OFFSET_TOL (contour-offset.js);
+// restated here because importing it would pull paper-bridge.js into this module.
+const SPIRAL_TOL = 1e-3;
+
 // Unit direction a path is heading at its current end, from the segments so far
 // (line: its direction; arc: perpendicular to the radius, in the sweep direction;
 // cubic: to - c2). null with no segments or a zero-length final step.
@@ -268,7 +272,8 @@ export function pathProfile(start) {
     // one cubic per point (centripetal Catmull-Rom, alpha 0.5, as Béziers). It leaves the
     // current point along startTangent, else the previous segment's end direction, else
     // the natural end condition; it arrives along endTangent, else the natural one.
-    smoothTo(points, opts = {}) {
+    smoothTo(points, opts) {
+      opts = opts ?? {};
       if (!Array.isArray(points) || points.length < 1)
         throw new Error("pathProfile: smoothTo needs at least one point");
       const pts = points.map((q, i) => fin2(q, `smoothTo point ${i}`));
@@ -305,6 +310,58 @@ export function pathProfile(start) {
         segments.push({ to: [p2[0], p2[1]], c1, c2 });
       }
       cur = P[n - 1];
+      return api;
+    },
+    // spiralTo(center, { sweep, pitch? | endRadius? }): an Archimedean spiral about `center`,
+    // from the current point. `sweep` is degrees, positive counter-clockwise; the radius grows
+    // by `pitch` per full turn (or reaches `endRadius` at the end). Emitted as cubic segments
+    // whose end tangents are the spiral's own, split until the radius error is within SPIRAL_TOL.
+    spiralTo(center, opts) {
+      opts = opts ?? {};
+      const c = fin2(center, "spiralTo center");
+      const { sweep, pitch, endRadius } = opts;
+      if (typeof sweep !== "number" || !Number.isFinite(sweep) || sweep === 0)
+        throw new Error("pathProfile: spiralTo sweep must be a non-zero finite number of degrees");
+      if ((pitch === undefined) === (endRadius === undefined))
+        throw new Error("pathProfile: spiralTo needs exactly one of pitch, endRadius");
+      const r0 = Math.hypot(cur[0] - c[0], cur[1] - c[1]);
+      if (!(r0 > 0)) throw new Error("pathProfile: spiralTo start radius is 0 (the centre is the current point)");
+      const total = Math.abs(sweep) * Math.PI / 180, dir = sweep > 0 ? 1 : -1;
+      const perTurn = pitch !== undefined ? pitch : (endRadius - r0) / (Math.abs(sweep) / 360);
+      if (!Number.isFinite(perTurn)) throw new Error("pathProfile: spiralTo pitch or endRadius must be a finite number");
+      const k = perTurn / (2 * Math.PI); // radius gained per radian turned
+      if (!(r0 + k * total > 0)) throw new Error("pathProfile: spiralTo radius reaches 0 before the sweep ends");
+      const a0 = Math.atan2(cur[1] - c[1], cur[0] - c[0]);
+      const rAt = (f) => r0 + k * f;
+      const pt = (f) => [c[0] + rAt(f) * Math.cos(a0 + dir * f), c[1] + rAt(f) * Math.sin(a0 + dir * f)];
+      const vel = (f) => { // d point / d f
+        const a = a0 + dir * f, r = rAt(f);
+        return [k * Math.cos(a) - dir * r * Math.sin(a), k * Math.sin(a) + dir * r * Math.cos(a)];
+      };
+      const fit = (fa, fb, depth) => {
+        const h = fb - fa, p0 = pt(fa), p1 = pt(fb), v0 = vel(fa), v1 = vel(fb);
+        const c1 = [p0[0] + v0[0] * h / 3, p0[1] + v0[1] * h / 3];
+        const c2 = [p1[0] - v1[0] * h / 3, p1[1] - v1[1] * h / 3];
+        let worst = 0;
+        for (let i = 1; i < 16; i++) {
+          const t = i / 16, u = 1 - t;
+          const x = u * u * u * p0[0] + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t * t * t * p1[0];
+          const y = u * u * u * p0[1] + 3 * u * u * t * c1[1] + 3 * u * t * t * c2[1] + t * t * t * p1[1];
+          let da = dir * (Math.atan2(y - c[1], x - c[0]) - a0) - fa; // turned since fa, folded near the span
+          da = ((da % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI) - Math.PI;
+          worst = Math.max(worst, Math.abs(Math.hypot(x - c[0], y - c[1]) - rAt(fa + da)));
+        }
+        if (worst > SPIRAL_TOL && depth < 12) {
+          const m = (fa + fb) / 2;
+          fit(fa, m, depth + 1);
+          fit(m, fb, depth + 1);
+          return;
+        }
+        segments.push({ to: p1, c1, c2 });
+      };
+      const spans = Math.ceil(total / (Math.PI / 4) - 1e-9);
+      for (let i = 0; i < spans; i++) fit(total * i / spans, total * (i + 1) / spans, 0);
+      cur = segments[segments.length - 1].to;
       return api;
     },
     close() {

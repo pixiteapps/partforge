@@ -21,11 +21,17 @@ describe("pathProfile.smoothTo", () => {
     const c = pathProfile([0, 0]).smoothTo([[10, 4], [20, 0], [30, 6]]).close();
     const into = sub(c.segments[0].to, c.segments[0].c2), out = sub(c.segments[1].c1, c.segments[0].to);
     expect(cross(into, out)).toBeCloseTo(0, 9);
+    expect(into[0] * out[0] + into[1] * out[1]).toBeGreaterThan(0);
+  });
+  it("treats a null opts as empty", () => {
+    expect(() => pathProfile([0, 0]).smoothTo([[10, 0]], null)).not.toThrow();
   });
   it("honours startTangent and endTangent", () => {
     const c = pathProfile([0, 0]).smoothTo([[10, 0]], { startTangent: [0, 1], endTangent: [0, -1] }).close();
     expect(c.segments[0].c1[0]).toBeCloseTo(0, 9);
     expect(c.segments[0].c2[0]).toBeCloseTo(10, 9);
+    expect(c.segments[0].c1[1]).toBeGreaterThan(0);
+    expect(c.segments[0].c2[1]).toBeGreaterThan(0);
   });
   it("refuses a repeated point by name", () => {
     expect(() => pathProfile([0, 0]).smoothTo([[5, 5], [5, 5]])).toThrow(/pathProfile: smoothTo point 1 repeats the point before it/);
