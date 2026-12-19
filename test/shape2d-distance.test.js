@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { bootManifoldKernel } from "../src/testing.js";
 import { circleProfile, pathProfile } from "../src/framework/geometry/polygon.js";
 import { profileDistance } from "../src/framework/geometry/contour-ops.js";
+import { boundaryDistance } from "../src/framework/geometry/contour-distance.js";
 import { lintPart } from "../src/lint.js";
 
 let k;
@@ -115,6 +116,45 @@ describe("profileDistance", () => {
     const r = profileDistance(A, B);
     expect(r.distance).toBeCloseTo(1 / 3, 12);
     expect(r.overlap).toBe(false);
+  });
+});
+
+// Two regular n-gons of radius 10, centres 22 apart: the gap is 2, between the vertices
+// [10, 0] and [12, 0].
+const ngons = (n) => [0, 22].map((cx) => {
+  const pts = [];
+  for (let i = 0; i < n; i++) { const t = (2 * Math.PI * i) / n; pts.push([cx + 10 * Math.cos(t), 10 * Math.sin(t)]); }
+  return [{ outer: { start: pts[0], segments: [...pts.slice(1), pts[0]].map((p) => ({ to: p })) }, holes: [] }];
+});
+
+describe("boundaryDistance on many segments", () => {
+  it("reads two 1,000-edge polygons at their gap and names the closest points", () => {
+    const [A, B] = ngons(1000);
+    const r = boundaryDistance(A, B);
+    expect(r.distance).toBeCloseTo(2, 9);
+    expect(r.a[0]).toBeCloseTo(10, 9);
+    expect(r.b[0]).toBeCloseTo(12, 9);
+    expect(profileDistance(A, B).distance).toBeCloseTo(2, 9);
+  });
+  // The search never lists every pair of segments: it visits a small fraction of the
+  // nA x nB pairs, and the queue it keeps stays the size of the shapes, not of the pairs.
+  it("visits a small fraction of the segment pairs, in a queue the size of the shapes", () => {
+    const [A, B] = ngons(2000);
+    const stats = {};
+    expect(boundaryDistance(A, B, { stats }).distance).toBeCloseTo(2, 9);
+    expect(stats.pairs).toBeGreaterThan(0);
+    expect(stats.pairs).toBeLessThan((2000 * 2000) / 1000);
+    expect(stats.queuePeak).toBeLessThan(4 * (2000 + 2000));
+  });
+  // Heap growth across a 2,000 x 2,000 call. Listing every pair (the old search) took about
+  // 100 bytes a pair — some 400 MB here; the bound is 40 MB. Read only where the heap can be
+  // collected first (node --expose-gc), so it never flakes on garbage left by other tests.
+  it.skipIf(typeof globalThis.gc !== "function")("grows the heap by far less than a list of every pair", () => {
+    const [A, B] = ngons(2000);
+    globalThis.gc();
+    const before = process.memoryUsage().heapUsed;
+    boundaryDistance(A, B);
+    expect(process.memoryUsage().heapUsed - before).toBeLessThan(40e6);
   });
 });
 

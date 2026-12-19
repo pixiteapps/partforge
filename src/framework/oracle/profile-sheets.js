@@ -22,6 +22,9 @@
 // (measure's `now`, as the sheet checks' SHEET_CHECK_BUDGET_MS is). Once it is spent, the
 // remaining pairs are not measured: they are listed in `unmeasured`, as is a pair whose
 // measurement throws or reads no finite distance, so a pair is never silently missing.
+// A pair whose segment counts (every ring's, outer and holes) multiply past
+// MAX_SHEET_PAIR_WORK is not measured either, and listed the same way: distanceTo's search
+// is bounded in memory but not in time, and one dense pair could spend the whole budget.
 //
 // `a`/`b` in gaps and overlaps are shape keys; `pa`/`pb` the closest points on them
 // (Shape2D.distanceTo's a/b, which profileDistance computes). A lone Shape2D is keyed by
@@ -34,6 +37,7 @@
 export const MAX_PROFILE_SHEETS = 2;
 export const MAX_SHEET_SHAPES = 6;
 export const PROFILE_SHEET_BUDGET_MS = 1500;
+export const MAX_SHEET_PAIR_WORK = 4_000_000;
 
 const isPlainObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v)
   && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
@@ -69,12 +73,16 @@ function buildSheet(name, entries, budget) {
     else dropped.push(key);
   }
   if (kept.length === 0) return null;
-  const read = kept.map(([key, shape]) => ({ key, shape }));
+  const read = kept.map(([key, shape]) => {
+    const regions = shape.toContours();
+    const segments = regions.reduce((n, rg) => n + [rg.outer, ...rg.holes].reduce((m, c) => m + c.segments.length, 0), 0);
+    return { key, shape, regions, segments };
+  });
   const gaps = [], overlaps = [], unmeasured = [];
   for (let i = 0; i < read.length; i++) {
     for (let j = i + 1; j < read.length; j++) {
       let facts = null;
-      if (budget.left > 0) {
+      if (budget.left > 0 && read[i].segments * read[j].segments <= MAX_SHEET_PAIR_WORK) {
         const start = budget.now();
         try { facts = pairFacts(read[i], read[j]); } catch { /* listed as unmeasured below */ }
         budget.left -= budget.now() - start;
@@ -89,8 +97,8 @@ function buildSheet(name, entries, budget) {
     min: [Math.min(...boxes.map((b) => b.min[0])), Math.min(...boxes.map((b) => b.min[1]))],
     max: [Math.max(...boxes.map((b) => b.max[0])), Math.max(...boxes.map((b) => b.max[1]))],
   };
-  const shapes = kept.map(([key, shape]) => ({
-    key, regions: shape.toContours(), corners: shape.corners().map((c) => [c.point[0], c.point[1]]),
+  const shapes = read.map(({ key, shape, regions }) => ({
+    key, regions, corners: shape.corners().map((c) => [c.point[0], c.point[1]]),
   }));
   return { probe: name, shapes, gaps, overlaps, ...(unmeasured.length ? { unmeasured } : {}),
     ...(dropped.length ? { dropped } : {}), bbox };

@@ -4911,7 +4911,8 @@ When the host asks for drawings, they come back with the report, one per such pr
 At most two probes are drawn per report; any others are named as skipped. A drawing
 shows the first six non-empty shapes of its probe, in the value's key order; the rest,
 and any empty shape, are left out and counted in a caption ("1 shape(s) not drawn").
-Measuring the pairs shares a time budget, and pairs it leaves unmeasured are counted the
+Measuring the pairs shares a time budget, a pair of very dense shapes (over four million
+segment pairs) is not measured, and pairs left unmeasured are counted the
 same way ("2 pair(s) not measured"). Overlaps are red, and an overlap you intended — an arm running into the
 frame it joins — is red too; that is expected. `npx partforge measure` prints these
 probes' summaries, not drawings.

@@ -3,7 +3,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { bootManifoldKernel } from "../src/testing/manifold.js";
 import { measure } from "../src/framework/oracle/measure.js";
-import { MAX_PROFILE_SHEETS, MAX_SHEET_SHAPES, PROFILE_SHEET_BUDGET_MS, createSheetCollector } from "../src/framework/oracle/profile-sheets.js";
+import { MAX_PROFILE_SHEETS, MAX_SHEET_PAIR_WORK, MAX_SHEET_SHAPES, PROFILE_SHEET_BUDGET_MS, createSheetCollector } from "../src/framework/oracle/profile-sheets.js";
 
 let kernel;
 beforeAll(async () => { kernel = await bootManifoldKernel(); });
@@ -196,6 +196,26 @@ describe("profile sheet budget", () => {
     const s = c.report().profileSheets[0];
     expect(s.gaps.map((g) => [g.a, g.b])).toEqual([["a", "b"]]);
     expect(s.unmeasured).toEqual([{ a: "a", b: "bad" }, { a: "b", b: "bad" }]);
+  });
+
+  // A pair whose segment counts multiply past MAX_SHEET_PAIR_WORK is not measured at all:
+  // it is listed as unmeasured, and the drawing captions it.
+  const many = (x, n) => {
+    const pts = Array.from({ length: n }, (_, i) => [x + Math.cos((2 * Math.PI * i) / n), Math.sin((2 * Math.PI * i) / n)]);
+    const calls = [];
+    return { ...fake(x), calls,
+      toContours: () => [{ outer: { start: pts[0], segments: [...pts.slice(1), pts[0]].map((p) => ({ to: p })) }, holes: [] }],
+      distanceTo: (o) => { calls.push(o); return { distance: 1, a: [x, 0], b: [x + 1, 0], overlap: false }; } };
+  };
+  it("is 4,000,000 segment pairs", () => { expect(MAX_SHEET_PAIR_WORK).toBe(4_000_000); });
+  it("lists a pair over the work cap as unmeasured without measuring it", () => {
+    const c = createSheetCollector(isShape, { now: () => 0 });
+    const big = many(0, 2001), big2 = many(5, 2001), small = many(10, 4);
+    c.add("p", { big, big2, small });
+    const s = c.report().profileSheets[0];
+    expect(s.unmeasured).toEqual([{ a: "big", b: "big2" }]);
+    expect(s.gaps.map((g) => [g.a, g.b])).toEqual([["big", "small"], ["big2", "small"]]);
+    expect(big.calls.map((o) => o === big2)).toEqual([false]);
   });
 
   it("runs on Date.now when no clock is given", () => {

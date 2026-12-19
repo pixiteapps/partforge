@@ -207,22 +207,106 @@ function refine(X, Y, best) {
   return best;
 }
 
+// ── the pair search ─────────────────────────────────────────────────────────────
+//
+// The pairs are visited in ascending order of their boxes' gap, ties by (i, j), until the
+// next gap cannot beat the best distance found by more than DIST_TOL. Rather than list
+// and sort all nA × nB pairs (which took ~100 bytes a pair), each side's primitives go in a
+// box tree and a best-first search pops node pairs and primitive pairs from one queue: a
+// node pair's key bounds every primitive pair under it from below, so the primitive pairs
+// come off the queue in exactly the sorted order, and the search stops at the same pair.
+// Memory is the two trees plus the queue.
+
+// A box tree over `boxes` (one per primitive, index = primitive index), split at the
+// median of the longer axis down to single primitives. Each node: { box, lo, kids } or
+// { box, lo, leaf } where `lo` is the smallest primitive index under it.
+function boxTree(boxes) {
+  const build = (idx) => {
+    if (idx.length === 1) return { box: boxes[idx[0]], lo: idx[0], leaf: idx[0] };
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, lo = Infinity;
+    for (const i of idx) {
+      const b = boxes[i];
+      x0 = Math.min(x0, b[0]); y0 = Math.min(y0, b[1]); x1 = Math.max(x1, b[2]); y1 = Math.max(y1, b[3]);
+      lo = Math.min(lo, i);
+    }
+    const ax = x1 - x0 >= y1 - y0 ? 0 : 1;
+    const mid = (i) => boxes[i][ax] + boxes[i][ax + 2];
+    idx.sort((p, q) => mid(p) - mid(q) || p - q);
+    const h = idx.length >> 1;
+    return { box: [x0, y0, x1, y1], lo, kids: [build(idx.slice(0, h)), build(idx.slice(h))] };
+  };
+  return build(boxes.map((_, i) => i));
+}
+
+// A node pair's queue key must not exceed any primitive pair's under it. The gap of the
+// enclosing boxes is no larger in exact arithmetic; shaving it by a relative 1e-12 (and
+// one denormal) keeps that true through Math.hypot's rounding too. Popping a node early
+// only expands it early — the primitive pairs still come off in their own order.
+const nodeKey = (A, B) => { const g = boxGap(A, B); return g - g * 1e-12 - Number.MIN_VALUE; };
+
+// A binary min-heap of [key, i, j, nodeA, nodeB] ordered by (key, i, j).
+const before = (p, q) => p[0] < q[0] || (p[0] === q[0] && (p[1] < q[1] || (p[1] === q[1] && p[2] < q[2])));
+function heapPush(h, e) {
+  let k = h.length;
+  h.push(e);
+  while (k > 0) {
+    const up = (k - 1) >> 1;
+    if (!before(h[k], h[up])) break;
+    [h[k], h[up]] = [h[up], h[k]];
+    k = up;
+  }
+}
+function heapPop(h) {
+  const top = h[0], last = h.pop();
+  if (h.length) {
+    h[0] = last;
+    for (let k = 0; ;) {
+      const l = 2 * k + 1, r = l + 1;
+      let m = k;
+      if (l < h.length && before(h[l], h[m])) m = l;
+      if (r < h.length && before(h[r], h[m])) m = r;
+      if (m === k) break;
+      [h[k], h[m]] = [h[m], h[k]];
+      k = m;
+    }
+  }
+  return top;
+}
+
 // The closest pair of points between the boundaries of two non-empty region lists:
-// { distance, a, b }, a on the first.
-export function boundaryDistance(regionsA, regionsB) {
+// { distance, a, b }, a on the first. `stats`, when given, is filled with the primitive
+// pairs measured (`pairs`) and the queue's largest size (`queuePeak`) — for tests.
+export function boundaryDistance(regionsA, regionsB, { stats } = {}) {
   const A = primitivesOf(regionsA), B = primitivesOf(regionsB);
-  const boxesB = B.map(primBox), pairs = [];
-  for (let i = 0; i < A.length; i++) {
-    const box = primBox(A[i]);
-    for (let j = 0; j < B.length; j++) pairs.push([boxGap(box, boxesB[j]), i, j]);
-  }
-  pairs.sort((p, q) => p[0] - q[0]);
   let best = { d: Infinity, a: null, b: null };
-  for (const [gap, i, j] of pairs) {
-    if (gap >= best.d - DIST_TOL && best.a) break;
-    const x = A[i], y = B[j];
-    best = x.kind === "cubic" || y.kind === "cubic" ? refine(x, y, best) : better(best, exact(x, y));
+  let pairs = 0, queuePeak = 0;
+  if (A.length && B.length) {
+    const boxesA = A.map(primBox), boxesB = B.map(primBox);
+    const ta = boxTree(boxesA), tb = boxTree(boxesB);
+    const push = (na, nb) => {
+      if (na.leaf !== undefined && nb.leaf !== undefined) heapPush(queue, [boxGap(boxesA[na.leaf], boxesB[nb.leaf]), na.leaf, nb.leaf, null, null]);
+      else heapPush(queue, [nodeKey(na.box, nb.box), na.lo, nb.lo, na, nb]);
+    };
+    const queue = [];
+    push(ta, tb);
+    while (queue.length) {
+      queuePeak = Math.max(queuePeak, queue.length);
+      const [gap, i, j, na, nb] = heapPop(queue);
+      if (gap >= best.d - DIST_TOL && best.a) break;
+      if (na) {
+        // Split the node with the larger box (any node that is not a leaf).
+        const area = (n) => (n.box[2] - n.box[0]) * (n.box[3] - n.box[1]);
+        const splitA = nb.leaf !== undefined || (na.leaf === undefined && area(na) >= area(nb));
+        if (splitA) for (const k of na.kids) push(k, nb);
+        else for (const k of nb.kids) push(na, k);
+        continue;
+      }
+      pairs++;
+      const x = A[i], y = B[j];
+      best = x.kind === "cubic" || y.kind === "cubic" ? refine(x, y, best) : better(best, exact(x, y));
+    }
   }
+  if (stats) { stats.pairs = pairs; stats.queuePeak = queuePeak; }
   return { distance: best.d, a: best.a, b: best.b };
 }
 

@@ -937,7 +937,7 @@ export interface ProfileSheet {
   gaps: { a: string; b: string; distance: number; pa: Point2; pb: Point2; overlap: boolean }[];
   /** The area each overlapping pair shares. */
   overlaps: { a: string; b: string; regions: Region2D[] }[];
-  /** The pairs the time budget or a failed measurement left out; absent when there are none. */
+  /** The pairs the time budget, the work cap (segment counts multiplying past 4,000,000) or a failed measurement left out; absent when there are none. */
   unmeasured?: { a: string; b: string }[];
   /** The keys of the shapes left out of the drawing (empty, or past the sixth), in key order; absent when there are none. */
   dropped?: string[];

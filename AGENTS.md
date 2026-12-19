@@ -628,7 +628,8 @@ the installed package, so let the publish finish before bumping the dep there.
   returns `report.measure.profileDrawings: [{ probe, image }]` beside
   `profileDrawingsSkipped` (the probes past the two-sheet cap, all-empty or unreadable).
   A sheet names the shapes it left out (empty, or past the sixth) in `dropped` and the
-  pairs the budget left unmeasured in `unmeasured`; the drawing captions both. This host
+  pairs the budget or the per-pair work cap (`MAX_SHEET_PAIR_WORK`, 4 million segment pairs)
+  left unmeasured in `unmeasured`; the drawing captions both. This host
   wiring is deliberately NOT in docs/AUTHORING-PARTS.md, which is agent-facing: the guide
   says only what a part author sees. A view
   with neither a profile probe nor a `_probes` gate reports byte-identically
