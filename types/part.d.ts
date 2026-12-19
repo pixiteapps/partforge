@@ -710,10 +710,17 @@ export interface ViewExpectations {
   held?: true | string;
 }
 
-/** `verify.expect`: sub-part names plus the reserved `_view` key. */
+/** `verify.expect`: sub-part names plus the reserved `_view` and `_probes` keys. */
 export interface ExpectMap {
   _view?: ViewExpectations;
-  [subPart: string]: SubPartExpectations | ViewExpectations | undefined;
+  /**
+   * Gates on declared probes' values, keyed by a probe's name then dotted keys into its
+   * value: a comparison for a number, `true`/`false` for a boolean.
+   */
+  _probes?: Record<string, Expectation>;
+  // The third member admits `_probes` under the index signature; its dotted keys are what
+  // keep an ordinary sub-part entry's unknown metric name (no dot) an error.
+  [subPart: string]: SubPartExpectations | ViewExpectations | { [path: `${string}.${string}`]: Expectation } | undefined;
 }
 
 /** What every sweep may carry. */

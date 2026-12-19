@@ -146,6 +146,20 @@ export interface PathProfileBuilder {
   arcTo(to: Point2, arc: { r: number; sweep?: "ccw" | "cw"; large?: boolean }): PathProfileBuilder;
   /** A cubic Bézier to `to` with control points `c1`/`c2`. */
   cubicTo(to: Point2, c1: Point2, c2: Point2): PathProfileBuilder;
+  /**
+   * A smooth curve through `points` (at least one; none may repeat the point before it),
+   * one cubic per point. It leaves the current point along `startTangent`, else the
+   * previous segment's end direction; it arrives along `endTangent`, else the natural one.
+   * Tangents are directions (any non-zero length).
+   */
+  smoothTo(points: Point2[], opts?: { startTangent?: Point2; endTangent?: Point2 }): PathProfileBuilder;
+  /**
+   * An Archimedean spiral about `center` from the current point: `sweep` degrees
+   * (non-zero, at most 36000; positive is counter-clockwise), the radius growing by
+   * `pitch` mm per full turn or reaching `endRadius` at the end — exactly one of the two.
+   * Emitted as cubics within 0.001 mm of the true spiral.
+   */
+  spiralTo(center: Point2, opts: { sweep: number; pitch: number } | { sweep: number; endRadius: number }): PathProfileBuilder;
   /** Close the contour and return it. Needs at least one segment. */
   close(): ArcContour;
   /**

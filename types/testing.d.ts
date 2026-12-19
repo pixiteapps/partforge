@@ -956,8 +956,8 @@ export function drawProfileSheets(sheets: ProfileSheet[], opts?: { size?: number
 export type CheckStatus = "pass" | "fail" | "warn" | "cost" | "skip";
 
 export interface VerifyCheck {
-  /** `"part"` is the vacuous-verify notice; `"case"` the quick-lap "not measured" marker. */
-  scope: "view" | "subpart" | "part" | "case";
+  /** `"part"` is the vacuous-verify notice; `"case"` the quick-lap "not measured" marker; `"probe"` a `_probes` gate (`metric` is its path). */
+  scope: "view" | "subpart" | "part" | "case" | "probe";
   /** The sub-part name, `"a×b"` for a pair check, or `null` for a scalar view metric. */
   subpart: string | null;
   metric: string;
