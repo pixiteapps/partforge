@@ -88,6 +88,22 @@ describe("profile sheets", () => {
     expect(s.bbox).toEqual({ min: [0, 0], max: [11, 1] });
   });
 
+  it("names the shapes it did not draw, in key order: past the cap, and empty ones", () => {
+    const empty = (k) => k.shape2d(sq(0, 0, 5)).cut(k.shape2d(sq(-1, -1, 10)));
+    const m = measure(kernel, partWith({
+      many: (k) => Object.fromEntries(["s0", "gone", "s1", "s2", "s3", "s4", "s5", "s6", "s7"].map((key, i) =>
+        [key, key === "gone" ? empty(k) : k.shape2d(sq(i * 2, 0, 1))])),
+    }), undefined, {}, ON);
+    const s = m.profileSheets[0];
+    expect(s.shapes.map((x) => x.key)).toEqual(["s0", "s1", "s2", "s3", "s4", "s5"]);
+    expect(s.dropped).toEqual(["gone", "s6", "s7"]);
+  });
+
+  it("has no dropped key when every shape is drawn", () => {
+    const m = measure(kernel, partWith({ arms: (k) => ({ a: k.shape2d(sq(0, 0, 10)), b: k.shape2d(sq(10.3, 0, 5)) }) }), undefined, {}, ON);
+    expect(m.profileSheets[0]).not.toHaveProperty("dropped");
+  });
+
   it("skips an empty shape and names its probe", () => {
     const m = measure(kernel, partWith({ empty: (k) => k.shape2d(sq(0, 0, 5)).cut(k.shape2d(sq(-1, -1, 10))) }), undefined, {}, ON);
     expect(m.profileSheets).toEqual([]);

@@ -15,7 +15,8 @@
 //     distance beside it (gapLabel: "0.30 mm", named by its pair on a sheet of more than
 //     two shapes);
 //   - a scale bar one grid step long, bottom left;
-//   - "N pair(s) not measured" at the top left when the sheet lists unmeasured pairs.
+//   - "N pair(s) not measured" at the top left when the sheet lists unmeasured pairs, and
+//     "N shape(s) not drawn" (under it, when both) when it lists dropped shapes.
 import { tessellateContour } from "../../geometry/profile.js";
 import { encodePng } from "./png.js";
 import { createRaster, rgb, fillRings, strokePolyline, fillDisc, fillRect, drawText, textSize } from "./raster.js";
@@ -161,8 +162,12 @@ function drawSheet(sheet, size) {
     strokePolyline(r, [[x0 + barPx, y - 4 * textScale], [x0 + barPx, y + 4 * textScale]], { width: 2, colour: INK });
     place(formatMm(step, 0), [[x0 + barPx + 6 * textScale, y - textH / 2]], INK);
   }
-  const unmeasured = sheet.unmeasured?.length ?? 0;
-  if (unmeasured) place(`${unmeasured} pair(s) not measured`, [[marginPx, marginPx / 2 - textH / 2]], INK);
+  const unmeasured = sheet.unmeasured?.length ?? 0, dropped = sheet.dropped?.length ?? 0;
+  const captions = [
+    ...(unmeasured ? [`${unmeasured} pair(s) not measured`] : []),
+    ...(dropped ? [`${dropped} shape(s) not drawn`] : []),
+  ];
+  captions.forEach((text, i) => place(text, [[marginPx, marginPx / 2 - textH / 2 + i * (textH + 6 * textScale)]], INK));
 
   // Gaps: the line between the closest points, then the labels on top of every line,
   // nearest pair first so the smallest gaps get the places closest to their lines. A

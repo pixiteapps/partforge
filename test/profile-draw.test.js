@@ -122,6 +122,23 @@ describe("drawProfileSheets", () => {
     expect(a[0].image).not.toBe(b[0].image);
   });
 
+  it("captions shapes it did not draw, beside unmeasured pairs", async () => {
+    const plain = { ...overlapSheet, gaps: [], overlaps: [] };
+    const withDropped = { ...plain, dropped: ["c"] };
+    const both = { ...withDropped, unmeasured: [{ a: "a", b: "b" }] };
+    const onlyUnmeasured = { ...plain, unmeasured: [{ a: "a", b: "b" }] };
+    const [a, b, c, d] = await Promise.all([plain, withDropped, both, onlyUnmeasured].map((sh) => drawProfileSheets([sh])));
+    expect(b[0].image).not.toBe(a[0].image);
+    expect(c[0].image).not.toBe(b[0].image);
+    expect(c[0].image).not.toBe(d[0].image);
+    // Both captions sit in the top margin, one under the other: the top rows of the
+    // drawing with both differ from those with either alone.
+    const rowsOf = (img, y0, y1) => Array.from({ length: y1 - y0 }, (_, i) => Array.from({ length: img.width }, (_, x) => px(img, x, y0 + i).join()).join("|"));
+    const [ib, ic, id] = [b, c, d].map((o) => decode(o[0].image));
+    expect(rowsOf(ic, 0, 30)).not.toEqual(rowsOf(ib, 0, 30));
+    expect(rowsOf(ic, 0, 80)).not.toEqual(rowsOf(id, 0, 80));
+  });
+
   it("is deterministic", async () => {
     const [a, b] = await Promise.all([drawProfileSheets([overlapSheet]), drawProfileSheets([overlapSheet])]);
     expect(a[0].image).toBe(b[0].image);

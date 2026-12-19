@@ -55,7 +55,7 @@ import {
   RELEVANT_ALL,
   verify,
 } from "partforge/testing";
-import type { SilhouetteMask, SheetFacts, RoutedFacts, VerifyCheck } from "partforge/testing";
+import type { SilhouetteMask, SheetFacts, RoutedFacts, VerifyCheck, ProfileSheet } from "partforge/testing";
 
 // A tiny assertion helper: `expectType<T>(value)` fails to compile unless
 // `value` is assignable to `T`.
@@ -158,6 +158,7 @@ expectType<ExpectMap>({ _view: { overlaps: 0 }, body: { volume: "0.4..0.6cm3" } 
 expectType<ExpectMap>({ _probes: { "armGap.distance": ">=0.3", "armGap.overlap": false } });
 expectType<ExpectMap>({ body: { watertight: true }, _probes: { "gap.d": { expr: ">=1", hint: "widen it" } } });
 expectType<VerifyCheck["scope"]>("probe");
+expectType<ProfileSheet["dropped"]>(["s6", "s7"]);
 
 // ---------------------------------------------------------------------------
 // 2. Malformed parts are REJECTED.

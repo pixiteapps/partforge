@@ -8,10 +8,13 @@
 //     gaps: [{ a, b, distance, pa, pb, overlap }],   // one per pair of shapes
 //     overlaps: [{ a, b, regions }],                 // the area a pair shares
 //     unmeasured: [{ a, b }],                        // absent when every pair was measured
+//     dropped: [key],                                // absent when every shape was drawn
 //     bbox: { min: [x,y], max: [x,y] } }
 //
 // A sheet keeps the first MAX_SHEET_SHAPES NON-EMPTY shapes, in the probe value's own key
 // order: an empty shape is dropped before the cap is applied, so it never takes a slot.
+// Every shape left out — empty, or past the cap — is named in `dropped`, in key order, so
+// a shape is never silently missing from a drawing.
 //
 // Measuring the pairs (up to 15 distanceTo calls a sheet, plus an intersect for each
 // overlapping pair) shares one budget, PROFILE_SHEET_BUDGET_MS, across every sheet of one
@@ -57,10 +60,14 @@ function pairFacts(A, B) {
 }
 
 // One sheet from the drawable entries, or null when every shape is empty. Shapes past
-// MAX_SHEET_SHAPES are dropped; an empty shape is left out of the sheet. `budget` is the
-// collector's `{ left, now }`, charged here for each pair measured.
+// MAX_SHEET_SHAPES and empty shapes are left out of the sheet and named in `dropped`.
+// `budget` is the collector's `{ left, now }`, charged here for each pair measured.
 function buildSheet(name, entries, budget) {
-  const kept = entries.filter(([, shape]) => !isEmptyShape(shape)).slice(0, MAX_SHEET_SHAPES);
+  const kept = [], dropped = [];
+  for (const [key, shape] of entries) {
+    if (kept.length < MAX_SHEET_SHAPES && !isEmptyShape(shape)) kept.push([key, shape]);
+    else dropped.push(key);
+  }
   if (kept.length === 0) return null;
   const read = kept.map(([key, shape]) => ({ key, shape }));
   const gaps = [], overlaps = [], unmeasured = [];
@@ -85,7 +92,8 @@ function buildSheet(name, entries, budget) {
   const shapes = kept.map(([key, shape]) => ({
     key, regions: shape.toContours(), corners: shape.corners().map((c) => [c.point[0], c.point[1]]),
   }));
-  return { probe: name, shapes, gaps, overlaps, ...(unmeasured.length ? { unmeasured } : {}), bbox };
+  return { probe: name, shapes, gaps, overlaps, ...(unmeasured.length ? { unmeasured } : {}),
+    ...(dropped.length ? { dropped } : {}), bbox };
 }
 
 // Collects sheets in probe order as evaluateProbes hands it each probe's raw value.
