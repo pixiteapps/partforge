@@ -153,6 +153,7 @@ int prim_params(double code) {
   if (code == 6) return 3;
   if (code == 7) return 2;
   if (code == 8) return 4;
+  if (code == 9) return 10;
   return -1;   // evalPrim throws on an unknown code
 }
 
@@ -302,6 +303,22 @@ std::vector<Session*> g_sessions;   // id = index + 1; null once destroyed
 namespace {
 void decode(Program& p);   // below run's helpers; validate calls it on success
 
+// primitives.js's triangle pieces (Quilez udTriangle). edgeSide: which side of edge e the
+// point p (taken from the edge's start) lies on, about the normal n — (e x n) . p, positive
+// toward the inside. segmentSq: the squared distance from p (from the edge's start) to the
+// segment along e. The JS's association, term for term.
+__attribute__((always_inline)) inline double edge_side(double ex, double ey, double ez, double nx, double ny, double nz,
+                                                       double px, double py, double pz) {
+  const double cx = ey * nz - ez * ny, cy = ez * nx - ex * nz, cz = ex * ny - ey * nx;
+  return cx * px + cy * py + cz * pz;
+}
+__attribute__((always_inline)) inline double segment_sq(double ex, double ey, double ez, double px, double py, double pz) {
+  double t = (ex * px + ey * py + ez * pz) / (ex * ex + ey * ey + ez * ez);
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  const double qx = ex * t - px, qy = ey * t - py, qz = ez * t - pz;
+  return qx * qx + qy * qy + qz * qz;
+}
+
 // eval_prim's body, forced inline so prim_lanes<CODE> folds the switch away.
 __attribute__((always_inline)) inline double prim_at(int code, const double* P, double x, double y, double z) {
   switch (code) {
@@ -340,6 +357,30 @@ __attribute__((always_inline)) inline double prim_at(int code, const double* P, 
     case 7: {
       const double q = std::sqrt(x * x + y * y) - P[0];
       return std::sqrt(q * q + z * z) - P[1];
+    }
+    case 9: {
+      // P = a, b, c, r: the exact unsigned distance to the triangle, less r. The edges and
+      // the normal are recomputed per evaluation, as the JS does; the inside test is three
+      // strict > 0, and the edge minimum two explicit compares (m2 < m, then m3 < m).
+      const double bax = P[3] - P[0], bay = P[4] - P[1], baz = P[5] - P[2];
+      const double cbx = P[6] - P[3], cby = P[7] - P[4], cbz = P[8] - P[5];
+      const double acx = P[0] - P[6], acy = P[1] - P[7], acz = P[2] - P[8];
+      const double pax = x - P[0], pay = y - P[1], paz = z - P[2];
+      const double pbx = x - P[3], pby = y - P[4], pbz = z - P[5];
+      const double pcx = x - P[6], pcy = y - P[7], pcz = z - P[8];
+      const double nx = bay * acz - baz * acy, ny = baz * acx - bax * acz, nz = bax * acy - bay * acx;
+      if (edge_side(bax, bay, baz, nx, ny, nz, pax, pay, paz) > 0
+          && edge_side(cbx, cby, cbz, nx, ny, nz, pbx, pby, pbz) > 0
+          && edge_side(acx, acy, acz, nx, ny, nz, pcx, pcy, pcz) > 0) {
+        const double dn = nx * pax + ny * pay + nz * paz;
+        return std::sqrt((dn * dn) / (nx * nx + ny * ny + nz * nz)) - P[9];
+      }
+      double m = segment_sq(bax, bay, baz, pax, pay, paz);
+      const double m2 = segment_sq(cbx, cby, cbz, pbx, pby, pbz);
+      if (m2 < m) m = m2;
+      const double m3 = segment_sq(acx, acy, acz, pcx, pcy, pcz);
+      if (m3 < m) m = m3;
+      return std::sqrt(m) - P[9];
     }
     default: return P[0] * x + P[1] * y + P[2] * z - P[3];   // 8; validate() refuses others
   }
@@ -677,6 +718,7 @@ void run(Session& s, const Program& p, const double* X, const double* Y, const d
           case 5: prim_lanes<5>(P, sx, sy, sz, n, dv); break;
           case 6: prim_lanes<6>(P, sx, sy, sz, n, dv); break;
           case 7: prim_lanes<7>(P, sx, sy, sz, n, dv); break;
+          case 9: prim_lanes<9>(P, sx, sy, sz, n, dv); break;
           default: prim_lanes<8>(P, sx, sy, sz, n, dv); break;
         }
         break;

@@ -94,6 +94,7 @@ describe("shapes.js closed-form distances", () => {
     });
     it("an implicit-only kind needs the implicit engine", () => {
       expect(() => distanceFor({ kind: "twist", degPerMm: 2, child: { kind: "sphere", r: 1 } })).toThrow(`grip.around: node kind "twist" ${IMPLICIT}`);
+      expect(() => distanceFor({ kind: "triangle", a: [0, 0, 0], b: [1, 0, 0], c: [0, 1, 0], r: 1 })).toThrow(`grip.around: node kind "triangle" ${IMPLICIT}`);
       expect(() => distanceFor({ kind: "union", children: [{ kind: "sphere", r: 1 }, { kind: "subtract", children: [] }] }))
         .toThrow(`grip.around.children[1]: node kind "subtract" ${IMPLICIT}`);
     });

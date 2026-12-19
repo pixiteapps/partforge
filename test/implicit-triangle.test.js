@@ -7,6 +7,9 @@ import { implicitDistance } from "../src/framework/geometry/polygon.js";
 import { createManifoldKernel } from "../src/framework/geometry/manifold-backend.js";
 import { compileImplicit } from "../src/framework/geometry/implicit/compile.js";
 import { PRIM } from "../src/framework/geometry/implicit/primitives.js";
+import { fullDecision } from "../src/framework/geometry/implicit/interval.js";
+import { emitProgram, evalBatch } from "../src/framework/geometry/implicit/program.js";
+import { TRIANGLE } from "./fixtures/implicit-triangle-trees.js";
 
 const tri = { kind: "triangle", a: [0, 0, 0], b: [10, 0, 0], c: [0, 10, 0], r: 1 };
 // A second triangle in general position (no edge on an axis, an obtuse corner).
@@ -73,6 +76,24 @@ describe("triangle: the distance", () => {
         expect(Math.abs(d(...p) - d(...q))).toBeLessThanOrEqual(dist + 1e-9);
       }
     }
+  });
+});
+
+describe("triangle: placed through a frame", () => {
+  it("frame and at move the corners: (2,−1,1), (2,5,1), (−4,−1,1) in the world", () => {
+    const c = compileImplicit(TRIANGLE.framed);
+    const prog = emitProgram(c, fullDecision(c));
+    const pts = [
+      [[0, 0, 4], 2],                  // above the face (the plane z = 1): 3, less r
+      [[0, 0, 1], -1],                 // on the triangle
+      [[5, 2, 1], 2],                  // off the edge x = 2, in the plane: 3, less r
+      [[-7, -5, 1], 4],                // off the corner (−4, −1): 3-4-5, less r
+      [[2, 8, -3], 4],                 // off the corner (2, 5, 1): 0-3-4-5, less r
+    ];
+    const X = Float64Array.from(pts, (p) => p[0][0]), Y = Float64Array.from(pts, (p) => p[0][1]), Z = Float64Array.from(pts, (p) => p[0][2]);
+    const out = new Float64Array(pts.length);
+    evalBatch(prog, c.textures, X, Y, Z, out);
+    pts.forEach(([, want], i) => expect(out[i]).toBeCloseTo(want, 9));
   });
 });
 

@@ -15,6 +15,7 @@ import { TREES } from "./fixtures/implicit-small-trees.js";
 import { vaseSpec, handSpec, HAND_POSES, ADVERSARIAL } from "./fixtures/implicit-trees.js";
 import { threePress } from "./fixtures/implicit-seam-cases.js";
 import { DAMPED } from "./fixtures/implicit-damped-trees.js";
+import { TRIANGLE } from "./fixtures/implicit-triangle-trees.js";
 
 afterEach(() => setCoreForTesting(undefined));
 
@@ -623,6 +624,46 @@ describe.each([["SIMD", true], ["scalar", false]])("native damped blend (%s buil
       const c = lowerSpec(DAMPED[name], { images: new Map() });
       const full = emitProgram(c, fullDecision(c));
       expect(Array.from(full)).toContain(op);
+      const progs = [full];
+      for (let q = 0; q < 12; q++) progs.push(emitProgram(c, blockDecision(c, rnd() * 8, rnd() * 4, rnd() * 3, 1 + Math.abs(rnd()) * 3).dec));
+      const [X, Y, Z] = lattice();
+      const s = new NativeSession(core());
+      try {
+        for (const prog of progs) {
+          const js = new Float64Array(X.length);
+          evalBatch(prog, c.textures, X, Y, Z, js);
+          let nat = null, err = null;
+          try { nat = s.eval(s.addProgram(prog), X, Y, Z); } catch (e) { err = e; }
+          expect(err, "the core did not refuse").toBeNull();
+          for (let i = 0; i < X.length; i++) {
+            if (!Object.is(nat[i], js[i])) throw new Error(`${name} at (${X[i]}, ${Y[i]}, ${Z[i]}): native ${nat[i]} vs JS ${js[i]}`);
+          }
+        }
+        // Not vacuous: the lattice reaches inside and outside the full field.
+        const js = new Float64Array(X.length);
+        evalBatch(full, c.textures, X, Y, Z, js);
+        expect(js.some((v) => v < 0) && js.some((v) => v > 0)).toBe(true);
+      } finally { s.destroy(); }
+      expect(core().poisoned).toBe(false);
+    });
+  }
+});
+
+// The triangle primitive (PRIM 9): alone, in a damped union with two capsules, with a capsule
+// subtracted, and placed through a rotated frame with an `at`, in both builds. A core without
+// the primitive refuses the program and the JS answers, so each case asserts the core ran it.
+describe.each([["SIMD", true], ["scalar", false]])("native triangle (%s build)", (_, simd) => {
+  beforeAll(() => {
+    if (!simd) globalThis.PARTFORGE_CORE_SIMD = false;
+    setCoreForTesting(undefined);
+  });
+  afterAll(() => { delete globalThis.PARTFORGE_CORE_SIMD; setCoreForTesting(undefined); });
+
+  for (const name of Object.keys(TRIANGLE)) {
+    test(`${name}: the core runs it and agrees with evalBatch to the bit on the lattice`, () => {
+      expect(core().simd).toBe(simd);
+      const c = lowerSpec(TRIANGLE[name], { images: new Map() });
+      const full = emitProgram(c, fullDecision(c));
       const progs = [full];
       for (let q = 0; q < 12; q++) progs.push(emitProgram(c, blockDecision(c, rnd() * 8, rnd() * 4, rnd() * 3, 1 + Math.abs(rnd()) * 3).dec));
       const [X, Y, Z] = lattice();
