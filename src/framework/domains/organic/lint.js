@@ -223,9 +223,13 @@ export const ORGANIC_LINT_RULES = [
       const { nodes } = compiled.ir, out = [];
       for (const n of nodes) {
         if (!["union", "intersect", "subtract"].includes(n.kind) || !(n.k > 0) || !n.path) continue;
-        for (const c of n.children) if (nodes[c].thin < n.k) {
+        // A damped blend moves a surface by at most k/4, so it only swallows a child thinner than that.
+        const damped = n.damped === true;
+        for (const c of n.children) if (nodes[c].thin < (damped ? n.k / 4 : n.k)) {
           out.push(warn("implicit-blend-eats-child",
-            `k.implicit: ${n.path} blends with k = ${mm(n.k)}, wider than ${nodes[c].path} (${mm(nodes[c].thin)} thick) — the blend swallows it into a blob`,
+            damped
+              ? `k.implicit: ${n.path} blends (damped) with k = ${mm(n.k)}, more than four times the thickness of ${nodes[c].path} (${mm(nodes[c].thin)} thick) — the blend swallows it`
+              : `k.implicit: ${n.path} blends with k = ${mm(n.k)}, wider than ${nodes[c].path} (${mm(nodes[c].thin)} thick) — the blend swallows it into a blob`,
             "Make the blend narrower than the thinnest child it joins, or blend that child separately with its own smaller k. See ERROR-PATTERNS.md#implicit-blend-eats-child.",
             "parts"));
         }

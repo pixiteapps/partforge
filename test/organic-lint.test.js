@@ -116,6 +116,41 @@ test("implicit-blend-eats-child: a contact attach k wider than a piece warns", (
   expect(of(lintPart(implicitPart(spec(1))), "implicit-blend-eats-child")).toEqual([]);
 });
 
+// A damped blend moves a surface by at most k/4, so it warns only when a child is thinner than k/4.
+const dampedBlend = (kind, k, extra = {}) => ({ root: { kind, k, damped: true, ...extra, children: [{ kind: "sphere", r: 10 }, { kind: "capsule", a: [11, 0, 0], b: [20, 0, 0], r: 1.5 }] } });
+const eats = (spec) => of(lintPart(implicitPart(spec)), "implicit-blend-eats-child");
+
+test("implicit-blend-eats-child: a plain blend wider than a thin child still warns, with no 'damped' in it", () => {
+  const [f, ...rest] = eats(dampedBlend("union", 8, { damped: undefined }));
+  expect(rest).toEqual([]);
+  expect(f.message).toBe("k.implicit: root blends with k = 8.00 mm, wider than root.children[1] (3.00 mm thick) — the blend swallows it into a blob");
+  expect(f.message).not.toContain("damped");
+});
+
+test("implicit-blend-eats-child: a damped union warns only past four times the child's thickness", () => {
+  expect(eats(dampedBlend("union", 9))).toEqual([]);
+  expect(eats(dampedBlend("union", 12))).toEqual([]);
+  const [f, ...rest] = eats(dampedBlend("union", 13));
+  expect(rest).toEqual([]);
+  expect(f.severity).toBe("warning");
+  expect(f.message).toContain("(damped)");
+  expect(f.message).toContain("more than four times the thickness of root.children[1]");
+  expect(f.message).toContain("— the blend swallows it");
+});
+
+test("implicit-blend-eats-child: a damped subtract and a damped intersect follow the damped threshold", () => {
+  for (const kind of ["subtract", "intersect"]) {
+    expect(eats(dampedBlend(kind, 9))).toEqual([]);
+    expect(eats(dampedBlend(kind, 12))).toEqual([]);
+    expect(eats(dampedBlend(kind, 13))).toHaveLength(1);
+  }
+});
+
+test("implicit-blend-eats-child: damped: false behaves as a plain blend", () => {
+  expect(eats(dampedBlend("union", 9, { damped: false }))).toHaveLength(1);
+  expect(eats(dampedBlend("union", 9, { damped: false }))[0].message).not.toContain("damped");
+});
+
 // Lint has no geometry for a solid leaf, so its thickness is unknown: the rule never names a
 // solid leaf, however thin, and still judges the blend's other children.
 test("implicit-blend-eats-child: a solid leaf is never judged; its siblings still are", () => {
