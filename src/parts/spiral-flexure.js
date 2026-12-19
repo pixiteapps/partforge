@@ -115,7 +115,7 @@ export default {
     process: "fdm-pla",
     expect: {
       flexure: { watertight: true },
-      _probes: { "armGap.distance": ">=0.3" },
+      _probes: { "armGap.distance": ">=0.3", "armGap.overlap": false },
     },
   },
 };

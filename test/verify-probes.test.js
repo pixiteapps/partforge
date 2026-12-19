@@ -43,9 +43,40 @@ describe("verify.expect._probes", () => {
     expect(r.ok).not.toBe(true);
     expect(r.cases[0].checks.find((c) => c.metric === "boom")).toMatchObject({ unevaluated: true, pass: null });
   });
-  it("a path that is not a number is unevaluated", () => {
-    const r = verify(kernel, part(0.3, { "armGap.a": ">=1" }));
-    expect(r.cases[0].checks.find((c) => c.metric === "armGap.a")).toMatchObject({ unevaluated: true });
+  it("a path that lands on a list throws by name", () => {
+    expect(() => verify(kernel, part(0.3, { "armGap.a": ">=1" })))
+      .toThrow('_probes: "armGap.a" reads a list — a gate needs a number or true/false');
+  });
+  it("gates a boolean probe value with a boolean expectation", () => {
+    const r = verify(kernel, part(0.3, { "armGap.overlap": false }));
+    expect(r.ok).toBe(true);
+    expect(probeRow(r, "armGap.overlap")).toMatchObject({ pass: true, actual: false, status: "pass" });
+    expect(r).toMatchObject({ declared: 1, evaluated: 1 });
+    const f = verify(kernel, part(0.3, { "armGap.overlap": true }));
+    expect(f.ok).toBe(false);
+    expect(probeRow(f, "armGap.overlap")).toMatchObject({ pass: false, actual: false, status: "fail" });
+  });
+  it("a boolean expectation on a number throws by name", () => {
+    expect(() => verify(kernel, part(0.3, { "armGap.distance": true })))
+      .toThrow('_probes: "armGap.distance" reads a number — write a comparison such as ">=0.3"');
+  });
+  it("a number-form expectation on a boolean throws by name", () => {
+    for (const expr of [">=0.3", "0", 1]) {
+      expect(() => verify(kernel, part(0.3, { "armGap.overlap": expr })))
+        .toThrow('_probes: "armGap.overlap" reads true or false — write true or false');
+    }
+  });
+  it("a value that is text, an object or a list throws by name", () => {
+    const p = part(0.3, { "s": ">=1" });
+    p.probes = { s: () => "hi", o: () => ({ x: 1 }), l: () => [1, 2] };
+    expect(() => verify(kernel, p)).toThrow('_probes: "s" reads text — a gate needs a number or true/false');
+    p.verify.expect._probes = { o: true };
+    expect(() => verify(kernel, p)).toThrow('_probes: "o" reads an object — a gate needs a number or true/false');
+    p.verify.expect._probes = { l: ">=1" };
+    expect(() => verify(kernel, p)).toThrow('_probes: "l" reads a list — a gate needs a number or true/false');
+  });
+  it("a path past the end of the value is still unevaluated, not thrown", () => {
+    expect(probeRow(verify(kernel, part(0.3, { "armGap.nope": false })), "armGap.nope")).toMatchObject({ unevaluated: true, pass: null });
   });
   it("a sub-part may still be named probes", () => {
     const p = part(0.3, undefined, {
@@ -147,6 +178,12 @@ describe("lint", () => {
     expect(f.message).toMatch(/armGapp/);
     expect(f.fix ?? f.hint ?? "").toMatch(/armGap/);
     expect(ids(r.errors)).not.toContain("verify-unknown-subpart");
+  });
+  it("a boolean _probes expectation lints clean; a literal that is neither a number form nor a boolean does not", () => {
+    expect(ids(lintPart(lintable({ "armGap.overlap": false })).errors)).toEqual([]);
+    for (const bad of ["false", "yes", { x: 1 }, null]) {
+      expect(ids(lintPart(lintable({ "armGap.overlap": bad })).errors), JSON.stringify(bad)).toContain("verify-bad-expr");
+    }
   });
   it("a _probes expectation that is not a valid scalar assertion is a bad-expr error", () => {
     expect(ids(lintPart(lintable({ plain: ">=>" })).errors)).toContain("verify-bad-expr");

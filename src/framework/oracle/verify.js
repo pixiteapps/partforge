@@ -526,9 +526,10 @@ export function evaluateCase(facts, { profile, expect, subPartNames, exportableN
 // ── probe gates ──────────────────────────────────────────────────────────────
 // `verify.expect._probes: { "<probe>[.key…]": expr }` gates a value a declared probe
 // returned (measure()'s `probes`): the path is a probe name, then dotted keys into its
-// value, and the value it lands on must be a number. One row per path, `scope: "probe"`,
-// counted as declared like any authored gate. A probe that threw, a path that lands on no
-// number, or a probe this run did not evaluate is `unevaluated` and withholds verify.ok —
+// value, and the value it lands on must be a number (a comparison) or a boolean (true or
+// false); any other kind, or an expectation of the other kind, throws by name. One row
+// per path, `scope: "probe"`, counted as declared like any authored gate. A probe that
+// threw, a path that lands on no value, or a probe this run did not evaluate is `unevaluated` and withholds verify.ok —
 // probes are instrumentation, but a gate on one is a gate.
 const PROBE_GATE_HINT = "the probe's value is outside the declared range — change the geometry it measures, or the expectation if the intent changed";
 
@@ -550,9 +551,18 @@ function probeChecks(facts, gates, probeNames) {
     const failed = value !== null && typeof value === "object" && !Array.isArray(value) && typeof value.error === "string" && Object.keys(value).length === 1;
     if (failed) return withheld(`probe "${name}" failed — ${value.error}`, "the probe threw, so its value has no verdict — fix the probe (npx partforge measure prints its error)");
     for (const key of keys) value = value !== null && typeof value === "object" && Object.hasOwn(value, key) ? value[key] : undefined;
-    if (typeof value !== "number" || !Number.isFinite(value)) {
+    // A gate reads a number or true/false, with an expectation of the same kind (the
+    // DSL's bare boolean, as `watertight: true` is written). A value of the wrong kind is
+    // the author's slip, refused by name; a missing key stays withheld, as before.
+    const wantsBoolean = typeof parsed.value === "boolean";
+    const kind = typeof value === "string" ? "text" : Array.isArray(value) ? "a list"
+      : value !== null && typeof value === "object" ? "an object" : null;
+    if (kind) throw new Error(`_probes: "${path}" reads ${kind} — a gate needs a number or true/false`);
+    if (typeof value === "boolean" && !wantsBoolean) throw new Error(`_probes: "${path}" reads true or false — write true or false`);
+    if (typeof value === "number" && wantsBoolean) throw new Error(`_probes: "${path}" reads a number — write a comparison such as ">=0.3"`);
+    if (typeof value !== "boolean" && (typeof value !== "number" || !Number.isFinite(value))) {
       return withheld(`${path} is not a number (${value === undefined ? "no such key" : JSON.stringify(value)})`,
-        "a probe gate reads one number — name a numeric key of the probe's value (npx partforge measure prints it)");
+        "a probe gate reads one number or true/false — name a key of the probe's value (npx partforge measure prints it)");
     }
     const { pass, message } = evaluateAssertion(parsed, value);
     const out = { ...base, actual: value, status: pass ? "pass" : "fail", pass, message };

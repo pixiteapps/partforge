@@ -33741,6 +33741,17 @@
             "status": "pass",
             "pass": true,
             "message": "0.6038 >= 0.3"
+          },
+          {
+            "scope": "probe",
+            "subpart": null,
+            "metric": "armGap.overlap",
+            "kind": "gate",
+            "expr": "false",
+            "actual": false,
+            "status": "pass",
+            "pass": true,
+            "message": "false == false"
           }
         ]
       }
@@ -33749,8 +33760,8 @@
     "warnings": [],
     "costs": [],
     "unevaluated": [],
-    "declared": 7,
-    "evaluated": 7
+    "declared": 8,
+    "evaluated": 8
   },
   "text-smoke.js#text": {
     "ok": null,

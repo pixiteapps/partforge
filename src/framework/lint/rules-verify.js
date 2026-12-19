@@ -363,7 +363,9 @@ export const VERIFY_RULES = [
       for (const [target, metricsRaw] of Object.entries(expect)) {
         if (!metricsRaw || typeof metricsRaw !== "object") continue;
         if (target === "_probes" && !isPlainObject(metricsRaw)) continue; // reported above
-        // A probe gate reads one number: any scalar assertion, never a vector.
+        // A probe gate reads one number (any scalar assertion, never a vector) or a
+        // boolean (bare true/false). Which one the probe returns is only known when it
+        // runs, so verify refuses a mismatch; lint refuses a literal that is neither.
         if (target === "_probes") {
           for (const [path, specRaw] of Object.entries(metricsRaw)) out.push(...checkExpr(target, path, specRaw, {}));
           continue;

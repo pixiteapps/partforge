@@ -2019,7 +2019,7 @@ probes: {
   arms: (k, p, d) => ({ a: arm(k, p, d, 0), b: arm(k, p, d, 180), frame: frameShape(k, p, d) }),
   armGap: (k, p, d) => arm(k, p, d, 0).distanceTo(arm(k, p, d, 180)),
 },
-verify: { process: "fdm-pla", expect: { flexure: { watertight: true }, _probes: { "armGap.distance": ">=0.3" } } },
+verify: { process: "fdm-pla", expect: { flexure: { watertight: true }, _probes: { "armGap.distance": ">=0.3", "armGap.overlap": false } } },
 ```
 
 ## 2-D booleans
@@ -4872,15 +4872,18 @@ every other gate (see "Self-verification"):
 
 ```js
 probes: { armGap: (k, p, d) => arm(k, p, d, 0).distanceTo(arm(k, p, d, 180)) },
-verify: { expect: { _probes: { "armGap.distance": ">=0.3" } } },
+verify: { expect: { _probes: { "armGap.distance": ">=0.3", "armGap.overlap": false } } },
 ```
 
-The path must land on one number: `">=0.3"`, `"<=2"`, a range `"0.3..0.8"`, or a bare
-value for equality (`"4"`, never `"==4"`). `"armGap.overlap"` lands on a boolean, so it
-cannot be gated; gate `distance`. A vector comparison (`"<=[x,y,z]"`) throws. A probe gate is a gate like any
+The path must land on one number or on `true`/`false`. A number takes a comparison:
+`">=0.3"`, `"<=2"`, a range `"0.3..0.8"`, or a bare value for equality (`"4"`, never
+`"==4"`). A boolean takes `true` or `false`, unquoted, as `watertight: true` is written:
+`"armGap.overlap": false` holds two shapes apart. A comparison on a boolean, `true`/`false`
+on a number, a path that lands on text, an object or a list, and a vector comparison
+(`"<=[x,y,z]"`) all throw, naming the path. A probe gate is a gate like any
 other: it fails `verify.ok` and the exit code, and its row in the report has
 `scope: "probe"` and the path as its `metric`. A probe that threw, or a path that lands
-on no number, leaves the gate unevaluated (`pass: null`), and `verify.ok` is withheld
+on no value, leaves the gate unevaluated (`pass: null`), and `verify.ok` is withheld
 (`null`) rather than passed. A path naming a probe the part does not declare is a lint error
 (`verify-unknown-metric`), and `verify` throws on it. Use it for a measurement no built-in metric
 covers: the gap between two flat shapes, a clearance read off a cross-section slab, an

@@ -26,6 +26,15 @@ test("verify passes at defaults, the arm-gap probe gate included", () => {
   expect(gate).toMatchObject({ metric: "armGap.distance", expr: ">=0.3", status: "pass" });
 });
 
+test("the arm-overlap gate is a boolean gate: false passes, true fails", () => {
+  const v = verify(k, part);
+  expect(v.cases[0].checks.find((c) => c.metric === "armGap.overlap")).toMatchObject({ expr: "false", actual: false, status: "pass" });
+  const flipped = { ...part, verify: { ...part.verify, expect: { ...part.verify.expect, _probes: { "armGap.overlap": true } } } };
+  const f = verify(k, flipped);
+  expect(f.ok).toBe(false);
+  expect(f.cases[0].checks.find((c) => c.metric === "armGap.overlap")).toMatchObject({ actual: false, status: "fail", pass: false });
+});
+
 test("measure builds one watertight plate with no build warnings, and reports both probes", () => {
   const r = measure(k, part, "flexure");
   expect(r.ok).toBe(true);
