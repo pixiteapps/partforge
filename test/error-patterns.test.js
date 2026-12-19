@@ -112,6 +112,15 @@ const BASELINE_IDS = [
   "line-bad-source",
   "line-unswept",
   "line-unchecked-contacts",
+  "sampled-curve-profile",
+  "pathprofile-smoothto-refused",
+  "pathprofile-spiralto-refused",
+  "pathprofile-stroke-refused",
+  "shape2d-distanceto-empty",
+  "stroke-region-needs-one-ring",
+  "probes-gate-refused",
+  "pathprofile-spiralto-too-fine",
+  "pathprofile-stroke-too-many-pieces",
 ];
 
 const entries = parsePatterns(doc);

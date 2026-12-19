@@ -43,6 +43,7 @@ function makeProbeSession() {
     area: () => NaN,
     toRegions: () => [],
     simple: () => ({ outer: [[NaN, NaN]], holes: [] }),
+    distanceTo: () => ({ distance: NaN, a: [NaN, NaN], b: [NaN, NaN], overlap: false }),
     toMesh: () => ({ positions: new Float32Array(9), normals: new Float32Array(0), triangles: 1, edges: new Float32Array(0) }),
     toSTL: () => new ArrayBuffer(0),
     toIndexedMesh: () => ({ positions: new Float32Array(9), indices: new Uint32Array(3) }),

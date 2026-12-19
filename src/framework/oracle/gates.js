@@ -67,7 +67,7 @@ export function partGatesMinWall(part, { process, expanded } = {}) {
     const spec = process ?? part?.verify?.process;
     if (spec && resolveProfile(spec)?.minWall != null) return true;
     return (expanded ?? expandExpectations(part)).some(({ expect }) =>
-      Object.values(expect ?? {}).some((o) => o && typeof o === "object" && ("minWall" in o || "wall" in o)));
+      Object.entries(expect ?? {}).some(([name, o]) => name !== "_probes" && o && typeof o === "object" && ("minWall" in o || "wall" in o)));
   } catch {
     return true; // unresolvable → measure it properly and let verify report the error
   }
@@ -111,7 +111,7 @@ export function partWallBands(part, params = {}, reads) {
   }
   const out = {};
   for (const [name, metrics] of Object.entries(expect)) {
-    if (name === "_view" || !metrics || typeof metrics !== "object" || !("wall" in metrics)) continue;
+    if (name === "_view" || name === "_probes" || !metrics || typeof metrics !== "object" || !("wall" in metrics)) continue;
     const raw = metrics.wall;
     const expr = raw && typeof raw === "object" && "expr" in raw ? raw.expr : raw;
     let parsed = null;

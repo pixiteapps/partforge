@@ -258,6 +258,12 @@ Variant literals under this entry: `extrude: unknown bevel option`, `extrude: be
 - **Cause:** `verify` runs `expect` across defaults + every preset, and a preset legitimately changes the asserted fact (an optional feature like a drain/bore toggles the genus), while the expectation is one static value.
 - **Fix:** Declare `expect` as a pure function of the case's resolved params — `expect: (p, d) => ({ body: { holes: p.drain > 0 ? 1 : 0 } })` — or restrict `verify.cases`. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Self-verification (the `verify` block)".
 
+## probes-gate-refused
+
+- **Symptom:** `_probes: ` starts the error verify throws: `_probes: "<path>" is not a declared probe (part declares: …)`, `_probes: "<path>" reads one number — a vector comparison does not apply`, `_probes: "<path>" reads a number — write a comparison such as ">=0.3"`, `_probes: "<path>" reads true or false — write true or false`, `_probes: "<path>" reads text — a gate needs a number or true/false` (or `reads an object`, `reads a list`), or `_probes: must be an object of "probe.path": expr, got …`; or a `_probes` row is unevaluated with `probe "<name>" failed — …`, `<path> is not a number (no such key)`, or `probe "<name>" was not evaluated in this run`, and `verify.ok` is `null`.
+- **Cause:** `verify.expect._probes` maps `"<probe>.<key>…"` paths to assertions. The first part must be a probe the part declares in `probes`; the dotted keys must lead to one finite number, or to `true`/`false`, in that probe's value, and the expectation must be of the same kind: a comparison for a number, `true` or `false` for a boolean. A probe that threw has no value to read, and a quick check that did not run the probe has none either.
+- **Fix:** Name a declared probe, then the key of a number in its value (`npx partforge measure` prints every probe's value); use a scalar assertion — `">=0.3"`, `"0.3..0.8"`, or a bare value for equality, never a vector — for a number, and unquoted `true` or `false` for a boolean (`"armGap.overlap": false`). If the probe threw, fix the probe (its error is printed under `probes:`). `npx partforge lint` reports an undeclared name as `verify-unknown-metric` and a bad assertion as `verify-bad-expr` before any build. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Probes: measuring geometry into the report".
+
 ## param-key-missing-from-defaults
 
 - **Symptom:** The affected control's number box renders empty/blank (internally `numStr(undefined)` produces the string `NaN`, which a number input sanitizes to empty), or its range slider sits at a browser-default position and edits don't drive the geometry — no error is thrown — and if the key is `hidden`, no control is rendered for it at all.
@@ -406,11 +412,47 @@ Variant literals under this entry: `offsetPolygon: delta must be a finite number
 - **Cause:** `pathProfile().arcTo(to, { r, sweep?, large? })`'s `r` is smaller than half the distance between the current point and `to` — no circle of that radius passes through both points.
 - **Fix:** Raise `r` to at least half the chord (the message states the exact minimum), or move the endpoint closer. Unlike SVG's arc command, partforge refuses rather than silently scaling `r` up to fit — the model should learn the number it wrote was wrong rather than have it quietly corrected.
 
+## pathprofile-smoothto-refused
+
+- **Symptom:** `pathProfile: smoothTo` starts the error: `pathProfile: smoothTo needs at least one point`, `pathProfile: smoothTo point <i> repeats the point before it`, `pathProfile: smoothTo point <i> must be a finite [x,y]`, or `pathProfile: smoothTo startTangent must not be zero` (also `endTangent`).
+- **Cause:** `smoothTo(points, { startTangent?, endTangent? })` draws one cubic from each point to the next, starting at the current point, so it needs at least one point and no point may equal the one before it (point 0 is compared with the current point). A tangent is a direction, so a zero vector has none.
+- **Fix:** Drop the point that repeats the one before it (often a list's first point, which is already the current point), pass finite `[x, y]` points, and give a non-zero tangent or leave it out. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Geometry: the kernel / `Solid` API" (`smoothTo`).
+
+## pathprofile-spiralto-refused
+
+- **Symptom:** `pathProfile: spiralTo` starts the error: `pathProfile: spiralTo sweep must be a non-zero finite number of degrees`, `pathProfile: spiralTo sweep must be at most 36000 degrees`, `pathProfile: spiralTo needs exactly one of pitch, endRadius`, `pathProfile: spiralTo pitch or endRadius must be a finite number`, `pathProfile: spiralTo start radius is 0 (the centre is the current point)`, or `pathProfile: spiralTo radius reaches 0 before the sweep ends`.
+- **Cause:** `spiralTo(center, { sweep, pitch | endRadius })` starts at the current point, so its start radius is the current point's distance from `center`; `sweep` is degrees (positive counter-clockwise, up to 100 turns); the growth is given once, as `pitch` per turn or as the final `endRadius`. An inward spiral (negative `pitch`, or `endRadius` below the start) that would pass through the centre has no radius left to draw.
+- **Fix:** Start the path away from `center` (`pathProfile([r0, 0]).spiralTo([0, 0], …)`), give `sweep` in degrees and exactly one of `pitch`/`endRadius`, and keep an inward spiral's turns × pitch below its start radius. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Geometry: the kernel / `Solid` API" (`spiralTo`).
+
+## pathprofile-spiralto-too-fine
+
+- **Symptom:** `pathProfile: spiralTo cannot hold 0.001 mm on this spiral — reduce pitch or sweep`, or `pathProfile: spiralTo needs more than 20000 segments — reduce pitch or sweep`.
+- **Cause:** `spiralTo` draws the spiral as cubics within 0.001 mm of the true curve, halving each 45° span until it fits. A pitch enormous beside the start radius (the radius grows by many times itself in a few degrees) cannot be fitted that closely at all; a long sweep at a large pitch can, but only in more than 20000 cubics, which no later step handles well.
+- **Fix:** Reduce `pitch` (or bring `endRadius` closer to the start radius) or reduce `sweep`. A spiral that grows that fast is usually a units slip (a pitch in µm, or a sweep in radians given as degrees); for a long, wide spiral split it into a few `spiralTo` calls only if each one stays within the budget. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Geometry: the kernel / `Solid` API" (`spiralTo`).
+
+## pathprofile-stroke-too-many-pieces
+
+- **Symptom:** `pathProfile: stroke needs more than 100000 curve pieces for this width — simplify the path or its width stops`.
+- **Cause:** A stroke with width stops (`stroke([[t, w], …])`) fits each side of the band as cubics, at least one per path segment and per stop inside it, more where the width or the curve changes fast. Past 100000 pieces for the whole outline it is refused rather than built: the result would be too heavy for every later boolean, extrude or export. A constant width has no such limit.
+- **Fix:** Draw the path with fewer segments (`smoothTo` or `spiralTo` instead of tens of thousands of `lineTo` points), use fewer width stops, or use a constant width. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Geometry: the kernel / `Solid` API" (`stroke`).
+
+## pathprofile-stroke-refused
+
+- **Symptom:** `pathProfile: stroke` starts the error (or `pathProfile: need ≥1 segment before stroke()`): `pathProfile: stroke width must be > 0 and finite`, `pathProfile: stroke needs at least two width stops`, `pathProfile: stroke stop must be a [t, width] pair`, `pathProfile: stroke stop positions must be within 0 to 1`, `pathProfile: stroke stop positions must increase`, `pathProfile: stroke cap must be "round", "butt" or "square", got …`, `pathProfile: stroke join must be "round", "sharp" or "chamfer", got …`, `pathProfile: stroke has unknown key "<key>" — the keys are cap, join`, `pathProfile: stroke options must be an object`, or `pathProfile: stroke path has no length to outline`.
+- **Cause:** `stroke(width, { cap?, join? })` takes a positive width in mm, or a list of at least two `[t, width]` stops with `t` from 0 to 1 by arc length, strictly increasing. Its options are `cap` and `join` only. The path needs at least one segment of non-zero length (a `lineTo` to the start point has none).
+- **Fix:** Pass a positive width, or stops like `[[0, 0.5], [0.5, 4], [1, 0.5]]`; spell the cap and join from the lists in the message; draw at least one segment that moves. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Geometry: the kernel / `Solid` API" (`stroke`).
+
 ## shape2d-simple-not-single-region
 
 - **Symptom:** `Shape2D.simple: result has N regions, not 1 (use toRegions())`
 - **Cause:** `.simple()` was called on a boolean result that is empty or split into multiple disjoint regions (e.g. `intersect` of disjoint shapes, or a `cut` that severs a shape in two).
 - **Fix:** Use `.toRegions()` to get the array, or adjust the operands so the result is a single connected region. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "2-D booleans".
+
+## shape2d-distanceto-empty
+
+- **Symptom:** `Shape2D: distanceTo` starts the error: `Shape2D: distanceTo needs two non-empty shapes`, or, rarely, `Shape2D: distanceTo could not measure these shapes`.
+- **Cause:** `a.distanceTo(b)` was called with an empty shape on either side — usually a `cut` or `intersect` a parameter drove to nothing. An empty shape has no boundary to measure a gap to. The second message means the measurement produced no finite number (degenerate input).
+- **Fix:** Guard with `isEmpty()` before measuring (`if (!b.isEmpty()) gap = a.distanceTo(b)`), or fix the boolean that emptied it. Inside a probe a throw only becomes that probe's `{ error }` entry; a `_probes` gate on it is then unevaluated and withholds `verify.ok`. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "2-D booleans".
 
 ## shape2d-offset-collapses
 
@@ -593,6 +635,12 @@ Variant literal for a curve-adjacent corner: `filletProfile: corner <i> at (<x>,
   silhouette-kink rings flat-shade with a dividing line.
 - **Fix:** pass `shading: "faceted"` to `k.loft` (or drop the smooth-implying
   option) per [AUTHORING-PARTS.md](AUTHORING-PARTS.md) shading-intent note.
+
+## stroke-region-needs-one-ring
+
+- **Symptom:** passing a `pathProfile(…).stroke(…)` result to `k.prism({ points })` throws `prism: points is a region { outer, holes } — pass region.outer, or use k.extrude({ profile }) for a region` (lint reports the same words as `invalid-op-options`); to `k.sweep({ profile })`, `sweep: profile2D must be an array of ≥3 [x,y] points`; to a `k.loft` ring, `loft: ring 0 needs polygon:[[x,y],…] (≥3 points), a curve contour, a Shape2D, or sides+radius shorthand`. Or a stroked loop builds solid, its hole filled in.
+- **Cause:** `stroke()` returns a region `{ outer, holes }`, and `prism`, `sweep` and `loft` take one ring, not a region. Passing `region.outer` works, but only an open path's stroke has no holes; a loop's stroke is a ring with a hole, and `region.outer` alone drops it.
+- **Fix:** Give `prism`/`sweep`/`loft` `region.outer` when `region.holes` is empty. For a stroke with a hole use `k.extrude({ profile: region, h })` or `k.shape2d(region).extrude({ h })`, which keep the hole. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Geometry: the kernel / `Solid` API" ("Where a stroke goes").
 
 ## loft-ring-multi-region-shape2d
 
@@ -924,6 +972,12 @@ between the Manifold preview and the OCCT STEP export.
 - **Symptom:** The build succeeds and its result carries a warning like `prism: profile traces an arc in straight facets (radius ≈ 30.0 mm, 9.0° per facet, up to 0.09 mm inside the true curve) — a point list is built and exported exactly as written, so a print shows those facets. …` (also `extrude: profile …`, `revolve: profile …`, `shape2d: profile …`). A printed part with that outline shows flat spots, and a fit built on it (a bayonet lug in its track, a pin in a slot) binds or rattles. Identical text on both backends.
 - **Cause:** *(partforge ≥ 0.131.)* A point list is built and exported exactly as written: only curves the kernel knows about — primitives, a revolve's sweep, and the arcs of a path contour or `Shape2D` — are faceted per quality tier and refined at export. An arc sampled into a point list keeps the facets it was sampled with, however fine the export. The round `*Polygon` helpers sample at 32 per circle (`ringSectorPolygon`, `slotPolygon`, `piePolygon`, and `roundedRectPolygon`'s corners), `filletPolygon` at 8 segments per corner whatever its angle, `circlePolygon` at 48 (and `circleProfile`, before partforge 0.132), and a hand-written `Math.cos` loop at whatever it was given. The kernel reports the worst run in a profile: three or more facets turning by the same amount, at most 20° each, whose chord sits more than 0.05 mm inside the true arc. The end facets of a run may be shorter (an offset trims them), and coordinates may carry about 0.01 mm of rounding. Hexagons and other deliberate polygons, small holes, and finely sampled loops stay quiet, as does an arc of only two facets, which can't be told from a bend. It checks the outlines the author hands to `prism`, `extrude`, `revolve` and `k.shape2d`, including a bevelled `extrude`'s. It doesn't check what the kernel samples itself (a bevel's rim, a `screwSweep`'s section, a `hull`), or `loft` and `sweep`, which sample curve rings at their own fixed detail. At most three lines are reported per build.
 - **Fix:** Rebuild the outline from exact curves: `ringSectorProfile`, `slotProfile`, `pieProfile`, `roundedRectProfile` and `circleProfile` trace the same outlines as their `*Polygon` namesakes, `roundedProfile` rounds any polygon's corners, and `pathProfile(start).arcTo(to, via)` builds anything else — all are path contours the kernel facets per tier and refines at export (and OCCT keeps as true circles in STEP). There is no export-resolution setting to raise instead. For an exact circle use `circleProfile`; for a round solid, `k.cylinder`. Sampling more points by hand only moves the facets, and it keeps them frozen.
+
+## sampled-curve-profile
+
+- **Symptom:** `npx partforge lint` reports the note `sub-part "<name>" passes a hand-sampled curve (<n> points) to k.prism. Draw it with pathProfile: arcTo, smoothTo or spiralTo keep the curve smooth, and stroke(width) gives a centreline a width.` (also `to k.extrude.`, `to k.shape2d.`). It is a note: lint still exits 0, and `measure` and `--strict` do not gate on it.
+- **Cause:** The build hands one of those ops a point list of 48 or more points in which at least 80 percent of the turns between consecutive edges are under 15° — a curve sampled into points in the build (a `Math.cos`/`Math.sin` loop, a spiral or spline evaluated by hand). Turns under 0.5° are straight continuations and are left out of the count, so a straight side split into many points is not a curve. Its facets are built and exported exactly as written. Lists returned by partforge's own point helpers (`circlePolygon`, `offsetPolygon`, the other `*Polygon` helpers), and those lists moved by `translateProfile`, `rotateProfile`, `scaleProfile` or `mirrorProfile`, are not reported; a copy of one (`.map(…)`, a spread) is the author's own list and is. Lint reports the first such list per sub-part.
+- **Fix:** Draw the curve with `pathProfile(start)`: `arcTo` for circular arcs, `smoothTo(points)` for a smooth curve through the points you were sampling, `spiralTo(center, { sweep, pitch })` for an Archimedean spiral, and `.stroke(width)` on an open path to give a centreline a width (a spring, a groove, a scroll) as one finished region. The kernel facets a contour per quality tier and refines it at export. Nothing needs fixing if the facets are intended.
 
 ## export-kernel-out-of-memory
 

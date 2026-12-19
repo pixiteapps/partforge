@@ -100,8 +100,18 @@ export function boxArgs(o) {
     : [[-x / 2, -y / 2, 0], [x / 2, y / 2, z]];           // canonical: centered X/Y, base at z=0
 }
 
+// A region `{ outer, holes }` (what pathProfile(…).stroke() returns) where prism wants one
+// ring: refused by name. It used to die inside the backend as a bare "Cannot read
+// properties of undefined (reading '0')". Run from prismArgs, so the validating lint probe
+// reports it as it reports any bad option, and from prism's `check` for a positional call.
+function refuseRegionPoints(points) {
+  if (isPlainOptions(points) && Object.hasOwn(points, "outer"))
+    throw new Error("prism: points is a region { outer, holes } — pass region.outer, or use k.extrude({ profile }) for a region");
+}
+
 export function prismArgs(o) {
   checkKeys("prism", o, ["points", "h", "twist", "scaleTop"]);
+  refuseRegionPoints(o.points);
   return [req("prism", o, "points"), req("prism", o, "h"), ...tail(o, ["twist", "scaleTop"])];
 }
 
@@ -260,7 +270,10 @@ export const KERNEL_OP_SPECS = {
   // `warn` (finishKernel calls it after `check`, with the kernel's profile
   // warner first) reports a self-crossing hand-authored profile as a build
   // warning — the build proceeds; see profile-warnings.js.
-  prism:    { toArgs: prismArgs, check: checkScaleTop("prism"),
+  prism:    { toArgs: prismArgs, check: (points, h, opts) => {
+    refuseRegionPoints(points);
+    checkScaleTop("prism")(points, h, opts);
+  },
     warn: (warnProfile, points) => warnProfile?.("prism: profile", points, SAMPLED_ARCS) },
   extrude:  { toArgs: extrudeArgs, check: (profile, h, opts) => {
     checkNonEmptyProfile("extrude", profile);

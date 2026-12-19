@@ -11,7 +11,7 @@ import { flexMembers } from "./flex-members.js";
 import { resolveProfile, overhangAngleFor, bedContactFor, footprintFor, rootFilletFor, strainFor, flexTiltFor } from "./dfm-profiles.js";
 import { expandExpectations, partGatesMinWall } from "./gates.js";
 import { relevanceHash } from "../param-deps.js";
-import { SUBPART_METRICS, VIEW_METRICS, sidesSpecError, FLEX_ROOT_HINT, worstFlexRoot } from "../verify-metrics.js";
+import { SUBPART_METRICS, VIEW_METRICS, sidesSpecError, FLEX_ROOT_HINT, worstFlexRoot, resolveProbePath } from "../verify-metrics.js";
 import { processById } from "../process/registry.js";
 import { SHEET_DOC_ID, SHEET_CHECKS_NOTICE, SHEET_READ_ERROR_HINT } from "../sheet/constants.js";
 import { uncoveredMotions, motionHint } from "../collide/motion-coverage.js";
@@ -413,7 +413,8 @@ function sweepCoverage(part, budgetMs) {
 // share of a member's thickness its root fillet must reach (null: off), `strain` the
 // percent root strain allowed at a member's declared deflection (null: off), `flexTilt`
 // the degrees a member's axis may rise off the bed (null: not checked).
-export function evaluateCase(facts, { profile, expect, subPartNames, exportableNames, overhang = null, bedContact = null, footprint = null, accept = [], flex = [], rootFillet = null, strain = null, flexTilt = null }) {
+// `probeNames` the part's declared probe names, which `_probes` paths resolve against.
+export function evaluateCase(facts, { profile, expect, subPartNames, exportableNames, overhang = null, bedContact = null, footprint = null, accept = [], flex = [], rootFillet = null, strain = null, flexTilt = null, probeNames = [] }) {
   const checks = [];
   // contacts/clearance/held are pair-derived, not scalar view metrics — peel
   // them off before the registry loop. held.js explains the exportable bound.
@@ -518,7 +519,67 @@ export function evaluateCase(facts, { profile, expect, subPartNames, exportableN
     }
   }
   checks.push(...flexChecks(facts, flex));
+  if (expect?._probes != null) checks.push(...probeChecks(facts, expect._probes, probeNames));
   return checks;
+}
+
+// ── probe gates ──────────────────────────────────────────────────────────────
+// `verify.expect._probes: { "<probe>[.key…]": expr }` gates a value a declared probe
+// returned (measure()'s `probes`): the path is a probe name, then dotted keys into its
+// value, and the value it lands on must be a number (a comparison) or a boolean (true or
+// false); any other kind, or an expectation of the other kind, throws by name. One row
+// per path, `scope: "probe"`, counted as declared like any authored gate. A probe that
+// threw, a path that lands on no value, or a probe this run did not evaluate is
+// `unevaluated` and withholds verify.ok — probes are instrumentation, but a gate on one
+// is a gate.
+const PROBE_GATE_HINT = "the probe's value is outside the declared range — change the geometry it measures, or the expectation if the intent changed";
+
+function probeChecks(facts, gates, probeNames) {
+  if (typeof gates !== "object" || Array.isArray(gates)) throw new Error(`_probes: must be an object of "probe.path": expr, got ${JSON.stringify(gates)}`);
+  return Object.entries(gates).map(([path, spec]) => {
+    const { name, keys } = resolveProbePath(path, probeNames);
+    const { expr, hint: partHint } = normalizeExpectation(spec);
+    const parsed = parseAssertion(expr);
+    if (parsed.op === "vle" || parsed.op === "vge" || parsed.op === "vrange") {
+      throw new Error(`_probes: "${path}" reads one number — a vector comparison does not apply`);
+    }
+    const base = { scope: "probe", subpart: null, metric: path, kind: "gate", expr: String(expr) };
+    const withheld = (message, hint) => ({ ...base, actual: null, status: "skip", pass: null, unevaluated: true, message, hint: partHint ?? hint });
+    if (!facts.probes || !Object.hasOwn(facts.probes, name)) {
+      return withheld(`probe "${name}" was not evaluated in this run`, "re-run this check without `quick` to evaluate the probe");
+    }
+    let value = facts.probes[name];
+    const failed = value !== null && typeof value === "object" && !Array.isArray(value) && typeof value.error === "string" && Object.keys(value).length === 1;
+    if (failed) return withheld(`probe "${name}" failed — ${value.error}`, "the probe threw, so its value has no verdict — fix the probe (npx partforge measure prints its error)");
+    for (const key of keys) value = value !== null && typeof value === "object" && Object.hasOwn(value, key) ? value[key] : undefined;
+    // A gate reads a number or true/false, with an expectation of the same kind (the
+    // DSL's bare boolean, as `watertight: true` is written). A value of the wrong kind is
+    // the author's slip, refused by name; a missing key stays withheld, as before.
+    const wantsBoolean = typeof parsed.value === "boolean";
+    const kind = typeof value === "string" ? "text" : Array.isArray(value) ? "a list"
+      : value !== null && typeof value === "object" ? "an object" : null;
+    if (kind) throw new Error(`_probes: "${path}" reads ${kind} — a gate needs a number or true/false`);
+    if (typeof value === "boolean" && !wantsBoolean) throw new Error(`_probes: "${path}" reads true or false — write true or false`);
+    if (typeof value === "number" && wantsBoolean) throw new Error(`_probes: "${path}" reads a number — write a comparison such as ">=0.3"`);
+    if (typeof value !== "boolean" && (typeof value !== "number" || !Number.isFinite(value))) {
+      return withheld(`${path} is not a number (${value === undefined ? "no such key" : JSON.stringify(value)})`,
+        "a probe gate reads one number or true/false — name a key of the probe's value (npx partforge measure prints it)");
+    }
+    const { pass, message } = evaluateAssertion(parsed, value);
+    const out = { ...base, actual: value, status: pass ? "pass" : "fail", pass, message };
+    if (!pass) out.hint = partHint ?? PROBE_GATE_HINT;
+    return out;
+  });
+}
+
+// The declared probes the `_probes` gates of every case read, in declaration order.
+function probesGated(expanded, probeNames) {
+  const gated = new Set();
+  for (const { expect } of expanded) {
+    const gates = expect?._probes;
+    if (gates && typeof gates === "object" && !Array.isArray(gates)) for (const path of Object.keys(gates)) gated.add(resolveProbePath(path, probeNames).name);
+  }
+  return probeNames.filter((n) => gated.has(n));
 }
 
 // Flexing members (`verify.flex`, flex-root.js). The reading itself is the registry's
@@ -595,6 +656,8 @@ export function verify(kernel, part, { process, view, measureFn = defaultMeasure
   const rootFillet = flex.length ? rootFilletFor(part, process) : null;
   const strainLimit = flex.length ? strainFor(part, process) : null;
   const flexTilt = flexTiltFor(part, process, { expanded });
+  const probeNames = part?.probes && typeof part.probes === "object" ? Object.keys(part.probes) : [];
+  const gatedProbes = probesGated(expanded, probeNames);
   // Reuse rule (spec §4): case B may reuse a measurement taken at params A when
   // B agrees with A on every param that measurement READ (recorded by measure()
   // itself). Sound for the same reason the mesh cache is: a deterministic build
@@ -673,7 +736,10 @@ export function verify(kernel, part, { process, view, measureFn = defaultMeasure
   // The sweeps' half: a seed measured with `sweeps: false` cannot answer a part that
   // declares them (a quick lap never sweeps, and withholds the gate instead).
   const sweepsMatch = quick || !part.verify?.sweeps || Array.isArray(seed?.result?.sweeps);
-  const seedAdmitted = !!(seed?.result && (quick || seed.result.measuredMinWall || !needMinWall) && (quick || overhangMatches) && (quick || bedContactMatches) && (quick || flexMatches) && printBboxesMatch
+  // The probes' half: a seed that evaluated every probe a `_probes` gate reads (measure()
+  // runs all of them unless told otherwise, so the inspect job's and the CLI's seeds do).
+  const probesMatch = gatedProbes.every((n) => Object.hasOwn(seed?.result?.probes ?? {}, n));
+  const seedAdmitted = !!(seed?.result && (quick || seed.result.measuredMinWall || !needMinWall) && (quick || overhangMatches) && (quick || bedContactMatches) && (quick || flexMatches) && (quick || probesMatch) && printBboxesMatch
     && sweepsMatch && seed.result.view === view);
   if (seedAdmitted) entries.push({ params: full(seed.params), result: seed.result });
 
@@ -700,11 +766,11 @@ export function verify(kernel, part, { process, view, measureFn = defaultMeasure
     if (quick) return null;   // a case the seed does not cover — reported, never built
     const graft = swept && seedSweeps && sameParams(fp, seedSweeps.params) ? seedSweeps.rows : null;
     const sweeps = swept && !graft;
-    // `probes: false` — no gate reads probe values, so re-running their booleans
-    // for every case buys nothing. (A seed measured WITH probes is a superset in
-    // the same way a min-wall seed is: the extra key is simply never read here.)
+    // Only the probes a `_probes` gate reads (else `probes: false`): re-running every
+    // probe's booleans for every case buys nothing. (A seed measured WITH all probes is
+    // a superset in the same way a min-wall seed is: the extra keys are never read here.)
     const measured = measureFn(kernel, part, view, params,
-      { minWall: needMinWall, probes: false, overhang: overhangAngle, bedContact: armsBedPass, printBboxes: needPrintBboxes, flex, sweeps,
+      { minWall: needMinWall, probes: gatedProbes.length ? gatedProbes : false, overhang: overhangAngle, bedContact: armsBedPass, printBboxes: needPrintBboxes, flex, sweeps,
         ...(sweeps ? { deadline: sweepDeadline } : {}) });
     // a grafted seed's line-only readings (measure's `lineSweeps`) come with its rows
     const result = graft
@@ -744,7 +810,7 @@ export function verify(kernel, part, { process, view, measureFn = defaultMeasure
   const caseResults = expanded.map(({ name, params, expect }) => {
     const facts = measureCase(params);
     if (!facts) return { name, params, checks: notMeasured(name) };
-    let checks = evaluateCase(facts, { profile, expect, subPartNames, exportableNames, overhang: overhangAngle, bedContact: bedContactFloor, footprint: footprintFloor, accept, flex, rootFillet, strain: strainLimit, flexTilt });
+    let checks = evaluateCase(facts, { profile, expect, subPartNames, exportableNames, overhang: overhangAngle, bedContact: bedContactFloor, footprint: footprintFloor, accept, flex, rootFillet, strain: strainLimit, flexTilt, probeNames });
     // A quick lap never sweeps (jobs.js): a declared sweep gate it could not read is
     // withheld, as its min-wall gate is, never a skip that lets ok stand. lineDrift reads
     // the sweep rows too, when the view has a line (with none it skips, as on a full run);

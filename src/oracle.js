@@ -58,3 +58,6 @@ export { matchMasks, matchViews } from "./framework/oracle/match.js";
 // annotation payload's camera block: rebuild the pick ray for any screen
 // point, intersect it with a plane in parts-frame millimetres.
 export { annotationRay, rayPlane } from "./framework/oracle/annotation-ray.js";
+// Profile drawings — the sheets measure(..., { profileSheets: true }) captures, drawn as
+// PNG data URLs; the `inspect` job's `profileDrawings` option runs exactly this.
+export { drawProfileSheets } from "./framework/oracle/profile-draw/index.js";
