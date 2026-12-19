@@ -193,6 +193,7 @@ An unknown field is an error. "axis" fields take `"x"`, `"y"`, `"z"` or a non-ze
 | `sphere` | `r` | | A sphere of radius `r`, centred on the node's origin. |
 | `ellipsoid` | `r` | | Radii `[rx, ry, rz]`, each > 0. Its field is a scaled sphere, not an exact distance. |
 | `capsule` | `b`, `r` | `a`, `thickness`, `across` | A capsule from `a` (default `[0, 0, 0]`) to `b`. `r` is one radius, or `[r at a, r at b]` for a taper. With `thickness` and `across` it is flat: a fin, a fluke, an ear. See "Smooth tubes and flat capsules". |
+| `triangle` | `a`, `b`, `c`, `r` | | Every point within `r` of the triangle `a` `b` `c`. |
 | `box` | `size` | `round` | A box of full widths `[x, y, z]`, centred. `round` (≥ 0) rounds its edges; at most half the smallest size. |
 | `cylinder` | `h`, `r` | `round`, `axis` | Height `h` (centred) and radius `r`, along `axis` (default `"z"`). `round` is at most `min(r, h/2)`. |
 | `torus` | `R`, `r` | `axis` | A ring of radius `R` about `axis` (default `"z"`), tube radius `r`. |

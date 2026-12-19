@@ -176,6 +176,11 @@ export function lowerSpec(spec, { images = new Map(), meshFieldOf = defaultMeshF
         }
         return prim(PRIM.ROUNDCONE, roundConeParams(a, b, r1, r2), lb, 2 * Math.min(r1, r2));
       }
+      case "triangle": {
+        const { a, b, c, r } = node;
+        const lb = boxPad(box([0, 1, 2].map((i) => Math.min(a[i], b[i], c[i])), [0, 1, 2].map((i) => Math.max(a[i], b[i], c[i]))), r);
+        return prim(PRIM.TRIANGLE, Float64Array.of(...a, ...b, ...c, r), lb, 2 * r);
+      }
       case "box": {
         const [hx, hy, hz] = node.size.map((v) => v / 2);
         return prim(PRIM.BOX, Float64Array.of(hx, hy, hz, node.round ?? 0), box([-hx, -hy, -hz], [hx, hy, hz]), 2 * Math.min(hx, hy, hz));
