@@ -18,6 +18,70 @@ export const rightOf = ([x, y]) => [y, -x];        // matches contour-offset.js:
 const cross = (a, b) => a[0] * b[1] - a[1] * b[0];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
 
+// The parameters strictly inside a cubic where its derivative vanishes — a cusp, where the
+// path stops and turns back (by exactly 180 degrees: on either side the tangent is ±B'').
+// B'(t)/3 = A t² + B t + C per coordinate; a root of either coordinate's quadratic is a
+// stationary point when the whole derivative is numerically zero there.
+const STATIONARY_REL = 1e-9;                   // |B'| below this × the control polygon's length
+const STATIONARY_END = 1e-6;                   // a root this close to an end IS that end
+function stationaryParams(p0, c1, c2, p1) {
+  const d0 = sub(c1, p0), d1 = sub(c2, c1), d2 = sub(p1, c2);
+  const scale = Math.hypot(...d0) + Math.hypot(...d1) + Math.hypot(...d2);
+  if (!(scale > 0)) return [];
+  const A = add(sub(d0, scl(d1, 2)), d2), B = scl(sub(d1, d0), 2);
+  const deriv = (t) => add(add(scl(A, t * t), scl(B, t)), d0);
+  const roots = [];
+  for (const i of [0, 1]) {
+    const a = A[i], b = B[i], c = d0[i];
+    if (Math.abs(a) > 1e-12 * scale) {
+      const disc = b * b - 4 * a * c;
+      if (disc < 0) continue;
+      const sq = Math.sqrt(disc);
+      roots.push((-b - sq) / (2 * a), (-b + sq) / (2 * a));
+    } else if (Math.abs(b) > 1e-12 * scale) roots.push(-c / b);
+  }
+  const ts = [];
+  for (const t of roots.sort((x, y) => x - y)) {
+    if (!(t > STATIONARY_END && t < 1 - STATIONARY_END)) continue;
+    if (Math.hypot(...deriv(t)) > STATIONARY_REL * scale) continue;
+    if (ts.length && t - ts.at(-1) < STATIONARY_END) continue;
+    ts.push(t);
+  }
+  return ts;
+}
+
+// A cubic split at its stationary points (de Casteljau).
+function splitAtStationary(from, s, ts) {
+  const out = [];
+  let p0 = from, c1 = s.c1, c2 = s.c2, t0 = 0;
+  for (const t of ts) {
+    const u = (t - t0) / (1 - t0);             // t in the remaining piece's own parameter
+    const lerp = (a, b) => [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
+    const p01 = lerp(p0, c1), p12 = lerp(c1, c2), p23 = lerp(c2, s.to);
+    const p012 = lerp(p01, p12), p123 = lerp(p12, p23), mid = lerp(p012, p123);
+    out.push({ to: mid, c1: p01, c2: p012 });
+    p0 = mid; c1 = p123; c2 = p23; t0 = t;
+  }
+  out.push({ to: s.to, c1, c2 });
+  return out;
+}
+
+// The path with every cubic split where its derivative vanishes, so a cusp becomes a vertex
+// the joins (and their 180-degree reversal handling) see, rather than a turn inside one
+// segment that the offset steps straight past. Both stroke builders call this FIRST, before
+// they reverse the path, so the two sides meet at one cusp point, bit for bit. A path with
+// no such point is returned as it is — the same object — and strokes exactly as before.
+export function splitAtCusps(contour) {
+  let segments = null, p = contour.start;
+  contour.segments.forEach((s, i) => {
+    const ts = s.c1 ? stationaryParams(p, s.c1, s.c2, s.to) : [];
+    if (ts.length && !segments) segments = contour.segments.slice(0, i);
+    if (segments) segments.push(...(ts.length ? splitAtStationary(p, s, ts) : [s]));
+    p = s.to;
+  });
+  return segments ? { start: contour.start, segments } : contour;
+}
+
 // Each segment's start point, with zero-length lines dropped (no direction, so
 // no offset).
 export function chainParts(contour) {

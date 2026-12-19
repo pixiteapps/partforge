@@ -20,7 +20,7 @@
 // Pure leaf: DOM-free, node:-free.
 import { segTangent, cubicAt, cubicDeriv } from "./contour-corners.js";
 import { OFFSET_TOL, arcGeometry, reverseContour } from "./profile.js";
-import { sub, add, scl, dist, rightOf, chainParts, capSegments, vertexJoin, resolveStrokeRing } from "./stroke-join.js";
+import { sub, add, scl, dist, rightOf, chainParts, capSegments, vertexJoin, resolveStrokeRing, splitAtCusps } from "./stroke-join.js";
 
 const FIT_TOL = OFFSET_TOL / 2;               // headroom: the error is sampled, not bounded
 const FIT_SAMPLES = 16;
@@ -174,6 +174,7 @@ function offsetTaperedChain(contour, stops, corners) {
 // strictly increasing stop list (pathProfile.stroke checks it). Like strokeRegions it does
 // not throw on fold-over or self-crossing.
 export function taperedStrokeRegions(contour, { width: stops, cap, join }) {
+  contour = splitAtCusps(contour);
   const fwd = offsetTaperedChain(contour, stops, join);
   const revStops = stops.map(([t, w]) => [1 - t, w]).reverse();
   const rev = offsetTaperedChain(reverseContour(contour), revStops, join);

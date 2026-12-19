@@ -139,3 +139,28 @@ describe("pathProfile.stroke (stops) of a path that retraces itself", () => {
     expect(region.holes).toEqual([]);
   });
 });
+
+describe("pathProfile.stroke (stops) of a cubic with a stationary point", () => {
+  const cubic = () => pathProfile([0, 0]).cubicTo([0, 0], [10, 0], [10, 0]);
+  it("equal stops match the constant-width stroke of the cubic that turns back", () => {
+    const region = cubic().stroke([[0, 1], [1, 1]]);
+    expect(validateProfile(region).ok).toBe(true);
+    const a = k.shape2d(region), b = k.shape2d(cubic().stroke(1));
+    expect(Math.abs(a.area() - b.area())).toBeLessThan(1e-3);
+    const ba = a.boundingBox(), bb = b.boundingBox();
+    expect(ba.min[1]).toBeGreaterThanOrEqual(-0.5 - 1e-3);
+    for (const key of ["min", "max"]) for (const i of [0, 1]) expect(Math.abs(ba[key][i] - bb[key][i])).toBeLessThan(1e-3);
+  });
+  it("a cusp that does not retrace: equal stops match the constant width, a taper stays in bounds", () => {
+    const cusp = () => pathProfile([0, 0]).cubicTo([3, 0], [3, 3], [0, 3]);
+    const region = cusp().stroke([[0, 0.3], [1, 0.3]]);
+    expect(validateProfile(region).ok).toBe(true);
+    const ba = k.shape2d(region).boundingBox(), bb = k.shape2d(cusp().stroke(0.3)).boundingBox();
+    expect(ba.max[1]).toBeCloseTo(2.25 + 0.15, 3);        // the tip is capped
+    for (const key of ["min", "max"]) for (const i of [0, 1]) expect(Math.abs(ba[key][i] - bb[key][i])).toBeLessThan(1e-3);
+    const tapered = cusp().stroke([[0, 0.3], [1, 0.6]]);
+    expect(validateProfile(tapered).ok).toBe(true);
+    // The path never goes left of x = 0 and the half width at its start is 0.15.
+    expect(k.shape2d(tapered).boundingBox().min[0]).toBeGreaterThanOrEqual(-0.15 - 1e-3);
+  });
+});

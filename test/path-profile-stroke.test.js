@@ -1,7 +1,7 @@
 import { beforeAll, describe, it, expect } from "vitest";
 import { bootManifoldKernel } from "../src/testing.js";
 import { pathProfile } from "../src/framework/geometry/polygon.js";
-import { filletProfile, profileArea } from "../src/framework/geometry/contour-ops.js";
+import { filletProfile, profileArea, validateProfile } from "../src/framework/geometry/contour-ops.js";
 import { strokeRegions } from "../src/framework/geometry/stroke-outline.js";
 import { lintPart } from "../src/lint.js";
 
@@ -138,5 +138,33 @@ describe("pathProfile.stroke (constant width)", () => {
     };
     const r = lintPart(part);
     expect(r.errors).toEqual([]);
+  });
+});
+
+// A cubic whose derivative vanishes inside it — a stationary point, where the path stops
+// and turns back. [0,0] → [0,0] with both handles at [10,0] runs out to x = 7.5 (t = 0.5)
+// and back along the same line, so it strokes exactly as the two lines it retraces.
+describe("pathProfile.stroke of a cubic with a stationary point", () => {
+  const cubic = () => pathProfile([0, 0]).cubicTo([0, 0], [10, 0], [10, 0]);
+  const lines = () => pathProfile([0, 0]).lineTo([7.5, 0]).lineTo([0, 0]);
+  it("a cubic that turns back on itself strokes as the two lines it retraces", () => {
+    const a = k.shape2d(cubic().stroke(1)), b = k.shape2d(lines().stroke(1));
+    expect(Math.abs(a.area() - b.area())).toBeLessThan(1e-3);
+    const ba = a.boundingBox(), bb = b.boundingBox();
+    for (const key of ["min", "max"]) for (const i of [0, 1]) expect(Math.abs(ba[key][i] - bb[key][i])).toBeLessThan(1e-3);
+  });
+  it("every join style strokes the turn-back as the two lines do", () => {
+    for (const join of ["sharp", "chamfer"]) {
+      const a = k.shape2d(cubic().stroke(1, { join })), b = k.shape2d(lines().stroke(1, { join }));
+      expect(Math.abs(a.area() - b.area())).toBeLessThan(1e-3);
+      expect(Math.abs(a.boundingBox().max[0] - b.boundingBox().max[0])).toBeLessThan(1e-3);
+    }
+  });
+  it("a cusp that does not retrace still strokes to one valid region covering its tip", () => {
+    // (0,0) → (3,0), handles (3,3) and (0,3): B'(0.5) = 0 at the tip (1.5, 2.25), where the
+    // path arrives travelling +y and leaves travelling -y. The round join caps the tip.
+    const region = pathProfile([0, 0]).cubicTo([3, 0], [3, 3], [0, 3]).stroke(0.5);
+    expect(validateProfile(region).ok).toBe(true);
+    expect(k.shape2d(region).boundingBox().max[1]).toBeCloseTo(2.25 + 0.25, 3);
   });
 });

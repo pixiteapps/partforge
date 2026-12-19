@@ -16,7 +16,7 @@ import { segTangent } from "./contour-ops.js";
 import { closeContourGap, reverseContour } from "./profile.js";
 import { resolveCurveFill } from "./curve-fill.js";
 import { taperedStrokeRegions } from "./stroke-taper.js";
-import { chainParts, capSegments, vertexJoin, resolveStrokeRing } from "./stroke-join.js";
+import { chainParts, capSegments, vertexJoin, resolveStrokeRing, splitAtCusps } from "./stroke-join.js";
 
 // SVG's linejoin vocabulary is contour-offset.js's `corners` vocabulary under
 // different names.
@@ -44,6 +44,7 @@ function offsetOpenChain(contour, delta, corners) {
 // folds over (a width past a curve's radius). null when the path has no length to offset.
 // Shared by outlineStroke (SVG) and strokeRegions, which resolve it differently.
 function openStrokeRing(contour, hw, corners, linecap) {
+  contour = splitAtCusps(contour);
   const fwd = offsetOpenChain(contour, hw, corners);
   const rev = offsetOpenChain(reverseContour(contour), hw, corners);
   if (!fwd || !rev) return null;
