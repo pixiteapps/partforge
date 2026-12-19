@@ -529,8 +529,9 @@ export function evaluateCase(facts, { profile, expect, subPartNames, exportableN
 // value, and the value it lands on must be a number (a comparison) or a boolean (true or
 // false); any other kind, or an expectation of the other kind, throws by name. One row
 // per path, `scope: "probe"`, counted as declared like any authored gate. A probe that
-// threw, a path that lands on no value, or a probe this run did not evaluate is `unevaluated` and withholds verify.ok —
-// probes are instrumentation, but a gate on one is a gate.
+// threw, a path that lands on no value, or a probe this run did not evaluate is
+// `unevaluated` and withholds verify.ok — probes are instrumentation, but a gate on one
+// is a gate.
 const PROBE_GATE_HINT = "the probe's value is outside the declared range — change the geometry it measures, or the expectation if the intent changed";
 
 function probeChecks(facts, gates, probeNames) {
