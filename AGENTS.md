@@ -15,7 +15,7 @@ import handling.
 
 This directory is its **own git repo** (`pixiteapps/partforge`), independent of
 the surrounding Robot KB wiki. The retired `drum.js` example now lives in the
-separate Drum-Machine repo; `src/parts/` now has thirty-one: `demo.js` (minimal
+separate Drum-Machine repo; `src/parts/` now has thirty-two: `demo.js` (minimal
 spacer), `planter.js` (rich - facets/taper/twist/verify block), `filleted-box.js`
 (fillet/chamfer dress-ups, mesh-native since contract v3), `bracket.js` (Shape2D union/intersect/cut toolkit),
 `gasket.js` (the profile-editing reference part - curve-native `pathProfile`,
@@ -84,7 +84,12 @@ no value of it is dead, and each drawer's handle swept and gated; `drawer-box.ht
 worked example of the capstan section of `docs/domains/mechanisms.md` - a motor drum and an
 output pulley placed by one `capstan` in `derive`, the rope declared in `lines`, a
 `motorAngle` sweep gated by `lineDrift` and `sweepContacts`, a rotary handle on the drum,
-the rope report in a `rope` probe; the dev-only `capstan-joint.html`, not in `rollupOptions.input`), and `material-swatches.js` (not a reference part: the dev-only
+the rope report in a `rope` probe; the dev-only `capstan-joint.html`, not in `rollupOptions.input`), `spiral-flexure.js` (the stroked-profiles
+reference part and the worked example of the guide's "A centreline with a width" - a hub
+held in a square frame by two interleaved `pathProfile` spirals given their width with
+`stroke`, unioned and filleted at the joins; an `armGap` probe (`Shape2D.distanceTo`)
+held by a `verify.expect._probes` gate, and an `arms` probe returning the flat shapes for
+a profile drawing; no demo page), and `material-swatches.js` (not a reference part: the dev-only
 contact sheet of material presets behind `materials.html`), and `offset-demo.js`
 (not a reference part either: the dev-only `Solid.offset` skin/cage viewer behind
 `offset-demo.html`).
@@ -572,6 +577,18 @@ the installed package, so let the publish finish before bumping the dep there.
   behind `type: "image"`/`"vector"`/`"font"`, and the `onAssetUpload` mount
   option — is documented in `docs/AUTHORING-PARTS.md`'s "Getting files into a
   part".
+- **Stroked profiles and the 2-D gap** (`src/framework/geometry/`). `pathProfile`'s
+  `smoothTo`/`spiralTo`/`stroke` live in `polygon.js`; `stroke()` returns ONE finished
+  region `{ outer, holes }`, never stroke data. Behind it: `stroke-outline.js` (a
+  constant width, offset by `contour-offset.js`), `stroke-taper.js` (a width easing
+  between `[t, width]` stops, fitted as cubics within `OFFSET_TOL`) and `stroke-join.js`,
+  the caps and corner joins both share (neither imports the other). `contour-distance.js`
+  is `Shape2D.distanceTo`'s boundary distance on the stored curves (closed-form for lines
+  and arcs, subdivision for cubics), a paper-free leaf; the overlap test before it is an
+  ordinary `intersect`. `helper-points.js` is a
+  no-import leaf: the `Symbol.for` mark partforge's point helpers (and the profile
+  transforms, on a marked input) put on the arrays they return, so lint's
+  `sampled-curve-profile` note skips them.
 - **`src/framework/oracle/`** - the geometric oracle: `measure.js`, `verify.js`,
   `build.js`, `gaps.js`, `min-wall.js`, `overhang.js`, `bed-contact.js` (bed contact, and
   the posed `base` extent and `lowestAt` that `measure.js` turns into `footprintPct`), `bvh.js`, `mesh.js`, `assert-dsl.js`,
@@ -589,6 +606,19 @@ the installed package, so let the publish finish before bumping the dep there.
   its worker job through the generic seam `runWorker(part, { jobs })` (jobs.js's
   HOST JOBS comment). Never add anything oracle-shaped here — no package name, no
   message types, no error codes: apps without it must keep building.
+- **Profile probes in the oracle.** `verify.expect._probes` gates a declared probe's
+  value (`oracle/verify.js`'s `probeChecks`; paths resolve through
+  `verify-metrics.js`'s `resolveProbePath`, shared with lint): rows have `scope: "probe"`,
+  and verify's per-case re-measures run only the probes a gate reads. With
+  `measure(…, { profileSheets: true })`, `oracle/profile-sheets.js` keeps the flat shapes a
+  probe returned (a `Shape2D`, or an object holding some) as plain drawing data — two
+  sheets, six shapes each, pair measurements on a 1.5 s budget — and
+  `oracle/profile-draw/` (`index.js` the layout; `raster.js`, `font.js` and `png.js` a
+  small rasterizer, bitmap text and PNG encoder; all DOM-free and paper-free) draws them as PNG data
+  URLs: `drawProfileSheets` on `partforge/oracle`, and the `inspect` job's
+  `profileDrawings: true`, which loads it lazily and never ships the raw sheets. A view
+  with neither a profile probe nor a `_probes` gate reports byte-identically
+  (`test/verify-golden.test.js`).
 - **Sheet parts in the oracle.** `measure()` stamps every sub-part row with
   `sheet` — the process's 2-D facts for a `sheetPart()` sub-part (recognised by the
   plain-data `sp.sheet` alone, `isSheetPart`, on both sides), else `null` — and, in a

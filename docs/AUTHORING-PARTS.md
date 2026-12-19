@@ -828,8 +828,85 @@ an offset whose true result would collapse or split into multiple contours (e.g.
 dumbbell past its waist) **throws** a greppable error rather than returning degenerate
 geometry. Being pure, it works in `derive()` as well as `build()` — the natural home for
 clearance math.
-`pathProfile(start)` is a fluent builder for a curve-native path contour (`lineTo` / `arcTo` / `cubicTo` / `close`); cubic segments become exact B-rep spline edges on the OCCT/STEP backend and facet at the mesh LOD on Manifold — the same exact-vs-faceted split as `roundedProfile` arcs.
+`pathProfile(start)` is a fluent builder for a curve-native path contour (`lineTo` / `arcTo` / `cubicTo` / `smoothTo` / `spiralTo`, then `close()` for an outline, or `stroke(width)` for a band along an open path, below); cubic segments become exact B-rep spline edges on the OCCT/STEP backend and facet at the mesh LOD on Manifold — the same exact-vs-faceted split as `roundedProfile` arcs.
 `arcTo(to, via)` is a **three-point arc**: `via` is any point on the arc between the current point and `to` (its midpoint is the natural choice), and the sweep is whichever direction passes through it — so an arc's direction is a property of a point you can see, never of a sign. `arcTo(to, { r, sweep?, large? })` is the **radius form** for when you know the radius, not a point on the arc: it computes `via` from the current point, `to`, and `r`, emitting the exact same `{to, via}` segment the three-point form does. `sweep` names the direction the arc itself is traversed (default `"ccw"`), so on a counter-clockwise outline `"ccw"` bulges OUTWARD (a convex bump), and inward on a clockwise hole; `"cw"` is the reverse. `large` (default `false`) picks the major arc over the minor one when both are possible. A radius shorter than half the distance between the current point and `to` throws rather than being silently scaled up (the way SVG's arc command does) — the smallest circle joining the two points is a semicircle at `r = d/2`. Build the symmetric half of a profile once and `mirrorProfile` it (see "Editing profiles") rather than writing the mirrored arcs by hand. `loft` accepts these contours as rings (every ring with the same segment signature lofts curve-to-curve).
+
+Three more builder methods draw curves you would otherwise sample into points by hand.
+Never write a `Math.cos` loop or evaluate a spline into a point list: the points are
+built and exported as written, facets included (lint notes it as
+`sampled-curve-profile`).
+
+`smoothTo(points, { startTangent?, endTangent? })` draws a **smooth curve through
+`points`**, starting from the current point: one cubic per point (centripetal
+Catmull-Rom), with no kink at any point it passes through. It leaves the current point in
+the direction the path was already going (so `lineTo` then `smoothTo` joins without a
+corner), or along `startTangent` if given, and arrives along `endTangent` if given. A
+point equal to the one before it throws. Use it for a free-form edge whose shape you know
+by a few points it must pass through.
+
+```js
+// A cam: a straight base, then a smooth lobe through three points back to the start.
+const cam = pathProfile([-10, 0]).lineTo([10, 0])
+  .smoothTo([[14, 12], [0, 20], [-14, 12], [-10, 0]], { endTangent: [0, -1] })
+  .close();
+k.extrude({ profile: cam, h: 5 });
+```
+
+`spiralTo(center, { sweep, pitch })` (or `{ sweep, endRadius }`) draws an **Archimedean
+spiral** around `center`, starting from the current point, so the start radius is the
+current point's distance from `center`. `sweep` is in degrees, positive counter-clockwise,
+at most 36000. `pitch` is the radius gained per full turn (negative winds inward);
+`endRadius` sets the final radius instead — give exactly one. It is drawn as cubics
+within 0.001 mm of the true spiral, and its end tangent is the spiral's own, so the next
+segment continues from it without a kink. It throws if the radius would reach 0.
+
+```js
+// Two and a half turns outward from radius 4, 3 mm further out per turn.
+const coil = pathProfile([4, 0]).spiralTo([0, 0], { sweep: 900, pitch: 3 });
+```
+
+`stroke(width, { cap?, join? })` **finishes the path as a band `width` mm wide**,
+centred on it, and returns the filled outline as ONE region `{ outer, holes }` — not
+the builder, so it ends the chain the way `close()` does. Use it on an open path: the
+path is the centreline of a flat feature (a spring arm, a bent wire, a groove), and the
+stroke is the feature. `cap` shapes the two ends: `"round"` (default), `"butt"` (cut
+square at the end point) or `"square"` (cut square half a width past it). `join` shapes
+the outside of each corner: `"round"` (default), `"sharp"` (mitred) or `"chamfer"`. Arcs
+in the path stay arcs in the outline. A path that ends where it started is a closed
+loop, and its stroke is a ring: one region with one hole. A path that folds back over
+itself neither throws nor warns; the overlap is simply merged.
+
+```js
+// A hook: a straight shank, then a half-circle, 3 mm wide with square-cut ends.
+const hook = pathProfile([0, 0]).lineTo([0, 30])
+  .arcTo([12, 30], { r: 6, sweep: "cw" })
+  .stroke(3, { cap: "butt" });
+k.extrude({ profile: hook, h: 4 });
+
+// A spiral strip: the coil above, 1.2 mm wide.
+k.extrude({ profile: pathProfile([4, 0]).spiralTo([0, 0], { sweep: 900, pitch: 3 }).stroke(1.2), h: 2 });
+```
+
+For a **width that changes along the path**, pass a list of `[t, width]` stops instead
+of a number: `t` runs 0 to 1 along the path's length, at least two stops, `t` strictly
+increasing. The width eases smoothly between stops and stays constant before the first
+and after the last; each end cap takes the width at its own end. A tapered stroke's
+edges are cubics within 0.001 mm of the true outline, not exact arcs, even along an arc.
+
+```js
+// A leaf: 0.5 mm at each tip, 4 mm across the middle.
+const leaf = pathProfile([0, 0]).smoothTo([[20, 6], [40, 0]]).stroke([[0, 0.5], [0.5, 4], [1, 0.5]]);
+```
+
+**Where a stroke goes.** The region goes anywhere a region does: `k.shape2d(region)`,
+`k.extrude({ profile: region, h })`, `k.revolve({ profile: region })`, any `Shape2D`
+boolean as an operand, and the profile functions (`filletProfile`, `profileArea`,
+`translateProfile`, …). `k.prism`, `k.sweep` and `k.loft` take ONE ring, not a region:
+give them `region.outer`, and only when `region.holes` is empty (an open path). A
+stroke with a hole — a closed loop — does not work in those three: the whole region
+throws, and `region.outer` alone fills the hole in. Build it with `k.shape2d` or
+`k.extrude` instead.
+
 **`pathProfile` or an authored vector file?** Reach for `pathProfile` (and the polygon helpers above) when the geometry is **computed from parameters** — a profile whose dimensions come from `p`/`d`, which a JSON file cannot see. Reach for an authored `partforge-vector` document (`k.vector2d`, see "Vector geometry" below) when the geometry is **drawn** — a logo, a faceplate outline, a decorative cutout, where each number means one thing and gets edited on its own. The two are freely composable: both produce ordinary 2-D geometry that the same booleans and editing ops accept.
 **Import geometry helpers from `partforge/geometry`, never from `partforge`** — the main
 entry pulls in the DOM viewer/controls, and your build functions run in a Web Worker
@@ -1885,6 +1962,66 @@ want and hard to find, and because the remap must be densified (see
 `geometry/screw-profile.js`) or the chords between profile points cut deep into
 the tooth.
 
+### A centreline with a width
+
+A flat feature of one width — a spring arm, a flexure, a bent wire, a groove, a scroll
+— is a `Shape2D`. **Draw its centreline with `pathProfile` and give it its width with
+`stroke`:** `lineTo` and `arcTo` for straight runs and bends, `smoothTo` for a free
+curve, `spiralTo` for a spiral, then `.stroke(width)`. Combine the strokes with the rest
+of the outline with `union`, then `fillet` the joins. Never offset a sampled polyline by
+hand: the facets are built and exported as written, and the two offset sides cross
+each other at every tight turn.
+
+[`src/parts/spiral-flexure.js`](../src/parts/spiral-flexure.js) is the worked example: a
+hub held in a square frame by two interleaved spiral arms.
+
+```js
+// One arm: a straight run out of the hub, a spiral, then a straight run into the frame.
+const arm = (k, p, d, phaseDeg) => {
+  const end = (d.sweep * Math.PI) / 180;
+  const c = Math.cos(end), s = Math.sin(end);
+  const reach = (d.h + p.wall / 2) / Math.max(Math.abs(c), Math.abs(s));
+  const region = pathProfile([p.hubR / 2, 0])
+    .lineTo([d.r0, 0])
+    .spiralTo([0, 0], { sweep: d.sweep, pitch: d.pitch })
+    .lineTo([reach * c, reach * s])
+    .stroke(p.armW);
+  return k.shape2d(region).rotate(phaseDeg);
+};
+
+build: (k, p, d) => {
+  const flat = frameShape(k, p, d)
+    .union(hubShape(k, p))
+    .union(arm(k, p, d, 0))
+    .union(arm(k, p, d, 180));
+  // Round the joins: the corners on the hub's edge and on the frame's opening.
+  const joins = flat.corners().filter(({ point: [x, y] }) =>
+    Math.abs(Math.hypot(x, y) - p.hubR) < 1e-3 || Math.abs(Math.max(Math.abs(x), Math.abs(y)) - d.h) < 1e-3);
+  return flat.fillet(d.filletR, { corners: { indices: joins.map((c) => c.position) } }).extrude({ h: p.t });
+},
+```
+
+Three things in it are worth copying:
+
+- **Leave a shape square, not at a glancing angle.** A spiral that grew straight out of
+  the hub's edge would leave it at the spiral's shallow lead angle, a sliver no fillet
+  fits. Each arm leaves the hub along a radius (`lineTo`) and turns onto the spiral
+  there.
+- **Fillet the joins you mean.** A union of strokes has corners on the inside of every
+  bend too; a fillet that must fit inside a narrow gap is clamped and warned about.
+  Select the joins by position (`corners: { indices }`, from `corners()`), as above.
+- **Check the gap the shape is for.** The arms must stay apart to flex. A probe measures
+  it with `distanceTo` (see "2-D booleans") and a `_probes` gate holds it (see "Probes"),
+  and a probe that returns the flat shapes gets a drawing of them:
+
+```js
+probes: {
+  arms: (k, p, d) => ({ a: arm(k, p, d, 0), b: arm(k, p, d, 180), frame: frameShape(k, p, d) }),
+  armGap: (k, p, d) => arm(k, p, d, 0).distanceTo(arm(k, p, d, 180)),
+},
+verify: { process: "fdm-pla", expect: { flexure: { watertight: true }, _probes: { "armGap.distance": ">=0.3" } } },
+```
+
 ## 2-D booleans
 
 `k.shape2d(profile)` lifts a point list, arc profile, or region into a `Shape2D` — an opaque 2-D boolean value. You can then compose booleans, and feed the result directly to `extrude` or `revolve` without materializing intermediate regions. The same `content-hash caching` discipline applies: identical arguments produce identical geometry.
@@ -1915,6 +2052,23 @@ const wall  = k.shape2d(outer).offset(-2, { corners: "sharp" });  // inset, mite
 (This achieves the same geometry as building the profiles separately and using `k.extrude({ profile: { outer, holes }, h })`, but the Shape2D path is more idiomatic for complex 2-D operations.)
 
 `Shape2D.offset(delta, { corners: "round" | "chamfer" | "sharp" })` grows (`delta>0`) or insets (`delta<0`) a shape. It runs backend-independently on the shared contour engine — lines and arcs offset exactly (arcs stay arcs), so results are backend-identical by construction, like every other `Shape2D` op; it throws if the offset collapses the shape. A region with holes offsets material-wise: the outer grows/shrinks by `delta`, holes by `-delta`, so a positive `delta` always adds material. (For `derive()`/main-thread clearance math on plain point lists, use the pure `offsetPolygon` helper instead.) The 3-D counterpart is `Solid.offset(d)` — a ball offset of a whole solid (see [`offset(d)`](#offsetd--grow-or-shrink-a-solid)).
+
+**Measuring a clearance: `distanceTo`.** `shape.distanceTo(other)` returns the gap
+between two flat shapes, `{ distance, a, b, overlap }`: `distance` in mm, `a` the closest
+point on `shape` and `b` the closest point on `other` (`other` may be a `Shape2D` or any
+raw profile). It reads the real curves, not a tessellation, and rounds every number to 4
+decimals. Shapes that share any area report `overlap: true`, `distance: 0`, and `a = b`,
+a point inside both; shapes that only touch report `distance: 0` with `overlap: false`.
+A shape sitting in the other's hole reads to the hole's edge. It throws
+`Shape2D: distanceTo needs two non-empty shapes` if either shape is empty. Use it to
+check a gap that the part depends on — two spring arms that must not touch, a slot's
+clearance around a pin — in a probe, and gate it with `_probes` (see "Probes").
+
+```js
+const disc = k.shape2d(circleProfile(5));
+disc.distanceTo(circleProfile(3, [10, 0]));   // { distance: 2, a: [5, 0], b: [7, 0], overlap: false }
+disc.distanceTo(circleProfile(3, [6, 0]));    // { distance: 0, a: [4, 0], b: [4, 0], overlap: true }
+```
 
 ## Editing profiles
 
@@ -2056,8 +2210,9 @@ New, all delegating to the pure functions above over the shape's stored contours
 `translate([dx,dy])`, `rotate(deg, center?)`, `scale(s | [sx,sy], center?)`,
 `mirror(axis)`, `toContours()` (the stored contour IR, deep-copied — the one readback
 that tessellates nothing, unlike `toRegions()`), `fillet(r, opts?)`, `chamfer(dist,
-opts?)`, `simplify(tolerance)`, `corners()`, `contains([x,y])`, `isEmpty()` (no
-regions left — see the vanishing-features rule above).
+opts?)`, `simplify(tolerance)`, `corners()`, `contains([x,y])`, `distanceTo(other)` (the
+gap to another shape — see "2-D booleans"), `isEmpty()` (no regions left — see the
+vanishing-features rule above).
 
 ## Printed parts
 
@@ -4648,7 +4803,8 @@ the "wrong" tab was measured.
 the pipeline meant authoring throwaway `exportable: false` sub-parts and fishing
 their facts out of the sub-part list — polluting views, the control panel's
 mental model, and the overlap check. Probes are invisible to the viewer, the
-exporter, the assembly checks, and `verify` gates; they exist only in the report.
+exporter and the assembly checks; they exist in the report, and `verify` reads one
+only where a `_probes` gate names it (below).
 
 **Failure is contained.** A probe that throws reports `{ error: "…" }` in its
 own slot — it never crashes the measurement and never flips the report's `ok`.
@@ -4709,11 +4865,55 @@ a corner. The summary lists at most 64 arcs and 64 corners **in total**, across
 every ring — not 64 each per ring — and says `truncated` when it had to cut, so
 keep the probe to the region in question.
 
+**Gating a probe value: `_probes`.** A probe gets a number into the report; to make
+`verify` hold it, name it in `verify.expect._probes`. Each key is a declared probe's
+name, then dotted keys into its value; each value is an assertion in the same DSL as
+every other gate (see "Self-verification"):
+
+```js
+probes: { armGap: (k, p, d) => arm(k, p, d, 0).distanceTo(arm(k, p, d, 180)) },
+verify: { expect: { _probes: { "armGap.distance": ">=0.3" } } },
+```
+
+The path must land on one number: `">=0.3"`, `"<=2"`, a range `"0.3..0.8"`, or a bare
+value for equality (`"4"`, never `"==4"`). `"armGap.overlap"` lands on a boolean, so it
+cannot be gated; gate `distance`. A vector comparison (`"<=[x,y,z]"`) throws. A probe gate is a gate like any
+other: it fails `verify.ok` and the exit code, and its row in the report has
+`scope: "probe"` and the path as its `metric`. A probe that threw, or a path that lands
+on no number, leaves the gate unevaluated (`pass: null`), and `verify.ok` is withheld
+(`null`) rather than passed. A path naming a probe the part does not declare is a lint error
+(`verify-unknown-metric`), and `verify` throws on it. Use it for a measurement no built-in metric
+covers: the gap between two flat shapes, a clearance read off a cross-section slab, an
+arc's radius.
+
+**Drawing flat shapes.** A probe that returns a `Shape2D`, or a plain object with
+`Shape2D`s among its top-level values, is also a **profile drawing**: a picture of the
+shapes on one sheet over a millimetre grid, each in its own colour with its corners
+dotted; between every pair that does not overlap, a red line across the gap labelled
+with its distance; and any area two shapes share filled red. Return the flat
+shapes you are reasoning about to get one — the strokes of a flexure and its frame, a
+slot and the pin it clears:
+
+```js
+probes: { arms: (k, p, d) => ({ a: arm(k, p, d, 0), b: arm(k, p, d, 180), frame: frameShape(k, p, d) }) },
+```
+
+Where the drawings come from: the worker's `inspect` job, sent `profileDrawings: true`,
+returns `report.measure.profileDrawings: [{ probe, image }]` (`image` is a PNG data
+URL). In Node, `measure(k, part, view, params, { profileSheets: true })` returns the
+same shapes as `profileSheets`, and `drawProfileSheets(report.profileSheets)` from
+`partforge/oracle` draws them. A run draws at most two such probes, and the first six
+non-empty shapes of each (in the value's key order); measuring the pairs shares a
+1.5 s budget. Probes left out are named in `profileDrawingsSkipped`, and pairs the
+budget left unmeasured are listed on the sheet (`unmeasured`) and captioned on the
+drawing. `npx partforge measure` prints these probes' summaries, not drawings.
+
 **Cost.** Probes run on every `measure`/`inspect` (including quick checks — the
 agent loop is exactly who reads them), so keep them proportionate: a handful of
 thin-slab booleans is cheap; a dense sweep of whole-part XORs is not. `verify`'s
-per-case re-measures skip probes entirely (no gate reads them). The reference
-part for probes is [`src/parts/import-demo.js`](../src/parts/import-demo.js).
+per-case re-measures run only the probes a `_probes` gate reads, and skip the rest.
+The reference part for probes is [`src/parts/import-demo.js`](../src/parts/import-demo.js);
+for `_probes` and profile drawings, [`src/parts/spiral-flexure.js`](../src/parts/spiral-flexure.js).
 
 ## Wiring a part into a runnable app
 
@@ -5661,11 +5861,13 @@ runtime a throwing probe only degrades quietly to `{ error }`.
 
 The same probe run reads the point lists the build hands to `k.prism`,
 `k.extrude` and `k.shape2d`: a list of 48 or more points that turns gently
-almost everywhere (at least 80 percent of its turns under 15°) is a curve sampled
-by hand, reported as a `sampled-curve-profile` **note** — at most one per
-sub-part — pointing at `pathProfile`'s `arcTo`, `smoothTo` and `spiralTo` and at
-`stroke(width)`. Lists returned by partforge's own point helpers
-(`circlePolygon`, `offsetPolygon`, …) are not reported. See
+almost everywhere (at least 80 percent of its turns under 15°; a turn under 0.5° is a
+straight continuation and is not counted, so a straight side split into many points
+stays quiet) is a curve sampled by hand, reported as a `sampled-curve-profile`
+**note** — at most one per sub-part — pointing at `pathProfile`'s `arcTo`, `smoothTo`
+and `spiralTo` and at `stroke(width)`. Lists returned by partforge's own point helpers
+(`circlePolygon`, `offsetPolygon`, …), and those lists moved by `translateProfile`,
+`rotateProfile`, `scaleProfile` or `mirrorProfile`, are not reported. See
 [ERROR-PATTERNS.md](ERROR-PATTERNS.md#sampled-curve-profile).
 
 **Verify block** — `verify-unknown-metric`, `verify-unknown-subpart`,
@@ -6025,12 +6227,13 @@ verify: {
   orientation: "print",          // optional; declares build() is the print pose (Z up, bed at
                                   // the lowest Z) — with no profile it arms bed contact
   cases: ["defaults", "M3"],     // optional; default = defaults + every preset
-  expect: {                      // design intent, by sub-part name (+ "_view")
+  expect: {                      // design intent, by sub-part name (+ "_view", "_probes")
     spacer: { holes: 1, bbox: "<=[60,60,60]", volume: "0.4..0.6cm3" },
     _view:  { overlaps: 0,
               contacts:  [["drum", "flange"]],       // these pairs must touch
               clearance: { "lid×body": ">=0.3" },    // intended free fits
               held: true },                          // every printed piece reaches the base
+    _probes: { "armGap.distance": ">=0.3" },         // a declared probe's value (see "Probes")
   },
 }
 ```
@@ -6176,9 +6379,12 @@ assertions on the facts `measure` already reports — `holes` (through-bores / g
 `overhangArea`, `bedContactPct`, `footprintPct`, `flexRoot`, `flexStrain`, `flexTilt`, `wall` (a range — see below), `bounds` (the axis-aligned corner
 positions, written in the same `{ min, max }` shape `measure` reports them — where
 the geometry sits, vs `bbox` which is only its size) and `centerOfMass` (`[x,y,z]`, the volume-weighted
-centroid; `null` for a degenerate/zero-volume sub-part); and `_view` assertions `bbox`,
+centroid; `null` for a degenerate/zero-volume sub-part); `_view` assertions `bbox`,
 `volume`, `overlaps`, `centerOfMass`, `bounds`, plus the pair-wise
-`contacts` / `clearance` and the graph check `held` below.
+`contacts` / `clearance` and the graph check `held` below; and `_probes` assertions on
+the values your own `probes` return, keyed `"<probe>.<key>"` — one number each, for a
+measurement no metric covers, such as the gap between two flat shapes (see "Probes:
+measuring geometry into the report").
 
 Passing these checks does **not** prove structural strength, fatigue life, stability,
 manufacturing tolerance stack-up, regulatory compliance, or safe real-world use.

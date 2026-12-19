@@ -836,8 +836,16 @@ the helpers come along unmodified. (`test/kernel-contract.test.js` asserts every
 `polygon.js` export is named here.)
 
 - `pathProfile` — fluent builder for a curve-native path contour (`lineTo` /
-  `arcTo` / `cubicTo` / `close`); cubic segments become exact B-rep on OCCT and
-  facet at mesh LOD on Manifold.
+  `arcTo` / `cubicTo` / `smoothTo` / `spiralTo` / `close`); cubic segments become exact
+  B-rep on OCCT and facet at mesh LOD on Manifold. `smoothTo` (a centripetal Catmull-Rom
+  curve through points) and `spiralTo` (an Archimedean spiral, cubics within 0.001 mm)
+  emit only cubic segments. `stroke(width | [[t, width], …], { cap, join })` ends the
+  chain like `close()` and returns the filled band along the open path as ONE region
+  `{ outer, holes }` in this contract's input format: a constant width keeps lines and
+  arcs exact (it runs on the shared offset engine, `contour-offset.js`); a width list's
+  edges are cubics within 0.001 mm. Pure JS, so backend-identical. Its errors start
+  `pathProfile: stroke`, `pathProfile: smoothTo` and `pathProfile: spiralTo`
+  (ERROR-PATTERNS.md `pathprofile-*-refused`).
 - **Sheet parts** — `sheetPart` wraps a laser-cut piece into an ordinary sub-part
   (a generated `build` and `place` plus a plain-data `sheet` declaration), and
   `routedPart` is the same wrapper for a CNC-routed piece (process `cnc-router`); the
