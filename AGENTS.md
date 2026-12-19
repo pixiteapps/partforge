@@ -626,7 +626,9 @@ the installed package, so let the publish finish before bumping the dep there.
   URLs: `drawProfileSheets` on `partforge/oracle`, and the `inspect` job's
   `profileDrawings: true`, which loads it lazily and never ships the raw sheets — it
   returns `report.measure.profileDrawings: [{ probe, image }]` beside
-  `profileDrawingsSkipped` (the probes past the two-sheet cap, all-empty or unreadable).
+  `profileDrawingsSkipped` (the probes past the two-sheet cap, all-empty, unreadable, or
+  with bounds that are not finite). The drawer's grid and loops are bounded by the image,
+  never by the coordinates.
   A sheet names the shapes it left out (empty, or past the sixth) in `dropped` and the
   pairs the budget or the per-pair work cap (`MAX_SHEET_PAIR_WORK`, 4 million segment pairs)
   left unmeasured in `unmeasured`; the drawing captions both. This host

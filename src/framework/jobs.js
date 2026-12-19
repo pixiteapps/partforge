@@ -58,7 +58,12 @@ async function attachProfileDrawings(report) {
   if (!profileSheets) return;
   try {
     const { drawProfileSheets } = await loadProfileDraw();
-    report.measure = { ...rest, profileDrawings: await drawProfileSheets(profileSheets) };
+    const profileDrawings = await drawProfileSheets(profileSheets);
+    // A sheet the drawer leaves out (bounds it cannot place) is named like any other.
+    const drawn = new Set(profileDrawings.map((d) => d.probe));
+    const undrawn = profileSheets.map((s) => s.probe).filter((p) => !drawn.has(p));
+    report.measure = { ...rest, profileDrawings,
+      ...(undrawn.length ? { profileDrawingsSkipped: [...(rest.profileDrawingsSkipped ?? []), ...undrawn] } : {}) };
   } catch {
     report.measure = { ...rest, profileDrawingsSkipped: [...(rest.profileDrawingsSkipped ?? []), ...profileSheets.map((s) => s.probe)] };
   }

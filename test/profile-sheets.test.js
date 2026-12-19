@@ -207,6 +207,13 @@ describe("profile sheet budget", () => {
       toContours: () => [{ outer: { start: pts[0], segments: [...pts.slice(1), pts[0]].map((p) => ({ to: p })) }, holes: [] }],
       distanceTo: (o) => { calls.push(o); return { distance: 1, a: [x, 0], b: [x + 1, 0], overlap: false }; } };
   };
+  it("skips a sheet whose bounds are not finite, and names its probe", () => {
+    const c = createSheetCollector(isShape, { now: () => 0 });
+    c.add("p", { a: { ...fake(0), boundingBox: () => ({ min: [0, 0], max: [Infinity, 1] }) } });
+    c.add("q", { a: fake(0) });
+    expect(c.report().profileSheets.map((s) => s.probe)).toEqual(["q"]);
+    expect(c.report().profileDrawingsSkipped).toEqual(["p"]);
+  });
   it("is 4,000,000 segment pairs", () => { expect(MAX_SHEET_PAIR_WORK).toBe(4_000_000); });
   it("lists a pair over the work cap as unmeasured without measuring it", () => {
     const c = createSheetCollector(isShape, { now: () => 0 });

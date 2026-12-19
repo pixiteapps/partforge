@@ -7,7 +7,7 @@ import { handle } from "../src/framework/jobs.js";
 import { measure } from "../src/framework/oracle/measure.js";
 import { pathProfile } from "../src/framework/geometry/polygon.js";
 import { encodePng } from "../src/framework/oracle/profile-draw/png.js";
-import { drawProfileSheets, gapLabel } from "../src/framework/oracle/profile-draw/index.js";
+import { MAX_GRID_LINES, drawProfileSheets, gapLabel, gridStep } from "../src/framework/oracle/profile-draw/index.js";
 import { glyphCells } from "../src/framework/oracle/profile-draw/font.js";
 import { drawProfileSheets as fromEntry } from "../src/oracle.js";
 
@@ -167,6 +167,44 @@ describe("drawProfileSheets", () => {
   });
 
   it("returns [] for no sheets", async () => { expect(await drawProfileSheets([])).toEqual([]); });
+
+  // A sheet's size never decides how much work its drawing does: the grid and every other
+  // loop are bounded by the image, whatever the coordinates.
+  const rectSheet = (x0, y0, x1, y1, probe = "big") => ({
+    probe,
+    shapes: [{ key: probe, regions: [{ outer: { start: [x0, y0], segments: [{ to: [x1, y0] }, { to: [x1, y1] }, { to: [x0, y1] }, { to: [x0, y0] }] }, holes: [] }], corners: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] }],
+    gaps: [], overlaps: [],
+    bbox: { min: [x0, y0], max: [x1, y1] },
+  });
+  it("keeps the grid within MAX_GRID_LINES lines for any finite span", () => {
+    for (const span of [1e-6, 1, 1e3, 1e12, 1e15, 1e20, 1e300, Number.MAX_VALUE]) {
+      const step = gridStep(span);
+      expect(step, `span ${span}`).toBeGreaterThan(0);
+      expect(span / step, `span ${span}`).toBeLessThanOrEqual(MAX_GRID_LINES);
+    }
+  });
+  it("keeps the 1, 5, 10, 50 mm ladder", () => {
+    expect([0.5, 40, 41, 200, 201, 400, 401, 2000, 2001, 4e4].map(gridStep)).toEqual([1, 1, 5, 5, 10, 10, 50, 50, 100, 1000]);
+  });
+  it("draws a 1e20 x 1 mm sheet at 1024 px quickly", async () => {
+    const t0 = performance.now();
+    const out = await drawProfileSheets([rectSheet(0, 0, 1e20, 1)]);
+    expect(performance.now() - t0).toBeLessThan(500);
+    expect(decode(out[0].image).width).toBe(1024);
+  });
+  it("draws a tiny sheet far from the origin", async () => {
+    // At x = 1e20 one millimetre is below a double's resolution there: a grid loop that
+    // counted by adding a step would never finish.
+    const out = await drawProfileSheets([rectSheet(1e20, 0, 1e20, 1)]);
+    expect(decode(out[0].image).width).toBe(1024);
+  });
+  it("leaves out a sheet whose bounds are not finite", async () => {
+    const bad = rectSheet(0, 0, 1, 1, "bad");
+    bad.bbox = { min: [0, 0], max: [Infinity, 1] };
+    const spanOverflow = rectSheet(-1.5e308, 0, 1.5e308, 1, "huge");
+    const out = await drawProfileSheets([bad, oneSquareSheet, spanOverflow]);
+    expect(out.map((d) => d.probe)).toEqual(["plate"]);
+  });
 
   it("names each gap's pair when the sheet has more than two shapes", () => {
     const g = { a: "spring_left", b: "b", distance: 0.3, overlap: false };

@@ -73,6 +73,14 @@ function buildSheet(name, entries, budget) {
     else dropped.push(key);
   }
   if (kept.length === 0) return null;
+  const boxes = kept.map(([, shape]) => shape.boundingBox());
+  const bbox = {
+    min: [Math.min(...boxes.map((b) => b.min[0])), Math.min(...boxes.map((b) => b.min[1]))],
+    max: [Math.max(...boxes.map((b) => b.max[0])), Math.max(...boxes.map((b) => b.max[1]))],
+  };
+  // Bounds that are not finite (or whose spans overflow) cannot be drawn: no sheet, and
+  // the collector names the probe as skipped.
+  if (![...bbox.min, ...bbox.max, bbox.max[0] - bbox.min[0], bbox.max[1] - bbox.min[1]].every(Number.isFinite)) return null;
   const read = kept.map(([key, shape]) => {
     const regions = shape.toContours();
     const segments = regions.reduce((n, rg) => n + [rg.outer, ...rg.holes].reduce((m, c) => m + c.segments.length, 0), 0);
@@ -92,11 +100,6 @@ function buildSheet(name, entries, budget) {
       if (facts.overlap) overlaps.push(facts.overlap);
     }
   }
-  const boxes = kept.map(([, shape]) => shape.boundingBox());
-  const bbox = {
-    min: [Math.min(...boxes.map((b) => b.min[0])), Math.min(...boxes.map((b) => b.min[1]))],
-    max: [Math.max(...boxes.map((b) => b.max[0])), Math.max(...boxes.map((b) => b.max[1]))],
-  };
   const shapes = read.map(({ key, shape, regions }) => ({
     key, regions, corners: shape.corners().map((c) => [c.point[0], c.point[1]]),
   }));
@@ -106,8 +109,8 @@ function buildSheet(name, entries, budget) {
 
 // Collects sheets in probe order as evaluateProbes hands it each probe's raw value.
 // `report()` is null when no probe was a drawing, else both keys: a probe past
-// MAX_PROFILE_SHEETS, one whose shapes are all empty, or one that could not be read is
-// named in `profileDrawingsSkipped`. Never throws. `now` is measure()'s clock (default
+// MAX_PROFILE_SHEETS, one whose shapes are all empty, one whose bounds are not finite, or
+// one that could not be read is named in `profileDrawingsSkipped`. Never throws. `now` is measure()'s clock (default
 // Date.now); the pair budget runs on it.
 export function createSheetCollector(isShape2D, { now = Date.now } = {}) {
   const sheets = [], skipped = [];

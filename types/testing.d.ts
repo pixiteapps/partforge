@@ -949,7 +949,8 @@ export interface ProfileDrawing { probe: string; image: string }
 
 /**
  * Draw profile sheets as square PNGs, `size` pixels a side (default 1024; a drawing whose
- * data URL would pass 200,000 characters is drawn smaller, down to 256).
+ * data URL would pass 200,000 characters is drawn smaller, down to 256). A sheet whose
+ * bounds, or their spans, are not finite is left out of the result.
  */
 export function drawProfileSheets(sheets: ProfileSheet[], opts?: { size?: number }): Promise<ProfileDrawing[]>;
 

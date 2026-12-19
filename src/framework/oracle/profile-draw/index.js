@@ -28,7 +28,7 @@ const WHITE = [255, 255, 255];
 const GRID = rgb("#e5e7eb");
 const AXIS = rgb("#9ca3af");
 const MARGIN = 0.06;
-const MAX_GRID_LINES = 40;
+export const MAX_GRID_LINES = 40;
 const CIRCLE_SEGS = 96;
 const SHAPE_FILL_ALPHA = 0.2;
 const OUTLINE_PX = 2;
@@ -41,14 +41,41 @@ const DEFAULT_SIZE = 1024;
 const MAX_IMAGE_CHARS = 200_000;
 const MIN_SIZE = 256;
 
-// The grid step: the smallest of 1, 5, 10, 50, 100, 500, … mm that puts at most
-// MAX_GRID_LINES lines across a view `spanMm` wide.
-function gridStep(spanMm) {
-  for (let decade = 1; ; decade *= 100) {
-    for (const step of [1, 5, 10, 50].map((s) => s * decade)) if (spanMm / step <= MAX_GRID_LINES) return step;
-    if (decade > 1e12) return decade;
+// The grid step: the smallest of 1, 5, 10, 50, 100, 500, … mm (1 or 5 times a power of
+// ten) that puts at most MAX_GRID_LINES lines across a view `spanMm` wide. Started one
+// decade under log10 of the span's need, so it takes a few tries for any finite span.
+// Powers of ten are built by multiplying, exact up to 1e22 (beyond, a step one ulp off is
+// harmless: the check below is what bounds the count).
+export function gridStep(spanMm) {
+  const need = spanMm / MAX_GRID_LINES;
+  if (!(need > 1)) return 1;
+  const j0 = Math.max(0, Math.floor(Math.log10(need)) - 1);
+  let p = 1;
+  for (let j = 0; j < j0; j++) p *= 10;
+  for (;;) {
+    for (const step of [p, 5 * p]) if (spanMm / step <= MAX_GRID_LINES) return step;
+    p *= 10;
   }
 }
+
+// Grid lines `k * step` from k = ceil(lo / step) while they stay <= hi: at most
+// MAX_GRID_LINES + 1 by gridStep, and none at all past GRID_LINE_CAP — far from the origin
+// a step can be below a double's resolution, where k + 1 is k and the lines never end.
+const GRID_LINE_CAP = 4 * MAX_GRID_LINES;
+function gridLines(lo, hi, step) {
+  const k0 = Math.ceil(lo / step), out = [];
+  if (!Number.isFinite(k0)) return out;
+  for (let i = 0; ; i++) {
+    const v = (k0 + i) * step;
+    if (!(v <= hi)) return out;
+    if (i >= GRID_LINE_CAP) return [];
+    out.push(v);
+  }
+}
+
+// A sheet the drawer can place: finite bounds whose spans are finite too.
+const drawable = ({ bbox }) => [...bbox.min, ...bbox.max].every(Number.isFinite)
+  && Number.isFinite(bbox.max[0] - bbox.min[0]) && Number.isFinite(bbox.max[1] - bbox.min[1]);
 
 // Curves are flattened at CIRCLE_SEGS per full circle, raised only where a chord at that
 // count would stray more than a quarter pixel from the curve (a radius of roughly 470 px).
@@ -125,12 +152,12 @@ function drawSheet(sheet, size) {
   // The grid, then the axes through the origin when it is in view.
   const [viewX0, viewY1] = toMm(0, 0), [viewX1, viewY0] = toMm(size, size);
   const step = gridStep(Math.max(viewX1 - viewX0, viewY1 - viewY0));
-  for (let k = Math.ceil(viewX0 / step); k * step <= viewX1; k++) {
-    const X = toPx([k * step, 0])[0];
+  for (const x of gridLines(viewX0, viewX1, step)) {
+    const X = toPx([x, 0])[0];
     strokePolyline(r, [[X, 0], [X, size]], { width: 1, colour: GRID });
   }
-  for (let k = Math.ceil(viewY0 / step); k * step <= viewY1; k++) {
-    const Y = toPx([0, k * step])[1];
+  for (const y of gridLines(viewY0, viewY1, step)) {
+    const Y = toPx([0, y])[1];
     strokePolyline(r, [[0, Y], [size, Y]], { width: 1, colour: GRID });
   }
   if (viewX0 <= 0 && 0 <= viewX1 && viewY0 <= 0 && 0 <= viewY1) {
@@ -213,6 +240,7 @@ const dataUrl = async (sheet, size) => `data:image/png;base64,${base64(await enc
  * Draw each profile sheet as a `size` x `size` PNG (default 1024), returned in sheet order
  * as `{ probe, image }` with `image` a `data:image/png;base64,` URL. A sheet whose drawing
  * would pass MAX_IMAGE_CHARS is drawn smaller (never below MIN_SIZE, nor above `size`).
+ * A sheet whose bounds (or their spans) are not finite is left out.
  */
 export async function drawProfileSheets(sheets, { size = DEFAULT_SIZE } = {}) {
   if (!(Number.isInteger(size) && size >= 64 && size <= 4096)) {
@@ -220,6 +248,7 @@ export async function drawProfileSheets(sheets, { size = DEFAULT_SIZE } = {}) {
   }
   const out = [];
   for (const sheet of sheets) {
+    if (!drawable(sheet)) continue;
     let side = size, image = await dataUrl(sheet, side);
     while (image.length > MAX_IMAGE_CHARS && side > MIN_SIZE) {
       side = Math.max(MIN_SIZE, Math.floor(side * 0.75));
