@@ -20,3 +20,9 @@ test("a stroked arc keeps true circles in STEP", async () => {
   const step = new TextDecoder().decode(await k.toSTEP([{ name: "s", solid }]));
   expect(step).toMatch(/CIRCLE/);
 });
+
+test("prism refuses a stroke's region by name on OCCT too", () => {
+  const region = pathProfile([0, 0]).lineTo([10, 0]).stroke(1);
+  expect(() => k.prism({ points: region, h: 2 }))
+    .toThrow("prism: points is a region { outer, holes } — pass region.outer, or use k.extrude({ profile }) for a region");
+});

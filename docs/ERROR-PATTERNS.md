@@ -626,7 +626,7 @@ Variant literal for a curve-adjacent corner: `filletProfile: corner <i> at (<x>,
 
 ## stroke-region-needs-one-ring
 
-- **Symptom:** passing a `pathProfile(…).stroke(…)` result to `k.prism({ points })` throws a bare `TypeError` (`Cannot read properties of undefined (reading '0')`); to `k.sweep({ profile })`, `sweep: profile2D must be an array of ≥3 [x,y] points`; to a `k.loft` ring, `loft: ring 0 needs polygon:[[x,y],…] (≥3 points), a curve contour, a Shape2D, or sides+radius shorthand`. Or a stroked loop builds solid, its hole filled in.
+- **Symptom:** passing a `pathProfile(…).stroke(…)` result to `k.prism({ points })` throws `prism: points is a region { outer, holes } — pass region.outer, or use k.extrude({ profile }) for a region` (lint reports the same words as `invalid-op-options`); to `k.sweep({ profile })`, `sweep: profile2D must be an array of ≥3 [x,y] points`; to a `k.loft` ring, `loft: ring 0 needs polygon:[[x,y],…] (≥3 points), a curve contour, a Shape2D, or sides+radius shorthand`. Or a stroked loop builds solid, its hole filled in.
 - **Cause:** `stroke()` returns a region `{ outer, holes }`, and `prism`, `sweep` and `loft` take one ring, not a region. Passing `region.outer` works, but only an open path's stroke has no holes; a loop's stroke is a ring with a hole, and `region.outer` alone drops it.
 - **Fix:** Give `prism`/`sweep`/`loft` `region.outer` when `region.holes` is empty. For a stroke with a hole use `k.extrude({ profile: region, h })` or `k.shape2d(region).extrude({ h })`, which keep the hole. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Geometry: the kernel / `Solid` API" ("Where a stroke goes").
 
