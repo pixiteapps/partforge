@@ -39,6 +39,7 @@ const TYPES = {
   // its identity (one mesh slot per distinct hash).
   solidRef: (v) => (v != null && typeof v === "object" && typeof v._hash === "string" && typeof v.toMesh === "function"
     ? null : "must be a solid (the result of a kernel op)"),
+  bool: (v) => (v === true || v === false ? null : "must be true or false"),
   uniforms: (v) => (isObj(v) && Object.values(v).every(isNum) ? null : "must be an object of finite numbers"),
   child: (v, path, ctx) => { if (!isObj(v)) return "must be a node object"; walkNode(v, path, ctx); return null; },
   children: (v, path, ctx) => {
@@ -97,9 +98,9 @@ export const NODE_KINDS = {
   torus: { req: { R: "pos", r: "pos" }, opt: { axis: "axis" } },
   tube: { req: { points: "points", r: "tubeRadius" }, opt: { smooth: "bool" } },
   halfspace: { req: { normal: "axis" }, opt: { offset: "num" } },
-  union: { req: { children: "children" }, opt: { k: "nonneg" } },
-  intersect: { req: { children: "children" }, opt: { k: "nonneg" } },
-  subtract: { req: { children: "children" }, opt: { k: "nonneg" } },
+  union: { req: { children: "children" }, opt: { k: "nonneg", damped: "bool" } },
+  intersect: { req: { children: "children" }, opt: { k: "nonneg", damped: "bool" } },
+  subtract: { req: { children: "children" }, opt: { k: "nonneg", damped: "bool" } },
   contact: { req: { children: "children" }, opt: { gap: "nonneg", bulge: "nonneg", attach: "attach" } },
   mirror: { req: { child: "child" }, opt: { plane: "plane" } },
   offset: { req: { child: "child", d: "nonzero" } },

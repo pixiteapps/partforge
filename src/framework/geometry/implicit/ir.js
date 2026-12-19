@@ -216,14 +216,16 @@ export function lowerSpec(spec, { images = new Map(), meshFieldOf = defaultMeshF
       }
       case "union": case "intersect": case "subtract": {
         const ids = kids(node.children);
-        const k = node.k ?? 0, bs = ids.map((i) => nodes[i].box), G0 = minG(ids);
-        const lb = node.kind === "union" ? boxPad(bs.reduce(boxUnion), ((ids.length - 1) * k) / 4 / G0)
+        const k = node.k ?? 0, damped = node.damped === true, bs = ids.map((i) => nodes[i].box), G0 = minG(ids);
+        // n overlapping children move the surface by at most (n − 1) · k/4, sqrt(n − 1) · k/4 damped.
+        const spread = damped ? Math.sqrt(ids.length - 1) : ids.length - 1;
+        const lb = node.kind === "union" ? boxPad(bs.reduce(boxUnion), (spread * k) / 4 / G0)
           : node.kind === "intersect" ? bs.reduce(boxInter) : bs[0];
         // The child bounds are per-axis (L-infinity), so min-of-children growth holds
         // only per axis: a rotation above an intersect/subtract can turn the box so the
         // straight-line growth is up to sqrt(3) slower. Union's box is the union itself.
         const G = node.kind === "union" ? G0 : G0 / Math.sqrt(3);
-        return finish({ kind: node.kind, k, children: ids, L: Math.max(...ids.map((i) => nodes[i].L)) }, lb, Math.min(...ids.map((i) => nodes[i].thin)), G);
+        return finish({ kind: node.kind, k, damped, children: ids, L: Math.max(...ids.map((i) => nodes[i].L)) }, lb, Math.min(...ids.map((i) => nodes[i].thin)), G);
       }
       case "contact": {
         // A contact group splits the surface into pieces its children own (the owner stages

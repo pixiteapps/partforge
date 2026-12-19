@@ -92,6 +92,36 @@ export function intersectN(v, n, k) {
   return M + s * k * 0.25;
 }
 
+// The damped n-ary blend (`damped: true`): m − k/4 · sqrt(Σ h⁴) instead of m − k/4 · Σ h²,
+// so n overlapping children move the surface by k/4 · sqrt(n − 1), not k/4 · (n − 1).
+// Two children: sqrt(h2 · h2) returns h2 exactly (barring underflow), so it is the plain
+// blend bit for bit. A child ≥ k above the minimum still adds exactly 0.
+export function unionD(v, n, k) {
+  let m = v[0], am = 0;
+  for (let i = 1; i < n; i++) if (v[i] < m) { m = v[i]; am = i; }
+  if (!(k > 0)) return m;
+  let q = 0;
+  for (let i = 0; i < n; i++) {
+    if (i === am) continue;
+    const g = k - (v[i] - m);
+    if (g > 0) { const h = g / k, h2 = h * h; q += h2 * h2; }
+  }
+  return m - Math.sqrt(q) * k * 0.25;
+}
+
+export function intersectD(v, n, k) {
+  let M = v[0], aM = 0;
+  for (let i = 1; i < n; i++) if (v[i] > M) { M = v[i]; aM = i; }
+  if (!(k > 0)) return M;
+  let q = 0;
+  for (let i = 0; i < n; i++) {
+    if (i === aM) continue;
+    const g = k - (M - v[i]);
+    if (g > 0) { const h = g / k, h2 = h * h; q += h2 * h2; }
+  }
+  return M + Math.sqrt(q) * k * 0.25;
+}
+
 export const WARP = Object.freeze({ TWIST: 1, BEND: 2, TAPER: 3 });
 
 /** Maps a point (in the warp's basis: axis = z, toward = x) into the child's space. */

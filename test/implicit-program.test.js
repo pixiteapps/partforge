@@ -73,7 +73,7 @@ describe("bytecode", () => {
     for (let i = 0; i < N; i++) expect(out[i]).toBe(evalReference(c, X[i], Y[i], Z[i]));
   });
   test("the opcode table is pinned, with MESH = 26", () => {
-    expect(OP).toEqual({ END: 0, XFORM: 1, XDIR: 2, PRIM: 3, UNION: 4, INTER: 5, NEG: 6, MIN2: 7, MIRRORP: 8, ADDC: 9, ONION: 10, WARP: 11, DISP: 12, SANITIZE: 13, CONTACT: 14, BULGE: 15, GET: 20, CONST: 21, UN: 22, BIN: 23, TER: 24, TEX: 25, MESH: 26 });
+    expect(OP).toEqual({ END: 0, XFORM: 1, XDIR: 2, PRIM: 3, UNION: 4, INTER: 5, NEG: 6, MIN2: 7, MIRRORP: 8, ADDC: 9, ONION: 10, WARP: 11, DISP: 12, SANITIZE: 13, CONTACT: 14, BULGE: 15, UNION_D: 16, INTER_D: 17, GET: 20, CONST: 21, UN: 22, BIN: 23, TER: 24, TEX: 25, MESH: 26 });
   });
 });
 

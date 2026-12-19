@@ -198,9 +198,9 @@ An unknown field is an error. "axis" fields take `"x"`, `"y"`, `"z"` or a non-ze
 | `torus` | `R`, `r` | `axis` | A ring of radius `R` about `axis` (default `"z"`), tube radius `r`. |
 | `tube` | `points`, `r` | `smooth` | Capsules through at least two `[x, y, z]` points. `r` is one radius, or one radius per point. `smooth: true` curves the path through the points. See "Smooth tubes and flat capsules". |
 | `halfspace` | `normal` | `offset` | Everything on the far side of the plane `normal · p = offset` from `normal` (default `offset` 0). With `normal: "z", offset: 1`, everything below z = 1. Unbounded: use it only inside an `intersect` or `subtract`. |
-| `union` | `children` | `k` | All children. `k` is the blend width in mm (default 0, a sharp union). |
-| `intersect` | `children` | `k` | Where all children overlap, blended by `k`. |
-| `subtract` | `children` | `k` | The first child minus the rest, blended by `k`. |
+| `union` | `children` | `k`, `damped` | All children. `k` is the blend width in mm (default 0, a sharp union). `damped: true` (with `k` > 0) blends many overlapping children without swelling: they move the surface by at most `sqrt(n − 1) · k/4`, not `(n − 1) · k/4`. |
+| `intersect` | `children` | `k`, `damped` | Where all children overlap, blended by `k`. `damped` as on `union`. |
+| `subtract` | `children` | `k`, `damped` | The first child minus the rest, blended by `k`. `damped` as on `union`. |
 | `contact` | `children` | `gap`, `bulge`, `attach` | Children that press together instead of blending. Must be the root. See "Blends and contact". |
 | `mirror` | `child` | `plane` | The child plus its reflection across `plane`: `"yz"` (the default, x → −x), `"xz"` or `"xy"`. |
 | `offset` | `child`, `d` | | The child's surface moved by `d` mm: out for `d > 0`, in for `d < 0`. Exact over a `solid`, a sphere, a capsule or a box; a bound over a blend, an ellipsoid or a warp. |
