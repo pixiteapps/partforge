@@ -9,10 +9,11 @@
 //   - a light grid (the smallest of 1, 5, 10, 50 mm — then 100, 500, … — giving at most
 //     40 lines across), with darker axes through the origin when it is in view;
 //   - each shape in its own colour, filled at 20 % and outlined 2 px, a 4 px dot on
-//     every corner;
+//     every corner in a white ring drawn under every outline;
 //   - the area two shapes share filled solid red;
 //   - for each pair that does not overlap, a red line between the closest points and the
-//     distance ("0.30 mm") beside it;
+//     distance beside it (gapLabel: "0.30 mm", named by its pair on a sheet of more than
+//     two shapes);
 //   - a scale bar one grid step long, bottom left;
 //   - "N pair(s) not measured" at the top left when the sheet lists unmeasured pairs.
 import { tessellateContour } from "../../geometry/profile.js";
@@ -58,6 +59,19 @@ const segsFor = (scale) => (radiusMm) => {
 };
 
 const formatMm = (v, digits) => `${v.toFixed(digits)} mm`;
+const LABEL_KEY_CHARS = 8;
+
+// A gap's label: its distance to two decimals, and on a sheet of more than two shapes the
+// keys of its pair first, each cut to LABEL_KEY_CHARS ("spring_l-b 0.30 mm"). A gap that
+// is not zero but would print as 0.00 reads "<0.01 mm", so it is never taken for a touch;
+// a true 0 (touching, not overlapping) still reads "0.00 mm".
+export function gapLabel(g, shapeCount) {
+  let text = formatMm(g.distance, 2);
+  if (g.distance > 0 && text === formatMm(0, 2)) text = "<0.01 mm";
+  if (shapeCount <= 2) return text;
+  const key = (k) => String(k).slice(0, LABEL_KEY_CHARS);
+  return `${key(g.a)}-${key(g.b)} ${text}`;
+}
 
 // Labels on white boxes, kept inside the image and clear of each other: `place` tries each
 // candidate top-left in turn and takes the first whose box is inside and overlaps no box
@@ -127,14 +141,13 @@ function drawSheet(sheet, size) {
   const shapes = sheet.shapes.map((s, i) => ({ ...s, colour: SHAPE_COLOURS[i % SHAPE_COLOURS.length], rings: ringsOf(s.regions) }));
   for (const s of shapes) fillRings(r, s.rings, s.colour, SHAPE_FILL_ALPHA);
   for (const o of sheet.overlaps ?? []) fillRings(r, ringsOf(o.regions), RED, 1);
+  // A white ring around each corner dot parts it from the fill and the grid. The rings go
+  // down BEFORE every outline, so an outline passing close to a corner — a neighbour's
+  // above all — is never cut by one; the dots go on top.
+  const cornerPx = shapes.flatMap((s) => (s.corners ?? []).map((c) => ({ at: toPx(c), colour: s.colour })));
+  for (const { at: [X, Y] } of cornerPx) fillDisc(r, X, Y, CORNER_DOT_PX + 4, WHITE);
   for (const s of shapes) for (const ring of s.rings) strokePolyline(r, ring, { width: OUTLINE_PX, closed: true, colour: s.colour });
-  for (const s of shapes) {
-    for (const c of s.corners ?? []) {
-      const [X, Y] = toPx(c);
-      fillDisc(r, X, Y, CORNER_DOT_PX + 4, WHITE); // a white ring parts the outline around the dot
-      fillDisc(r, X, Y, CORNER_DOT_PX, s.colour);
-    }
-  }
+  for (const { at: [X, Y], colour } of cornerPx) fillDisc(r, X, Y, CORNER_DOT_PX, colour);
 
   // The scale bar: one grid step, bottom left — left out when one step is wider than the
   // drawing (a profile under a millimetre across), rather than drawn at the wrong length.
@@ -161,7 +174,7 @@ function drawSheet(sheet, size) {
     fillDisc(r, b[0], b[1], CORNER_DOT_PX, RED);
   }
   const gapLabels = [...gaps].sort((p, q) => p.g.distance - q.g.distance).map(({ g, a, b }) => {
-    const text = formatMm(g.distance, 2);
+    const text = gapLabel(g, shapes.length);
     const { w } = textSize(text, textScale);
     const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
     const gapPx = 6 * textScale, rowPx = textH + 6 * textScale;

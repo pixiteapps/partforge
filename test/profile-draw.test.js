@@ -7,7 +7,8 @@ import { handle } from "../src/framework/jobs.js";
 import { measure } from "../src/framework/oracle/measure.js";
 import { pathProfile } from "../src/framework/geometry/polygon.js";
 import { encodePng } from "../src/framework/oracle/profile-draw/png.js";
-import { drawProfileSheets } from "../src/framework/oracle/profile-draw/index.js";
+import { drawProfileSheets, gapLabel } from "../src/framework/oracle/profile-draw/index.js";
+import { glyphCells } from "../src/framework/oracle/profile-draw/font.js";
 import { drawProfileSheets as fromEntry } from "../src/oracle.js";
 
 const decode = (dataUrl) => PNG.sync.read(Buffer.from(dataUrl.split(",")[1], "base64"));
@@ -149,6 +150,45 @@ describe("drawProfileSheets", () => {
   });
 
   it("returns [] for no sheets", async () => { expect(await drawProfileSheets([])).toEqual([]); });
+
+  it("names each gap's pair when the sheet has more than two shapes", () => {
+    const g = { a: "spring_left", b: "b", distance: 0.3, overlap: false };
+    expect(gapLabel(g, 2)).toBe("0.30 mm");
+    expect(gapLabel(g, 3)).toBe("spring_l-b 0.30 mm");
+  });
+
+  it("prints a gap too small for two decimals as <0.01 mm, and a touch as 0.00 mm", () => {
+    expect(gapLabel({ a: "a", b: "b", distance: 0.004, overlap: false }, 2)).toBe("<0.01 mm");
+    expect(gapLabel({ a: "a", b: "b", distance: 0.0001, overlap: false }, 3)).toBe("a-b <0.01 mm");
+    expect(gapLabel({ a: "a", b: "b", distance: 0.005, overlap: false }, 2)).toBe("0.01 mm");
+    expect(gapLabel({ a: "a", b: "b", distance: 0, overlap: false }, 2)).toBe("0.00 mm");
+  });
+
+  it("has a glyph for every letter, digit and mark a gap label can carry", () => {
+    for (const ch of "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-<.") {
+      expect(glyphCells(ch).length, `no glyph for ${ch}`).toBeGreaterThan(0);
+    }
+  });
+
+  it("keeps a neighbour's outline visible where it passes close to a corner", async () => {
+    // b's left edge runs 0.07 mm (about 3 px) right of a's corner at (10, 10): inside the
+    // white ring around a's corner dot (8 px across), outside the dot itself (4 px).
+    const sheet = {
+      probe: "near",
+      shapes: [
+        { key: "a", regions: [square(0, 0, 10)], corners: cornersOf(0, 0, 10) },
+        { key: "b", regions: [square(10.07, 5, 10)], corners: cornersOf(10.07, 5, 10) },
+      ],
+      gaps: [], overlaps: [], bbox: { min: [0, 0], max: [20.07, 15] },
+    };
+    const img = decode((await drawProfileSheets([sheet]))[0].image);
+    const s = (0.88 * 1024) / 20.07, cx = 20.07 / 2, cy = 7.5;
+    const X = Math.round(512 + (10.07 - cx) * s), Y = Math.round(512 - (10 - cy) * s);
+    // b's outline colour, #d97706, somewhere across its line on a's corner row — not the
+    // white of a's corner ring
+    const off = (x) => { const [R, G, B] = px(img, x, Y); return Math.abs(R - 217) + Math.abs(G - 119) + Math.abs(B - 6); };
+    expect(Math.min(off(X - 1), off(X), off(X + 1))).toBeLessThan(40);
+  });
 });
 
 describe("inspect job profileDrawings", () => {
