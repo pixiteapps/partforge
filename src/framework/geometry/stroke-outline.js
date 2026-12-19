@@ -11,13 +11,12 @@
 //           one closed ring.
 //
 // Pure leaf: DOM-free, node:-free.
-import { _offsetContour, _offsetSegment, validateRawOffset } from "./contour-offset.js";
-import { resolveOffsetWinding, CHAIN_INCOMPLETE_MESSAGE } from "./contour-winding.js";
+import { _offsetContour, _offsetSegment } from "./contour-offset.js";
 import { segTangent } from "./contour-ops.js";
 import { closeContourGap, reverseContour } from "./profile.js";
 import { resolveCurveFill } from "./curve-fill.js";
 import { taperedStrokeRegions } from "./stroke-taper.js";
-import { chainParts, capSegments, vertexJoin } from "./stroke-join.js";
+import { chainParts, capSegments, vertexJoin, resolveStrokeRing } from "./stroke-join.js";
 
 // SVG's linejoin vocabulary is contour-offset.js's `corners` vocabulary under
 // different names.
@@ -95,22 +94,11 @@ export function outlineStroke(contour, closed, style) {
 // `corners` ("round" | "sharp" | "chamfer"). A `width` that is a list of [t, w] stops goes
 // to stroke-taper.js's taperedStrokeRegions instead.
 //
-// Resolved curve-natively so arcs stay arcs (true circles on OCCT): a ring that does not
-// cross itself IS the answer; one that does goes through the offset engine's winding
-// resolver (contour-winding.js, positive winding — the ring runs counter-clockwise, so
-// where the path overlaps itself the winding is 2 and stays filled). Only an arrangement
-// that resolver cannot close falls back to paper's nonzero fill, which returns cubics.
+// The outline ring is resolved by stroke-join.js's resolveStrokeRing (arcs stay arcs;
+// a self-crossing or retracing ring goes through the offset engine's winding resolver).
 export function strokeRegions(contour, { width, cap, join }) {
   if (Array.isArray(width)) return taperedStrokeRegions(contour, { width, cap, join });
   const ring = openStrokeRing(contour, width / 2, join, cap);
   if (!ring) return [];
-  const raw = [{ outer: closeContourGap(ring), holes: [] }];
-  if (validateRawOffset(raw)) return raw;
-  try {
-    const out = resolveOffsetWinding(raw);
-    if (out.length) return out;
-  } catch (err) {
-    if (err?.message !== CHAIN_INCOMPLETE_MESSAGE) throw err;
-  }
-  return resolveCurveFill([raw[0].outer], { fillRule: "nonzero" });
+  return resolveStrokeRing(ring);
 }

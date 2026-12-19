@@ -15,13 +15,12 @@
 // The two sides, the joins at interior corners and the end caps are assembled as
 // stroke-outline.js does for a constant width, from the pieces in stroke-join.js — the right side of the path, the end cap
 // at the end's own width, the right side of the reversed path, the start cap — and the
-// ring is resolved with resolveCurveFill under the nonzero rule.
+// ring is resolved by resolveStrokeRing, the same resolver the constant width uses.
 //
 // Pure leaf: DOM-free, node:-free.
 import { segTangent, cubicAt, cubicDeriv } from "./contour-corners.js";
-import { OFFSET_TOL, arcGeometry, closeContourGap, reverseContour } from "./profile.js";
-import { resolveCurveFill } from "./curve-fill.js";
-import { sub, add, scl, dist, rightOf, chainParts, capSegments, vertexJoin } from "./stroke-join.js";
+import { OFFSET_TOL, arcGeometry, reverseContour } from "./profile.js";
+import { sub, add, scl, dist, rightOf, chainParts, capSegments, vertexJoin, resolveStrokeRing } from "./stroke-join.js";
 
 const FIT_TOL = OFFSET_TOL / 2;               // headroom: the error is sampled, not bounded
 const FIT_SAMPLES = 16;
@@ -195,5 +194,5 @@ export function taperedStrokeRegions(contour, { width: stops, cap, join }) {
       ...capSegments(contour.start, startTanOut, h0, cap, fwd.start),
     ],
   };
-  return resolveCurveFill([closeContourGap(ring)], { fillRule: "nonzero" });
+  return resolveStrokeRing(ring);
 }

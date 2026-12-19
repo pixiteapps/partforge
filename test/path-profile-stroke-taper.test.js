@@ -1,7 +1,7 @@
 import { beforeAll, describe, it, expect } from "vitest";
 import { bootManifoldKernel } from "../src/testing.js";
 import { pathProfile } from "../src/framework/geometry/polygon.js";
-import { profileNearestPoint } from "../src/framework/geometry/contour-ops.js";
+import { profileNearestPoint, validateProfile } from "../src/framework/geometry/contour-ops.js";
 import { strokeRegions } from "../src/framework/geometry/stroke-outline.js";
 import { taperedStrokeRegions } from "../src/framework/geometry/stroke-taper.js";
 
@@ -112,5 +112,30 @@ describe("pathProfile.stroke (stops)", () => {
   });
   it("extrudes into a solid of the expected volume", () => {
     expect(k.extrude({ profile: line().stroke([[0, 1], [1, 3]], { cap: "butt" }), h: 2 }).volume()).toBeCloseTo(40, 1);
+  });
+});
+
+describe("pathProfile.stroke (stops) of a path that retraces itself", () => {
+  const retrace = () => pathProfile([0, 0]).lineTo([10, 0]).lineTo([5, 0]);
+  it("covers the same band as the constant-width stroke when the stops are equal", () => {
+    const region = retrace().stroke([[0, 1], [1, 1]]);
+    expect(validateProfile(region).ok).toBe(true);
+    const sh = k.shape2d(region);
+    expect(Math.abs(sh.area() - k.shape2d(retrace().stroke(1)).area())).toBeLessThan(1e-3);
+    expect(sh.boundingBox().max[0]).toBeGreaterThanOrEqual(10);
+  });
+  it("a tapered butt retrace is one valid region no larger than its bounds", () => {
+    const region = retrace().stroke([[0, 1], [1, 1.2]], { cap: "butt" });
+    expect(validateProfile(region).ok).toBe(true);
+    const sh = k.shape2d(region);
+    const bb = sh.boundingBox();
+    expect(bb.min[0]).toBeCloseTo(0, 6);
+    expect(bb.max[0]).toBeGreaterThanOrEqual(10);
+    expect(sh.area()).toBeLessThanOrEqual((bb.max[0] - bb.min[0]) * (bb.max[1] - bb.min[1]));
+    expect(sh.area()).toBeGreaterThan(10);
+  });
+  it("a tight tapered hairpin leaves no sliver hole", () => {
+    const region = pathProfile([0, 0]).lineTo([10, 0]).arcTo([10, 0.4], { r: 0.2 }).lineTo([0, 0.4]).stroke([[0, 1], [1, 1.2]]);
+    expect(region.holes).toEqual([]);
   });
 });
