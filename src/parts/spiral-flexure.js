@@ -7,7 +7,7 @@
 //
 // The probes show the 2-D checking loop: `armGap` measures the gap between the two arms
 // with Shape2D.distanceTo and `verify.expect._probes` holds it to a printable minimum;
-// `arms` returns the flat shapes themselves, which inspect draws as a profile drawing.
+// `arms` returns the flat shapes themselves, which are drawn as a profile drawing.
 import { pathProfile, circleProfile } from "partforge/geometry";
 
 // One arm's centreline radii and the pitch that keeps the arms `gap` apart. The spiral
@@ -77,7 +77,8 @@ export default {
         { key: "gap", label: "Gap", unit: "mm", min: 0.4, max: 2, step: 0.1,
           description: "Clearance between neighbouring arm turns, measured square to the arms. The pitch is derived from it." },
         { key: "sweep", label: "Sweep", unit: "°", min: 180, max: 1080, step: 30,
-          description: "How far each arm turns around the hub. Cut back automatically when the last turn would not clear the frame by Gap." },
+          description: "How far each arm turns around the hub. Cut back automatically when the last turn would not clear the frame by Gap. " +
+            "At the smallest sweeps an arm can crowd the frame." },
         { key: "t", label: "Thickness", unit: "mm", min: 1, max: 6, step: 0.5,
           description: "Plate thickness (the extrusion height)." },
       ],
@@ -95,9 +96,9 @@ export default {
           .union(hubShape(k, p))
           .union(arm(k, p, d, 0))
           .union(arm(k, p, d, 180));
-        // Round the joins: the corners on the hub's edge and on the frame's opening. The
-        // inside of each arm's bends is left sharp: a fillet there would have to fit
-        // inside the gap.
+        // Round the joins: every corner on the hub's edge and on the frame's opening, which
+        // takes the opening's own four corners too. The inside of each arm's bends is left
+        // sharp: a fillet there would have to fit inside the gap.
         const joins = flat.corners().filter(({ point: [x, y] }) =>
           Math.abs(Math.hypot(x, y) - p.hubR) < 1e-3 || Math.abs(Math.max(Math.abs(x), Math.abs(y)) - d.h) < 1e-3);
         return flat.fillet(d.filletR, { corners: { indices: joins.map((c) => c.position) } }).extrude({ h: p.t });
@@ -106,7 +107,7 @@ export default {
   },
   views: { flexure: { label: "Flexure" } },
   probes: {
-    // The flat shapes, for a profile drawing (inspect's profileDrawings).
+    // The flat shapes, for a profile drawing.
     arms: (k, p, d) => ({ a: arm(k, p, d, 0), b: arm(k, p, d, 180), frame: frameShape(k, p, d) }),
     // The gap between the two arms, held to a printable minimum below.
     armGap: (k, p, d) => arm(k, p, d, 0).distanceTo(arm(k, p, d, 180)),

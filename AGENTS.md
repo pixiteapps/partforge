@@ -15,7 +15,7 @@ import handling.
 
 This directory is its **own git repo** (`pixiteapps/partforge`), independent of
 the surrounding Robot KB wiki. The retired `drum.js` example now lives in the
-separate Drum-Machine repo; `src/parts/` now has thirty-two: `demo.js` (minimal
+separate Drum-Machine repo; `src/parts/` now has thirty-three: `demo.js` (minimal
 spacer), `planter.js` (rich - facets/taper/twist/verify block), `filleted-box.js`
 (fillet/chamfer dress-ups, mesh-native since contract v3), `bracket.js` (Shape2D union/intersect/cut toolkit),
 `gasket.js` (the profile-editing reference part - curve-native `pathProfile`,
@@ -92,7 +92,10 @@ held by a `verify.expect._probes` gate, and an `arms` probe returning the flat s
 a profile drawing; no demo page), and `material-swatches.js` (not a reference part: the dev-only
 contact sheet of material presets behind `materials.html`), and `offset-demo.js`
 (not a reference part either: the dev-only `Solid.offset` skin/cage viewer behind
-`offset-demo.html`).
+`offset-demo.html`), `lattice-box.js` (the guide's worked example for the views map - a
+lidded box built as it prints, each view entry only moving the pieces), and
+`solid-leaf-demo.js` (dev-only: the `k.implicit` `solid` leaf and `offset` node; not a
+reference part).
 
 ## Node version
 
@@ -582,17 +585,22 @@ the installed package, so let the publish finish before bumping the dep there.
   region `{ outer, holes }`, never stroke data. Behind it: `stroke-outline.js` (a
   constant width, offset by `contour-offset.js`), `stroke-taper.js` (a width easing
   between `[t, width]` stops, fitted as cubics within `OFFSET_TOL`) and `stroke-join.js`,
-  the caps and corner joins both share (neither imports the other). `contour-distance.js`
+  the caps, corner joins and ring resolver (`resolveStrokeRing`) both share (neither
+  imports the other). `contour-distance.js`
   is `Shape2D.distanceTo`'s boundary distance on the stored curves (closed-form for lines
   and arcs, subdivision for cubics), a paper-free leaf; the overlap test before it is an
   ordinary `intersect`. `helper-points.js` is a
   no-import leaf: the `Symbol.for` mark partforge's point helpers (and the profile
   transforms, on a marked input) put on the arrays they return, so lint's
-  `sampled-curve-profile` note skips them.
+  `sampled-curve-profile` note skips them. The mark is a `Symbol.for` OWN property of
+  the array, never a module-scoped `Symbol()`, `WeakSet` or other module state:
+  partforge-cloud's worker holds two instances of this code, and a mark made by one must
+  read in the other.
 - **`src/framework/oracle/`** - the geometric oracle: `measure.js`, `verify.js`,
   `build.js`, `gaps.js`, `min-wall.js`, `overhang.js`, `bed-contact.js` (bed contact, and
   the posed `base` extent and `lowestAt` that `measure.js` turns into `footprintPct`), `bvh.js`, `mesh.js`, `assert-dsl.js`,
-  `dfm-profiles.js`, `cases.js`. Despite reading like test code this is shared
+  `dfm-profiles.js`, `cases.js`, `profile-sheets.js` and `profile-draw/` (the profile
+  drawings, below). Despite reading like test code this is shared
   runtime: the browser worker runs it for the `inspect` job, and `lint` reads its
   DFM profiles and assertion grammar. It is therefore DOM-free, `three`-free and
   `node:`-free, same as the rest of the worker graph
@@ -616,7 +624,13 @@ the installed package, so let the publish finish before bumping the dep there.
   `oracle/profile-draw/` (`index.js` the layout; `raster.js`, `font.js` and `png.js` a
   small rasterizer, bitmap text and PNG encoder; all DOM-free and paper-free) draws them as PNG data
   URLs: `drawProfileSheets` on `partforge/oracle`, and the `inspect` job's
-  `profileDrawings: true`, which loads it lazily and never ships the raw sheets. A view
+  `profileDrawings: true`, which loads it lazily and never ships the raw sheets — it
+  returns `report.measure.profileDrawings: [{ probe, image }]` beside
+  `profileDrawingsSkipped` (the probes past the two-sheet cap, all-empty or unreadable).
+  A sheet names the shapes it left out (empty, or past the sixth) in `dropped` and the
+  pairs the budget left unmeasured in `unmeasured`; the drawing captions both. This host
+  wiring is deliberately NOT in docs/AUTHORING-PARTS.md, which is agent-facing: the guide
+  says only what a part author sees. A view
   with neither a profile probe nor a `_probes` gate reports byte-identically
   (`test/verify-golden.test.js`).
 - **Sheet parts in the oracle.** `measure()` stamps every sub-part row with

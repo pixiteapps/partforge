@@ -873,8 +873,11 @@ stroke is the feature. `cap` shapes the two ends: `"round"` (default), `"butt"` 
 square at the end point) or `"square"` (cut square half a width past it). `join` shapes
 the outside of each corner: `"round"` (default), `"sharp"` (mitred) or `"chamfer"`. Arcs
 in the path stay arcs in the outline. A path that ends where it started is a closed
-loop, and its stroke is a ring: one region with one hole. A path that folds back over
-itself neither throws nor warns; the overlap is simply merged.
+loop, and its stroke is a ring: one region with one hole. Its two ends are still
+capped, not joined: started at a corner, the ring is slightly short there (a butt cap
+leaves a square notch). Start a closed loop partway along a straight side or a smooth
+stretch, where the two caps meet flush. A path that folds back over itself neither
+throws nor warns; the overlap is simply merged.
 
 ```js
 // A hook: a straight shank, then a half-circle, 3 mm wide with square-cut ends.
@@ -1994,7 +1997,8 @@ build: (k, p, d) => {
     .union(hubShape(k, p))
     .union(arm(k, p, d, 0))
     .union(arm(k, p, d, 180));
-  // Round the joins: the corners on the hub's edge and on the frame's opening.
+  // Round the joins: every corner on the hub's edge and on the frame's opening, which
+  // takes the opening's own four corners too.
   const joins = flat.corners().filter(({ point: [x, y] }) =>
     Math.abs(Math.hypot(x, y) - p.hubR) < 1e-3 || Math.abs(Math.max(Math.abs(x), Math.abs(y)) - d.h) < 1e-3);
   return flat.fillet(d.filletR, { corners: { indices: joins.map((c) => c.position) } }).extrude({ h: p.t });
@@ -2010,6 +2014,8 @@ Three things in it are worth copying:
 - **Fillet the joins you mean.** A union of strokes has corners on the inside of every
   bend too; a fillet that must fit inside a narrow gap is clamped and warned about.
   Select the joins by position (`corners: { indices }`, from `corners()`), as above.
+  That selection takes every corner on the frame's opening, so the opening's own four
+  corners are rounded along with the arm joins.
 - **Check the gap the shape is for.** The arms must stay apart to flex. A probe measures
   it with `distanceTo` (see "2-D booleans") and a `_probes` gate holds it (see "Probes"),
   and a probe that returns the flat shapes gets a drawing of them:
@@ -4901,15 +4907,14 @@ slot and the pin it clears:
 probes: { arms: (k, p, d) => ({ a: arm(k, p, d, 0), b: arm(k, p, d, 180), frame: frameShape(k, p, d) }) },
 ```
 
-Where the drawings come from: the worker's `inspect` job, sent `profileDrawings: true`,
-returns `report.measure.profileDrawings: [{ probe, image }]` (`image` is a PNG data
-URL). In Node, `measure(k, part, view, params, { profileSheets: true })` returns the
-same shapes as `profileSheets`, and `drawProfileSheets(report.profileSheets)` from
-`partforge/oracle` draws them. A run draws at most two such probes, and the first six
-non-empty shapes of each (in the value's key order); measuring the pairs shares a
-1.5 s budget. Probes left out are named in `profileDrawingsSkipped`, and pairs the
-budget left unmeasured are listed on the sheet (`unmeasured`) and captioned on the
-drawing. `npx partforge measure` prints these probes' summaries, not drawings.
+When the host asks for drawings, they come back with the report, one per such probe.
+At most two probes are drawn per report; any others are named as skipped. A drawing
+shows the first six non-empty shapes of its probe, in the value's key order; the rest,
+and any empty shape, are left out and counted in a caption ("1 shape(s) not drawn").
+Measuring the pairs shares a time budget, and pairs it leaves unmeasured are counted the
+same way ("2 pair(s) not measured"). Overlaps are red, and an overlap you intended — an arm running into the
+frame it joins — is red too; that is expected. `npx partforge measure` prints these
+probes' summaries, not drawings.
 
 **Cost.** Probes run on every `measure`/`inspect` (including quick checks — the
 agent loop is exactly who reads them), so keep them proportionate: a handful of
