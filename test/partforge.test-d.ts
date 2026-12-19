@@ -156,7 +156,7 @@ expectType<AnimationSpec>({ label: "Assemble", steps: [{ label: "Lower", duratio
 expectType<ExpectMap>({ _view: { overlaps: 0 }, body: { volume: "0.4..0.6cm3" } });
 // A probe gate: a dotted path into a declared probe's value, a number or a boolean.
 expectType<ExpectMap>({ _probes: { "armGap.distance": ">=0.3", "armGap.overlap": false } });
-expectType<ExpectMap>({ body: { watertight: true }, _probes: { plain: "4", "gap.d": { expr: ">=1", hint: "widen it" } } });
+expectType<ExpectMap>({ body: { watertight: true }, _probes: { "gap.d": { expr: ">=1", hint: "widen it" } } });
 expectType<VerifyCheck["scope"]>("probe");
 
 // ---------------------------------------------------------------------------

@@ -718,8 +718,11 @@ export interface ExpectMap {
    * value: a comparison for a number, `true`/`false` for a boolean.
    */
   _probes?: Record<string, Expectation>;
-  // The third member admits `_probes` under the index signature; its dotted keys are what
-  // keep an ordinary sub-part entry's unknown metric name (no dot) an error.
+  // The third member admits `_probes` under the index signature, which TypeScript also
+  // holds an object literal's `_probes` to; its dotted keys are what keep an ordinary
+  // sub-part entry's unknown metric name (no dot) an error. The cost: in an object
+  // literal, a gate on a whole probe value with no dotted key (`_probes: { plain: "4" }`)
+  // does not type-check, though verify reads it.
   [subPart: string]: SubPartExpectations | ViewExpectations | { [path: `${string}.${string}`]: Expectation } | undefined;
 }
 
