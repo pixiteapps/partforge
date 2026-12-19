@@ -29,9 +29,12 @@ const stubbedThrow = (rule, what, message, queried, path) =>
 // written. A polygon with real corners (a star turns ~100° at every tip) stays below the
 // share; partforge's own point helpers mark their output and are never recorded
 // (geometry/helper-points.js). Turns are taken round the closed ring, ignoring repeated
-// points, so an explicitly closed list reads the same as an open one.
+// points, so an explicitly closed list reads the same as an open one. A turn under
+// SAMPLED_CURVE_STRAIGHT_DEG is a straight continuation, not a gentle turn, and is left
+// out of the share: a straight side split into many collinear points is no curve.
 const SAMPLED_CURVE_MIN_POINTS = 48;
 const SAMPLED_CURVE_MAX_TURN_DEG = 15;
+const SAMPLED_CURVE_STRAIGHT_DEG = 0.5;
 const SAMPLED_CURVE_SHARE = 0.8;
 function isSampledCurve(ring) {
   if (ring.length < SAMPLED_CURVE_MIN_POINTS) return false;
@@ -45,13 +48,16 @@ function isSampledCurve(ring) {
   const n = pts.length;
   if (n < 3) return false;
   const maxTurn = (SAMPLED_CURVE_MAX_TURN_DEG * Math.PI) / 180;
-  let gentle = 0;
+  const straight = (SAMPLED_CURVE_STRAIGHT_DEG * Math.PI) / 180;
+  let gentle = 0, turning = 0;
   for (let i = 0; i < n; i++) {
     const [ax, ay] = pts[(i - 1 + n) % n], [bx, by] = pts[i], [cx, cy] = pts[(i + 1) % n];
     const turn = Math.abs(Math.atan2((bx - ax) * (cy - by) - (by - ay) * (cx - bx), (bx - ax) * (cx - bx) + (by - ay) * (cy - by)));
+    if (turn < straight) continue;
+    turning++;
     if (turn < maxTurn) gentle++;
   }
-  return gentle >= SAMPLED_CURVE_SHARE * n;
+  return gentle > 0 && gentle >= SAMPLED_CURVE_SHARE * turning;
 }
 
 export const BUILD_RULES = [

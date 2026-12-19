@@ -297,3 +297,47 @@ test("stays quiet on a curve contour", async () => {
   expect(sampledNotes(lintPart(partWith((k) => k.shape2d(ribbon).extrude(1))))).toHaveLength(0);
   expect(sampledNotes(lintPart(partWith((k) => k.extrude({ profile: ribbon, h: 1 }))))).toHaveLength(0);
 });
+
+test("stays quiet on a helper's points moved by a profile transform", async () => {
+  const { circlePolygon, translateProfile, rotateProfile, scaleProfile, mirrorProfile } = await import("../src/framework/geometry/polygon.js");
+  const c = () => circlePolygon(10, [0, 0], 96);
+  for (const pts of [translateProfile(c(), [5, 0]), rotateProfile(c(), 30), scaleProfile(c(), 2), mirrorProfile(c(), "x")]) {
+    expect(pts).toHaveLength(96);
+    expect(sampledNotes(lintPart(partWith((k) => k.prism({ points: pts, h: 1 }))))).toHaveLength(0);
+  }
+  // A hand-sampled curve stays the author's after a transform.
+  expect(sampledNotes(lintPart(partWith((k) => k.prism({ points: translateProfile(spiral(80), [5, 0]), h: 1 }))))).toHaveLength(1);
+});
+
+test("notes at 48 points and stays quiet at 47", () => {
+  expect(sampledNotes(lintPart(partWith((k) => k.prism({ points: spiral(47), h: 1 }))))).toHaveLength(0);
+  expect(sampledNotes(lintPart(partWith((k) => k.prism({ points: spiral(48), h: 1 }))))).toHaveLength(1);
+});
+
+// A closed polygon of `units` identical runs, each `gentle` turns of `g` degrees then
+// `sharp` turns making up the rest of the run's 360/units: unit edges, so it closes.
+const turnRing = (units, gentle, g, sharp) => {
+  const s = (360 / units - gentle * g) / sharp;
+  const turns = Array.from({ length: units }, () => [...Array(gentle).fill(g), ...Array(sharp).fill(s)]).flat();
+  let x = 0, y = 0, h = 0;
+  return turns.map((t) => { const p = [x, y]; h += (t * Math.PI) / 180; x += Math.cos(h); y += Math.sin(h); return p; });
+};
+
+test("notes at an 80% share of gentle turns and stays quiet below it", () => {
+  const at80 = turnRing(4, 12, 2, 3);        // 48 gentle of 60 turns; the rest 22°
+  const below = turnRing(4, 11, 2, 3);       // 44 gentle of 56 turns (78.6%)
+  expect(sampledNotes(lintPart(partWith((k) => k.prism({ points: at80, h: 1 }))))).toHaveLength(1);
+  expect(sampledNotes(lintPart(partWith((k) => k.prism({ points: below, h: 1 }))))).toHaveLength(0);
+});
+
+test("stays quiet on a straight-sided outline split into many collinear points", () => {
+  const side = (a, b) => Array.from({ length: 25 }, (_, i) => [a[0] + ((b[0] - a[0]) * i) / 25, a[1] + ((b[1] - a[1]) * i) / 25]);
+  const square = [...side([0, 0], [20, 0]), ...side([20, 0], [20, 20]), ...side([20, 20], [0, 20]), ...side([0, 20], [0, 0])];
+  expect(square).toHaveLength(100);
+  expect(sampledNotes(lintPart(partWith((k) => k.prism({ points: square, h: 1 }))))).toHaveLength(0);
+  // Collinear points do not dilute a real curve either: a sampled arc between two long
+  // straight runs is still a curve.
+  const arc = Array.from({ length: 50 }, (_, i) => { const a = (i / 49) * Math.PI; return [10 * Math.cos(a), 10 * Math.sin(a)]; });
+  const dShape = [...arc, ...side([-10, 0], [10, 0]).slice(1)];
+  expect(sampledNotes(lintPart(partWith((k) => k.prism({ points: dShape, h: 1 }))))).toHaveLength(1);
+});

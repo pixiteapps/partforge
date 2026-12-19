@@ -3,6 +3,7 @@ import { ringArea, pointInRing } from "./shape2d-regions.js";
 import { arcToCubicSegments, arcCenterAndSweep, paperScope, toPaperPath, toContour, toOpenContour, booleanRegions } from "./paper-bridge.js";
 import { boundaryDistance, interiorPoint } from "./contour-distance.js";
 import { liftProfile, contourIsCCW, contourCorners, cubicAt, cubicDeriv } from "./contour-corners.js";
+import { isHelperPoints, markHelperPoints } from "./helper-points.js";
 
 // Re-exported so existing importers (test/contour-ops-lift.test.js and others) keep
 // working unchanged — the definition lives in profile.js (the contour-IR home) so
@@ -76,7 +77,10 @@ function transformProfile(input, M) {
           holes: rg.holes,
         }));
   }
-  return restoreProfile(kind, out);
+  // A helper's point list moved, turned, scaled or mirrored is still the helper's points
+  // (lint's sampled-curve-profile note reads the mark); an author's list stays unmarked.
+  const result = restoreProfile(kind, out);
+  return kind === "points" && isHelperPoints(input) && Array.isArray(result) ? markHelperPoints(result) : result;
 }
 
 export const translateProfile = (input, [dx, dy]) => transformProfile(input, [1, 0, 0, 1, dx, dy]);
