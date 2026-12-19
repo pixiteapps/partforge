@@ -858,7 +858,9 @@ current point's distance from `center`. `sweep` is in degrees, positive counter-
 at most 36000. `pitch` is the radius gained per full turn (negative winds inward);
 `endRadius` sets the final radius instead — give exactly one. It is drawn as cubics
 within 0.001 mm of the true spiral, and its end tangent is the spiral's own, so the next
-segment continues from it without a kink. It throws if the radius would reach 0.
+segment continues from it without a kink. It throws if the radius would reach 0, and
+refuses a spiral it cannot hold to 0.001 mm or that would need more than 20000 cubics
+(a pitch huge beside the start radius, or a long sweep at a large pitch).
 
 ```js
 // Two and a half turns outward from radius 4, 3 mm further out per turn.
@@ -895,6 +897,8 @@ of a number: `t` runs 0 to 1 along the path's length, at least two stops, `t` st
 increasing. The width eases smoothly between stops and stays constant before the first
 and after the last; each end cap takes the width at its own end. A tapered stroke's
 edges are cubics within 0.001 mm of the true outline, not exact arcs, even along an arc.
+An outline that would need more than 100000 cubics (tens of thousands of segments) is
+refused by name.
 
 ```js
 // A leaf: 0.5 mm at each tip, 4 mm across the middle.

@@ -83,4 +83,28 @@ describe("pathProfile.spiralTo", () => {
     expect(c.segments.length).toBeGreaterThan(8);   // 8 quarter-turn-halves without any split
     expect(radiusError(c, [0, 0], 0.5, 40, 1)).toBeLessThan(1e-3);
   });
+  // A spiral the subdivision cannot fit within 0.001 mm, or only in too many pieces, is
+  // refused by name rather than returned off tolerance or in millions of segments.
+  it("refuses a spiral it cannot hold to 0.001 mm", () => {
+    expect(() => pathProfile([1, 0]).spiralTo([0, 0], { sweep: 45, pitch: 1e14 }))
+      .toThrow("pathProfile: spiralTo cannot hold 0.001 mm on this spiral — reduce pitch or sweep");
+  });
+  it("refuses a spiral that needs more than 20000 segments, quickly", () => {
+    const t0 = performance.now();
+    expect(() => pathProfile([1, 0]).spiralTo([0, 0], { sweep: 36000, pitch: 1e4 }))
+      .toThrow("pathProfile: spiralTo needs more than 20000 segments — reduce pitch or sweep");
+    expect(performance.now() - t0).toBeLessThan(1000);
+  });
+  it("builds a full 100-turn spiral at a modest pitch within the budget, quickly", () => {
+    const t0 = performance.now();
+    const c = pathProfile([1, 0]).spiralTo([0, 0], { sweep: 36000, pitch: 1 }).close();
+    expect(performance.now() - t0).toBeLessThan(1000);
+    expect(c.segments.length).toBeLessThanOrEqual(20000);
+    expect(radiusError(c, [0, 0], 1, 1, 1)).toBeLessThan(1e-3);
+  });
+  it("leaves the builder as it was when it refuses", () => {
+    const b = pathProfile([1, 0]).lineTo([2, 0]);
+    expect(() => b.spiralTo([0, 0], { sweep: 45, pitch: 1e14 })).toThrow(/spiralTo cannot hold/);
+    expect(b.close().segments).toEqual([{ to: [2, 0] }]);
+  });
 });

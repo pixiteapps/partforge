@@ -424,6 +424,18 @@ Variant literals under this entry: `offsetPolygon: delta must be a finite number
 - **Cause:** `spiralTo(center, { sweep, pitch | endRadius })` starts at the current point, so its start radius is the current point's distance from `center`; `sweep` is degrees (positive counter-clockwise, up to 100 turns); the growth is given once, as `pitch` per turn or as the final `endRadius`. An inward spiral (negative `pitch`, or `endRadius` below the start) that would pass through the centre has no radius left to draw.
 - **Fix:** Start the path away from `center` (`pathProfile([r0, 0]).spiralTo([0, 0], …)`), give `sweep` in degrees and exactly one of `pitch`/`endRadius`, and keep an inward spiral's turns × pitch below its start radius. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Geometry: the kernel / `Solid` API" (`spiralTo`).
 
+## pathprofile-spiralto-too-fine
+
+- **Symptom:** `pathProfile: spiralTo cannot hold 0.001 mm on this spiral — reduce pitch or sweep`, or `pathProfile: spiralTo needs more than 20000 segments — reduce pitch or sweep`.
+- **Cause:** `spiralTo` draws the spiral as cubics within 0.001 mm of the true curve, halving each 45° span until it fits. A pitch enormous beside the start radius (the radius grows by many times itself in a few degrees) cannot be fitted that closely at all; a long sweep at a large pitch can, but only in more than 20000 cubics, which no later step handles well.
+- **Fix:** Reduce `pitch` (or bring `endRadius` closer to the start radius) or reduce `sweep`. A spiral that grows that fast is usually a units slip (a pitch in µm, or a sweep in radians given as degrees); for a long, wide spiral split it into a few `spiralTo` calls only if each one stays within the budget. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Geometry: the kernel / `Solid` API" (`spiralTo`).
+
+## pathprofile-stroke-too-many-pieces
+
+- **Symptom:** `pathProfile: stroke needs more than 100000 curve pieces for this width — simplify the path or its width stops`.
+- **Cause:** A stroke with width stops (`stroke([[t, w], …])`) fits each side of the band as cubics, at least one per path segment and per stop inside it, more where the width or the curve changes fast. Past 100000 pieces for the whole outline it is refused rather than built: the result would be too heavy for every later boolean, extrude or export. A constant width has no such limit.
+- **Fix:** Draw the path with fewer segments (`smoothTo` or `spiralTo` instead of tens of thousands of `lineTo` points), use fewer width stops, or use a constant width. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Geometry: the kernel / `Solid` API" (`stroke`).
+
 ## pathprofile-stroke-refused
 
 - **Symptom:** `pathProfile: stroke` starts the error (or `pathProfile: need ≥1 segment before stroke()`): `pathProfile: stroke width must be > 0 and finite`, `pathProfile: stroke needs at least two width stops`, `pathProfile: stroke stop must be a [t, width] pair`, `pathProfile: stroke stop positions must be within 0 to 1`, `pathProfile: stroke stop positions must increase`, `pathProfile: stroke cap must be "round", "butt" or "square", got …`, `pathProfile: stroke join must be "round", "sharp" or "chamfer", got …`, `pathProfile: stroke has unknown key "<key>" — the keys are cap, join`, `pathProfile: stroke options must be an object`, or `pathProfile: stroke path has no length to outline`.

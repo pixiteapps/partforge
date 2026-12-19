@@ -8,7 +8,9 @@
 // in half until every piece is within FIT_TOL (half of OFFSET_TOL) of q at matching
 // parameters. The fit is CHECKED at FIT_SAMPLES sample points per piece, not proven
 // between them: the margin under OFFSET_TOL is headroom for what the samples miss, not a
-// bound. A piece still above FIT_TOL at MAX_DEPTH subdivisions is accepted as it is.
+// bound. A piece still above FIT_TOL at MAX_DEPTH subdivisions is accepted as it is. One
+// span may thus become up to 2^MAX_DEPTH pieces, so the whole outline (both sides) is held
+// to MAX_TAPER_PIECES: past it the stroke is refused by name rather than built.
 // Spans break at every source segment end and at every stop position, where w is only C1.
 // A constant stop list takes this path too: the outline is cubics, never exact arcs.
 //
@@ -27,6 +29,8 @@ const FIT_SAMPLES = 16;
 const MAX_DEPTH = 14;
 const MAX_ARC_SPAN = Math.PI / 2;
 const DIFF_STEP = 1e-6;                       // in segment-parameter units
+const MAX_TAPER_PIECES = 100000;              // cubics in one tapered outline, both sides
+const TOO_MANY_PIECES = `pathProfile: stroke needs more than ${MAX_TAPER_PIECES} curve pieces for this width — simplify the path or its width stops`;
 
 // The width at path fraction t: constant before the first stop and after the last, eased
 // by smoothstep between neighbours.
@@ -89,8 +93,9 @@ function segmentCurve(from, s) {
   return { at, deriv: () => d, length, lengthTo: (t) => t * length, paramAt: (len) => len / length, isArc: false };
 }
 
-// Fit the side curve q on [a, b] by cubic Hermite pieces, appending them to `out`.
-function fitSide(q, qd, a, b, depth, out) {
+// Fit the side curve q on [a, b] by cubic Hermite pieces, appending them to `out` and
+// counting them against `budget.left` (shared by both sides of one stroke).
+function fitSide(q, qd, a, b, depth, out, budget) {
   const h = b - a, p0 = q(a), p1 = q(b);
   const c1 = add(p0, scl(qd(a), h / 3)), c2 = sub(p1, scl(qd(b), h / 3));
   let worst = 0;
@@ -101,16 +106,17 @@ function fitSide(q, qd, a, b, depth, out) {
   }
   if (worst > FIT_TOL && depth < MAX_DEPTH) {
     const m = (a + b) / 2;
-    fitSide(q, qd, a, m, depth + 1, out);
-    fitSide(q, qd, m, b, depth + 1, out);
+    fitSide(q, qd, a, m, depth + 1, out, budget);
+    fitSide(q, qd, m, b, depth + 1, out, budget);
     return;
   }
+  if (--budget.left < 0) throw new Error(TOO_MANY_PIECES);
   out.push({ to: p1, c1, c2 });
 }
 
 // The right-hand side of one segment at half width halfAt(t), t the path fraction. `s0`
 // is the arc length before the segment, `total` the path's.
-function offsetTaperedSegment(from, seg, s0, total, stops, halfAt) {
+function offsetTaperedSegment(from, seg, s0, total, stops, halfAt, budget) {
   const C = segmentCurve(from, seg);
   const tanAt = (tau) => {
     const d = C.deriv(tau), L = Math.hypot(d[0], d[1]);
@@ -136,14 +142,14 @@ function offsetTaperedSegment(from, seg, s0, total, stops, halfAt) {
   }
   const taus = [...breaks].sort((x, y) => x - y);
   const segments = [];
-  for (let i = 1; i < taus.length; i++) fitSide(q, qd, taus[i - 1], taus[i], 0, segments);
+  for (let i = 1; i < taus.length; i++) fitSide(q, qd, taus[i - 1], taus[i], 0, segments, budget);
   return { start: q(0), segments, length: C.length };
 }
 
 // The right-hand side of an OPEN chain, joining at interior vertices by stroke-join.js's
 // vertexJoin, with the half width read at each vertex's own t. Unlike the constant-width
 // builder, a smooth vertex with a gap between the pieces is bridged by a line.
-function offsetTaperedChain(contour, stops, corners) {
+function offsetTaperedChain(contour, stops, corners, budget) {
   const { segs, froms } = chainParts(contour);
   if (segs.length === 0) return null;
   const curves = segs.map((s, i) => segmentCurve(froms[i], s));
@@ -153,7 +159,7 @@ function offsetTaperedChain(contour, stops, corners) {
   const pieces = [];
   let s0 = 0;
   for (let i = 0; i < segs.length; i++) {
-    pieces.push(offsetTaperedSegment(froms[i], segs[i], s0, total, stops, halfAt));
+    pieces.push(offsetTaperedSegment(froms[i], segs[i], s0, total, stops, halfAt, budget));
     s0 += curves[i].length;
   }
   const out = [];
@@ -172,12 +178,13 @@ function offsetTaperedChain(contour, stops, corners) {
 // An open path { start, segments } stroked with { width: [[t, w], ...], cap, join } → its
 // filled area as [{ outer, holes }]; [] for a path with no length. `width` is a validated,
 // strictly increasing stop list (pathProfile.stroke checks it). Like strokeRegions it does
-// not throw on fold-over or self-crossing.
+// not throw on fold-over or self-crossing; it throws only past MAX_TAPER_PIECES.
 export function taperedStrokeRegions(contour, { width: stops, cap, join }) {
   contour = splitAtCusps(contour);
-  const fwd = offsetTaperedChain(contour, stops, join);
+  const budget = { left: MAX_TAPER_PIECES };
+  const fwd = offsetTaperedChain(contour, stops, join, budget);
   const revStops = stops.map(([t, w]) => [1 - t, w]).reverse();
-  const rev = offsetTaperedChain(reverseContour(contour), revStops, join);
+  const rev = offsetTaperedChain(reverseContour(contour), revStops, join, budget);
   if (!fwd || !rev) return [];
 
   const { segs, froms, end } = chainParts(contour);

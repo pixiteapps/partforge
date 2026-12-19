@@ -187,6 +187,9 @@ function pathEndTangent(start, segments) {
   return len > 0 ? [d[0] / len, d[1] / len] : null;
 }
 
+const SPIRAL_MAX_DEPTH = 12;          // halvings of one 45-degree span
+const MAX_SPIRAL_SEGMENTS = 20000;     // cubics one spiralTo may emit
+
 // Fluent builder for a curve-native path contour { start, segments }. Segment kinds:
 // lineTo → {to}, arcTo → {to,via} (three-point arc) or {to,via} computed from a radius
 // spec, cubicTo → {to,c1,c2} (cubic Bézier). close() returns the plain contour object
@@ -315,6 +318,8 @@ export function pathProfile(start) {
     // from the current point. `sweep` is degrees, positive counter-clockwise; the radius grows
     // by `pitch` per full turn (or reaches `endRadius` at the end). Emitted as cubic segments
     // whose end tangents are the spiral's own, split until the radius error is within OFFSET_TOL.
+    // A span still off tolerance after SPIRAL_MAX_DEPTH halvings, or a spiral needing more
+    // than MAX_SPIRAL_SEGMENTS cubics, is refused by name — never returned off tolerance.
     spiralTo(center, opts) {
       opts = opts ?? {};
       const c = fin2(center, "spiralTo center");
@@ -352,16 +357,23 @@ export function pathProfile(start) {
           da = ((da % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI) - Math.PI;
           worst = Math.max(worst, Math.abs(Math.hypot(x - c[0], y - c[1]) - rAt(fa + da)));
         }
-        if (worst > OFFSET_TOL && depth < 12) {
+        if (worst > OFFSET_TOL) {
+          if (depth >= SPIRAL_MAX_DEPTH)
+            throw new Error("pathProfile: spiralTo cannot hold 0.001 mm on this spiral — reduce pitch or sweep");
           const m = (fa + fb) / 2;
           fit(fa, m, depth + 1);
           fit(m, fb, depth + 1);
           return;
         }
-        segments.push({ to: p1, c1, c2 });
+        if (out.length >= MAX_SPIRAL_SEGMENTS)
+          throw new Error(`pathProfile: spiralTo needs more than ${MAX_SPIRAL_SEGMENTS} segments — reduce pitch or sweep`);
+        out.push({ to: p1, c1, c2 });
       };
+      // Built aside and appended only once whole, so a refused spiral leaves the path as it was.
+      const out = [];
       const spans = Math.ceil(total / (Math.PI / 4) - 1e-9);
       for (let i = 0; i < spans; i++) fit(total * i / spans, total * (i + 1) / spans, 0);
+      segments.push(...out);
       cur = segments[segments.length - 1].to;
       return api;
     },

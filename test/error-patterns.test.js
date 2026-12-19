@@ -119,6 +119,8 @@ const BASELINE_IDS = [
   "shape2d-distanceto-empty",
   "stroke-region-needs-one-ring",
   "probes-gate-refused",
+  "pathprofile-spiralto-too-fine",
+  "pathprofile-stroke-too-many-pieces",
 ];
 
 const entries = parsePatterns(doc);

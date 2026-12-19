@@ -164,3 +164,15 @@ describe("pathProfile.stroke (stops) of a cubic with a stationary point", () => 
     expect(k.shape2d(tapered).boundingBox().min[0]).toBeGreaterThanOrEqual(-0.15 - 1e-3);
   });
 });
+
+describe("pathProfile.stroke (stops) piece budget", () => {
+  it("refuses an outline that would need more than 100000 curve pieces, quickly", () => {
+    // 60,000 short lines: two pieces each (one a side) is 120,000.
+    let b = pathProfile([0, 0]);
+    for (let i = 1; i <= 60000; i++) b = b.lineTo([i * 0.01, i % 2 ? 0.001 : 0]);
+    const t0 = performance.now();
+    expect(() => b.stroke([[0, 0.1], [1, 0.2]]))
+      .toThrow("pathProfile: stroke needs more than 100000 curve pieces for this width — simplify the path or its width stops");
+    expect(performance.now() - t0).toBeLessThan(5000);
+  });
+});
