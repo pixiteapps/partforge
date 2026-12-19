@@ -21,6 +21,7 @@ import type {
   AnimationStep,
   ControlDef,
   ExpectMap,
+  SubPartExpectations,
   GeometryKernel,
   MountOptions,
   ParameterSection,
@@ -157,6 +158,16 @@ expectType<ExpectMap>({ _view: { overlaps: 0 }, body: { volume: "0.4..0.6cm3" } 
 // A probe gate: a dotted path into a declared probe's value, a number or a boolean.
 expectType<ExpectMap>({ _probes: { "armGap.distance": ">=0.3", "armGap.overlap": false } });
 expectType<ExpectMap>({ body: { watertight: true }, _probes: { "gap.d": { expr: ">=1", hint: "widen it" } } });
+// A gate on a whole probe value, with no dotted key.
+expectType<ExpectMap>({ _probes: { plain: "4" } });
+expectType<ExpectMap>({ _view: { overlaps: 0 }, _probes: { plain: 4, "armGap.overlap": false }, Body2: { holes: 0 }, $x: { watertight: true } });
+// A map built at run time still assigns.
+declare const builtExpect: Record<string, SubPartExpectations>;
+expectType<ExpectMap>(builtExpect);
+// @ts-expect-error - a dotted key is a probe gate; under a sub-part it is no metric
+expectType<ExpectMap>({ body: { "foo.bar": ">=1" } });
+// @ts-expect-error - `_probes` holds expectations, not sub-part blocks
+expectType<ExpectMap>({ _probes: { gap: { holes: 1 } } });
 expectType<VerifyCheck["scope"]>("probe");
 expectType<ProfileSheet["dropped"]>(["s6", "s7"]);
 
