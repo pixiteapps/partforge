@@ -10,7 +10,9 @@ import { implicitDistance } from "../src/framework/geometry/polygon.js";
 import { createManifoldKernel } from "../src/framework/geometry/manifold-backend.js";
 import { lowerSpec } from "../src/framework/geometry/implicit/ir.js";
 import { blockDecision, fullDecision } from "../src/framework/geometry/implicit/interval.js";
-import { emitProgram, OP } from "../src/framework/geometry/implicit/program.js";
+import { emitProgram, evalBatch, OP } from "../src/framework/geometry/implicit/program.js";
+import { evalReference } from "../src/framework/geometry/implicit/reference.js";
+import { DAMPED } from "./fixtures/implicit-damped-trees.js";
 
 /** The opcodes a program runs, in order (walks the same layouts programOps reads). */
 function opcodes(prog) {
@@ -100,6 +102,39 @@ describe("damped blend: the compiled program", () => {
   it("the new opcodes are 16 and 17", () => {
     expect([OP.UNION_D, OP.INTER_D]).toEqual([16, 17]);
   });
+});
+
+describe("damped blend: the program against the reference evaluator", () => {
+  // More than two children, so a swapped UNION_D / INTER_D dispatch in runProgram (or one
+  // running the plain blend) differs from the reference; subtract is INTER_D over negated
+  // cutters. The full program on random points, and pruned programs inside their balls
+  // (where a pruned program is exact), as test/implicit-program.test.js holds every tree.
+  let seed = 23;
+  const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296) * 2 - 1;
+  for (const [name, op] of [["union5", OP.UNION_D], ["intersect4", OP.INTER_D], ["subtract5", OP.INTER_D]]) {
+    it(`${name}: evalBatch matches evalReference`, () => {
+      const c = lowerSpec(DAMPED[name], { images: new Map() });
+      const full = emitProgram(c, fullDecision(c));
+      expect(opcodes(full)).toContain(op);
+      const N = 1000, X = new Float64Array(N), Y = new Float64Array(N), Z = new Float64Array(N), out = new Float64Array(N);
+      for (let i = 0; i < N; i++) { X[i] = rnd() * 10; Y[i] = rnd() * 6; Z[i] = rnd() * 4; }
+      evalBatch(full, c.textures, X, Y, Z, out);
+      for (let i = 0; i < N; i++) expect(out[i]).toBe(evalReference(c, X[i], Y[i], Z[i]));
+      // Not vacuous: the points reach inside and outside.
+      expect(out.some((v) => v < 0) && out.some((v) => v > 0)).toBe(true);
+      for (let b = 0; b < 30; b++) {
+        const cx = rnd() * 6, cy = rnd() * 4, cz = rnd() * 3, r = 1 + Math.abs(rnd()) * 2;
+        const prog = emitProgram(c, blockDecision(c, cx, cy, cz, r).dec);
+        const M = 64;
+        for (let i = 0; i < M; i++) {
+          const dx = rnd(), dy = rnd(), dz = rnd(), l = Math.hypot(dx, dy, dz) || 1, t = (Math.abs(rnd()) * r) / l;
+          X[i] = cx + dx * t; Y[i] = cy + dy * t; Z[i] = cz + dz * t;
+        }
+        evalBatch(prog, c.textures, X.subarray(0, M), Y.subarray(0, M), Z.subarray(0, M), out);
+        for (let i = 0; i < M; i++) expect(out[i]).toBe(evalReference(c, X[i], Y[i], Z[i]));
+      }
+    });
+  }
 });
 
 describe("damped blend: bounds", () => {

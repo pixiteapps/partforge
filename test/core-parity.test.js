@@ -12,6 +12,7 @@ import { bootManifoldKernel, buildView, measure, setCoreEnabled } from "../src/t
 import { core, coreStatus, setCoreForTesting } from "../src/framework/core/core.js";
 import { handSpec, nailSpecs, vaseSpec, ADVERSARIAL } from "./fixtures/implicit-trees.js";
 import { TREES } from "./fixtures/implicit-small-trees.js";
+import { DAMPED } from "./fixtures/implicit-damped-trees.js";
 import { creasedNormals } from "../src/framework/geometry/creased-normals.js";
 import { ORGANIC } from "../src/framework/geometry/shading-policy.js";
 import { compileImplicit, meshImplicit } from "../src/framework/geometry/implicit/index.js";
@@ -90,6 +91,9 @@ const IMPLICIT = {
   "implicit solid join": solidPart((k) => solidJoin(k, { preview: 0.6 })),
   "implicit solid join, print tier": solidPart((k) => solidJoin(k, { resolution: 0.6 }), "print"),
   "implicit solid shrink": solidPart((k) => solidShrink(k, { preview: 0.6 })),
+  // The damped blend's UNION_D and INTER_D: a 12-child union and a 5-child subtract.
+  "implicit damped union": implicitPart([{ ...DAMPED.union12, preview: 0.8 }]),
+  "implicit damped subtract": implicitPart([{ ...DAMPED.subtract5, preview: 0.8 }]),
   // The contact node's CONTACT and BULGE ops: every contact tree.
   ...Object.fromEntries(Object.keys(TREES).filter((k) => k.startsWith("contact"))
     .map((k) => [`implicit ${k}`, implicitPart([{ ...TREES[k], preview: 0.8 }])])),

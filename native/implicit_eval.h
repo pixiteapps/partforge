@@ -54,7 +54,7 @@ struct MeshField {
 struct Inst {
   int32_t op, sub;      // opcode; PRIM code, UN/BIN/TER fn, WARP kind (0 taper), MIRROR axis / GET comp (-1: none)
   int32_t d, a, b, c;   // destination and source registers, by op
-  int32_t at, cnt;      // inline doubles' offset; UNION/INTER/CONTACT operand count, BULGE region count
+  int32_t at, cnt;      // inline doubles' offset; UNION/INTER(_D)/CONTACT operand count, BULGE region count
 };                      // (CONTACT: b = attachment count, a = point register)
 
 struct Program {
@@ -74,9 +74,9 @@ struct Session {
   // Register files: nP point registers (x, y, z) and nV value registers, each a
   // block of BATCH lanes; grown on demand, never shrunk, reused across runs.
   std::vector<double> PX, PY, PZ, V;
-  std::vector<const double*> gsrc; // a UNION/INTER's operand registers, resolved once per op
-  std::vector<double> um, us;   // UNION/INTER per-lane running extreme and sum (BATCH each)
-  std::vector<int32_t> uam;     // UNION/INTER per-lane arg-extreme (BATCH)
+  std::vector<const double*> gsrc; // a UNION/INTER(_D)'s operand registers, resolved once per op
+  std::vector<double> um, us;   // UNION/INTER(_D) per-lane running extreme and sum (BATCH each)
+  std::vector<int32_t> uam;     // UNION/INTER(_D) per-lane arg-extreme (BATCH)
   std::vector<double> cg, cc, cw;  // CONTACT's per-lane operands, c_i and attachment weights
   std::vector<double> csh;         // the CONTACT capture's per-slot shares
   std::vector<int32_t> cpair;   // CONTACT's slot pair -> first attachment (-1: none), per op

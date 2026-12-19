@@ -13,9 +13,10 @@
 //     component), so a value that is not 1 or 2 is the taper, not 0 or 1 is z
 //     — kept as double comparisons;
 //   - texels are float32, read and promoted to double, all arithmetic double;
-//   - UNION/INTER visit a lane's operands in program order, so arg-min/arg-max
-//     ties go to the first operand, as in unionN/intersectN, and the smooth sum
-//     accumulates from +0 in that order;
+//   - UNION/INTER (and the damped UNION_D/INTER_D) visit a lane's operands in
+//     program order, so arg-min/arg-max ties go to the first operand, as in
+//     unionN/intersectN (unionD/intersectD), and the smooth sum accumulates from
+//     +0 in that order;
 //   - CONTACT runs contactValue per lane in its order: the attachment weights,
 //     then each slot's c_i over the other slots in slot order (the pair's
 //     weight is its FIRST attachment's, either order), then the attachments'
@@ -58,7 +59,7 @@ using jsmath::jsmin;
 namespace {
 
 enum Op { END = 0, XFORM = 1, XDIR = 2, PRIM = 3, UNION = 4, INTER = 5, NEG = 6, MIN2 = 7, MIRRORP = 8, ADDC = 9,
-          ONION = 10, WARP = 11, DISP = 12, SANITIZE = 13, CONTACT = 14, BULGE = 15, GET = 20, CONST = 21, UN = 22, BIN = 23, TER = 24, TEX = 25,
+          ONION = 10, WARP = 11, DISP = 12, SANITIZE = 13, CONTACT = 14, BULGE = 15, UNION_D = 16, INTER_D = 17, GET = 20, CONST = 21, UN = 22, BIN = 23, TER = 24, TEX = 25,
           MESH = 26 };
 
 // FN_CODES (program.js), pinned by test/implicit-program.test.js.
@@ -417,7 +418,7 @@ void validate(Program& p) {
         if (need < 0 || np < (size_t)need || !has(5 + np)) return;
         pc += 5 + np; break;
       }
-      case UNION: case INTER: {
+      case UNION: case INTER: case UNION_D: case INTER_D: {
         if (!has(4) || !isV(pc + 1) || !is_index(c[pc + 3], 1e9) || c[pc + 3] < 1) return;
         const size_t cnt = (size_t)c[pc + 3];
         if (!has(4 + cnt)) return;
@@ -515,7 +516,7 @@ void decode(Program& p) {
       case PRIM:
         I.sub = (int32_t)c[pc + 1]; I.d = (int32_t)c[pc + 2]; I.a = (int32_t)c[pc + 3]; I.at = (int32_t)(pc + 5);
         pc += 5 + (size_t)c[pc + 4]; break;
-      case UNION: case INTER:
+      case UNION: case INTER: case UNION_D: case INTER_D:
         I.d = (int32_t)c[pc + 1]; I.at = (int32_t)(pc + 2); I.cnt = (int32_t)c[pc + 3]; pc += 4 + (size_t)I.cnt; break;
       case CONTACT:
         I.d = (int32_t)c[pc + 1]; I.a = (int32_t)c[pc + 2]; I.at = (int32_t)(pc + 3);
@@ -578,8 +579,9 @@ void prim_lanes(const double* P, const double* X, const double* Y, const double*
 // unionN / intersectN over n lanes, operand-major: each pass runs one operand
 // across every lane, and a lane's own operations are the same, in the same
 // operand order, as primitives.js's unionN / intersectN (first-wins ties, the sum
-// from +0).
-template <bool UNI>
+// from +0). DAMP is unionD / intersectD (UNION_D / INTER_D): the same walk, summing
+// h2 * h2 (h2 = h * h) and finishing with m -/+ sqrt(q) * k * 0.25.
+template <bool UNI, bool DAMP>
 void blend_lanes(Session& s, const double* const* src, int cnt, double k, int n, double* d) {
   double* m = s.um.data();
   double* sum = s.us.data();
@@ -599,10 +601,18 @@ void blend_lanes(Session& s, const double* const* src, int cnt, double k, int n,
     for (int i = 0; i < n; i++) {
       if (j == am[i]) continue;
       const double g = UNI ? k - (v[i] - m[i]) : k - (m[i] - v[i]);
-      if (g > 0) { const double h = g / k; sum[i] += h * h; }
+      if (g > 0) {
+        const double h = g / k;
+        if (DAMP) { const double h2 = h * h; sum[i] += h2 * h2; }
+        else sum[i] += h * h;
+      }
     }
   }
-  for (int i = 0; i < n; i++) d[i] = UNI ? m[i] - sum[i] * k * 0.25 : m[i] + sum[i] * k * 0.25;
+  if (DAMP) {
+    for (int i = 0; i < n; i++) d[i] = UNI ? m[i] - std::sqrt(sum[i]) * k * 0.25 : m[i] + std::sqrt(sum[i]) * k * 0.25;
+  } else {
+    for (int i = 0; i < n; i++) d[i] = UNI ? m[i] - sum[i] * k * 0.25 : m[i] + sum[i] * k * 0.25;
+  }
 }
 
 }  // namespace
@@ -671,13 +681,15 @@ void run(Session& s, const Program& p, const double* X, const double* Y, const d
         }
         break;
       }
-      case UNION: case INTER: {
+      case UNION: case INTER: case UNION_D: case INTER_D: {
         const double k = c[I.at];
         if ((int)s.gsrc.size() < I.cnt) s.gsrc.resize(I.cnt);
         const double** src = s.gsrc.data();
         for (int j = 0; j < I.cnt; j++) src[j] = vr((int32_t)c[I.at + 2 + j]);
-        if (I.op == UNION) blend_lanes<true>(s, src, I.cnt, k, n, vr(I.d));
-        else blend_lanes<false>(s, src, I.cnt, k, n, vr(I.d));
+        if (I.op == UNION) blend_lanes<true, false>(s, src, I.cnt, k, n, vr(I.d));
+        else if (I.op == INTER) blend_lanes<false, false>(s, src, I.cnt, k, n, vr(I.d));
+        else if (I.op == UNION_D) blend_lanes<true, true>(s, src, I.cnt, k, n, vr(I.d));
+        else blend_lanes<false, true>(s, src, I.cnt, k, n, vr(I.d));
         break;
       }
       case CONTACT: {
