@@ -573,9 +573,16 @@ export interface ImplicitOptions {
 
 /** One axis of a cage box's split: a count of even segments, or a list of widths (mm) that add up to the box's size on that axis. */
 export type CageSegs = number | number[];
-/** k.cage's start: a box, optionally split into segments and mirrored across a plane through its center. */
+/** One station of a cage spine: its centre, and the body's [width, height] there (mm). */
+export interface CageStation { at: [number, number, number]; size: [number, number] }
+/**
+ * k.cage's start: a box, optionally split into segments, or a spine of two or more stations
+ * along a path (one oval ring a station, eight faces a span); give one, not both. `mirror`
+ * reflects across a plane through the box's center, or the plane the spine's stations lie on.
+ */
 export interface CageOptions {
-  box: { size: [number, number, number]; center?: [number, number, number]; segs?: [CageSegs, CageSegs, CageSegs] };
+  box?: { size: [number, number, number]; center?: [number, number, number]; segs?: [CageSegs, CageSegs, CageSegs] };
+  spine?: CageStation[];
   mirror?: "yz" | "xz" | "xy";
 }
 /** A face by id, or a region of faces by their ids. */
