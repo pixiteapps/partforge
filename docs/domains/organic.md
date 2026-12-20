@@ -228,18 +228,21 @@ points that is part of a blended body. Leave it off for a tube that should keep 
 corners.
 
 A smooth tube up to 50 times as long as its radius keeps that radius to within 1%, and up
-to 100 times to within 3%. A longer one is cut into longer pieces and ripples by up to an
-eighth of its radius. Build a very long thin tube as two or three tubes.
+to 100 times to within 5%. A longer one is cut into longer pieces and ripples by up to an
+eighth of its radius. Build a very long thin tube as two or three tubes. A path that runs
+back over itself keeps the same radius where it overlaps; it does not swell.
 
 A plain `capsule` is round in section. A fin, a fluke, an ear or a petal is flat. Give
 the capsule **`thickness`** (mm) and **`across`** (an axis) and it is flat:
 
-- `r` is then half the width at each end, measured along `across`. `[r at a, r at b]`
-  tapers the outline, as for a round capsule.
+- `r` is then the radius of the outline's round end, so the blade is `2 × r` wide at that
+  end, measured along `across`. `[r at a, r at b]` tapers the outline, as for a round
+  capsule. When the two ends are close together, the larger end's round reaches past the
+  smaller end and the blade is wider there than `2 × r`.
 - `thickness` is the full thickness, the same from `a` to `b`. The rim is a full round.
   It is at most twice the smaller radius.
 - `across` is the direction the width runs in. The part of it along the capsule is
-  ignored, so it must not point from `a` to `b`. The flat faces look along the third
+  ignored, so it must not point from `a` to `b`, or within a millionth of that direction. The flat faces look along the third
   direction, square to both.
 
 The ends must be farther apart than their radii differ. The distance is exact, so a flat

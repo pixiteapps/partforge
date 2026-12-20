@@ -32,6 +32,24 @@ describe("smooth tube", () => {
     }
   });
 
+  test("is as wide at its end points as along its length", () => {
+    // The end point of a long thin tube: its radius is read square to the path there,
+    // not only along the path at the tip.
+    for (const [len, tol] of [[10, 0.01], [50, 0.01], [100, 0.05]]) {
+      const f = field({ kind: "tube", points: [[0, 0, 0], [len, 0, 0]], r: 1, smooth: true });
+      for (const x of [0, len]) expect(Math.abs(hit(f, [x, 0, 0], [0, 1, 0]) - 1), `end ${x} of ${len}`).toBeLessThan(0.002);
+      for (let x = 0; x <= len; x += len / 200) expect(Math.abs(hit(f, [x, 0, 0], [0, 0, 1]) - 1), `x ${x} of ${len}`).toBeLessThan(tol);
+    }
+  });
+
+  test("a path that runs back over itself does not swell", () => {
+    for (const passes of [2, 9]) {
+      const points = Array.from({ length: passes + 1 }, (_, i) => (i % 2 ? [10, 0, 0] : [0, 0, 0]));
+      const f = field({ kind: "tube", points, r: 1, smooth: true });
+      for (let x = 1; x <= 9; x += 0.5) expect(Math.abs(hit(f, [x, 0, 0], [0, 1, 0]) - 1), `${passes} passes at x ${x}`).toBeLessThan(0.02);
+    }
+  });
+
   test("follows a taper within a few percent", () => {
     const f = field({ kind: "tube", points: [[0, 0, 0], [60, 0, 0]], r: [8, 3], smooth: true });
     for (let x = 6; x <= 54; x += 4) {
@@ -107,6 +125,14 @@ describe("flat capsule", () => {
       const p = [rnd() * 50 - 15, rnd() * 30 - 15, rnd() * 30 - 15], q = p.map((v) => v + (rnd() - 0.5) * 2);
       expect(Math.abs(f(p) - f(q))).toBeLessThanOrEqual(Math.hypot(...p.map((v, c) => v - q[c])) + 1e-9);
     }
+  });
+
+  test("is 2 × r wide at each end, unless the larger end's round reaches past the smaller", () => {
+    const f = field(blade);
+    expect(hit(f, [0, 0, 0], [0, 1, 0])).toBeCloseTo(6, 1);
+    expect(hit(f, [20, 0, 0], [0, 1, 0])).toBeCloseTo(3, 1);
+    const close = field({ ...blade, b: [3.0001, 0, 0] });
+    expect(hit(close, [3.0001, 0, 0], [0, 1, 0])).toBeGreaterThan(5);
   });
 
   test("across is taken square to the capsule, and a vector works like an axis name", () => {
