@@ -113,10 +113,18 @@ describe("gooPuddle", () => {
     }
   });
 
-  it("a lobe and one or two fingers per point, and a central lobe", () => {
+  // The runners are the capsules whose far end sits on the centroid; the rest are fingers.
+  const centroidOf = (pts) => [0, 1].map((d) => pts.reduce((s, p) => s + p[d], 0) / pts.length);
+  const isRunner = (n, c) => n.kind === "capsule" && Math.hypot(n.b[0] - c[0], n.b[1] - c[1]) < 1e-3;
+
+  it("a lobe, one or two fingers and one runner per point, and a central lobe", () => {
     const nodes = gooPuddle(bottom, { seed: 4 });
-    const lobes = nodes.filter((n) => n.kind === "cylinder"), fingers = nodes.filter((n) => n.kind === "capsule");
+    const c = centroidOf(bottom);
+    const lobes = nodes.filter((n) => n.kind === "cylinder");
+    const runners = nodes.filter((n) => isRunner(n, c));
+    const fingers = nodes.filter((n) => n.kind === "capsule" && !isRunner(n, c));
     expect(lobes.length).toBe(bottom.length + 1);
+    expect(runners.length).toBe(bottom.length);
     expect(fingers.length).toBeGreaterThanOrEqual(bottom.length);
     expect(fingers.length).toBeLessThanOrEqual(2 * bottom.length);
     bottom.forEach((q, i) => {
@@ -124,18 +132,44 @@ describe("gooPuddle", () => {
       expect(lobes[i].r).toBeGreaterThanOrEqual(11);
       expect(lobes[i].r).toBeLessThanOrEqual(17);
     });
-    // Every lobe reaches the centre one, so the puddle is one piece on the ground.
+    // The central lobe is about as big as a foot lobe, not as big as the layout.
     const centre = lobes.at(-1);
-    for (const l of lobes.slice(0, -1)) expect(Math.hypot(l.at[0] - centre.at[0], l.at[1] - centre.at[1])).toBeLessThan(l.r + centre.r);
+    expect(centre.at).toEqual([c[0], c[1], 0]);
+    expect(centre.r).toBeGreaterThanOrEqual(11);
+    expect(centre.r).toBeLessThanOrEqual(17);
+    // Each runner starts inside its foot's lobe and ends inside the central lobe, so the
+    // puddle is one piece on the ground: lobes joined by necks.
+    runners.forEach((rn, i) => {
+      const q = bottom[i];
+      expect(Math.hypot(rn.a[0] - q[0], rn.a[1] - q[1])).toBeLessThan(lobes[i].r);
+      expect(Math.hypot(rn.b[0] - c[0], rn.b[1] - c[1])).toBeLessThan(centre.r);
+      // Sunk: its axis is below the ground, and what shows above it is wider than two
+      // 1.2 mm cells all the way along.
+      for (const [end, r] of [[rn.a, rn.r[0]], [rn.b, rn.r[1]]]) {
+        expect(end[2]).toBeLessThan(0);
+        expect(end[2] + r).toBeGreaterThanOrEqual(2.4);
+        expect(2 * Math.sqrt(r * r - end[2] * end[2])).toBeGreaterThanOrEqual(2.4);
+      }
+    });
     // Nothing rises above `height`.
     for (const l of lobes) expect(l.h / 2).toBeLessThanOrEqual(3.6);
-    for (const f of fingers) for (const [end, r] of [[f.a, f.r[0]], [f.b, f.r[1]]]) expect(end[2] + r).toBeLessThanOrEqual(3.6 + 1e-9);
+    for (const f of [...fingers, ...runners]) for (const [end, r] of [[f.a, f.r[0]], [f.b, f.r[1]]]) expect(end[2] + r).toBeLessThanOrEqual(3.6 + 1e-9);
+  });
+
+  it("the central lobe does not grow with the farthest foot", () => {
+    const far = [[-150, 0, 0], [150, 0, 0], [0, 120, 0]];
+    const lobes = gooPuddle(far, { seed: 2 }).filter((n) => n.kind === "cylinder");
+    expect(lobes.at(-1).r).toBeLessThanOrEqual(17);
+    const wide = gooPuddle(far, { seed: 2, spread: 1.5 }).filter((n) => n.kind === "cylinder");
+    expect(wide.at(-1).r).toBeLessThanOrEqual(17 * 1.5);
   });
 
   it("gooPuddle with a single point, and spread", () => {
     const one = gooPuddle([[10, 20, 5]]);
     const lobes = one.filter((n) => n.kind === "cylinder");
     expect(lobes.length).toBe(2);
+    // One point is its own centroid: no runner, since its lobe already sits on the centre.
+    expect(one.filter((n) => isRunner(n, [10, 20])).length).toBe(0);
     expect(lobes[0].at).toEqual([10, 20, 0]);
     expect(lobes[1].at).toEqual([10, 20, 0]);
     const wide = gooPuddle([[10, 20, 5]], { spread: 1.5 }).filter((n) => n.kind === "cylinder");

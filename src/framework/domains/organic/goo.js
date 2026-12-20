@@ -195,11 +195,15 @@ const nearest = (list, dist, skip = -1) => {
 /**
  * A puddle on the ground. Per point, a flat rounded lobe (a `cylinder` of half height
  * `height` with a full `round`, centred on the ground, so a ground cut leaves a pancake
- * `height` tall, footprint radius (11…17) · `spread`) and one or two fingers pointing
- * away from the points' centroid: tapered `capsule`s sunk into the ground, so what
- * shows above it is low and flat. One central lobe on the centroid, wide enough to reach
- * every point's lobe, so the puddle is one piece. Point heights are ignored. Pair it with
- * a cut at z = 0 (an `intersect` with a `halfspace`).
+ * `height` tall, footprint radius (11…17) · `spread`), one or two fingers pointing away
+ * from the points' centroid, and one runner to the centroid: tapered `capsule`s sunk into
+ * the ground, so what shows above them is low and flat. A runner's top is 0.7 of `height`
+ * and its radius half its lobe's at the foot and 0.4 of the central lobe's at the centre,
+ * so it shows as a neck several cells wide. The central lobe sits on the centroid at a
+ * foot lobe's size (14 · `spread`), so the puddle reads as lobes joined by necks, one
+ * piece. A point on the centroid gets no runner. Point heights are ignored.
+ * The ground cut is required, not optional: half of every lobe, finger and runner is
+ * below z = 0, so use it only under an `intersect` with a `halfspace` at z = 0.
  */
 export function gooPuddle(points, { spread = 1, height = 3.6, seed = 1 } = {}) {
   const H = "gooPuddle";
@@ -211,13 +215,11 @@ export function gooPuddle(points, { spread = 1, height = 3.6, seed = 1 } = {}) {
   const h = rad(2 * height);
   // A cylinder's round is at most min(r, h/2); floor it to 1e-2 so rounding never breaks that.
   const lobe = (x, y, r) => ({ kind: "cylinder", h, r, round: Math.floor(Math.min(r, h / 2) * 100) / 100, at: pt([x, y, 0]) });
-  const lobes = [], fingers = [];
-  let reach = 30 * spread;
+  const lobes = [], fingers = [], runners = [];
+  const centre = pt([cx, cy, 0]), cr = rad(14 * spread);
   for (const q of points) {
     const r = rad((11 + rand() * 6) * spread);
     lobes.push(lobe(q[0], q[1], r));
-    // The centre lobe overlaps this one by half its radius.
-    reach = Math.max(reach, Math.hypot(q[0] - cx, q[1] - cy) - 0.5 * r);
     const count = 1 + (rand() < 0.5 ? 1 : 0);
     for (let f = 0; f < count; f++) {
       const ang = Math.atan2(q[1] - cy, q[0] - cx) + jit(0.7);
@@ -228,8 +230,14 @@ export function gooPuddle(points, { spread = 1, height = 3.6, seed = 1 } = {}) {
       const at = (d, top, rr) => pt([q[0] + dir[0] * d, q[1] + dir[1] * d, top - rr]);
       fingers.push({ kind: "capsule", a: at(r * 0.4, 0.85 * height, r0), b: at(r * 0.55 + 1.2 * L, 0.75 * height, r1), r: [r0, r1] });
     }
+    // The runner: from this lobe's centre to the central one's, its top at 0.7 of height.
+    const foot = pt([q[0], q[1], 0]);
+    if (foot[0] !== centre[0] || foot[1] !== centre[1]) {
+      const ra = rad(0.5 * r), rb = rad(0.4 * cr), top = 0.7 * height;
+      runners.push({ kind: "capsule", a: pt([foot[0], foot[1], top - ra]), b: pt([centre[0], centre[1], top - rb]), r: [ra, rb] });
+    }
   }
-  return [...lobes, ...fingers, lobe(cx, cy, rad(reach))];
+  return [...lobes, ...fingers, ...runners, lobe(centre[0], centre[1], cr)];
 }
 
 const hasFrame = (node) => {
@@ -248,7 +256,9 @@ const hasFrame = (node) => {
  * drift, tapering to a 2.2–3.4 mm tip. A tongue ends early where a step fails or lands
  * more than 3 mm off the surface; one with fewer than two points is dropped.
  * `distance` is target's distance function (implicitDistance(target), partforge/geometry).
- * `target` must not use a `frame`: the distance function cannot read one.
+ * `target` must not use a `frame`: the distance function cannot read one. The result
+ * shares the caller's `target` object (the `offset` holds it, not a copy): change the
+ * target after the call and the skin changes with it.
  */
 export function gooSkin(target, distance, points, { thickness = 4, creep = 20, seed = 1 } = {}) {
   const H = "gooSkin";
@@ -358,7 +368,9 @@ export function gooWeb(top, bottom, {
     strand(b, J, E(), rj, W());
     for (const foot of legs) strand(J, foot, rj, E() * 1.5, W());
     // In rare layouts a, b and the junction are in a line: that membrane has no area, so it is left out.
-    if (rand() < membranes) { try { sheets.push(gooSheet(a, b, J, { r: sheet })); } catch { /* in a line */ } }
+    if (rand() < membranes) {
+      try { sheets.push(gooSheet(a, b, J, { r: sheet })); } catch (e) { if (!/in a line/.test(e?.message)) throw e; }
+    }
     if (rand() < membranes / 2 && legs.length === 2) sheets.push(gooSheet(legs[0], legs[1], J, { r: sheet }));
     junctions.push(J);
     used.add(i); used.add(j);

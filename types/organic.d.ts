@@ -75,9 +75,11 @@ export declare function onSurface(distance: (x: number, y: number, z: number) =>
 
 /**
  * A puddle on the ground: per point a flat rounded `cylinder` lobe (footprint radius
- * (11…17) · `spread`, `height` tall above z = 0) and one or two flat `capsule` fingers
- * pointing away from the centroid, plus a central lobe that reaches every other lobe.
- * Point heights are ignored. Cut it at z = 0 with a `halfspace`.
+ * (11…17) · `spread`, `height` tall above z = 0), one or two flat `capsule` fingers
+ * pointing away from the centroid and one flat `capsule` runner to it, plus a central
+ * lobe of a foot lobe's size on the centroid: lobes joined by necks, one piece. Point
+ * heights are ignored. The ground cut is required: half of every node is below z = 0,
+ * so use it only under an `intersect` with a `halfspace` at z = 0.
  */
 export declare function gooPuddle(points: GooPoint[], options?: { spread?: number; height?: number; seed?: number }): ImplicitNode[];
 
@@ -85,7 +87,7 @@ export declare function gooPuddle(points: GooPoint[], options?: { spread?: numbe
  * Goo on `target`'s surface near `points`: the target grown by `thickness` (default 4),
  * kept only inside a `sphere` at each point and 2–3 `tube` tongues that creep uphill along
  * the surface, `creep` mm (default 20) at most. `distance` is `implicitDistance(target)`.
- * `target` must not use a `frame`.
+ * `target` must not use a `frame`. The result shares the caller's `target` object, not a copy.
  */
 export declare function gooSkin(
   target: ImplicitNode,
