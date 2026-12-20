@@ -1044,10 +1044,12 @@ junction part way down and fork again below it:
   and the two meet at an angle, in a sharp V. At 0.6 they sweep into one shared direction
   well above the junction and out of it well below, a long smooth fork. Where a fork sits
   low or a foot is far out, the bend is reduced so the strand never dips under the ground
-  or rises over its anchor. The range stops at 0.6 because that is the largest value
+  or rises over its anchor. Where the bend is reduced a lot, the fork looks more like a V
+  than one strand splitting. The range stops at 0.6 because that is the largest value
   checked at the print grid on the slime stand.
 - `neck` is passed to every strand and tube, as `gooStrand`'s `neck`.
-- A top anchor in no kept pair gets one `gooStrand` to its nearest bottom point.
+- A top anchor in no kept pair gets one `gooStrand` to its nearest bottom point. Only
+  these direct strands take `sag`. The forked strands ignore it.
 - Each end radius is its own random draw from `ends` (× 0.85 to 1.25), and a foot's draw
   is then × 1.1. The top's and the foot's draws are separate, so a foot can be narrower
   than its top. `waist` is drawn the same way (× 0.9 to 1.4).
