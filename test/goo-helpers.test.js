@@ -505,6 +505,20 @@ describe("gooSection", () => {
     expect(d3(shut.children[0].points[0], vertical.points[0])).toBeLessThan(0.002);
   });
 
+  it("carries a tube's smooth flag onto every lobe, and refuses one that is not true or false", () => {
+    const tube = { kind: "tube", points: [[0, 0, 0], [0, 10, 0], [0, 20, 5]], r: [3, 2, 3] };
+    for (const smooth of [true, false]) {
+      const out = gooSection({ ...tube, smooth }, { shape: "ribbon" });
+      expect(out.children.map((c) => c.smooth)).toEqual([smooth, smooth, smooth]);
+      valid(out);
+      // Apart from the flag, the same lobes as without it.
+      expect(out.children.map(({ smooth: _s, ...rest }) => rest)).toEqual(gooSection(tube, { shape: "ribbon" }).children);
+    }
+    expect(gooSection(tube, { shape: "ribbon" }).children.every((c) => !("smooth" in c))).toBe(true);
+    expect(gooSection({ ...tube, smooth: true }, { flat: 0 })).toEqual({ ...tube, smooth: true });
+    expect(() => gooSection({ ...tube, smooth: 1 })).toThrow("gooSection: tube.smooth must be true or false");
+  });
+
   it("minR lowers flat until no lobe is thinner, down to the round tube", () => {
     const tube = { kind: "tube", points: [[0, 0, 0], [0, 10, 0], [0, 20, 0]], r: [4, 2, 4] };
     // Ribbon's smallest lobe is 0.6 of the radius: at r 2, flat 1 gives 1.2.

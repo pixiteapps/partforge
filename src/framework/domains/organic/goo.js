@@ -303,16 +303,19 @@ const perpendicular = (across, tan) => {
  * step at or above it. The
  * union's blend width is the shape's width for a tube whose smallest radius is 3 mm,
  * × the tube's smallest radius / 3, × `flat`, so it never swallows a lobe. The tube must
- * carry only `kind`, `points` and `r`, in part coordinates: one with `at`, `frame` or
- * `label` is refused, since the lobes could not keep them.
+ * carry only `kind`, `points`, `r` and optionally `smooth` (carried onto every lobe), in
+ * part coordinates: one with `at`, `frame` or `label` is refused, since the lobes could
+ * not keep them.
  */
 export function gooSection(tube, { shape = "oval", flat = 1, turn = 0, twist = 0, across, minR = 0, endFlat = 1 } = {}) {
   const H = "gooSection";
   if (!isNode(tube) || tube.kind !== "tube") fail(H, "tube must be a tube node");
   // The lobes are new tubes on the same points: a placement or a name on the input would be
-  // lost, so a tube carrying anything else (`at`, `frame`, `label`) is refused.
-  const extra = Object.keys(tube).find((key) => !["kind", "points", "r"].includes(key));
-  if (extra !== undefined) fail(H, `tube has \`${extra}\`; gooSection takes a tube in part coordinates with only kind, points and r (no at, frame or label)`);
+  // lost, so a tube carrying anything else (`at`, `frame`, `label`) is refused. `smooth` is
+  // carried onto every lobe.
+  const extra = Object.keys(tube).find((key) => !["kind", "points", "r", "smooth"].includes(key));
+  if (extra !== undefined) fail(H, `tube has \`${extra}\`; gooSection takes a tube in part coordinates with only kind, points, r and smooth (no at, frame or label)`);
+  if (tube.smooth !== undefined && typeof tube.smooth !== "boolean") fail(H, "tube.smooth must be true or false");
   const { points } = tube;
   if (!Array.isArray(points) || points.length < 2 || !points.every(isPoint)) {
     fail(H, `tube.points must be at least two [x, y, z] points, each coordinate ${RANGE}`);
@@ -347,7 +350,7 @@ export function gooSection(tube, { shape = "oval", flat = 1, turn = 0, twist = 0
   const at = [0];
   for (let i = 1; i < n; i++) at.push(at[i - 1] + len(sub(points[i], points[i - 1])));
   const L = at[n - 1];
-  const lobes = S.lobes.map(() => ({ kind: "tube", points: [], r: [] }));
+  const lobes = S.lobes.map(() => (tube.smooth === undefined ? { kind: "tube", points: [], r: [] } : { kind: "tube", points: [], r: [], smooth: tube.smooth }));
   for (let i = 0; i < n; i++) {
     const t = i / (n - 1), s = L > 0 ? at[i] / L : t;
     // A tangent from the neighbours; a tube that doubles back on itself there falls back
@@ -509,6 +512,17 @@ export function gooPuddle(points, { spread = 1, height = 3.6, seed = 1 } = {}) {
  *  12. Its middle point is at least 16 mm from every branch already kept.
  *  13. Every point of it is at least 5 mm from the centre line of each strand other than A
  *      and B, and outside that strand (farther from its centre line than its radius).
+ *  14. With `droop` above 0, after rules 1 to 13 pass: if the sag lowers any point below z
+ *      = 6 (rule 11's floor), there is no branch.
+ *  15. With `droop` above 0: if the sagged path comes within 5 mm of a third strand's
+ *      centre line or inside it (rule 13, on the sagged points), there is no branch.
+ * `droop` (0 to 0.3, default 0) lets branches sag: after rules 1 to 13, a third of branches
+ * (drawn) hang straight and the rest are lowered by d · sin²(π t) along the branch (t from
+ * 0 at its start to 1 at its landing), d = `droop` × chord × a draw from 0 to 1. The bump
+ * and its slope are zero at both ends, so a sagged branch still leaves and joins its
+ * strands tangent; it may run level or slightly uphill near its landing. Rules 1 to 13
+ * judge the path before the sag (rule 12 its unsagged middle); the films follow the sagged
+ * path. With `droop` 0 nothing is drawn and the output is exactly as without it.
  * The first `branches` candidates that pass are kept, so a crowded or sparse web may get
  * fewer than asked. Each acute crotch gets a `gooSheet` film of half thickness `sheet`
  * (none where its corners are in a line). Branches draw
@@ -518,7 +532,7 @@ export function gooPuddle(points, { spread = 1, height = 3.6, seed = 1 } = {}) {
  * strands, and its 0 to 2 films), one per branch, so a caller can drop a whole branch.
  */
 export function gooWeb(top, bottom, {
-  seed = 1, density = 0.75, membranes = 0.8, ends = 8, waist = 3, sag = 0.08, sheet = 1.2, neck, curl = TANGENT, branches = 0,
+  seed = 1, density = 0.75, membranes = 0.8, ends = 8, waist = 3, sag = 0.08, sheet = 1.2, neck, curl = TANGENT, branches = 0, droop = 0,
 } = {}) {
   const H = "gooWeb";
   pointList(H, "top", top); pointList(H, "bottom", bottom);
@@ -528,6 +542,7 @@ export function gooWeb(top, bottom, {
   neckOf(H, neck);
   if (!isNum(curl) || curl < CURL_MIN || curl > CURL_MAX) fail(H, `curl must be a number from ${CURL_MIN} to ${CURL_MAX}`);
   if (!Number.isInteger(branches) || branches < 0) fail(H, "branches must be a whole number ≥ 0");
+  if (!isNum(droop) || droop < 0 || droop > BRANCH_DROOP_MAX) fail(H, `droop must be a number from 0 to ${BRANCH_DROOP_MAX}`);
   const tops = top.map(pt);
   if (tops.some((p) => p[2] <= 0)) fail(H, "top points must be above the ground (z > 0)");
   for (let i = 0; i < tops.length; i++) {
@@ -608,7 +623,7 @@ export function gooWeb(top, bottom, {
   });
   // Branches draw from their own generator, after everything else is laid out, so asking
   // for them moves no strand, sheet or junction.
-  const branched = branches === 0 ? [] : webBranches(strands, branches, gooRandom(seed + BRANCH_SEED), waist, sheet);
+  const branched = branches === 0 ? [] : webBranches(strands, branches, gooRandom(seed + BRANCH_SEED), waist, sheet, droop);
   return { strands, sheets, junctions, branches: branched };
 }
 
@@ -650,6 +665,8 @@ const BRANCH_MIN_Z = 6, BRANCH_CLEAR = 5, BRANCH_APART = 16, BRANCH_PER_PAIR = 2
 // The film in each crotch reaches BRANCH_FILM of the branch's chord along the host and
 // of its points along the branch.
 const BRANCH_FILM = 0.3;
+// `droop`'s top, and the share of branches drawn to hang with no sag.
+const BRANCH_DROOP_MAX = 0.3, BRANCH_DROOP_NONE = 1 / 3;
 
 const samePoint = (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 // The length along `points` at each point.
@@ -681,7 +698,7 @@ const filmOrNone = (a, b, c, r) => {
 };
 
 // Up to `count` branches between the round web strands, each `{ tube, sheets }`.
-function webBranches(strands, count, rand, waist, sheet) {
+function webBranches(strands, count, rand, waist, sheet, droop) {
   const arcs = strands.map((s) => arcLengths(s.points));
   // Every candidate, in a fixed order (A, then B, then the point on A), each with its run
   // drawn; then a Fisher–Yates shuffle from the same generator, so the order has no ties.
@@ -734,10 +751,28 @@ function webBranches(strands, count, rand, waist, sheet) {
     if (mids.some((m) => len(sub(m, mid)) < BRANCH_APART)) continue;
     // Clear of every other strand: 5 mm from its centre line, and outside its surface.
     if (strands.some((S, s) => s !== i && s !== j && points.some((q) => polylineDistance(q, S.points) < BRANCH_CLEAR || surfaceDistance(q, S) < 0))) continue;
-    mids.push(mid);
-    perPair.set(pairKey, (perPair.get(pairKey) ?? 0) + 1);
     // A catenoid necking half way, to `w`, widening to BRANCH_END of each host's radius.
     const w = waist * (BRANCH_NECK_LO + rand() * BRANCH_NECK_SPREAD);
+    // Droop: drawn after the neck (and only when asked for, so droop 0 draws nothing and
+    // every later branch is as before). About a third of branches hang straight; the rest
+    // sag by up to droop × chord, as a bump d · sin²(πt) that is zero, with zero slope, at
+    // both ends, so the branch still leaves and joins its hosts tangent.
+    if (droop > 0) {
+      const none = rand() < BRANCH_DROOP_NONE, d = droop * chord * rand();
+      if (!none && d > 0) {
+        const sagged = points.map((q, n) => {
+          const s = Math.sin((Math.PI * n) / BRANCH_STEPS);
+          return pt([q[0], q[1], q[2] - d * s * s]);
+        });
+        // Only what would break the part: the sag pushing a point under the floor, or the
+        // sagged path running into a third strand.
+        if (sagged.some((q, n) => q[2] < points[n][2] && q[2] < BRANCH_MIN_Z)) continue;
+        if (strands.some((S, s) => s !== i && s !== j && sagged.some((q) => polylineDistance(q, S.points) < BRANCH_CLEAR || surfaceDistance(q, S) < 0))) continue;
+        points.splice(0, points.length, ...sagged);
+      }
+    }
+    mids.push(mid);
+    perPair.set(pairKey, (perPair.get(pairKey) ?? 0) + 1);
     const ea = Math.max(w, A.r[ia] * BRANCH_END), eb = Math.max(w, B.r[ib] * BRANCH_END);
     const r = points.map((_, n) => {
       const t = n / BRANCH_STEPS, end = t < 0.5 ? ea : eb;

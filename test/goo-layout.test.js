@@ -273,6 +273,62 @@ describe("gooWeb: branches", () => {
     }
   });
 
+  it("droop 0 (the default) is the old output exactly; droop is deterministic and moves nothing but branches", () => {
+    for (const seed of seeds) {
+      const off = gooWeb(bTop, bBottom, { seed, density: 1, branches: 16 });
+      expect(JSON.stringify(gooWeb(bTop, bBottom, { seed, density: 1, branches: 16, droop: 0 }))).toBe(JSON.stringify(off));
+      const a = gooWeb(bTop, bBottom, { seed, density: 1, branches: 16, droop: 0.3 });
+      expect(JSON.stringify(gooWeb(bTop, bBottom, { seed, density: 1, branches: 16, droop: 0.3 }))).toBe(JSON.stringify(a));
+      for (const key of ["strands", "sheets", "junctions"]) expect(a[key]).toEqual(off[key]);
+    }
+  });
+
+  it("a drooped branch sags only downward, by a bump that keeps both ends and their tangents; some hang straight; none sags below the floor", () => {
+    let sagged = 0, straight = 0;
+    for (const seed of seeds) {
+      const { strands, branches } = gooWeb(bTop, bBottom, { seed, density: 1, branches: 16, droop: 0.3 });
+      const flat = gooWeb(bTop, bBottom, { seed, density: 1, branches: 16 }).branches;
+      for (const { tube, sheets } of branches) {
+        // The unsagged twin: same ends (droop moves no end).
+        const twin = flat.find((b) => dist(b.tube.points[0], tube.points[0]) === 0 && dist(b.tube.points.at(-1), tube.points.at(-1)) === 0);
+        if (!twin) continue;
+        const p = twin.tube.points, q = tube.points;
+        const drops = q.map((v, n) => p[n][2] - v[2]);
+        for (let n = 0; n < q.length; n++) {
+          expect(q[n][0]).toBe(p[n][0]); expect(q[n][1]).toBe(p[n][1]);
+          expect(drops[n]).toBeGreaterThanOrEqual(0);
+          if (drops[n] > 0.001) expect(q[n][2]).toBeGreaterThanOrEqual(6);
+        }
+        expect(drops[0]).toBe(0); expect(drops[14]).toBe(0);
+        const d = Math.max(...drops);
+        if (d < 0.002) { straight++; continue; }
+        sagged++;
+        // sin²: the bump is d · sin²(πt), so its slope at each end is zero — the first and
+        // last steps drop by at most d · sin²(π/14) (+ rounding).
+        expect(drops[1]).toBeLessThanOrEqual(d * Math.sin(Math.PI / 14) ** 2 + 0.002);
+        expect(drops[13]).toBeLessThanOrEqual(d * Math.sin(Math.PI / 14) ** 2 + 0.002);
+        expect(drops[7]).toBeCloseTo(d, 2);
+        expect(d).toBeLessThanOrEqual(0.3 * dist(p[0], p[14]) + 0.002);
+        // The films follow the sagged path.
+        for (const f of sheets) expect([f.c, f.a, f.b].some((c) => q.some((v) => dist(v, c) === 0))).toBe(true);
+        // Still clear of every third strand.
+        const [i, j] = hostOf(strands, tube);
+        strands.forEach((S, s) => {
+          if (s === i || s === j) return;
+          for (const v of q) for (const w of S.points) expect(dist(v, w)).toBeGreaterThan(4);
+        });
+      }
+    }
+    expect(sagged).toBeGreaterThan(10);
+    expect(straight).toBeGreaterThan(3);
+  });
+
+  it("refuses a droop outside 0 to 0.3", () => {
+    for (const v of [-0.01, 0.31, NaN, "0.1", Infinity]) {
+      expect(() => gooWeb(top, bottom, { droop: v }), String(v)).toThrow("gooWeb: droop must be a number from 0 to 0.3");
+    }
+  });
+
   it("refuses a branches count that is not a whole number ≥ 0", () => {
     for (const v of [-1, 1.5, NaN, "2", Infinity]) {
       expect(() => gooWeb(top, bottom, { branches: v }), String(v)).toThrow("gooWeb: branches must be a whole number ≥ 0");

@@ -942,7 +942,7 @@ their own ranges. A part is millimetres across, so neither bound is near a real 
 | `gooSheet(a, b, c, { r, hole })` | A `triangle` sheet, or a `subtract` of a `triangle` and a capsule when `hole` is set. |
 | `gooDrip(at, { length, r, tip, bulb })` | Two nodes: a tapered `capsule` that hangs from `at`, and a `sphere` bulb at its foot. |
 | `gooPuddle(points, { spread, height, seed })` | An array of nodes: flat lobes on the ground, fingers and runners. |
-| `gooWeb(top, bottom, { seed, density, membranes, ends, waist, sag, sheet, neck, curl, branches })` | `{ strands, sheets, junctions, branches }`: strands from the `top` anchors to the ground that fork and join, sheets in some forks, and thin branches between neighbouring strands. |
+| `gooWeb(top, bottom, { seed, density, membranes, ends, waist, sag, sheet, neck, curl, branches, droop })` | `{ strands, sheets, junctions, branches }`: strands from the `top` anchors to the ground that fork and join, sheets in some forks, and thin branches, some sagging, between neighbouring strands. |
 | `gooSection(tube, { shape, flat, turn, twist, across, minR, endFlat })` | A `union` of two or three thinner tubes side by side: the strand redrawn with a section that is not round. |
 | `goo({ melt, crisp, k, fillet })` | The composition: `melt` in one `damped` union of width `k` (default 6), `crisp` joined to it with width `fillet` (default 2). |
 | `onSurface(distance, point, offset)` | `{ point, normal }`: `point` moved onto a surface, `offset` mm outside it, and the unit normal there. |
@@ -1069,6 +1069,8 @@ junction part way down and fork again below it:
   round `tube` that peels off one strand, tangent to it, and merges into a neighbouring
   strand lower down, tangent to that one, with a film in each acute crotch: goo pulled
   between two strands, not a straight cross-tie. See "Branches" below.
+- `droop` (0 to 0.3, default 0) lets about two thirds of the branches sag between their
+  strands, by up to `droop` × the branch's chord. See "Droop" below.
 
 ```js
 const gooWebOut = gooWeb([[-20, 0, 60], [20, 0, 60]], [[-30, 0, 0], [30, 0, 0]], { seed: 3, density: 1, membranes: 1 });
@@ -1110,9 +1112,21 @@ form as `strands`, so `gooSection` takes it. The rules are fixed, not options:
 12. Its middle point is at least 16 mm from every branch already kept.
 13. Every point of it is at least 5 mm from the centre line of each strand other than A
     and B, and outside that strand (farther from its centre line than its radius).
+14. With `droop` above 0, after rules 1 to 13 pass: if the sag lowers any point below z =
+    6 (rule 11's floor), there is no branch.
+15. With `droop` above 0: if the sagged path comes within 5 mm of a third strand's centre
+    line or inside it (rule 13, on the sagged points), there is no branch.
 
 The first `branches` candidates that pass are kept, so a crowded or sparse web can get
 fewer branches than you ask for.
+
+**Droop.** `droop` (0 to 0.3, default 0) lets branches sag: after rules 1 to 13, a third
+of branches (drawn) hang straight and the rest are lowered by d · sin²(π t) along the
+branch (t from 0 at its start to 1 at its landing), d = `droop` × chord × a draw from 0 to
+1. The bump and its slope are zero at both ends, so a sagged branch still leaves and joins
+its strands tangent; it may run level or slightly uphill near its landing. Rules 1 to 13
+judge the path before the sag (rule 12 its unsagged middle); the films follow the sagged
+path. With `droop` 0 nothing is drawn and the output is exactly as without it.
 
 - `sheets` holds a `gooSheet` film (half thickness `sheet`) in each of the two acute
   crotches, from the branch's end along its host and along the branch, 0.3 of the way.
@@ -1132,7 +1146,8 @@ gooBranched.branches[0].sheets.length;   // 2
 
 Stretched slime is rarely round across. `gooSection(tube)` takes a `tube` (from
 `gooStrand` or `gooWeb`, in part coordinates: one with `at`, `frame` or `label` is
-refused, since the lobes could not keep them) and redraws it as two or three thinner tubes side by side, on the
+refused, since the lobes could not keep them; a `smooth` flag is carried onto every
+lobe) and redraws it as two or three thinner tubes side by side, on the
 same centre line and the same radius law, joined in one plain blended `union`:
 
 - `shape` picks the section: `"oval"` (two lobes, the default), `"ribbon"` (three in a
@@ -1251,16 +1266,21 @@ ellipse, all from `gooRandom(seed)`. Read it beside this section:
   balls sunk into the pad at the anchors.
 - `crotchWeb` cuts each of `gooWeb`'s sheets down to a web in the fork, near the junction.
 - `slimeSpec` puts the strands, the contact, the puddle and the drips in `goo`'s `melt`,
-  and the webs and blobs in `crisp`, with `k` from the Gooeyness control (2 to 12,
-  default 6).
+  and the webs and blobs in `crisp`, with `k` from the Gooeyness control (3 to 12,
+  default 6). Below 3 the damped blend is too narrow to close every gap where a branch,
+  a fork's films and a strand meet, and small bubbles of air were left inside the goo.
 - Its Neck position and Curl controls pass `neck` (0.1 to 0.9) and `curl` (0 to 0.6) to
-  `gooWeb`, and its Branches control (0 to 16, default 10) passes `branches`. It drops any
+  `gooWeb`, its Branches control (0 to 16, default 10) passes `branches`, and its Droop
+  control (0 to 0.3, default 0.15) passes `droop`. It drops any
   branch with a point within 4 mm of the pad, redraws the rest with `gooSection` (an oval,
   turned at random from a generator of its own) with no radius below the part's `minR`
   floor (at the thinnest strands a branch's neck would otherwise be under two preview
   cells across), and puts them and their films in `crisp`. In `melt`, beside their hosts,
   the contact and the webs, branches under earlier, looser rules closed off small bubbles
   of air inside the goo.
+- It does not set `smooth` on its tubes. Measured on the stand, smooth strands and
+  branches made the preview build about nine times slower (32 s against 3.5 s) with no
+  difference visible at 1100 px, and added two thin-feature warnings.
 - `buildSlime(k, p)` cuts the seat (the pad grown by the clearance) and everything below
   the desk with mesh booleans, after the goo is meshed. Hard cuts in the tree left flecks
   smaller than a cell at the print grid, where the contact meets the pad at a shallow angle.

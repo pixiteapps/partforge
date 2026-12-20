@@ -92,8 +92,8 @@ export declare function gooDrip(at: GooPoint, options?: { length?: number; r?: n
  * `flat` is lowered for this tube until no lobe is thinner, to 0 when the tube is; it
  * holds on the emitted (rounded) radii. The
  * union's k is the shape's width for a tube whose smallest radius is 3 mm, × smallest
- * radius / 3 × `flat`. The tube must carry only `kind`, `points` and `r` (one with `at`,
- * `frame` or `label` is refused).
+ * radius / 3 × `flat`. The tube must carry only `kind`, `points`, `r` and optionally
+ * `smooth`, carried onto every lobe (one with `at`, `frame` or `label` is refused).
  */
 export declare function gooSection(tube: ImplicitNode, options?: {
   shape?: "oval" | "ribbon" | "ridged" | "lobed"; flat?: number; turn?: number; twist?: number;
@@ -164,6 +164,17 @@ export declare function gooPuddle(points: GooPoint[], options?: { spread?: numbe
  *  12. Its middle point is at least 16 mm from every branch already kept.
  *  13. Every point of it is at least 5 mm from the centre line of each strand other than A
  *      and B, and outside that strand (farther from its centre line than its radius).
+ *  14. With `droop` above 0, after rules 1 to 13 pass: if the sag lowers any point below z
+ *      = 6 (rule 11's floor), there is no branch.
+ *  15. With `droop` above 0: if the sagged path comes within 5 mm of a third strand's
+ *      centre line or inside it (rule 13, on the sagged points), there is no branch.
+ * `droop` (0 to 0.3, default 0) lets branches sag: after rules 1 to 13, a third of branches
+ * (drawn) hang straight and the rest are lowered by d · sin²(π t) along the branch (t from
+ * 0 at its start to 1 at its landing), d = `droop` × chord × a draw from 0 to 1. The bump
+ * and its slope are zero at both ends, so a sagged branch still leaves and joins its
+ * strands tangent; it may run level or slightly uphill near its landing. Rules 1 to 13
+ * judge the path before the sag (rule 12 its unsagged middle); the films follow the sagged
+ * path. With `droop` 0 nothing is drawn and the output is exactly as without it.
  * The first `branches` that pass are kept, so a web may get fewer than asked. Each acute
  * crotch gets a `gooSheet` film of half thickness `sheet`. Branches draw from their own generator: with `branches` 0 every other field is
  * as before, and asking for some moves no strand, sheet or junction.
@@ -173,5 +184,5 @@ export declare function gooPuddle(points: GooPoint[], options?: { spread?: numbe
  */
 export declare function gooWeb(top: GooPoint[], bottom: GooPoint[], options?: {
   seed?: number; density?: number; membranes?: number; ends?: number; waist?: number;
-  sag?: number; sheet?: number; neck?: number; curl?: number; branches?: number;
+  sag?: number; sheet?: number; neck?: number; curl?: number; branches?: number; droop?: number;
 }): { strands: ImplicitNode[]; sheets: ImplicitNode[]; junctions: GooPoint[]; branches: { tube: ImplicitNode; sheets: ImplicitNode[] }[] };
