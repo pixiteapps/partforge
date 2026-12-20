@@ -1064,7 +1064,8 @@ gooWebOut.junctions;   // [[0, 0, 39.954]]
 ### Strands that are not round: `gooSection`
 
 Stretched slime is rarely round across. `gooSection(tube)` takes a `tube` (from
-`gooStrand` or `gooWeb`) and redraws it as two or three thinner tubes side by side, on the
+`gooStrand` or `gooWeb`, in part coordinates: one with `at`, `frame` or `label` is
+refused, since the lobes could not keep them) and redraws it as two or three thinner tubes side by side, on the
 same centre line and the same radius law, joined in one plain blended `union`:
 
 - `shape` picks the section: `"oval"` (two lobes, the default), `"ribbon"` (three in a
@@ -1079,14 +1080,16 @@ same centre line and the same radius law, joined in one plain blended `union`:
   the last (`[1, 0, 0]` for a vertical strand). `turn` turns it about the strand, in
   radians, and `twist` adds `twist · (t − 0.5)` along it, with `t` the point's index
   fraction. Where `across` lies along the strand, the world axis least in line with the
-  strand stands in for it.
+  strand stands in for it. Because `across` is projected at each point, the wide
+  direction can swing round where the strand turns to run along it: pass an `across` the
+  strand never runs along.
 - By default the section keeps its full width to both ends, which suits a strand that
   melts into a sheet or a puddle. For a strand that ends in a ball, pass `endFlat` below
   1 (0.5 reads well): the offsets are then `endFlat` of their size at each end and grow
   to full from 30% to 70% of the length, so the wide section does not stick out as
   "ears" beside the ball.
-- The union's blend width is the shape's own width for a tube 3 mm thin at its neck,
-  scaled by the tube's smallest radius / 3 and by `flat`. It stays narrower than every
+- The union's blend width is the shape's own width for a tube whose smallest radius is
+  3 mm, scaled by the tube's smallest radius / 3 and by `flat`. It stays narrower than every
   lobe, so it never swallows one.
 - `minR` (mm, default 0) is the smallest lobe radius you accept. Where a lobe would be
   thinner, `flat` is lowered for that tube until none is, down to the round tube when the

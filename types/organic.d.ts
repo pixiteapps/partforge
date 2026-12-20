@@ -78,11 +78,15 @@ export declare function gooDrip(at: GooPoint, options?: { length?: number; r?: n
  * direction is `across` (default chord × +z, [1, 0, 0] for a vertical chord) made
  * perpendicular to the tangent, turned about it by `turn + twist · (t − 0.5)` radians, t
  * the index fraction; where `across` is parallel to the tangent the world axis least
- * aligned with it stands in. `endFlat` (0 to 1, default 1: no easing, full width to both
+ * aligned with it stands in; since `across` is projected at each point, the wide direction
+ * can swing round where the tube turns to run along it, so pass an `across` the tube never
+ * runs along. `endFlat` (0 to 1, default 1: no easing, full width to both
  * ends): below 1 the offsets are `endFlat` of their size at each end, eased to full from
- * 30% to 70% of the length, for a strand that ends in a ball. `minR` (mm, default 0): `flat` is lowered for this tube until no lobe is
- * thinner, to 0 when the tube is. The union's k is the shape's width for a tube 3 mm thin
- * × smallest radius / 3 × `flat`.
+ * 30% to 70% of the length, for a strand that ends in a ball. `minR` (mm, default 0):
+ * `flat` is lowered for this tube until no lobe is thinner, to 0 when the tube is. The
+ * union's k is the shape's width for a tube whose smallest radius is 3 mm, × smallest
+ * radius / 3 × `flat`. The tube must carry only `kind`, `points` and `r` (one with `at`,
+ * `frame` or `label` is refused).
  */
 export declare function gooSection(tube: ImplicitNode, options?: {
   shape?: "oval" | "ribbon" | "ridged" | "lobed"; flat?: number; turn?: number; twist?: number;

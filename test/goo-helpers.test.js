@@ -385,6 +385,9 @@ describe("gooSection", () => {
   it("refuses what is not a tube, or a bad option", () => {
     const bad = [
       [{ kind: "sphere", r: 2 }, {}, /tube must be a tube node/],
+      [{ ...strand, at: [0, 0, 50] }, {}, /tube has `at`; gooSection takes a tube in part coordinates/],
+      [{ ...strand, frame: "pad" }, {}, /tube has `frame`/],
+      [{ ...strand, label: "neck" }, {}, /tube has `label`/],
       [null, {}, /tube must be a tube node/],
       [{ kind: "tube", points: [[0, 0, 0]], r: 2 }, {}, /at least two/],
       [{ kind: "tube", points: [[0, 0, 0], [0, 0, 5]], r: [2] }, {}, /one radius per point/],
@@ -431,12 +434,14 @@ describe("gooSection", () => {
     expect(gooSection(strand)).toEqual(gooSection(strand, { shape: "oval", flat: 1 }));
   });
 
-  it("every point lies within its lobe's offset of the centre line", () => {
+  it("every point lies its lobe's offset from the centre line", () => {
     for (const [shape, { lobes }] of Object.entries(TABLE)) {
       const out = gooSection(strand, { shape, turn: 0.7, twist: -1 });
       out.children.forEach((c, j) => c.points.forEach((q, i) => {
         const reach = Math.hypot(lobes[j][0], lobes[j][1]) * strand.r[i];
         expect(d3(q, strand.points[i])).toBeLessThanOrEqual(reach + 0.002);
+        // No end easing by default and flat 1: each lobe sits its full offset out.
+        expect(d3(q, strand.points[i])).toBeGreaterThanOrEqual(reach - 0.002);
       }));
     }
   });

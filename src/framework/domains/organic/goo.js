@@ -228,7 +228,7 @@ export function onSurface(distance, point, offset = 0) {
 // The section shapes, as lobes: `u` is a lobe's offset along the section's wide direction,
 // `v` across it, both in units of the tube's radius at that point, and `s` the lobe's own
 // radius as a fraction of it. `k` is the width of the plain union that joins the lobes, in
-// mm for a tube whose thinnest radius is 3 (see gooSection for how it scales).
+// mm for a tube whose smallest radius is 3 mm (see gooSection for how it scales).
 const SECTIONS = {
   oval: { k: 2.5, lobes: [[-0.55, 0, 0.78], [0.55, 0, 0.78]] },
   ribbon: { k: 2, lobes: [[-1.05, 0, 0.6], [0, 0, 0.66], [1.05, 0, 0.6]] },
@@ -268,18 +268,27 @@ const perpendicular = (across, tan) => {
  * vertical) made perpendicular to the tangent there, then turned about the tangent by
  * `turn + twist · (t − 0.5)` radians, t the point's index fraction. Where `across` is
  * parallel to the tangent, the world axis least aligned with the tangent stands in for it.
+ * Since `across` is projected at each point, the wide direction can swing round where the
+ * tube turns to run along `across`: pass an `across` the tube never runs along.
  * `endFlat` (0 to 1, default 1) eases the offsets near the ends: below 1, they are
  * `endFlat` of their size at each end, growing (a smoothstep) to all of it from 30% to 70%
  * of the length, so a wide section does not stick out as "ears" where a strand ends in a
- * ball (0.5 reads well there). At 1 the section keeps its full width to both ends. `minR` (mm, default 0) is the smallest lobe radius:
- * where a lobe at `flat` would be thinner anywhere, `flat` is lowered for this tube until
+ * ball (0.5 reads well there). At 1 the section keeps its full width to both ends.
+ * `minR` (mm, default 0) is the smallest lobe radius: where a lobe at `flat` would be
+ * thinner anywhere, `flat` is lowered for this tube until
  * none is, down to 0 (the round tube) when the tube itself is thinner than `minR`. The
- * union's blend width is the shape's width for a tube 3 mm thin, × the tube's smallest
- * radius / 3, × `flat`, so it never swallows a lobe.
+ * union's blend width is the shape's width for a tube whose smallest radius is 3 mm,
+ * × the tube's smallest radius / 3, × `flat`, so it never swallows a lobe. The tube must
+ * carry only `kind`, `points` and `r`, in part coordinates: one with `at`, `frame` or
+ * `label` is refused, since the lobes could not keep them.
  */
 export function gooSection(tube, { shape = "oval", flat = 1, turn = 0, twist = 0, across, minR = 0, endFlat = 1 } = {}) {
   const H = "gooSection";
   if (!isNode(tube) || tube.kind !== "tube") fail(H, "tube must be a tube node");
+  // The lobes are new tubes on the same points: a placement or a name on the input would be
+  // lost, so a tube carrying anything else (`at`, `frame`, `label`) is refused.
+  const extra = Object.keys(tube).find((key) => !["kind", "points", "r"].includes(key));
+  if (extra !== undefined) fail(H, `tube has \`${extra}\`; gooSection takes a tube in part coordinates with only kind, points and r (no at, frame or label)`);
   const { points } = tube;
   if (!Array.isArray(points) || points.length < 2 || !points.every((p) => Array.isArray(p) && p.length === 3 && p.every(isNum))) {
     fail(H, "tube.points must be at least two [x, y, z] points");
@@ -352,7 +361,7 @@ const WEB_STEPS = 8;
 const GROUND_FLARE = 1.1;
 const unit = (v) => { const l = len(v); return l > 0 ? [v[0] / l, v[1] / l, v[2] / l] : null; };
 const mix = (a, b, t) => [0, 1, 2].map((d) => a[d] + (b[d] - a[d]) * t);
-const flat = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const flatDist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const pointList = (helper, name, v) => {
   if (!Array.isArray(v) || !v.every((p) => Array.isArray(p) && p.length === 3 && p.every(isNum))) {
     fail(helper, `${name} must be an array of [x, y, z] points`);
@@ -482,7 +491,7 @@ export function gooWeb(top, bottom, {
   for (const [i, j] of pairs) {
     if (rand() >= density) continue;
     const a = tops[i], b = tops[j], mid = mix(a, b, 0.5);
-    const f0 = nearest(feet, (q) => flat(q, mid)), f1 = nearest(feet, (q) => flat(q, mid), f0);
+    const f0 = nearest(feet, (q) => flatDist(q, mid)), f1 = nearest(feet, (q) => flatDist(q, mid), f0);
     const legs = f1 < 0 ? [feet[f0]] : [feet[f0], feet[f1]];
     const g = mix(legs[0], legs.at(-1), 0.5);
     const t = 0.32 + rand() * 0.3;
@@ -531,7 +540,7 @@ export function gooWeb(top, bottom, {
   }
   tops.forEach((p, i) => {
     if (used.has(i)) return;
-    const foot = feet[nearest(feet, (q) => flat(q, p))];
+    const foot = feet[nearest(feet, (q) => flatDist(q, p))];
     strand(p, foot, E(), E() * GROUND_FLARE, W());
   });
   return { strands, sheets, junctions };
