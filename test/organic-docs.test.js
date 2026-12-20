@@ -92,13 +92,13 @@ beforeAll(async () => {
 
 test("every runnable example in the guide returns the value it shows", () => {
   expect(fences("js").length).toBeGreaterThanOrEqual(7);
-  expect(scope.checked.length).toBe(89);   // every shown value; a parse change that drops one fails here
+  expect(scope.checked.length).toBe(93);   // every shown value; a parse change that drops one fails here
 });
 
 test("the import line names exactly the partforge/organic exports", () => {
-  const line = 'import { validateImplicit, ImplicitSpecError, ImplicitSizeError, IMPLICIT_NODE_KINDS, IMPLICIT_DETAIL_KINDS, cage, gooRandom, gooStrand, gooSheet, gooDrip, goo, onSurface, gooPuddle, gooWeb } from "partforge/organic";';
+  const line = 'import { validateImplicit, ImplicitSpecError, ImplicitSizeError, IMPLICIT_NODE_KINDS, IMPLICIT_DETAIL_KINDS, cage, gooRandom, gooStrand, gooSheet, gooDrip, goo, onSurface, gooPuddle, gooWeb, gooSection } from "partforge/organic";';
   expect(guide).toContain(line);
-  expect(Object.keys(organic).sort()).toEqual(["IMPLICIT_DETAIL_KINDS", "IMPLICIT_NODE_KINDS", "ImplicitSizeError", "ImplicitSpecError", "cage", "goo", "gooDrip", "gooPuddle", "gooRandom", "gooSheet", "gooStrand", "gooWeb", "onSurface", "validateImplicit"]);
+  expect(Object.keys(organic).sort()).toEqual(["IMPLICIT_DETAIL_KINDS", "IMPLICIT_NODE_KINDS", "ImplicitSizeError", "ImplicitSpecError", "cage", "goo", "gooDrip", "gooPuddle", "gooRandom", "gooSection", "gooSheet", "gooStrand", "gooWeb", "onSurface", "validateImplicit"]);
 });
 
 // A markdown table's rows → { kind: [required[], optional[]] }, from its first three columns.
@@ -313,7 +313,7 @@ test("the guide is indexed by the core guide and points at its neighbours", () =
 test("the Goo section names every helper, the reference part, and the code's rules", async () => {
   // The section with its ### subsections (section() stops at the first).
   const text = guide.slice(guide.indexOf("\n## Goo\n"), guide.indexOf("\n## A controlled surface"));
-  const helpers = ["gooRandom", "gooStrand", "gooSheet", "gooDrip", "gooPuddle", "gooWeb", "goo", "onSurface"];
+  const helpers = ["gooRandom", "gooStrand", "gooSheet", "gooDrip", "gooPuddle", "gooWeb", "gooSection", "goo", "onSurface"];
   const rows = section("Goo").split("\n").filter((l) => /^\| `/.test(l)).map((l) => /`(\w+)\(/.exec(l)[1]);
   expect(rows).toEqual(helpers);
   for (const h of helpers) expect(typeof organic[h], h).toBe("function");

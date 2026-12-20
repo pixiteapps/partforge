@@ -223,6 +223,110 @@ export function onSurface(distance, point, offset = 0) {
   return { point: p, normal: [g[0] / n, g[1] / n, g[2] / n] };
 }
 
+// --- sections: a strand that is not round ---------------------------------------
+
+// The section shapes, as lobes: `u` is a lobe's offset along the section's wide direction,
+// `v` across it, both in units of the tube's radius at that point, and `s` the lobe's own
+// radius as a fraction of it. `k` is the width of the plain union that joins the lobes, in
+// mm for a tube whose thinnest radius is 3 (see gooSection for how it scales).
+const SECTIONS = {
+  oval: { k: 2.5, lobes: [[-0.55, 0, 0.78], [0.55, 0, 0.78]] },
+  ribbon: { k: 2, lobes: [[-1.05, 0, 0.6], [0, 0, 0.66], [1.05, 0, 0.6]] },
+  ridged: { k: 1.2, lobes: [[-0.6, 0.12, 0.8], [0.62, -0.18, 0.58]] },
+  lobed: { k: 1.5, lobes: [[-0.75, -0.2, 0.62], [0.1, 0.35, 0.7], [0.85, -0.25, 0.5]] },
+};
+// The tube radius the table's `k` is written for.
+const SECTION_K_RADIUS = 3;
+// Near each end the lobes' offsets ease down to END_FLAT of their full size, so a wide
+// section does not stand out as "ears" where a strand meets a ball or a contact. The ease
+// is a smoothstep over the first and last END_EASE of the tube's length.
+const END_FLAT = 0.5, END_EASE = 0.3;
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const crossOf = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const smooth = (x) => { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t); };
+// `across` made perpendicular to the unit tangent `tan`. Where it is (nearly) parallel to
+// the tangent, the world axis least aligned with the tangent (x, then y, then z on a tie)
+// is used instead, so the result is always a unit vector.
+const perpendicular = (across, tan) => {
+  const off = sub(across, tan.map((x) => x * dot(across, tan)));
+  if (len(off) > 1e-6 * len(across)) return unit(off);
+  const axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  const axis = axes.reduce((best, a) => (Math.abs(dot(a, tan)) < Math.abs(dot(best, tan)) ? a : best));
+  return unit(sub(axis, tan.map((x) => x * dot(axis, tan))));
+};
+
+/**
+ * A strand that is not round: the `tube` (as gooStrand or gooWeb return it) redrawn as two
+ * or three thinner tubes side by side along the same centre line and radius law, in one
+ * plain blended union. `shape` picks the section: "oval", "ribbon" (three lobes in a row),
+ * "ridged" (two unequal lobes, offset) or "lobed" (three, staggered). `flat` (0 to 1) is
+ * how far the section moves from round: each lobe's offset is × `flat`, and its radius
+ * factor `s` becomes `1 + (s − 1) · flat`. At `flat` 0 the input tube itself is returned.
+ * The wide direction at each point is `across` (default: the chord first → last point
+ * crossed with +z, a horizontal line across the strand; [1, 0, 0] if the chord is
+ * vertical) made perpendicular to the tangent there, then turned about the tangent by
+ * `turn + twist · (t − 0.5)` radians, t the point's index fraction. Where `across` is
+ * parallel to the tangent, the world axis least aligned with the tangent stands in for it.
+ * Near the ends the offsets ease down (a smoothstep from 0.5 of their size at each end to
+ * all of it from 30% to 70% of the length), so the section does not stick out where the
+ * strand meets what it hangs from. `minR` (mm, default 0) is the smallest lobe radius:
+ * where a lobe at `flat` would be thinner anywhere, `flat` is lowered for this tube until
+ * none is, down to 0 (the round tube) when the tube itself is thinner than `minR`. The
+ * union's blend width is the shape's width for a tube 3 mm thin, × the tube's smallest
+ * radius / 3, × `flat`, so it never swallows a lobe.
+ */
+export function gooSection(tube, { shape = "oval", flat = 1, turn = 0, twist = 0, across, minR = 0 } = {}) {
+  const H = "gooSection";
+  if (!isNode(tube) || tube.kind !== "tube") fail(H, "tube must be a tube node");
+  const { points } = tube;
+  if (!Array.isArray(points) || points.length < 2 || !points.every((p) => Array.isArray(p) && p.length === 3 && p.every(isNum))) {
+    fail(H, "tube.points must be at least two [x, y, z] points");
+  }
+  const n = points.length;
+  const radii = Array.isArray(tube.r) ? tube.r : [tube.r];
+  if (!radii.every((r) => isNum(r) && r > 0)) fail(H, "tube.r must be a number > 0 or one per point");
+  if (Array.isArray(tube.r) && tube.r.length !== n) fail(H, `tube.r needs one radius per point (${n})`);
+  const R = Array.isArray(tube.r) ? tube.r : points.map(() => tube.r);
+  const S = Object.hasOwn(SECTIONS, shape) ? SECTIONS[shape] : fail(H, `shape must be one of ${Object.keys(SECTIONS).join(", ")}`);
+  unitRange(H, "flat", flat);
+  if (!isNum(turn)) fail(H, "turn must be a finite number");
+  if (!isNum(twist)) fail(H, "twist must be a finite number");
+  if (across !== undefined) {
+    vec3(H, "across", across);
+    if (len(across) === 0) fail(H, "across must not be [0, 0, 0]");
+  }
+  nonneg(H, "minR", minR);
+  // The thinnest point holds the smallest lobe: lower flat until that lobe is minR.
+  const rmin = Math.min(...R), smin = Math.min(...S.lobes.map((l) => l[2]));
+  const f = rmin <= minR ? 0 : Math.min(flat, (1 - minR / rmin) / (1 - smin));
+  if (f === 0) return tube;
+  const chord = sub(points[n - 1], points[0]);
+  let ref = across ?? [chord[1], -chord[0], 0];
+  if (len(ref) <= 1e-9 * Math.max(1, len(chord))) ref = [1, 0, 0];
+  // Length along the tube, for the end ease.
+  const at = [0];
+  for (let i = 1; i < n; i++) at.push(at[i - 1] + len(sub(points[i], points[i - 1])));
+  const L = at[n - 1];
+  const lobes = S.lobes.map(() => ({ kind: "tube", points: [], r: [] }));
+  for (let i = 0; i < n; i++) {
+    const t = i / (n - 1), s = L > 0 ? at[i] / L : t;
+    // A tangent from the neighbours; a tube that doubles back on itself there falls back
+    // to the chord, or +z.
+    const tan = unit(sub(points[Math.min(n - 1, i + 1)], points[Math.max(0, i - 1)])) ?? unit(chord) ?? [0, 0, 1];
+    const u0 = perpendicular(ref, tan), v0 = crossOf(tan, u0);
+    const a = turn + twist * (t - 0.5), c = Math.cos(a), sn = Math.sin(a);
+    const u = [0, 1, 2].map((d) => u0[d] * c + v0[d] * sn), v = [0, 1, 2].map((d) => v0[d] * c - u0[d] * sn);
+    const ease = END_FLAT + (1 - END_FLAT) * smooth(Math.min(s, 1 - s) / END_EASE);
+    const reach = f * ease * R[i];
+    S.lobes.forEach(([lu, lv, ls], j) => {
+      lobes[j].points.push(pt([0, 1, 2].map((d) => points[i][d] + (u[d] * lu + v[d] * lv) * reach)));
+      lobes[j].r.push(rad((1 + (ls - 1) * f) * R[i]));
+    });
+  }
+  const k = Math.round(S.k * f * (rmin / SECTION_K_RADIUS) * 100) / 100;
+  return { kind: "union", k, children: lobes };
+}
+
 // --- layouts: whole goo bodies laid out from a few points -----------------------
 
 // `curl`'s default and range. `curl` is how far, as a fraction of each half's span, a web

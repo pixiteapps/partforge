@@ -12,7 +12,7 @@ with `k.cage` and smooth it into a solid with `k.subdiv`. See "A controlled surf
 the subdivision cage" near the end of this guide for that, and for when to use which.
 
 ```js
-import { validateImplicit, ImplicitSpecError, ImplicitSizeError, IMPLICIT_NODE_KINDS, IMPLICIT_DETAIL_KINDS, cage, gooRandom, gooStrand, gooSheet, gooDrip, goo, onSurface, gooPuddle, gooWeb } from "partforge/organic";
+import { validateImplicit, ImplicitSpecError, ImplicitSizeError, IMPLICIT_NODE_KINDS, IMPLICIT_DETAIL_KINDS, cage, gooRandom, gooStrand, gooSheet, gooDrip, goo, onSurface, gooPuddle, gooWeb, gooSection } from "partforge/organic";
 ```
 
 The ops themselves stay on the kernel: **`k.implicit(spec)`** builds the solid and
@@ -935,6 +935,7 @@ only randomness is a `seed`. They round every point to 0.001 mm and every radius
 | `gooDrip(at, { length, r, tip, bulb })` | Two nodes: a tapered `capsule` that hangs from `at`, and a `sphere` bulb at its foot. |
 | `gooPuddle(points, { spread, height, seed })` | An array of nodes: flat lobes on the ground, fingers and runners. |
 | `gooWeb(top, bottom, { seed, density, membranes, ends, waist, sag, sheet, neck, curl })` | `{ strands, sheets, junctions }`: strands from the `top` anchors to the ground that fork and join, and sheets in some forks. |
+| `gooSection(tube, { shape, flat, turn, twist, across, minR })` | A `union` of two or three thinner tubes side by side: the strand redrawn with a section that is not round. |
 | `goo({ melt, crisp, k, fillet })` | The composition: `melt` in one `damped` union of width `k` (default 6), `crisp` joined to it with width `fillet` (default 2). |
 | `onSurface(distance, point, offset)` | `{ point, normal }`: `point` moved onto a surface, `offset` mm outside it, and the unit normal there. |
 
@@ -1059,6 +1060,49 @@ const gooWebOut = gooWeb([[-20, 0, 60], [20, 0, 60]], [[-30, 0, 0], [30, 0, 0]],
 Object.keys(gooWebOut);   // ["strands", "sheets", "junctions"]
 gooWebOut.junctions;   // [[0, 0, 39.954]]
 ```
+
+### Strands that are not round: `gooSection`
+
+Stretched slime is rarely round across. `gooSection(tube)` takes a `tube` (from
+`gooStrand` or `gooWeb`) and redraws it as two or three thinner tubes side by side, on the
+same centre line and the same radius law, joined in one plain blended `union`:
+
+- `shape` picks the section: `"oval"` (two lobes, the default), `"ribbon"` (three in a
+  row), `"ridged"` (two unequal lobes, offset) or `"lobed"` (three, staggered). Each
+  lobe's offset from the centre line and its radius are fractions of the tube's radius at
+  each point, so the section necks with the strand.
+- `flat` (0 to 1, default 1) is how far the section moves from round. The lobe offsets
+  are multiplied by `flat`, and a lobe's radius factor `s` becomes `1 + (s − 1) · flat`.
+  At 0 you get the input tube back, the same object.
+- The section's wide direction is `across` made perpendicular to the strand at each
+  point. The default `across` is horizontal, square to the line from the first point to
+  the last (`[1, 0, 0]` for a vertical strand). `turn` turns it about the strand, in
+  radians, and `twist` adds `twist · (t − 0.5)` along it, with `t` the point's index
+  fraction. Where `across` lies along the strand, the world axis least in line with the
+  strand stands in for it.
+- Near each end the offsets ease down to half their size (full from 30% to 70% of the
+  length), so a wide section does not stick out where the strand meets what it hangs
+  from.
+- The union's blend width is the shape's own width for a tube 3 mm thin at its neck,
+  scaled by the tube's smallest radius / 3 and by `flat`. It stays narrower than every
+  lobe, so it never swallows one.
+- `minR` (mm, default 0) is the smallest lobe radius you accept. Where a lobe would be
+  thinner, `flat` is lowered for that tube until none is, down to the round tube when the
+  tube itself is thinner than `minR`. The slime stand passes the larger of its preview
+  cell and an eighth of the gooeyness, so a lobe is never under two preview cells thick
+  and the `goo` blend does not swallow it.
+
+```js
+const gooRound = gooStrand([0, 0, 80], [0, 0, 0], { sag: 0, steps: 4 });
+const gooRibbon = gooSection(gooRound, { shape: "ribbon" });
+gooRibbon.children.length;   // 3
+gooRibbon.k;   // 2.1
+gooRibbon.children[0].r;   // [4.8, 2.09, 1.89, 2.73, 4.8]
+gooSection(gooRound, { flat: 0 }) === gooRound;   // true
+```
+
+The section is plain data, so `goo` melts it like any strand: put it in `melt` in place
+of the round tube.
 
 ### Putting it together: `goo` and the rules
 

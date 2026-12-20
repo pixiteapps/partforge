@@ -69,6 +69,25 @@ export declare function gooSheet(a: GooPoint, b: GooPoint, c: GooPoint, options?
 /** A tapered `capsule` hanging `length` from 2 mm above `at`, and a `sphere` bulb at its foot, never below z = max(`bulb`, `tip`). */
 export declare function gooDrip(at: GooPoint, options?: { length?: number; r?: number; tip?: number; bulb?: number }): [ImplicitNode, ImplicitNode];
 
+/**
+ * A strand that is not round: `tube` (as gooStrand or gooWeb return it) redrawn as two or
+ * three thinner tubes side by side along the same centre line and radius law, in one plain
+ * blended union. `shape` (default "oval"): "oval", "ribbon", "ridged" or "lobed". `flat`
+ * (0 to 1, default 1) is how far the section moves from round: lobe offsets × `flat`, lobe
+ * radius factor `1 + (s − 1) · flat`; at 0 the input tube itself is returned. The wide
+ * direction is `across` (default chord × +z, [1, 0, 0] for a vertical chord) made
+ * perpendicular to the tangent, turned about it by `turn + twist · (t − 0.5)` radians, t
+ * the index fraction; where `across` is parallel to the tangent the world axis least
+ * aligned with it stands in. The offsets ease to half at each end (full from 30% to 70% of
+ * the length). `minR` (mm, default 0): `flat` is lowered for this tube until no lobe is
+ * thinner, to 0 when the tube is. The union's k is the shape's width for a tube 3 mm thin
+ * × smallest radius / 3 × `flat`.
+ */
+export declare function gooSection(tube: ImplicitNode, options?: {
+  shape?: "oval" | "ribbon" | "ridged" | "lobed"; flat?: number; turn?: number; twist?: number;
+  across?: GooPoint; minR?: number;
+}): ImplicitNode;
+
 /** `melt` in one damped union of width `k` (default 6); `crisp` joined to it with width `fillet` (default 2), not damped. */
 export declare function goo(options: { melt: ImplicitNode[]; crisp?: ImplicitNode[]; k?: number; fillet?: number }): ImplicitNode;
 

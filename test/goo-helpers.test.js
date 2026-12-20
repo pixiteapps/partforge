@@ -3,9 +3,10 @@
 // generator, and onSurface, which takes its distance function from the caller.
 import { beforeAll, describe, it, expect } from "vitest";
 import Module from "manifold-3d";
-import { gooRandom, gooStrand, gooSheet, gooDrip, goo, onSurface, validateImplicit } from "../src/framework/domains/organic/index.js";
+import { gooRandom, gooStrand, gooSheet, gooDrip, goo, onSurface, gooSection, validateImplicit } from "../src/framework/domains/organic/index.js";
 import { implicitDistance } from "../src/framework/geometry/polygon.js";
 import { createManifoldKernel } from "../src/framework/geometry/manifold-backend.js";
+import { meshShells } from "./helpers/mesh-topology.js";
 
 const valid = (root) => expect(() => validateImplicit({ root })).not.toThrow();
 
@@ -366,6 +367,140 @@ it("the helpers are pure: every call returns new arrays", () => {
   expect(gooStrand(a, b).points[0]).toEqual([0, 0, 50]);
 });
 
+describe("gooSection", () => {
+  // The lobe tables, as the JSDoc and the guide state them: [u, v, s] per lobe, and the
+  // union's k for a tube 3 mm thin.
+  const TABLE = {
+    oval: { k: 2.5, lobes: [[-0.55, 0, 0.78], [0.55, 0, 0.78]] },
+    ribbon: { k: 2, lobes: [[-1.05, 0, 0.6], [0, 0, 0.66], [1.05, 0, 0.6]] },
+    ridged: { k: 1.2, lobes: [[-0.6, 0.12, 0.8], [0.62, -0.18, 0.58]] },
+    lobed: { k: 1.5, lobes: [[-0.75, -0.2, 0.62], [0.1, 0.35, 0.7], [0.85, -0.25, 0.5]] },
+  };
+  const strand = gooStrand([-30, 5, 70], [25, -10, 0]);
+  const vertical = gooStrand([0, 0, 80], [0, 0, 0], { sag: 0 });
+  const d3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  const dir = (a, b) => { const l = d3(a, b); return [0, 1, 2].map((i) => (b[i] - a[i]) / l); };
+  const angle = (a, b) => Math.acos(Math.min(1, Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2])));
+
+  it("refuses what is not a tube, or a bad option", () => {
+    const bad = [
+      [{ kind: "sphere", r: 2 }, {}, /tube must be a tube node/],
+      [null, {}, /tube must be a tube node/],
+      [{ kind: "tube", points: [[0, 0, 0]], r: 2 }, {}, /at least two/],
+      [{ kind: "tube", points: [[0, 0, 0], [0, 0, 5]], r: [2] }, {}, /one radius per point/],
+      [{ kind: "tube", points: [[0, 0, 0], [0, 0, 5]], r: [2, -1] }, {}, /tube.r must be/],
+      [{ kind: "tube", points: [[0, 0, 0], [0, 0, 5]], r: 0 }, {}, /tube.r must be/],
+      [strand, { shape: "star" }, /shape must be one of oval, ribbon, ridged, lobed/],
+      [strand, { flat: 1.5 }, /flat must be a number from 0 to 1/],
+      [strand, { flat: -0.1 }, /flat must be a number from 0 to 1/],
+      [strand, { turn: NaN }, /turn must be a finite number/],
+      [strand, { twist: Infinity }, /twist must be a finite number/],
+      [strand, { across: [1, 0] }, /across must be three finite numbers/],
+      [strand, { across: [0, 0, 0] }, /across must not be \[0, 0, 0\]/],
+      [strand, { minR: -1 }, /minR must be a number ≥ 0/],
+    ];
+    for (const [tube, opts, re] of bad) expect(() => gooSection(tube, opts)).toThrow(re);
+    expect(() => gooSection(strand, { shape: "star" })).toThrow(/^gooSection: /);
+  });
+
+  it("flat 0 returns the tube itself", () => {
+    expect(gooSection(strand, { flat: 0 })).toBe(strand);
+    expect(gooSection(strand, { shape: "ribbon", flat: 0, turn: 1, twist: 1 })).toBe(strand);
+  });
+
+  it("a plain union of one tube per lobe, on the tube's points, with the scaled radii and k", () => {
+    const rmin = Math.min(...strand.r);
+    for (const [shape, { k, lobes }] of Object.entries(TABLE)) {
+      for (const flat of [1, 0.5]) {
+        const out = gooSection(strand, { shape, flat });
+        expect(out.kind).toBe("union");
+        expect(out.damped).toBeUndefined();
+        expect(out.children.length, shape).toBe(lobes.length);
+        expect(out.k).toBe(Math.round(k * flat * (rmin / 3) * 100) / 100);
+        out.children.forEach((c, j) => {
+          expect(c.kind).toBe("tube");
+          expect(c.points.length).toBe(strand.points.length);
+          c.r.forEach((r, i) => expect(r).toBe(Math.max(0.01, Math.round((1 + (lobes[j][2] - 1) * flat) * strand.r[i] * 100) / 100)));
+        });
+        valid(out);
+      }
+    }
+    // The default shape is the oval, at flat 1.
+    expect(gooSection(strand)).toEqual(gooSection(strand, { shape: "oval", flat: 1 }));
+  });
+
+  it("every point lies within its lobe's offset of the centre line", () => {
+    for (const [shape, { lobes }] of Object.entries(TABLE)) {
+      const out = gooSection(strand, { shape, turn: 0.7, twist: -1 });
+      out.children.forEach((c, j) => c.points.forEach((q, i) => {
+        const reach = Math.hypot(lobes[j][0], lobes[j][1]) * strand.r[i];
+        expect(d3(q, strand.points[i])).toBeLessThanOrEqual(reach + 0.002);
+      }));
+    }
+  });
+
+  it("is deterministic, with coordinates rounded to 1e-3 mm and radii to 1e-2 mm", () => {
+    const opts = { shape: "lobed", turn: 1.3, twist: 0.9 };
+    expect(JSON.stringify(gooSection(strand, opts))).toBe(JSON.stringify(gooSection(strand, opts)));
+    for (const c of gooSection(strand, opts).children) {
+      for (const q of c.points) for (const v of q) expect(Math.round(v * 1000) / 1000).toBe(v);
+      for (const r of c.r) expect(Math.round(r * 100) / 100).toBe(r);
+    }
+  });
+
+  it("the wide direction starts horizontal, across the chord; turn and twist rotate it about the tangent", () => {
+    // A straight tube along y: the default wide direction is chord × z, along ±x.
+    const tube = { kind: "tube", points: Array.from({ length: 11 }, (_, i) => [0, i * 8, 20]), r: 3 };
+    const wide = (out, i) => dir(out.children[0].points[i], out.children[2].points[i]);
+    const plain = gooSection(tube, { shape: "ribbon" });
+    expect(angle(wide(plain, 5), [1, 0, 0])).toBeCloseTo(0, 3);
+    const turned = gooSection(tube, { shape: "ribbon", turn: Math.PI / 2 });
+    expect(angle(wide(turned, 5), [0, 0, 1])).toBeCloseTo(0, 3);
+    const twisted = gooSection(tube, { shape: "ribbon", twist: 1 });
+    expect(angle(wide(twisted, 0), wide(twisted, 10))).toBeCloseTo(1, 2);
+    expect(angle(wide(twisted, 5), [1, 0, 0])).toBeCloseTo(0, 3);   // t = 0.5: no twist there
+    // `across` sets the starting direction.
+    expect(angle(wide(gooSection(tube, { shape: "ribbon", across: [0, 1, 1] }), 5), [0, 0, 1])).toBeCloseTo(0, 3);
+  });
+
+  it("a vertical tube, and an `across` along the tangent, give finite points", () => {
+    const finite = (out) => out.children.every((c) => c.points.every((q) => q.every(Number.isFinite)));
+    const v = gooSection(vertical, { shape: "ribbon" });
+    expect(finite(v)).toBe(true);
+    // A vertical chord has no horizontal perpendicular: the wide direction is x.
+    expect(angle(dir(v.children[0].points[12], v.children[2].points[12]), [1, 0, 0])).toBeCloseTo(0, 3);
+    // across along the tube: the axis least aligned with the tangent (y, before z) stands in.
+    const tube = { kind: "tube", points: [[0, 0, 0], [10, 0, 0], [20, 0, 0]], r: 2 };
+    const p = gooSection(tube, { shape: "ribbon", across: [1, 0, 0] });
+    expect(finite(p)).toBe(true);
+    expect(angle(dir(p.children[0].points[1], p.children[2].points[1]), [0, 1, 0])).toBeCloseTo(0, 3);
+    valid(p);
+  });
+
+  it("eases the offsets to half at each end, full from 30% to 70% of the length", () => {
+    const out = gooSection(vertical, { shape: "ribbon" });
+    const ratio = (i) => d3(out.children[0].points[i], vertical.points[i]) / (1.05 * vertical.r[i]);
+    expect(ratio(0)).toBeCloseTo(0.5, 2);
+    expect(ratio(24)).toBeCloseTo(0.5, 2);
+    for (let i = 8; i <= 16; i++) expect(ratio(i)).toBeCloseTo(1, 2);   // t from 1/3 to 2/3
+    expect(ratio(3)).toBeGreaterThan(0.5);
+    expect(ratio(3)).toBeLessThan(1);
+  });
+
+  it("minR lowers flat until no lobe is thinner, down to the round tube", () => {
+    const tube = { kind: "tube", points: [[0, 0, 0], [0, 10, 0], [0, 20, 0]], r: [4, 2, 4] };
+    // Ribbon's smallest lobe is 0.6 of the radius: at r 2, flat 1 gives 1.2.
+    const free = gooSection(tube, { shape: "ribbon" });
+    expect(Math.min(...free.children.flatMap((c) => c.r))).toBe(1.2);
+    const held = gooSection(tube, { shape: "ribbon", minR: 1.5 });
+    expect(Math.min(...held.children.flatMap((c) => c.r))).toBeGreaterThanOrEqual(1.5 - 0.005);
+    expect(held.k).toBeCloseTo(2 * 0.625 * 2 / 3, 2);   // flat (1 − 1.5/2) / (1 − 0.6) = 0.625
+    expect(gooSection(tube, { shape: "ribbon", minR: 1.5, flat: 0.3 })).toEqual(gooSection(tube, { shape: "ribbon", flat: 0.3 }));
+    expect(gooSection(tube, { shape: "ribbon", minR: 2 })).toBe(tube);
+    expect(gooSection(tube, { shape: "ribbon", minR: 3 })).toBe(tube);
+  });
+});
+
 describe("geometry", () => {
   let k;
   beforeAll(async () => {
@@ -395,5 +530,15 @@ describe("geometry", () => {
     const s = k.implicit({ preview: 0.5, root });
     expect(s.volume()).toBeGreaterThan(0);
     expect(s.genus()).toBe(0);
+  });
+  it("gooSection: every shape builds as one body between two balls", () => {
+    for (const shape of ["oval", "ribbon", "ridged", "lobed"]) {
+      const strandIn = gooSection(gooStrand([0, 0, 60], [0, 0, 10], { sag: 0 }), { shape, twist: 1 });
+      const root = goo({ melt: [{ kind: "sphere", r: 10, at: [0, 0, 68] }, { kind: "sphere", r: 10, at: [0, 0, 2] }, strandIn] });
+      const s = k.implicit({ preview: 0.5, root });
+      expect(s.genus(), shape).toBe(0);
+      const mesh = s.toMesh();
+      expect(meshShells(mesh.positions, mesh.indices).length, shape).toBe(1);
+    }
   });
 });

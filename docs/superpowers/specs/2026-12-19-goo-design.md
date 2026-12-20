@@ -194,6 +194,7 @@ may adjust shapes, not the count.
 | `gooDrip(at, { length, r })` | A hanging taper with a bulb. |
 | ~~`gooSkin(target, distance, points, { thickness, creep, seed })`~~ | 2026-12-19: withdrawn before release, because the reference part's contacts (`contactNode`) replaced it. |
 | `gooWeb(top, bottom, { seed, density, membranes, neck, curl })` | The branching web: pairs of top anchors meet at a junction part-way down, legs run on to the ground, membranes fill some of the triangles. Built from the helpers above. `neck` goes to every strand; `curl` (0 to 0.6, default 0.35) is the most strands bend into a fork, from a sharp V at 0 to a long smooth fork at 0.6, reduced where a strand would otherwise dip under the ground or rise over its anchor. |
+| `gooSection(tube, { shape, flat, turn, twist, across, minR })` | 2026-12-20: added at the owner's request. A strand redrawn with a section that is not round: two or three thinner tubes side by side (oval, ribbon, ridged, lobed) on the same centre line and radius law, in one plain blended union. `flat` (0 to 1) moves it from round, `turn` and `twist` turn it about the strand, the offsets ease to half at the ends, and `minR` lowers `flat` on a tube too thin to hold its lobes. |
 | `goo({ melt, crisp, k, fillet })` | The composition: `melt` nodes in one `damped` union of width `k`; `crisp` nodes (sheets, balls) joined to it with the narrow width `fillet`. |
 | `onSurface(distance, point, offset)` | The point moved onto the surface whose distance function is `distance`, `offset` mm outside it, and the surface normal there. |
 
@@ -282,8 +283,9 @@ These are the author's, not the owner's. Each is cheap to change before the plan
 - The field name `damped`, and that the default stays the summed blend.
 - The sheet node is a general `triangle`, not a goo-specific `membrane`.
 - Helpers live in `partforge/organic`, not a new domain.
-- Seven helpers (eight before `gooSkin` was withdrawn, 2026-12-19), with the web layout
-  in the library, not in the part.
+- Eight helpers: seven after `gooSkin` was withdrawn (2026-12-19), then `gooSection` added
+  at the owner's request (2026-12-20), with the web layout in the library, not in the
+  part.
 - `onSurface` takes a distance function from the caller.
 - Default membranes are 2.4 mm thick so a 1.2 mm preview lints clean.
 - Imported meshes as the held object are out of this release.
