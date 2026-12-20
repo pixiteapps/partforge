@@ -1,7 +1,8 @@
 // A slime stand: a gamepad held about 80 mm above the desk on strands of stretched goo.
-// The goo helpers' reference part (partforge/organic): thick goo gripping the underside
-// of the controller, strands that fork and neck down as they fall, thin webs stretched
-// in the forks, drips with a bulb at the tip, and a lobed puddle on the desk.
+// The goo helpers' reference part (partforge/organic): a thick cradle of goo holding the
+// lower half of the controller, fat tongues creeping up over its edges, strands that fork
+// and neck down as they fall, thin webs stretched in the forks, drips with a bulb at the
+// tip, and a lobed puddle on the desk.
 //
 // How it fits together:
 // - The gamepad is a stand-in: an implicit union of four capsules written in part
@@ -9,13 +10,16 @@
 // - Top anchors sit on the pad's underside and grips (`onSurface` from points below
 //   it); bottom points lie on a jittered ellipse about as wide as the pad. Both come
 //   from `gooRandom(seed)`, so the whole layout is a pure function of the parameters.
+// - The grip is a cradle (the pad grown by the grip thickness, below a plane through the
+//   pad's sides) and `gooSkin`'s lobes and tongues on its rim. It is bulk, not a film on
+//   the pad, so the seat cut goes through millimetres of goo everywhere.
 // - `gooWeb` runs strands from the anchors to the ground, `gooPuddle` pools them,
-//   `gooSkin` grips the pad, `gooDrip`s hang from the grip where the web is thinnest.
-//   gooWeb's membranes are cut down to webs in the forks (`crotchWeb`). Everything that
-//   should melt together goes in one damped blend (`goo`'s melt); the webs and the blobs
-//   keep their own shape with a tight fillet (`crisp`).
-// - The root carves the seat (the pad grown by the clearance) and cuts the base flat at
-//   z = 0, both hard: a sharp cut inside a blend gives a ragged rim.
+//   `gooDrip`s hang from the cradle where the web is thinnest. gooWeb's membranes are cut
+//   down to webs in the forks (`crotchWeb`). The strands, puddle and drips melt together
+//   in one damped blend (`goo`), held near its own pieces so it lifts no free specks; the
+//   webs, the blobs and the grip join it with a tight fillet.
+// - `buildSlime` cuts the seat (the pad grown by the clearance) and everything below the
+//   desk away with mesh booleans, after the goo is meshed: both cuts are hard and exact.
 import { implicitDistance } from "partforge/geometry";
 import { gooRandom, gooSheet, gooWeb, gooPuddle, gooSkin, gooDrip, goo, onSurface } from "partforge/organic";
 
@@ -67,18 +71,32 @@ function crotchWeb(sheet, reachA, reachB, notch) {
   return out;
 }
 
+// The cradle: the pad grown by the grip thickness, kept below a plane through the pad
+// that tilts with the grips (pad-local z = RIM_Z + RIM_SLOPE·y), so the goo holds the
+// whole lower half of the controller in one thick piece. The plane crosses the pad's
+// sides just above their widest, so the goo wraps the lower edges, and its rim (rounded
+// by the intersect's blend) is a lip of the full grip thickness.
+const RIM_Z = 2, RIM_SLOPE = 0.15;
+const dirWorld = ([x, y, z]) => [x, y * ST - z * CT, y * CT + z * ST];
+function rimHalfspace() {
+  const len = Math.hypot(RIM_SLOPE, 1);
+  const n = dirWorld([0, -RIM_SLOPE / len, 1 / len]);
+  const at = toWorld([0, 0, RIM_Z]);
+  return { kind: "halfspace", normal: r3(n), offset: r3([n[0] * at[0] + n[1] * at[1] + n[2] * at[2]])[0] };
+}
+// Where the rim lifts into lobes and tongues creep up over the edge onto the face:
+// pad-local points on the sides, at the rim's height.
+const RIM_SPOTS = [[-30, 26, 2], [30, 25, 2], [-62, -68, -6], [62, -68, -6]];
+
 /**
  * The layout at `p`: anchors, feet, and the goo's nodes. Pure: it reads only `p` and the
  * pad node, a module constant that names no frame.
  */
 export function layout(p) {
   const rand = gooRandom(p.seed), jit = (a) => (rand() - 0.5) * 2 * a;
-  // Each spot lands on the pad's surface. The strands start there and the grip's patches
-  // are centred there; the seat carve trims both, so a patch shows as a dome of goo
-  // rather than a ball.
+  // Each spot lands on the pad's surface, inside the cradle: the strands start there.
   const spots = TOP_SPOTS.map(([x, y, z]) => toWorld([x + jit(3), y + jit(3), z]));
   const top = spots.map((q) => r3(onSurface(PAD_DISTANCE, q, 0).point));
-  const grip = top;
   const bottom = [];
   const FEET = 7;
   for (let i = 0; i < FEET; i++) {
@@ -89,28 +107,42 @@ export function layout(p) {
     seed: p.seed, density: p.web, membranes: p.membranes, ends: p.ends, waist: p.waist, sheet: p.membrane / 2,
   });
   const puddle = gooPuddle(bottom, { spread: p.puddle, seed: p.seed + 1 });
-  const skin = gooSkin(PAD, PAD_DISTANCE, grip, { thickness: p.skin, seed: p.seed + 2 });
   const sheets = web.sheets.flatMap((sh) => crotchWeb(sh, 0.5 + rand() * 0.25, 0.5 + rand() * 0.25, 0.3 + rand() * 0.2));
 
-  // Drips hang from the goo on the pad, never from the bare pad (a drip there would be its
-  // own piece once the seat is carved): from points along the grip's tongues that face
-  // down, the ones farthest (on the ground plan) from every strand, at least 12 mm apart.
-  // Each feature draws from its own generator, so changing one control moves only it.
+  // The grip: the cradle, and gooSkin's lobes and tongues on its rim, 0.6 of the grip
+  // thickness tall, creeping up over the pad's edges onto its face.
+  const rimRand = gooRandom(p.seed + 2), rj = (a) => (rimRand() - 0.5) * 2 * a;
+  const rim = RIM_SPOTS.map(([x, y, z]) => r3(onSurface(PAD_DISTANCE, toWorld([x + rj(6), y + rj(3), z]), 0).point));
+  const skin = gooSkin(PAD, PAD_DISTANCE, rim, { thickness: p.skin * 0.6, creep: 34, seed: p.seed + 2 });
+  const cradle = {
+    kind: "intersect", k: 3, children: [{ kind: "offset", d: p.skin, child: PAD }, rimHalfspace()],
+  };
+  const grip = { kind: "union", k: 2, children: [cradle, skin] };
+
+  // Drips hang from the cradle's underside, from the spots farthest (on the ground plan)
+  // from every strand, at least 12 mm apart. Each feature draws from its own generator,
+  // so changing one control moves only it.
   const dripRand = gooRandom(p.seed + 3);
   const strandPoints = web.strands.flatMap((s) => s.points);
   const clear = (q) => Math.min(...strandPoints.map((t) => Math.hypot(t[0] - q[0], t[1] - q[1])));
-  const tongues = skin.children[1].children.filter((n) => n.kind === "tube");
-  const spotsDown = tongues.flatMap((t) => t.points.slice(1))
-    .map((q) => onSurface(PAD_DISTANCE, q, 1))
-    .filter((o) => o.normal[2] < -0.5)
+  const under = [];
+  for (let x = -60; x <= 60; x += 10) for (let y = -50; y <= 20; y += 10) under.push(toWorld([x, y, -40]));
+  const spotsDown = under
+    .map((q) => onSurface(PAD_DISTANCE, q, p.skin - 1.5))
+    .filter((o) => o.normal[2] < -0.5 && Math.abs(PAD_DISTANCE(...o.point) - (p.skin - 1.5)) < 0.5)
     .map((o) => ({ q: r3(o.point), c: clear(o.point) }))
-    .sort((u, v) => v.c - u.c || u.q[0] - v.q[0]);
+    .sort((u, v) => v.c - u.c || u.q[0] - v.q[0] || u.q[1] - v.q[1]);
   const hung = [];
   for (const s of spotsDown) {
     if (hung.length >= Math.round(p.drips)) break;
     if (hung.every((h) => Math.hypot(h[0] - s.q[0], h[1] - s.q[1]) >= 12)) hung.push(s.q);
   }
-  const drips = hung.flatMap((q) => gooDrip(q, { length: 14 + dripRand() * 30, bulb: 2.7 + dripRand() * 0.9 }));
+  // A drip stops with its bulb at least 1.5 mm above the desk: one resting on it would
+  // touch the base cut at a single point.
+  const drips = hung.flatMap((q) => {
+    const length = 14 + dripRand() * 30, bulb = 2.7 + dripRand() * 0.9;
+    return gooDrip(q, { length: Math.min(length, q[2] + 2 - bulb - 1.5), bulb });
+  });
 
   // Blobs: balls of r 9 centred 3 mm up, so the base cut leaves most of each standing on
   // the puddle, beside a foot.
@@ -120,27 +152,47 @@ export function layout(p) {
     const b = bottom[(i * 3 + 2) % bottom.length];
     balls.push({ kind: "sphere", r: 9, at: r3([b[0] * 0.9 + bj(4), b[1] * 0.9 + bj(4), 3]) });
   }
-  return { top, bottom, web, sheets, puddle, skin, drips, balls };
+  return { top, bottom, web, sheets, puddle, grip, drips, balls };
 }
 
-/** The slime's k.implicit spec at `p`. */
+/**
+ * The slime's k.implicit spec at `p`: the goo before the seat and the base are cut.
+ */
 export function slimeSpec(p) {
   const L = layout(p);
-  const body = goo({
-    melt: [...L.web.strands, ...L.puddle, L.skin, ...L.drips],
-    crisp: [...L.sheets, ...L.balls],
-    k: p.gooeyness, fillet: 2,
-  });
+  // The grip stays out of the wide melt: a wide blend spreads a film of goo over the pad
+  // past the grip's rim.
+  //
+  // The melt is held within GUARD of its own pieces (a hard-edged bound, blended by 1 mm):
+  // where several strands pass a little apart, the damped blend can lift a free-floating
+  // speck of goo between them, and the guard is what removes it.
+  const meltNodes = [...L.web.strands, ...L.puddle, ...L.drips];
+  const GUARD = 0.4 * p.gooeyness;
+  const melt = {
+    kind: "intersect", k: 1,
+    children: [goo({ melt: meltNodes, k: p.gooeyness }), { kind: "offset", d: GUARD, child: { kind: "union", children: meltNodes } }],
+  };
   return {
-    root: {
-      kind: "intersect", children: [
-        { kind: "subtract", children: [body, p.clearance > 0 ? { kind: "offset", d: p.clearance, child: PAD } : PAD] },
-        { kind: "halfspace", normal: [0, 0, -1], offset: 0 },
-      ],
-    },
+    root: { kind: "union", k: 2, children: [melt, ...L.sheets, ...L.balls, L.grip] },
     preview: 1.2,
     resolution: 0.6,
   };
+}
+
+/** The seat: the pad grown by the clearance, as a k.implicit spec. */
+export function seatSpec(p) {
+  return { root: p.clearance > 0 ? { kind: "offset", d: p.clearance, child: PAD } : PAD, preview: 1.2, resolution: 0.6 };
+}
+
+/**
+ * The slime: the goo with the seat and everything below the desk cut away. Both cuts are
+ * mesh booleans after the goo is meshed, not nodes in its tree: a hard cut inside the tree
+ * leaves sub-cell flecks wherever a surface meets it at a slant, and a corner below the
+ * desk; a boolean cuts the finished mesh exactly.
+ */
+export function buildSlime(k, p) {
+  const below = k.box({ min: [-400, -400, -200], max: [400, 400, 0] });
+  return k.implicit(slimeSpec(p)).cut(k.implicit(seatSpec(p)).union(below));
 }
 
 export default {
@@ -171,7 +223,7 @@ export default {
     slime: {
       label: "Slime",
       display: { color: 0x7ce000 },
-      build: (k, p) => k.implicit(slimeSpec(p)),
+      build: (k, p) => buildSlime(k, p),
       views: ["stand", "held"],
     },
     pad: {
