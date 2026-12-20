@@ -136,8 +136,8 @@ export function layout(p) {
   // every sample point of every strand, farthest first, at least 12 mm apart: a drip among
   // the strands reads as a knot. So a crowded layout may hang fewer drips than asked.
   // The drips draw from their own generator, so the other features' random draws do not
-  // move them. The strands still do: a change to `web`, `ends` or `curl` moves the
-  // strands, and so the spots the drips can hang from.
+  // move them. The strands still do: a change to `web` or `curl` moves the strands,
+  // and so the spots the drips can hang from. The radius controls leave them alone.
   const dripRand = gooRandom(p.seed + 3);
   const clear = (q) => Math.min(...strandPoints.map((t) => Math.hypot(t[0] - q[0], t[1] - q[1])));
   const ring = top.flatMap((q) => [0, 1, 2, 3, 4, 5, 6, 7].map((i) => {

@@ -211,7 +211,7 @@ Rules:
   mesh booleans after meshing, as the reference part makes them: in-tree hard cuts left
   flecks smaller than a cell at the print grid there. `gooPuddle` needs a ground cut
   either way.
-- `onSurface` and `gooSkin` take a distance function from the caller, who gets it from
+- `onSurface` takes a distance function from the caller, who gets it from
   `implicitDistance(target)` (`partforge/geometry`). The helpers cannot call it
   themselves: `test/organic-domain.test.js:67-72` keeps `partforge/organic` light, and
   `implicitDistance` pulls in the evaluator. It also keeps the dependency visible in
@@ -282,8 +282,9 @@ These are the author's, not the owner's. Each is cheap to change before the plan
 - The field name `damped`, and that the default stays the summed blend.
 - The sheet node is a general `triangle`, not a goo-specific `membrane`.
 - Helpers live in `partforge/organic`, not a new domain.
-- Eight helpers, with the web layout in the library, not in the part.
-- `onSurface` and `gooSkin` take a distance function from the caller.
+- Seven helpers (eight before `gooSkin` was withdrawn, 2026-12-19), with the web layout
+  in the library, not in the part.
+- `onSurface` takes a distance function from the caller.
 - Default membranes are 2.4 mm thick so a 1.2 mm preview lints clean.
 - Imported meshes as the held object are out of this release.
 - The reference part gets a demo page.
