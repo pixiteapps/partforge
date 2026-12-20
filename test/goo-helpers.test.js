@@ -181,8 +181,10 @@ it("bad input throws with the helper's name", () => {
   expect(() => gooStrand([0, 0, 0], [1, 0, 0], { ends: -1 })).toThrow("gooStrand: ends must be a number > 0 or [atA, atB]");
   expect(() => gooStrand([0, 0, 0], [1, 0, 0], { waist: 0 })).toThrow("gooStrand: waist must be a number > 0");
   expect(() => gooStrand([0, 0, 0], [1, 0, 0], { sag: NaN })).toThrow("gooStrand: sag must be a finite number");
-  expect(() => gooStrand([0, 0, 0], [1, 0, 0], { steps: 0 })).toThrow("gooStrand: steps must be a whole number ≥ 1");
-  expect(() => gooStrand([0, 0, 0], [1, 0, 0], { steps: 2.5 })).toThrow("gooStrand: steps must be a whole number ≥ 1");
+  expect(() => gooStrand([0, 0, 0], [1, 0, 0], { steps: 0 })).toThrow("gooStrand: steps must be a whole number from 1 to 64");
+  expect(() => gooStrand([0, 0, 0], [1, 0, 0], { steps: 2.5 })).toThrow("gooStrand: steps must be a whole number from 1 to 64");
+  expect(() => gooStrand([0, 0, 0], [1, 0, 0], { steps: 65 })).toThrow("gooStrand: steps must be a whole number from 1 to 64");
+  expect(gooStrand([0, 0, 0], [1, 0, 0], { steps: 64 }).points.length).toBe(65);
 
   expect(() => gooSheet([0, 0, 0], [1, 0, 0], [0, 0, 0])).toThrow("gooSheet: the three points are in a line");
   expect(() => gooSheet([0, 0, 0], [1, 0, 0], ["0", 1, 0])).toThrow("gooSheet: c must be three finite numbers");
@@ -210,6 +212,38 @@ it("bad input throws with the helper's name", () => {
   expect(() => onSurface(d, [0, 0, 20], NaN)).toThrow("onSurface: offset must be a finite number");
   expect(() => onSurface(() => 1, [0, 0, 20])).toThrow("onSurface: the distance has no slope at point");
   expect(() => onSurface(() => NaN, [0, 0, 20])).toThrow("onSurface: the distance is not a finite number at point");
+});
+
+describe("review fixes", () => {
+  it("gooStrand: ends that round to the same point are the same point", () => {
+    expect(() => gooStrand([0, 0, 0], [0.0004, 0, 0])).toThrow("gooStrand: a and b are the same point");
+    expect(() => gooStrand([1, 2, 3], [1.0001, 2.0002, 2.9998])).toThrow("gooStrand: a and b are the same point");
+    expect(gooStrand([0, 0, 0], [0.001, 0, 0]).points.at(-1)).toEqual([0.001, 0, 0]);
+  });
+  it("gooSheet: judges a line on the corners it emits, as the grammar does", () => {
+    expect(() => gooSheet([0, 0, 0], [1, 0, 0], [0.5, 0.0004, 0])).toThrow("gooSheet: the three points are in a line");
+    expect(() => gooSheet([0, 0, 0], [100, 0, 0], [50, 0.0004, 0], { hole: 0.5 })).toThrow("gooSheet: the three points are in a line");
+    // Any sheet it returns passes the grammar, across near-line triangles of many sizes.
+    const rand = gooRandom(7);
+    let returned = 0;
+    for (let i = 0; i < 2000; i++) {
+      const s = 10 ** (rand() * 5 - 2);
+      const a = [0, 0, 0], b = [s, 0, 0], c = [s * rand(), s * (rand() - 0.5) * 10 ** (-rand() * 6), s * (rand() - 0.5) * 1e-3];
+      let n;
+      try { n = gooSheet(a, b, c, { r: 0.01 }); } catch (e) { expect(e.message).toBe("gooSheet: the three points are in a line"); continue; }
+      returned++;
+      valid(n);
+    }
+    expect(returned).toBeGreaterThan(100);
+  });
+  it("gooDrip: the foot stops at max(bulb, tip), so nothing goes below z = 0", () => {
+    const [cap, ball] = gooDrip([0, 0, 1], { bulb: 1, tip: 2.5 });
+    expect(cap.b[2]).toBe(2.5);
+    expect(cap.b[2] - cap.r[1]).toBeGreaterThanOrEqual(0);
+    expect(ball.at[2] - ball.r).toBeGreaterThanOrEqual(0);
+    expect(() => gooDrip([0, 0, 0.4], { bulb: 1, tip: 2.5 })).toThrow("gooDrip: no room to hang below at");
+    expect(() => gooDrip([0, 0, 0.5], { bulb: 1, tip: 2.5 })).toThrow("gooDrip: no room to hang below at");
+  });
 });
 
 it("the helpers are pure: every call returns new arrays", () => {
