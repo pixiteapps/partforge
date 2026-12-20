@@ -923,8 +923,16 @@ Goo is stretched slime: strands that neck as they fall, thin webs between them, 
 and a puddle on the ground. `partforge/organic` has helpers that build it. Each one is a
 plain function that returns plain `k.implicit` node data, so you can mix its output with
 nodes you write by hand. They are pure: the same arguments give the same nodes, and the
-only randomness is a `seed`. They round every point to 0.001 mm and every radius to
-0.01 mm. The reference part is `src/parts/slime-stand.js`: a stand-in gamepad held about
+only randomness is a `seed`. Every node they return has its points rounded to 0.001 mm
+and its radii to 0.01 mm. `onSurface` is the exception: it returns a point and a normal,
+not a node, and does not round them.
+
+Every helper refuses an input number outside one range, so no finite input can make an
+infinite or NaN node. Every coordinate, and every other signed number (`sag`, `turn`,
+`twist`, `offset`), must be within ±1e6. Every length, radius or other positive size
+(`ends`, `waist`, `r`, `spread`, and so on) must be from 1e-6 to 1e6 mm. A size that may be
+0 (`k`, `fillet`, `minR`) must be at most 1e6. A seed and the fractions from 0 to 1 keep
+their own ranges. A part is millimetres across, so neither bound is near a real part. The reference part is `src/parts/slime-stand.js`: a stand-in gamepad held about
 80 mm above the desk on goo.
 
 | helper | returns |
@@ -983,7 +991,8 @@ validateImplicit({ root: myStrand });   // undefined
 With `0 < hole ≤ 1` it cuts an oval hole: a `subtract` with `k: 1.5` of a capsule that lies
 in the sheet's plane on the incentre, along the line from the incentre toward `c`. The
 capsule's radius is `hole · 0.55 · inradius` and its half length is 0.7 of that radius, so
-the hole stays inside the sheet for any triangle. A hole no wider than `r` is an error.
+the hole stays inside the sheet for any triangle. A hole whose radius, rounded to 0.01 mm
+as it is emitted, is no wider than `r` (rounded the same way) is an error.
 
 ```js
 gooSheet([0, 0, 0], [30, 0, 0], [0, 0, 30], { r: 1.2, hole: 0.8 });
@@ -993,8 +1002,8 @@ gooSheet([0, 0, 0], [30, 0, 0], [0, 0, 30], { r: 1.2, hole: 0.8 });
 
 **`gooDrip(at, { length, r, tip, bulb })`** hangs a tapered capsule from 2 mm above `at`
 down `length` (default 20), radius `r` (3.4) at the top and `tip` (1.5) at the foot, with
-a sphere of radius `bulb` (3) at the foot. The foot stops at z = max(`bulb`, `tip`), so no
-part of the drip goes below z = 0.
+a sphere of radius `bulb` (3) at the foot. The foot stops at z = the larger of `bulb` and
+`tip` as they are emitted (rounded to 0.01 mm), so no part of the drip goes below z = 0.
 
 ```js
 gooDrip([0, 0, 40], { length: 20 });
@@ -1003,8 +1012,10 @@ gooDrip([0, 0, 40], { length: 20 });
 
 **`gooPuddle(points, { spread, height, seed })`** lays a flat rounded lobe on the ground
 at each point, one or two fingers that point away from the points' centroid, a runner
-from each lobe to the centroid, and a central lobe there. Half of every node is below
-z = 0, so a puddle needs a ground cut (see the rules below). Point heights are ignored.
+from each lobe to the centroid, and a central lobe there. Every lobe is centred on z = 0,
+so half of it is below the ground. The fingers and runners are sunk deeper: their tops
+are 0.85 (a finger's root), 0.75 (its tip) and 0.7 (a runner) of `height` above z = 0.
+So a puddle needs a ground cut (see the rules below). Point heights are ignored.
 
 For goo stuck to an object, do what the reference part does in `contactNode`
 (`src/parts/slime-stand.js`): grow the object by a thickness (an `offset` node), and
@@ -1149,7 +1160,8 @@ same centre line and the same radius law, joined in one plain blended `union`:
   lobe, so it never swallows one.
 - `minR` (mm, default 0) is the smallest lobe radius you accept. Where a lobe would be
   thinner, `flat` is lowered for that tube until none is, down to the round tube when the
-  tube itself is thinner than `minR`. The slime stand passes the larger of its preview
+  tube itself is thinner than `minR`. It holds on the emitted radii: a lobe radius that
+  rounds below `minR` is raised to the next 0.01 mm at or above it. The slime stand passes the larger of its preview
   cell and an eighth of the gooeyness, so a lobe is never under two preview cells thick
   and the `goo` blend does not swallow it.
 

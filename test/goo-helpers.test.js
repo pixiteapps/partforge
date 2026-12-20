@@ -3,7 +3,8 @@
 // generator, and onSurface, which takes its distance function from the caller.
 import { beforeAll, describe, it, expect } from "vitest";
 import Module from "manifold-3d";
-import { gooRandom, gooStrand, gooSheet, gooDrip, goo, onSurface, gooSection, validateImplicit } from "../src/framework/domains/organic/index.js";
+import { gooRandom, gooStrand, gooSheet, gooDrip, goo, onSurface, gooSection, gooPuddle, gooWeb, validateImplicit } from "../src/framework/domains/organic/index.js";
+import { readFileSync } from "node:fs";
 import { implicitDistance } from "../src/framework/geometry/polygon.js";
 import { createManifoldKernel } from "../src/framework/geometry/manifold-backend.js";
 import { meshShells } from "./helpers/mesh-topology.js";
@@ -510,7 +511,7 @@ describe("gooSection", () => {
     const free = gooSection(tube, { shape: "ribbon" });
     expect(Math.min(...free.children.flatMap((c) => c.r))).toBe(1.2);
     const held = gooSection(tube, { shape: "ribbon", minR: 1.5 });
-    expect(Math.min(...held.children.flatMap((c) => c.r))).toBeGreaterThanOrEqual(1.5 - 0.005);
+    expect(Math.min(...held.children.flatMap((c) => c.r))).toBeGreaterThanOrEqual(1.5);
     expect(held.k).toBeCloseTo(2 * 0.625 * 2 / 3, 2);   // flat (1 − 1.5/2) / (1 − 0.6) = 0.625
     expect(gooSection(tube, { shape: "ribbon", minR: 1.5, flat: 0.3 })).toEqual(gooSection(tube, { shape: "ribbon", flat: 0.3 }));
     expect(gooSection(tube, { shape: "ribbon", minR: 2 })).toBe(tube);
@@ -557,5 +558,83 @@ describe("geometry", () => {
       const mesh = s.toMesh();
       expect(meshShells(mesh.positions, mesh.indices).length, shape).toBe(1);
     }
+  });
+});
+
+// Codex review (2026-12-20): each test uses the finding's own input.
+describe("codex review fixes", () => {
+  const finiteNode = (n) => JSON.stringify(n, (key, v) => {
+    if (typeof v === "number" && !Number.isFinite(v)) throw new Error(`${key} is ${v}`);
+    return v;
+  });
+
+  it("1: a finite input past the size range is refused, never an infinite node", () => {
+    expect(() => gooStrand([0, 0, 100], [0, 0, 0], { ends: 1e308, waist: 1e-308 })).toThrow("gooStrand: ends must be a number > 0");
+    expect(() => gooStrand([0, 0, 100], [0, 0, 0], { waist: 1e-308 })).toThrow("gooStrand: waist must be a number > 0 (from 1e-6 to 1e6)");
+    expect(() => gooPuddle([[0, 0, 0]], { spread: 1e308 })).toThrow("gooPuddle: spread must be a number > 0 (from 1e-6 to 1e6)");
+    expect(() => gooStrand([0, 0, 2e6], [0, 0, 0])).toThrow("gooStrand: a must be three finite numbers, each within ±1e6");
+    expect(() => gooStrand([0, 0, 100], [0, 0, 0], { sag: 1e308 })).toThrow("gooStrand: sag must be a finite number (within ±1e6)");
+    expect(() => gooWeb([[0, 0, 1e7]], [[0, 0, 0]])).toThrow("gooWeb: top must be an array of [x, y, z] points, each coordinate within ±1e6");
+    expect(() => goo({ melt: [{ kind: "sphere", r: 1 }], k: 1e308 })).toThrow("goo: k must be a number ≥ 0 (at most 1e6)");
+    expect(() => gooSection({ kind: "tube", points: [[0, 0, 0], [0, 0, 10]], r: 1e308 })).toThrow("gooSection: tube.r must be a number > 0");
+    // The range's corners build finite nodes.
+    finiteNode(gooStrand([0, 0, 1e6], [0, 0, -1e6], { ends: 1e6, waist: 1e-6, sag: 1e6 }));
+    finiteNode(gooStrand([0, 0, 100], [0, 0, 0], { ends: 1e6, waist: 1e-6 }));
+    finiteNode(gooPuddle([[1e6, 1e6, 0], [-1e6, -1e6, 0]], { spread: 1e6, height: 1e6 }));
+    finiteNode(gooDrip([0, 0, 1e6], { length: 1e6, r: 1e6, tip: 1e-6, bulb: 1e-6 }));
+  });
+
+  it("2: a drip's bulb, as emitted, never reaches below z = 0", () => {
+    const [stem, bulb] = gooDrip([0, 0, 10], { bulb: 3.0051, tip: 1.5 });
+    expect(bulb.at[2] - bulb.r).toBeGreaterThanOrEqual(0);
+    expect(stem.b[2] - stem.r[1]).toBeGreaterThanOrEqual(0);
+    for (const b of [0.005, 1.004, 1.005, 2.995, 3.0051, 3.0049, 4.12345]) {
+      const [s2, b2] = gooDrip([0, 0, 30], { bulb: b, tip: 1.5 });
+      expect(b2.at[2] - b2.r).toBeGreaterThanOrEqual(0);
+      expect(s2.b[2] - s2.r[1]).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it("3: minR holds on the emitted (rounded) lobe radii", () => {
+    const tube = { kind: "tube", points: [[0, 0, 0], [0, 10, 0], [0, 20, 0]], r: [4, 2, 4] };
+    const held = gooSection(tube, { shape: "ribbon", minR: 1.5001 });
+    expect(Math.min(...held.children.flatMap((c) => c.r))).toBeGreaterThanOrEqual(1.5001);
+    for (const minR of [0.333, 1.004, 1.005, 1.2345, 1.5, 1.9949]) {
+      const out = gooSection(tube, { shape: "ribbon", minR });
+      if (out !== tube) expect(Math.min(...out.children.flatMap((c) => c.r))).toBeGreaterThanOrEqual(minR);
+    }
+  });
+
+  it("4: a hole that rounds to the sheet's own radius is refused", () => {
+    expect(() => gooSheet([0, 0, 0], [10, 0, 0], [0, 10, 0], { r: 1.2, hole: 0.74492 })).toThrow("gooSheet: the hole is smaller than the sheet is thick");
+    // Whenever a hole is cut, its cutter is wider than the sheet, as emitted.
+    for (let hole = 0.7; hole <= 1; hole += 0.00137) {
+      let out;
+      try { out = gooSheet([0, 0, 0], [10, 0, 0], [0, 10, 0], { r: 1.2, hole }); } catch { continue; }
+      expect(out.children[1].r).toBeGreaterThan(out.children[0].r);
+    }
+  });
+
+  it("5: the puddle's words match its nodes (lobes centred on the ground, fingers and runners sunk to stated tops)", () => {
+    const height = 3.6, nodes = gooPuddle([[0, 0, 0]], { seed: 1 });
+    const finger = nodes.find((n) => n.kind === "capsule");
+    expect(finger.a[2]).toBeCloseTo(0.85 * height - finger.r[0], 3);   // the finding's: axis z −2.54, r 5.6
+    expect(finger.a[2]).toBeLessThan(-height / 2);
+    for (const n of nodes) {
+      if (n.kind === "cylinder") expect(n.at[2]).toBe(0);
+      else expect(Math.max(n.a[2] + n.r[0], n.b[2] + n.r[1])).toBeLessThanOrEqual(0.85 * height + 0.001);
+    }
+    for (const file of ["types/organic.d.ts", "src/framework/domains/organic/goo.js", "docs/domains/organic.md"]) {
+      const text = readFileSync(new URL(`../${file}`, import.meta.url), "utf8").replace(/\s*\n\s*(\*\s*)?/g, " ");
+      expect(text).not.toMatch(/half of every (node|lobe, finger and runner) is below z = 0/i);
+    }
+  });
+
+  it("6: the guide says onSurface does not round (its point is not on the 0.001 mm grid)", () => {
+    const { point } = onSurface((x, y, z) => Math.hypot(x, y, z) - 10, [1, 2, 30]);
+    expect(point.some((v) => Math.round(v * 1000) / 1000 !== v)).toBe(true);
+    const guide = readFileSync(new URL("../docs/domains/organic.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+    expect(guide).not.toContain("They round every point to 0.001 mm");
+    expect(guide).toContain("`onSurface` is the exception");
   });
 });

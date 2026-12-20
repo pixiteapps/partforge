@@ -41,6 +41,11 @@ export declare const IMPLICIT_NODE_KINDS: readonly string[];
 export declare const IMPLICIT_DETAIL_KINDS: readonly string[];
 
 // --- goo helpers: plain functions returning plain-data k.implicit nodes -------
+// Every goo helper refuses (throws) an input number outside one range, so no finite input
+// makes an infinite or NaN node: every coordinate, and every other signed number (`sag`,
+// `turn`, `twist`, `offset`), within ±1e6; every length, radius or other positive size
+// (`ends`, `waist`, `r`, `spread`, …) from 1e-6 to 1e6 mm; a size that may be 0 (`k`,
+// `fillet`, `minR`) at most 1e6. Seeds and the 0-to-1 fractions keep their own ranges.
 
 type GooPoint = [number, number, number];
 
@@ -62,11 +67,12 @@ export declare function gooStrand(a: GooPoint, b: GooPoint, options?: { ends?: n
 /**
  * A `triangle` sheet of half thickness `r` (default 1.2); with `0 < hole ≤ 1`, a
  * `subtract` of a capsule on the incentre, radius `hole · 0.55 ·` the inradius, which
- * stays inside the outline for every triangle.
+ * stays inside the outline for every triangle. A hole whose rounded radius (0.01 mm) is
+ * no wider than the rounded `r` is refused.
  */
 export declare function gooSheet(a: GooPoint, b: GooPoint, c: GooPoint, options?: { r?: number; hole?: number }): ImplicitNode;
 
-/** A tapered `capsule` hanging `length` from 2 mm above `at`, and a `sphere` bulb at its foot, never below z = max(`bulb`, `tip`). */
+/** A tapered `capsule` hanging `length` from 2 mm above `at`, and a `sphere` bulb at its foot, its foot never below the larger of `bulb` and `tip` as emitted (rounded to 0.01 mm), so nothing goes below z = 0. */
 export declare function gooDrip(at: GooPoint, options?: { length?: number; r?: number; tip?: number; bulb?: number }): [ImplicitNode, ImplicitNode];
 
 /**
@@ -83,7 +89,8 @@ export declare function gooDrip(at: GooPoint, options?: { length?: number; r?: n
  * runs along. `endFlat` (0 to 1, default 1: no easing, full width to both
  * ends): below 1 the offsets are `endFlat` of their size at each end, eased to full from
  * 30% to 70% of the length, for a strand that ends in a ball. `minR` (mm, default 0):
- * `flat` is lowered for this tube until no lobe is thinner, to 0 when the tube is. The
+ * `flat` is lowered for this tube until no lobe is thinner, to 0 when the tube is; it
+ * holds on the emitted (rounded) radii. The
  * union's k is the shape's width for a tube whose smallest radius is 3 mm, × smallest
  * radius / 3 × `flat`. The tube must carry only `kind`, `points` and `r` (one with `at`,
  * `frame` or `label` is refused).
@@ -108,7 +115,8 @@ export declare function onSurface(distance: (x: number, y: number, z: number) =>
  * pointing away from the centroid and one flat `capsule` runner to it, plus a central
  * lobe of a foot lobe's size on the centroid: lobes joined by necks, one piece. Point
  * heights are ignored. A ground cut is required (an intersect with a halfspace at z = 0,
- * or a mesh cut below z = 0): half of every node is below z = 0.
+ * or a mesh cut below z = 0): every lobe is centred on z = 0, half of it below; fingers
+ * and runners are sunk deeper, their tops at 0.85, 0.75 and 0.7 of `height`.
  */
 export declare function gooPuddle(points: GooPoint[], options?: { spread?: number; height?: number; seed?: number }): ImplicitNode[];
 

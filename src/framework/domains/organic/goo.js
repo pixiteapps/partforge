@@ -3,16 +3,33 @@
 // gooRandom's seed), and light: nothing here imports the implicit engine, which is why
 // onSurface takes its distance function from the caller (implicitDistance, in
 // partforge/geometry). Emitted coordinates are rounded to 1e-3 mm and radii to 1e-2 mm,
-// so a spec built from them hashes the same on every run.
+// so a spec built from them hashes the same on every run; onSurface, which returns a
+// point and a normal rather than a node, does not round.
+//
+// Every input number but a seed is held to one range, so no finite input can make an
+// infinite or NaN node: a coordinate, or any other signed number, within ±SIZE_MAX; a
+// length, radius or other positive size from SIZE_MIN to SIZE_MAX. The ratio of any two
+// sizes is then at most 1e12, which every formula here (cosh, acosh, the cubic) keeps
+// finite. A part is millimetres across, so neither bound is near a real part.
+const SIZE_MAX = 1e6, SIZE_MIN = 1e-6;
 
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);
+// A coordinate or any signed input number: finite and within ±SIZE_MAX.
+const isMm = (v) => isNum(v) && Math.abs(v) <= SIZE_MAX;
+// A positive size: SIZE_MIN to SIZE_MAX.
+const isSize = (v) => isNum(v) && v >= SIZE_MIN && v <= SIZE_MAX;
+const RANGE = "within ±1e6";
+const SIZE_RANGE = "from 1e-6 to 1e6";
 const fail = (helper, msg) => { throw new Error(`${helper}: ${msg}`); };
+const isPoint = (p) => Array.isArray(p) && p.length === 3 && p.every(isMm);
 const vec3 = (helper, name, v) => {
-  if (!Array.isArray(v) || v.length !== 3 || !v.every(isNum)) fail(helper, `${name} must be three finite numbers`);
+  if (!isPoint(v)) fail(helper, `${name} must be three finite numbers, each ${RANGE}`);
   return v;
 };
-const pos = (helper, name, v) => { if (!isNum(v) || v <= 0) fail(helper, `${name} must be a number > 0`); return v; };
-const nonneg = (helper, name, v) => { if (!isNum(v) || v < 0) fail(helper, `${name} must be a number ≥ 0`); return v; };
+const pos = (helper, name, v) => { if (!isSize(v)) fail(helper, `${name} must be a number > 0 (${SIZE_RANGE})`); return v; };
+const nonneg = (helper, name, v) => { if (!isNum(v) || v < 0 || v > SIZE_MAX) fail(helper, `${name} must be a number ≥ 0 (at most 1e6)`); return v; };
+// A signed input number that is not a coordinate (sag, turn, twist, offset).
+const signed = (helper, name, v) => { if (!isMm(v)) fail(helper, `${name} must be a finite number (${RANGE})`); return v; };
 const isNode = (n) => n !== null && typeof n === "object" && !Array.isArray(n);
 
 // `+ 0` turns -0 into 0, so a coordinate that rounds to zero prints and hashes as 0.
@@ -85,9 +102,9 @@ export function gooStrand(a, b, { ends = 8, waist = 3, sag = 0.08, steps = 24, n
   const H = "gooStrand";
   vec3(H, "a", a); vec3(H, "b", b);
   const pair = Array.isArray(ends) ? ends : [ends, ends];
-  if (pair.length !== 2 || !pair.every((r) => isNum(r) && r > 0)) fail(H, "ends must be a number > 0 or [atA, atB]");
+  if (pair.length !== 2 || !pair.every(isSize)) fail(H, `ends must be a number > 0 or [atA, atB] (each ${SIZE_RANGE})`);
   pos(H, "waist", waist);
-  if (!isNum(sag)) fail(H, "sag must be a finite number");
+  signed(H, "sag", sag);
   if (!Number.isInteger(steps) || steps < 1 || steps > 64) fail(H, "steps must be a whole number from 1 to 64");
   neckOf(H, neck);
   // Judged on the rounded ends, the ones the tube starts and stops at.
@@ -118,7 +135,8 @@ function curvePoints(a, b, c, steps) {
  * through it: a `subtract` (`k: 1.5`) of a capsule on the incentre, in the plane, along
  * incentre → `c`, of radius `hole · 0.55 · inradius` and half-length 0.7 of that radius.
  * It reaches at most 0.935 · hole · inradius from the incentre, which is one inradius
- * from every edge, so the hole never breaks an edge, for any triangle.
+ * from every edge, so the hole never breaks an edge, for any triangle. A hole whose radius,
+ * rounded to 0.01 mm as emitted, is no wider than the rounded `r` is refused.
  */
 export function gooSheet(a, b, c, { r = 1.2, hole = 0 } = {}) {
   const H = "gooSheet";
@@ -139,7 +157,8 @@ export function gooSheet(a, b, c, { r = 1.2, hole = 0 } = {}) {
   if (hole === 0) return sheet;
   const inradius = len(cross) / (la + lb + lc);   // area / half perimeter
   const hr = hole * 0.55 * inradius;
-  if (hr <= r) fail(H, "the hole is smaller than the sheet is thick");
+  // Judged on the radii as emitted (rounded to 0.01 mm), so the cutter is always wider.
+  if (rad(hr) <= rad(r)) fail(H, "the hole is smaller than the sheet is thick");
   // The incentre: the corners weighted by the lengths of the sides opposite them.
   const g = [0, 1, 2].map((d) => (la * a[d] + lb * b[d] + lc * c[d]) / (la + lb + lc));
   const toC = sub(c, g), dist = len(toC), half = 0.7 * hr;
@@ -158,13 +177,16 @@ export function gooSheet(a, b, c, { r = 1.2, hole = 0 } = {}) {
 /**
  * A drip hanging from `at`: a tapered `capsule` from 2 mm above `at` down `length`
  * (radius `r` at the top, `tip` at the foot) and a `sphere` of radius `bulb` at its foot.
- * The foot stops at z = max(`bulb`, `tip`), so neither the bulb nor the taper goes below z = 0.
+ * The foot stops at z = the larger of `bulb` and `tip` as emitted (rounded to 0.01 mm), so
+ * neither the bulb nor the taper goes below z = 0.
  */
 export function gooDrip(at, { length = 20, r = 3.4, tip = 1.5, bulb = 3 } = {}) {
   const H = "gooDrip";
   vec3(H, "at", at);
   pos(H, "length", length); pos(H, "r", r); pos(H, "tip", tip); pos(H, "bulb", bulb);
-  const top = at[2] + 2, floor = Math.max(bulb, tip);
+  // The floor is the larger EMITTED radius (rounded to 0.01 mm), so the bulb, as emitted,
+  // never reaches below z = 0.
+  const top = at[2] + 2, floor = Math.max(rad(bulb), rad(tip));
   if (top <= floor) fail(H, "no room to hang below at");
   const foot = pt([at[0], at[1], Math.max(top - length, floor)]);
   return [
@@ -197,7 +219,7 @@ export function onSurface(distance, point, offset = 0) {
   const H = "onSurface";
   if (typeof distance !== "function") fail(H, "distance must be a function (x, y, z) => mm");
   vec3(H, "point", point);
-  if (!isNum(offset)) fail(H, "offset must be a finite number");
+  signed(H, "offset", offset);
   const h = 0.4;
   const at = (p) => {
     const v = distance(p[0], p[1], p[2]);
@@ -276,7 +298,9 @@ const perpendicular = (across, tan) => {
  * ball (0.5 reads well there). At 1 the section keeps its full width to both ends.
  * `minR` (mm, default 0) is the smallest lobe radius: where a lobe at `flat` would be
  * thinner anywhere, `flat` is lowered for this tube until
- * none is, down to 0 (the round tube) when the tube itself is thinner than `minR`. The
+ * none is, down to 0 (the round tube) when the tube itself is thinner than `minR`. It
+ * holds on the emitted radii: one that rounds below `minR` is raised to the next 0.01 mm
+ * step at or above it. The
  * union's blend width is the shape's width for a tube whose smallest radius is 3 mm,
  * × the tube's smallest radius / 3, × `flat`, so it never swallows a lobe. The tube must
  * carry only `kind`, `points` and `r`, in part coordinates: one with `at`, `frame` or
@@ -290,18 +314,18 @@ export function gooSection(tube, { shape = "oval", flat = 1, turn = 0, twist = 0
   const extra = Object.keys(tube).find((key) => !["kind", "points", "r"].includes(key));
   if (extra !== undefined) fail(H, `tube has \`${extra}\`; gooSection takes a tube in part coordinates with only kind, points and r (no at, frame or label)`);
   const { points } = tube;
-  if (!Array.isArray(points) || points.length < 2 || !points.every((p) => Array.isArray(p) && p.length === 3 && p.every(isNum))) {
-    fail(H, "tube.points must be at least two [x, y, z] points");
+  if (!Array.isArray(points) || points.length < 2 || !points.every(isPoint)) {
+    fail(H, `tube.points must be at least two [x, y, z] points, each coordinate ${RANGE}`);
   }
   const n = points.length;
   const radii = Array.isArray(tube.r) ? tube.r : [tube.r];
-  if (!radii.every((r) => isNum(r) && r > 0)) fail(H, "tube.r must be a number > 0 or one per point");
+  if (!radii.every(isSize)) fail(H, `tube.r must be a number > 0 or one per point (each ${SIZE_RANGE})`);
   if (Array.isArray(tube.r) && tube.r.length !== n) fail(H, `tube.r needs one radius per point (${n})`);
   const R = Array.isArray(tube.r) ? tube.r : points.map(() => tube.r);
   const S = Object.hasOwn(SECTIONS, shape) ? SECTIONS[shape] : fail(H, `shape must be one of ${Object.keys(SECTIONS).join(", ")}`);
   unitRange(H, "flat", flat);
-  if (!isNum(turn)) fail(H, "turn must be a finite number");
-  if (!isNum(twist)) fail(H, "twist must be a finite number");
+  signed(H, "turn", turn);
+  signed(H, "twist", twist);
   if (across !== undefined) {
     vec3(H, "across", across);
     if (len(across) === 0) fail(H, "across must not be [0, 0, 0]");
@@ -312,6 +336,10 @@ export function gooSection(tube, { shape = "oval", flat = 1, turn = 0, twist = 0
   const rmin = Math.min(...R), smin = Math.min(...S.lobes.map((l) => l[2]));
   const f = rmin <= minR ? 0 : Math.min(flat, (1 - minR / rmin) / (1 - smin));
   if (f === 0) return tube;
+  // A lobe radius is rounded to 0.01 mm like every radius; one that rounds below minR is
+  // raised to the next 0.01 mm step at or above it, so minR holds on the emitted radii.
+  const floorR = Math.ceil(minR * 100 - 1e-9) / 100;
+  const lobeR = (v) => { const r = rad(v); return r < minR ? floorR : r; };
   const chord = sub(points[n - 1], points[0]);
   let ref = across ?? [chord[1], -chord[0], 0];
   if (len(ref) <= 1e-9 * Math.max(1, len(chord))) ref = [1, 0, 0];
@@ -332,7 +360,7 @@ export function gooSection(tube, { shape = "oval", flat = 1, turn = 0, twist = 0
     const reach = f * ease * R[i];
     S.lobes.forEach(([lu, lv, ls], j) => {
       lobes[j].points.push(pt([0, 1, 2].map((d) => points[i][d] + (u[d] * lu + v[d] * lv) * reach)));
-      lobes[j].r.push(rad((1 + (ls - 1) * f) * R[i]));
+      lobes[j].r.push(lobeR((1 + (ls - 1) * f) * R[i]));
     });
   }
   const k = Math.round(S.k * f * (rmin / SECTION_K_RADIUS) * 100) / 100;
@@ -363,8 +391,8 @@ const unit = (v) => { const l = len(v); return l > 0 ? [v[0] / l, v[1] / l, v[2]
 const mix = (a, b, t) => [0, 1, 2].map((d) => a[d] + (b[d] - a[d]) * t);
 const flatDist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const pointList = (helper, name, v) => {
-  if (!Array.isArray(v) || !v.every((p) => Array.isArray(p) && p.length === 3 && p.every(isNum))) {
-    fail(helper, `${name} must be an array of [x, y, z] points`);
+  if (!Array.isArray(v) || !v.every(isPoint)) {
+    fail(helper, `${name} must be an array of [x, y, z] points, each coordinate ${RANGE}`);
   }
   if (v.length === 0) fail(helper, `${name} needs at least one point`);
   return v;
@@ -389,7 +417,9 @@ const nearest = (list, dist, skip = -1) => {
  * foot lobe's size (14 · `spread`), so the puddle reads as lobes joined by necks, one
  * piece. A point on the centroid gets no runner. Point heights are ignored.
  * A ground cut is required (an intersect with a halfspace at z = 0, or a mesh cut below
- * z = 0): half of every lobe, finger and runner is below z = 0.
+ * z = 0): every lobe is centred on z = 0, so half of it is below; the fingers and runners
+ * are sunk deeper, their tops at 0.85 (a finger's root), 0.75 (its tip) and 0.7 (a
+ * runner) of `height`, so at the default sizes most of each is below z = 0.
  */
 export function gooPuddle(points, { spread = 1, height = 3.6, seed = 1 } = {}) {
   const H = "gooPuddle";
@@ -494,7 +524,7 @@ export function gooWeb(top, bottom, {
   pointList(H, "top", top); pointList(H, "bottom", bottom);
   seedOf(H, seed); unitRange(H, "density", density); unitRange(H, "membranes", membranes);
   pos(H, "ends", ends); pos(H, "waist", waist); pos(H, "sheet", sheet);
-  if (!isNum(sag)) fail(H, "sag must be a finite number");
+  signed(H, "sag", sag);
   neckOf(H, neck);
   if (!isNum(curl) || curl < CURL_MIN || curl > CURL_MAX) fail(H, `curl must be a number from ${CURL_MIN} to ${CURL_MAX}`);
   if (!Number.isInteger(branches) || branches < 0) fail(H, "branches must be a whole number ≥ 0");
