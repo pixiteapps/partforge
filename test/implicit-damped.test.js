@@ -165,7 +165,15 @@ describe("damped blend: meshing", () => {
   });
   it("a damped union of 40 overlapping spheres stays inside its box and far below the summed one", () => {
     const children = Array.from({ length: 40 }, (_, i) => ({ kind: "sphere", r: 5, at: [i * 0.5, 0, 0] }));
-    const vol = (damped) => k.implicit({ preview: 1, root: { kind: "union", k: 8, damped, children } }).volume();
+    const spec = (damped) => ({ preview: 1, root: { kind: "union", k: 8, damped, children } });
+    const vol = (damped) => k.implicit(spec(damped)).volume();
     expect(vol(true)).toBeLessThan(vol(false) * 0.5);
+    // The mesh lies inside the lowered box, so a box pad that is too tight would fail here.
+    const { bounds } = lowerSpec(spec(true), { images: new Map() });
+    const box = k.implicit(spec(true)).boundingBox();
+    for (let d = 0; d < 3; d++) {
+      expect(box.min[d]).toBeGreaterThanOrEqual(bounds.min[d]);
+      expect(box.max[d]).toBeLessThanOrEqual(bounds.max[d]);
+    }
   });
 });
