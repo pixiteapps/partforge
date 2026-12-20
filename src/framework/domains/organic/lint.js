@@ -223,14 +223,18 @@ export const ORGANIC_LINT_RULES = [
       const { nodes } = compiled.ir, out = [];
       for (const n of nodes) {
         if (!["union", "intersect", "subtract"].includes(n.kind) || !(n.k > 0) || !n.path) continue;
-        // A damped blend moves a surface by at most k/4, so it only swallows a child thinner than that.
-        const damped = n.damped === true;
+        // A damped blend of n children moves a surface by up to sqrt(n − 1) · k/4, and with two
+        // children it is the plain blend. The relaxed k/4 threshold is a heuristic for three or
+        // more pieces melting together, where a thin strand is meant to merge. It is not a bound.
+        const damped = n.damped === true && n.children.length >= 3;
         for (const c of n.children) if (nodes[c].thin < (damped ? n.k / 4 : n.k)) {
           out.push(warn("implicit-blend-eats-child",
             damped
               ? `k.implicit: ${n.path} blends (damped) with k = ${mm(n.k)}, more than four times the thickness of ${nodes[c].path} (${mm(nodes[c].thin)} thick) — the blend swallows it`
               : `k.implicit: ${n.path} blends with k = ${mm(n.k)}, wider than ${nodes[c].path} (${mm(nodes[c].thin)} thick) — the blend swallows it into a blob`,
-            "Make the blend narrower than the thinnest child it joins, or blend that child separately with its own smaller k. See ERROR-PATTERNS.md#implicit-blend-eats-child.",
+            damped
+              ? "Make the blend narrower than four times the thinnest child it joins, or blend that child separately with its own smaller k. See ERROR-PATTERNS.md#implicit-blend-eats-child."
+              : "Make the blend narrower than the thinnest child it joins, or blend that child separately with its own smaller k. See ERROR-PATTERNS.md#implicit-blend-eats-child.",
             "parts"));
         }
       }
