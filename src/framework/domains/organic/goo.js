@@ -244,7 +244,6 @@ const WEB_STEPS = 8;
 // from the top end's, so a foot can still be narrower than its top.
 const GROUND_FLARE = 1.1;
 const unit = (v) => { const l = len(v); return l > 0 ? [v[0] / l, v[1] / l, v[2] / l] : null; };
-const cross3 = (u, v) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
 const mix = (a, b, t) => [0, 1, 2].map((d) => a[d] + (b[d] - a[d]) * t);
 const flat = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const pointList = (helper, name, v) => {
@@ -309,82 +308,6 @@ export function gooPuddle(points, { spread = 1, height = 3.6, seed = 1 } = {}) {
     }
   }
   return [...lobes, ...fingers, ...runners, lobe(centre[0], centre[1], cr)];
-}
-
-const hasFrame = (node) => {
-  if (!isNode(node)) return false;
-  if (Object.hasOwn(node, "frame")) return true;
-  if (hasFrame(node.child)) return true;
-  return Array.isArray(node.children) && node.children.some(hasFrame);
-};
-
-/**
- * Goo stuck to `target`: its surface grown by `thickness`, kept only near `points`. The
- * default 10 mm is thicker than a tongue stands, so the patches keep their rounded
- * shapes; a thin grown surface trims them into flat plates.
- * `{ kind: "intersect", k: 2, children: [{ kind: "offset", d: thickness, child: target },
- * { kind: "union", children: patches }] }`. The patches are a `sphere` (r 8–12) at each
- * point and 2–3 `tube` tongues from it, which walk 3 steps along the surface, their axis
- * 0.5 mm outside it (`onSurface`), `creep` mm in all at most. A tongue leaves within
- * ±1 rad of uphill (the turn is seeded), and each later step follows the last one, so
- * the surface's curve can turn it further. A tongue starts at radius 6–9, thins by 0.85 a step and ends in a blunt
- * 3.6–5 mm tip, so about half of it shows, as a low rounded lobe of goo, not a spike. A
- * tongue ends early where a step fails or lands more than 3 mm off the surface; one with
- * fewer than two points is dropped.
- * `distance` is target's distance function (implicitDistance(target), partforge/geometry).
- * `target` must not use a `frame`: the distance function cannot read one. The result
- * shares the caller's `target` object (the `offset` holds it, not a copy): change the
- * target after the call and the skin changes with it.
- */
-export function gooSkin(target, distance, points, { thickness = 10, creep = 20, seed = 1 } = {}) {
-  const H = "gooSkin";
-  if (!isNode(target)) fail(H, "target must be a node");
-  if (hasFrame(target)) fail(H, "target must not use a frame");
-  if (typeof distance !== "function") fail(H, "distance must be a function");
-  pointList(H, "points", points);
-  pos(H, "thickness", thickness); pos(H, "creep", creep); seedOf(H, seed);
-  const rand = gooRandom(seed), OFF = 0.5;
-  const land = (p) => {
-    try {
-      const o = onSurface(distance, p, OFF);
-      return Math.abs(distance(...o.point)) <= 3 ? o : null;
-    } catch { return null; }
-  };
-  const spheres = [], tongues = [];
-  for (const p of points) {
-    spheres.push({ kind: "sphere", r: rad(8 + rand() * 4), at: pt(p) });
-    const count = 2 + (rand() < 0.5 ? 1 : 0);
-    const start = land(p);
-    for (let f = 0; f < count; f++) {
-      // Every draw happens whether or not the tongue survives, so the stream stays fixed.
-      const ang = (rand() - 0.5) * 2, L = creep * (0.5 + 0.5 * rand()), r0 = 6 + rand() * 3, tip = 3.6 + rand() * 1.4;
-      if (!start) continue;
-      const n = start.normal;
-      // The tangent nearest +z; on a level spot, the tangent nearest +x instead.
-      const up = unit(sub([0, 0, 1], n.map((v) => v * n[2]))) ?? unit(sub([1, 0, 0], n.map((v) => v * n[0])));
-      if (!up) continue;
-      const side = cross3(n, up);
-      let dir = [0, 1, 2].map((d) => up[d] * Math.cos(ang) + side[d] * Math.sin(ang));
-      const path = [start.point];
-      for (let s = 1; s <= 3; s++) {
-        const prev = path.at(-1);
-        const o = land([0, 1, 2].map((d) => prev[d] + dir[d] * L / 3));
-        if (!o) break;
-        const next = unit(sub(o.point, prev));
-        if (!next) break;
-        path.push(o.point);
-        dir = next;
-      }
-      if (path.length < 2) continue;
-      const r = path.map((_, i) => r0 * 0.85 ** i);
-      r[r.length - 1] = tip;
-      tongues.push({ kind: "tube", points: path.map(pt), r: r.map(rad) });
-    }
-  }
-  return {
-    kind: "intersect", k: 2,
-    children: [{ kind: "offset", d: thickness, child: target }, { kind: "union", children: [...spheres, ...tongues] }],
-  };
 }
 
 /**

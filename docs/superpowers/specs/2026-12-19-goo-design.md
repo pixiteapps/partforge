@@ -192,7 +192,7 @@ may adjust shapes, not the count.
 | `gooSheet(a, b, c, { r, hole })` | A `triangle`, with an oval hole when `hole` is set: a capsule on the incentre of radius `hole · 0.55 · inradius`, which never breaks an edge. |
 | `gooPuddle(points, { spread, seed })` | Flat lobes round each ground point, plus fingers. |
 | `gooDrip(at, { length, r })` | A hanging taper with a bulb. |
-| `gooSkin(target, distance, points, { thickness, creep, seed })` | Goo on the surface of `target` (any node) near each point, with tongues that creep along it. `distance` is that node's distance function. |
+| ~~`gooSkin(target, distance, points, { thickness, creep, seed })`~~ | 2026-12-19: withdrawn before release, because the reference part's contacts (`contactNode`) replaced it. |
 | `gooWeb(top, bottom, { seed, density, membranes, neck, curl })` | The branching web: pairs of top anchors meet at a junction part-way down, legs run on to the ground, membranes fill some of the triangles. Built from the helpers above. `neck` goes to every strand; `curl` (0 to 0.6, default 0.35) is the most strands bend into a fork, from a sharp V at 0 to a long smooth fork at 0.6, reduced where a strand would otherwise dip under the ground or rise over its anchor. |
 | `goo({ melt, crisp, k, fillet })` | The composition: `melt` nodes in one `damped` union of width `k`; `crisp` nodes (sheets, balls) joined to it with the narrow width `fillet`. |
 | `onSurface(distance, point, offset)` | The point moved onto the surface whose distance function is `distance`, `offset` mm outside it, and the surface normal there. |

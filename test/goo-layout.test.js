@@ -1,19 +1,16 @@
 // The goo layout helpers in partforge/organic: gooWeb (strands, membranes, junctions
-// from anchors down to the ground), gooPuddle (flat lobes and fingers on the ground)
-// and gooSkin (goo on a target's surface, with tongues). Pure data, seeded.
+// from anchors down to the ground) and gooPuddle (flat lobes and fingers on the ground).
+// Pure data, seeded.
 import { createHash } from "node:crypto";
 import { beforeAll, describe, it, expect } from "vitest";
 import Module from "manifold-3d";
 import * as organic from "../src/framework/domains/organic/index.js";
 import { createManifoldKernel } from "../src/framework/geometry/manifold-backend.js";
-import { implicitDistance } from "../src/framework/geometry/polygon.js";
 
-const { gooWeb, gooPuddle, gooSkin, goo, validateImplicit } = organic;
+const { gooWeb, gooPuddle, goo, validateImplicit } = organic;
 
 const top = [[-40, 0, 80], [-15, 5, 85], [15, 5, 85], [40, 0, 80]];
 const bottom = [[-50, -20, 0], [-20, 25, 0], [20, 25, 0], [50, -20, 0], [0, -30, 0]];
-const target = { kind: "sphere", r: 20, at: [0, 0, 40] };
-const skinPoints = [[0, 0, 61], [15, 0, 55], [-10, 12, 30]];
 
 // Every node in a tree, through child and children.
 const walk = (node, out = []) => {
@@ -24,7 +21,6 @@ const walk = (node, out = []) => {
 };
 const allNodes = (nodes) => nodes.flatMap((n) => walk(n));
 const valid = (nodes) => expect(() => validateImplicit({ root: { kind: "union", children: nodes } })).not.toThrow();
-const skinTongues = (skin) => skin.children[1].children.filter((n) => n.kind === "tube");
 
 describe("gooWeb", () => {
   it("gooWeb is a pure function of its arguments", () => {
@@ -332,68 +328,10 @@ describe("gooPuddle", () => {
   });
 });
 
-describe("gooSkin", () => {
-  const distance = implicitDistance(target);
-
-  it("is an intersect of the grown target with patches", () => {
-    const s = gooSkin(target, distance, skinPoints);
-    expect(Object.keys(s)).toEqual(["kind", "k", "children"]);
-    expect(s.kind).toBe("intersect");
-    expect(s.k).toBe(2);
-    expect(s.children[0]).toEqual({ kind: "offset", d: 10, child: target });
-    const patches = s.children[1].children;
-    const spheres = patches.filter((n) => n.kind === "sphere");
-    expect(spheres.length).toBe(skinPoints.length);
-    spheres.forEach((p, i) => { expect(p.at).toEqual(skinPoints[i]); expect(p.r).toBeGreaterThanOrEqual(8); expect(p.r).toBeLessThanOrEqual(12); });
-    const tongues = skinTongues(s);
-    expect(tongues.length).toBeGreaterThanOrEqual(2 * skinPoints.length);
-    expect(tongues.length).toBeLessThanOrEqual(3 * skinPoints.length);
-    for (const t of tongues) {
-      const tip = t.r.at(-1);
-      expect(tip).toBeGreaterThanOrEqual(3.6);
-      expect(tip).toBeLessThanOrEqual(5);
-      for (let i = 1; i < t.r.length - 1; i++) expect(t.r[i]).toBeLessThan(t.r[i - 1]);
-    }
-    expect(gooSkin(target, distance, skinPoints, { thickness: 2.5 }).children[0].d).toBe(2.5);
-    expect(gooSkin(target, distance, skinPoints, { seed: 3 })).toEqual(gooSkin(target, distance, skinPoints, { seed: 3 }));
-  });
-
-  it("gooSkin tongues stay on the surface", () => {
-    for (const seed of [1, 2, 3, 4]) {
-      for (const t of skinTongues(gooSkin(target, distance, skinPoints, { seed }))) {
-        for (const p of t.points) expect(Math.abs(distance(...p))).toBeLessThan(2.5);
-        let length = 0;
-        for (let i = 1; i < t.points.length; i++) length += Math.hypot(...t.points[i].map((v, d) => v - t.points[i - 1][d]));
-        expect(length).toBeLessThanOrEqual(20 * 1.5);   // three chords, each about creep / 3 at most
-      }
-    }
-  });
-
-  it("gooSkin tongues climb on a sphere's side", () => {
-    // On the sphere's equator the tangent nearest +z is straight up, give or take the drift.
-    const s = gooSkin(target, distance, [[21.5, 0, 40]], { seed: 5 });
-    for (const t of skinTongues(s)) expect(t.points.at(-1)[2]).toBeGreaterThan(t.points[0][2]);
-  });
-
-  it("gooSkin drops a tongue that cannot leave its start, and keeps the patch", () => {
-    // On the top of a sphere the tongues set off along +x, give or take the drift, and the
-    // distance is not a number past x = 2: every first step fails, so every tongue drops.
-    const ball = implicitDistance({ kind: "sphere", r: 20 });
-    const cut = (x, y, z) => (x > 2 ? NaN : ball(x, y, z));
-    const s = gooSkin({ kind: "sphere", r: 20 }, cut, [[0, 0, 21.5]], { creep: 60 });
-    expect(s.children[1].children.map((n) => n.kind)).toEqual(["sphere"]);
-    // A distance with no slope: no start on the surface, so no tongues, and the patch stays.
-    expect(gooSkin({ kind: "sphere", r: 1 }, () => 5, [[0, 0, 1.5]]).children[1].children.map((n) => n.kind)).toEqual(["sphere"]);
-    // The same sphere with a whole distance keeps its tongues.
-    expect(skinTongues(gooSkin({ kind: "sphere", r: 20 }, ball, [[0, 0, 21.5]], { creep: 60 })).length).toBeGreaterThanOrEqual(2);
-  });
-});
-
 it("every layout node validates in a union, with no frame and no ellipsoid", () => {
-  const d = implicitDistance(target);
   for (const seed of [1, 7, 23]) {
     const web = gooWeb(top, bottom, { seed, density: 1, membranes: 1 });
-    const groups = [web.strands, web.sheets, gooPuddle(bottom, { seed }), gooPuddle([[0, 0, 0]], { seed }), [gooSkin(target, d, skinPoints, { seed })]];
+    const groups = [web.strands, web.sheets, gooPuddle(bottom, { seed }), gooPuddle([[0, 0, 0]], { seed })];
     for (const nodes of groups) {
       valid(nodes);
       for (const n of allNodes(nodes)) { expect(n.kind).not.toBe("ellipsoid"); expect(n).not.toHaveProperty("frame"); }
@@ -405,11 +343,9 @@ it("too few points throw", () => {
   expect(() => gooWeb([], bottom)).toThrow("gooWeb: top needs at least one point");
   expect(() => gooWeb(top, [])).toThrow("gooWeb: bottom needs at least one point");
   expect(() => gooPuddle([])).toThrow("gooPuddle: points needs at least one point");
-  expect(() => gooSkin(target, () => 0, [])).toThrow("gooSkin: points needs at least one point");
 });
 
 it("bad input throws with the helper's name", () => {
-  const d = implicitDistance(target);
   expect(() => gooWeb([[0, 0, 50], [0, 0, 50]], bottom)).toThrow("gooWeb: two top points are the same");
   expect(() => gooWeb([[0, 0, 50], [1, 0, 50], [0.0002, 0, 50]], bottom)).toThrow("gooWeb: two top points are the same");
   for (const field of ["density", "membranes"]) {
@@ -428,16 +364,6 @@ it("bad input throws with the helper's name", () => {
   expect(() => gooPuddle(bottom, { spread: 0 })).toThrow("gooPuddle: spread must be a number > 0");
   expect(() => gooPuddle(bottom, { height: -1 })).toThrow("gooPuddle: height must be a number > 0");
   expect(() => gooPuddle(bottom, { seed: "1" })).toThrow("gooPuddle: seed must be a finite number");
-
-  expect(() => gooSkin({ kind: "sphere", r: 5, frame: "f" }, d, skinPoints)).toThrow("gooSkin: target must not use a frame");
-  expect(() => gooSkin({ kind: "union", children: [{ kind: "offset", d: 1, child: { kind: "sphere", r: 5, frame: "f" } }] }, d, skinPoints))
-    .toThrow("gooSkin: target must not use a frame");
-  expect(() => gooSkin(null, d, skinPoints)).toThrow("gooSkin: target must be a node");
-  expect(() => gooSkin(target, null, skinPoints)).toThrow("gooSkin: distance must be a function");
-  expect(() => gooSkin(target, d, [[0, 0]])).toThrow("gooSkin: points must be an array of [x, y, z] points");
-  expect(() => gooSkin(target, d, skinPoints, { thickness: 0 })).toThrow("gooSkin: thickness must be a number > 0");
-  expect(() => gooSkin(target, d, skinPoints, { creep: -2 })).toThrow("gooSkin: creep must be a number > 0");
-  expect(() => gooSkin(target, d, skinPoints, { seed: NaN })).toThrow("gooSkin: seed must be a finite number");
 });
 
 describe("geometry", () => {

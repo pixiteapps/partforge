@@ -12,7 +12,7 @@ with `k.cage` and smooth it into a solid with `k.subdiv`. See "A controlled surf
 the subdivision cage" near the end of this guide for that, and for when to use which.
 
 ```js
-import { validateImplicit, ImplicitSpecError, ImplicitSizeError, IMPLICIT_NODE_KINDS, IMPLICIT_DETAIL_KINDS, cage, gooRandom, gooStrand, gooSheet, gooDrip, goo, onSurface, gooPuddle, gooSkin, gooWeb } from "partforge/organic";
+import { validateImplicit, ImplicitSpecError, ImplicitSizeError, IMPLICIT_NODE_KINDS, IMPLICIT_DETAIL_KINDS, cage, gooRandom, gooStrand, gooSheet, gooDrip, goo, onSurface, gooPuddle, gooWeb } from "partforge/organic";
 ```
 
 The ops themselves stay on the kernel: **`k.implicit(spec)`** builds the solid and
@@ -934,7 +934,6 @@ only randomness is a `seed`. They round every point to 0.001 mm and every radius
 | `gooSheet(a, b, c, { r, hole })` | A `triangle` sheet, or a `subtract` of a `triangle` and a capsule when `hole` is set. |
 | `gooDrip(at, { length, r, tip, bulb })` | Two nodes: a tapered `capsule` that hangs from `at`, and a `sphere` bulb at its foot. |
 | `gooPuddle(points, { spread, height, seed })` | An array of nodes: flat lobes on the ground, fingers and runners. |
-| `gooSkin(target, distance, points, { thickness, creep, seed })` | An `intersect`: `target` grown by `thickness`, kept only in patches and tongues near `points`. |
 | `gooWeb(top, bottom, { seed, density, membranes, ends, waist, sag, sheet, neck, curl })` | `{ strands, sheets, junctions }`: strands from the `top` anchors to the ground that fork and join, and sheets in some forks. |
 | `goo({ melt, crisp, k, fillet })` | The composition: `melt` in one `damped` union of width `k` (default 6), `crisp` joined to it with width `fillet` (default 2). |
 | `onSurface(distance, point, offset)` | `{ point, normal }`: `point` moved onto a surface, `offset` mm outside it, and the unit normal there. |
@@ -977,7 +976,7 @@ const myStrand = { kind: "tube", points: [[0, 0, 60], [0, 0, 45], [0, 0, 20], [0
 validateImplicit({ root: myStrand });   // undefined
 ```
 
-### Sheets, drips, puddles and skins
+### Sheets, drips and puddles
 
 **`gooSheet(a, b, c, { r, hole })`** is a `triangle` of half thickness `r` (default 1.2).
 With `0 < hole ≤ 1` it cuts an oval hole: a `subtract` with `k: 1.5` of a capsule that lies
@@ -1006,24 +1005,21 @@ at each point, one or two fingers that point away from the points' centroid, a r
 from each lobe to the centroid, and a central lobe there. Half of every node is below
 z = 0, so a puddle needs a ground cut (see the rules below). Point heights are ignored.
 
-**`gooSkin(target, distance, points, { thickness, creep, seed })`** makes goo that creeps
-over a surface: patches and tongues that follow `target`, for goo stuck to an object.
-It is `target` grown by `thickness` (default 10), kept only inside a sphere at each point
-and two or three tubes (tongues) that walk along the surface, `creep` mm (default 20) at
-most. The slime stand does not use it (see "The reference part").
+For goo stuck to an object, do what the reference part does in `contactNode`
+(`src/parts/slime-stand.js`): grow the object by a thickness (an `offset` node), and
+intersect it with a blended union of balls at the anchor points. The goo then follows the
+object's surface only near the anchors.
 
 **`onSurface(distance, point, offset)`** moves `point` onto the surface, `offset` mm
 outside it (default 0), and gives the unit normal there.
 
-`gooSkin` and `onSurface` take the target's distance function from you:
-`implicitDistance(target)` from `partforge/geometry` (see "Jointed bodies"). The target must
-not name a `frame`. `gooSkin`'s result holds your `target` object itself, not a copy.
+`onSurface` takes the target's distance function from you: `implicitDistance(target)`
+from `partforge/geometry` (see "Jointed bodies"). The target must not name a `frame`.
 
 ```js
 const gooTarget = { kind: "sphere", r: 10 };
 onSurface(implicitDistance(gooTarget), [0, 0, 30]);   // { point: [0, 0, 10], normal: [0, 0, 1] }
 onSurface(implicitDistance(gooTarget), [0, 0, 30], 2);   // { point: [0, 0, 12], normal: [0, 0, 1] }
-gooSkin(gooTarget, implicitDistance(gooTarget), [[0, 0, -10]], { thickness: 3 }).kind;   // "intersect"
 ```
 
 ### The web: `gooWeb`
