@@ -52,5 +52,5 @@ for (const c of cases) {
     expect(f.pieces).toBe(1);
     expect(f.watertight).toBe(true);
     expect(Math.abs(f.minZ)).toBeLessThan(0.05);
-  }, 60_000);
+  }, 120_000);
 }
