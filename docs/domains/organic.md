@@ -948,15 +948,20 @@ pike.extrude(pike.faces("end:"), { by: 6, scale: [1, 0.3, 2], id: "tail" }).leng
 - `at` is the station's centre, `[x, y, z]` in mm. `size` is `[width, height]` in mm,
   both positive. A spine has two stations or more, and two neighbours may not share a
   point.
-- **The body passes through each station at its size.** For a body of even size the
-  smooth surface is exactly the stated width and height (the cage ring is drawn a little
-  larger, so `bounds()` is a little larger too). Where the size changes from one station
-  to the next, the surface is slightly inside the larger one.
+- **A station's size is exact only where its neighbours match it.** For a run of
+  stations of one size the smooth surface is exactly the stated width and height (the
+  cage ring is drawn a little larger, so `bounds()` is a little larger too). Where the
+  size changes, the surface is a blend of the station and its two neighbours: a wide
+  station between narrow ones comes out narrower than stated, and a narrow one between
+  wide ones comes out wider (a 4 mm station 30 mm from 20 mm ones on both sides is
+  about 9 mm). For a size the body must reach, give two stations of that size close
+  together.
 - **Each station is a ring that faces along the path.** Height is the direction square
   to the path that is nearest +Z. Width is to the left when you look along the path with
   height up: for a path along +X, width is along Y and `+w` is +Y; for a path along -X,
   `+w` is -Y. A path that starts straight up or down has its width along Y. The frame
-  follows the path through its bends without twisting.
+  follows the path through its bends without twisting, and at a bend the ring sits on
+  the mitre, halfway between the two directions.
 - **The ends are flat** until you shape them. For a rounded nose or tail tip, end the
   spine with a small station close to the one before it, or `extrude` the end with a
   `scale` below 1.

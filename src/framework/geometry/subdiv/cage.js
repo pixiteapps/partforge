@@ -161,6 +161,10 @@ const RING_FACE = ["+w0", "+h0", "+h1", "-w0", "-w1", "-h1", "-h0", "+w1"];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const AXES = ["x", "y", "z"];
+// How far (mm) a station may sit off the mirror plane and still be taken as on it.
+const PLANE_EPS = 1e-6;
+// Two directions closer than this to exactly opposite count as a turn straight back.
+const TURN_EPS = 1e-6;
 
 function spineState(spine, mirror) {
   if (!Array.isArray(spine) || spine.length < 2)
@@ -178,15 +182,20 @@ function spineState(spine, mirror) {
   const ax = mirror === undefined ? -1 : MIRRORS.indexOf(mirror);
   const plane = ax >= 0 ? spine[0].at[ax] : 0;
   if (ax >= 0) spine.forEach((s, k) => {
-    if (Math.abs(s.at[ax] - plane) > 1e-9 * Math.max(1, Math.abs(plane)))
+    if (Math.abs(s.at[ax] - plane) > PLANE_EPS)
       fail(`mirror "${mirror}" needs every spine station on one plane of constant ${AXES[ax]}; spine[${k}].at[${ax}] is ${s.at[ax]}, spine[0].at[${ax}] is ${plane}`);
   });
+  // Station centres, put exactly on the mirror plane.
+  const at = spine.map((s) => { const p = s.at.slice(); if (ax >= 0) p[ax] = plane; return p; });
 
-  // Tangents: toward the next station at the first, from the last at the last, and along
-  // the line through both neighbours in between.
-  const tangents = spine.map((_, k) => {
-    const d = sub(spine[Math.min(k + 1, n - 1)].at, spine[Math.max(k - 1, 0)].at);
-    if (len(d) < MIN_EDGE) fail(`the spine turns straight back on itself at spine[${k}]`);
+  // Tangents: along the path at the two ends, and halfway between the directions of the
+  // two spans that meet in between (so the ring sits on the mitre of a bend).
+  const along = at.slice(1).map((p, k) => unit(sub(p, at[k])));
+  const tangents = at.map((_, k) => {
+    if (k === 0) return along[0];
+    if (k === n - 1) return along[n - 2];
+    const d = [0, 1, 2].map((i) => along[k - 1][i] + along[k][i]);
+    if (len(d) < TURN_EPS) fail(`the spine turns straight back on itself at spine[${k}]`);
     return unit(d);
   });
   // Frames. `hand` is -1 when w × h points against the path (a mirrored frame may), which
@@ -204,11 +213,16 @@ function spineState(spine, mirror) {
     if (len(w) < 1e-6) w = [0, 1, 0];
     for (const [k, t] of tangents.entries()) {
       if (k > 0) {
-        const prev = frames[k - 1];
-        w = sub(prev.w, t.map((x) => x * dot(prev.w, t)));
-        if (len(w) < 1e-6) w = cross(prev.h, t);
+        // Turn the last frame by the smallest rotation that takes its tangent onto this
+        // one. (Dropping the old width onto the new ring's plane is not that: past a
+        // quarter turn it lands on the far side and the body folds.)
+        const a = tangents[k - 1], c = dot(a, t), v = cross(a, t);
+        if (1 + c < TURN_EPS) fail(`the spine turns straight back on itself at spine[${k}]`);
+        const vw = cross(v, w), g = dot(v, w) / (1 + c);
+        w = [0, 1, 2].map((i) => w[i] * c + vw[i] + v[i] * g);
       }
-      w = unit(w);
+      // Square to the tangent again, so rounding does not build up along a long path.
+      w = unit(sub(w, t.map((x) => x * dot(w, t))));
       frames.push({ w, h: unit(cross(t, w)) });
     }
   }
@@ -221,7 +235,7 @@ function spineState(spine, mirror) {
   const ring = spine.map((s, k) => RING.map(([cw, ch], j) => {
     const { w, h } = frames[k];
     const a = (s.size[0] / 2) * RING_GAIN * cw, b = (s.size[1] / 2) * RING_GAIN * ch;
-    const p = s.at.map((c, i) => c + w[i] * a + h[i] * b);
+    const p = at[k].map((c, i) => c + w[i] * a + h[i] * b);
     if (ax >= 0) {
       state.half.push(Math.sign(RING[j][across]));
       if (RING[j][across] === 0) p[ax] = plane;
@@ -234,7 +248,7 @@ function spineState(spine, mirror) {
     if (state.half[p] < 0) state.points[p] = reflectPoint(state.points[state.twin[p]], ax, plane);
   });
   const centre = [0, n - 1].map((k) => {
-    state.points.push(spine[k].at.slice());
+    state.points.push(at[k].slice());
     if (ax >= 0) { state.half.push(0); state.twin.push(state.points.length - 1); }
     return state.points.length - 1;
   });

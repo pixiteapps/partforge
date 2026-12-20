@@ -114,6 +114,49 @@ describe("cage: spine start", () => {
     expect(() => meshSubdiv(c.snapshot(), "print")).not.toThrow();
   });
 
+  it("carries the frame through a bend past a quarter turn without flipping it", () => {
+    // Along +X, then back and across: the path turns a little more than 90° at spine[1].
+    const c = createCage({ spine: [st([0, 0, 0], [2, 1]), st([10, 0, 0], [2, 1]), st([-0.1, 10, 0], [2, 1])] });
+    // The path stays in the XY plane, so height stays +Z at every ring.
+    for (const k of [0, 1]) for (const id of c.faces(`seg${k}:+h`)) expect(c.normal(id)[2]).toBeGreaterThan(0.9);
+    expectClosed(c);
+    expect(meshSubdiv(c.snapshot(), "print").warnings).toEqual([]);
+  });
+
+  it("builds a hairpin and a helix without folding", () => {
+    const hairpin = createCage({ spine: [st([0, 0, 0], [2, 1]), st([10, 0, 0], [2, 1]), st([0, 2, 0], [2, 1])] });
+    expect(meshSubdiv(hairpin.snapshot(), "print").warnings).toEqual([]);
+    const helix = createCage({ spine: Array.from({ length: 12 }, (_, i) => st([20 * Math.cos(i * 0.9), 20 * Math.sin(i * 0.9), i * 6], [6, 4])) });
+    expectClosed(helix);
+    expect(meshSubdiv(helix.snapshot(), "print").warnings).toEqual([]);
+  });
+
+  it("blends a station's size with its neighbours where the size changes", () => {
+    const c = createCage({ spine: [0, 30, 60, 90, 120].map((x, i) => st([x, 0, 0], i === 2 ? [4, 4] : [20, 20])) });
+    const { positions } = meshSubdiv(c.snapshot(), "print");
+    let y = 0;
+    for (let i = 0; i < positions.length; i += 3) if (Math.abs(positions[i] - 60) < 0.5) y = Math.max(y, Math.abs(positions[i + 1]));
+    expect(2 * y).toBeGreaterThan(8.5);
+    expect(2 * y).toBeLessThan(10);
+  });
+
+  it("refuses a straight-back turn whatever the two spans' lengths", () => {
+    expect(() => createCage({ spine: [st([0, 0, 0], [2, 1]), st([10, 0, 0], [2, 1]), st([-20, 0, 0], [2, 1])] }))
+      .toThrow("cage: the spine turns straight back on itself at spine[1]");
+  });
+
+  it("holds the mirror plane to a fixed tolerance, far from the origin too", () => {
+    expect(() => createCage({ mirror: "xz", spine: [st([0, 1e9, 0], [2, 1]), st([30, 1e9 + 0.5, 0], [2, 1])] }))
+      .toThrow(/needs every spine station on one plane of constant y/);
+    // A station within the tolerance is put on the plane, so both halves are exact reflections.
+    const c = createCage({ mirror: "xz", spine: [st([0, 5, 0], [8, 6]), st([30, 5 + 5e-7, 0], [8, 6])] });
+    for (const id of c.faces("seg0:").filter((f) => !f.endsWith("~"))) {
+      const a = c.centroid(id), b = c.centroid(`${id}~`);
+      expect(b[1]).toBeCloseTo(10 - a[1], 12);
+      expect(b[0]).toBeCloseTo(a[0], 12);
+    }
+  });
+
   it("starts a path that runs straight up with its width along Y", () => {
     const c = createCage({ spine: [st([0, 0, 0], [30, 10]), st([0, 0, 40], [30, 10])] });
     const b = c.bounds();

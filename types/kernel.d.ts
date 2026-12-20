@@ -580,11 +580,10 @@ export interface CageStation { at: [number, number, number]; size: [number, numb
  * along a path (one oval ring a station, eight faces a span); give one, not both. `mirror`
  * reflects across a plane through the box's center, or the plane the spine's stations lie on.
  */
-export interface CageOptions {
-  box?: { size: [number, number, number]; center?: [number, number, number]; segs?: [CageSegs, CageSegs, CageSegs] };
-  spine?: CageStation[];
-  mirror?: "yz" | "xz" | "xy";
-}
+export type CageOptions = (
+  | { box: { size: [number, number, number]; center?: [number, number, number]; segs?: [CageSegs, CageSegs, CageSegs] }; spine?: never }
+  | { spine: [CageStation, CageStation, ...CageStation[]]; box?: never }
+) & { mirror?: "yz" | "xz" | "xy" };
 /** A face by id, or a region of faces by their ids. */
 export type CageFaces = string | string[];
 /** Cage.extrude's options. `by` is required: a distance along the faces' normal, or an [x, y, z] offset. */
