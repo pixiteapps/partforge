@@ -254,9 +254,11 @@ const hasFrame = (node) => {
  * `{ kind: "intersect", k: 2, children: [{ kind: "offset", d: thickness, child: target },
  * { kind: "union", children: patches }] }`. The patches are a `sphere` (r 8–12) at each
  * point and 2–3 `tube` tongues from it, which walk 3 steps along the surface, their axis
- * 0.5 mm outside it (`onSurface`), `creep` mm in all at most, uphill with a seeded
- * sideways drift. A tongue starts at radius 6–9, thins by 0.85 a step and ends in a blunt
- * 3.6–5 mm tip, so about half of it shows, as a low rounded lobe of goo, not a spike. A
+ * 0.5 mm outside it (`onSurface`), `creep` mm in all at most, uphill turned aside by up
+ * to 0.3 rad, so a patch's tongues fan out side by side as one lobed tongue. A tongue
+ * starts at radius 6–9, at most 2 mm under its patch's radius, so it leaves the patch
+ * steeply; it thins by 0.85 a step and ends in a blunt 3.6–5 mm tip, so about half of it
+ * shows, as a low rounded lobe of goo, not a spike. A
  * tongue ends early where a step fails or lands more than 3 mm off the surface; one with
  * fewer than two points is dropped.
  * `distance` is target's distance function (implicitDistance(target), partforge/geometry).
@@ -280,12 +282,15 @@ export function gooSkin(target, distance, points, { thickness = 10, creep = 20, 
   };
   const spheres = [], tongues = [];
   for (const p of points) {
-    spheres.push({ kind: "sphere", r: rad(8 + rand() * 4), at: pt(p) });
+    const R = 8 + rand() * 4;
+    spheres.push({ kind: "sphere", r: rad(R), at: pt(p) });
     const count = 2 + (rand() < 0.5 ? 1 : 0);
     const start = land(p);
     for (let f = 0; f < count; f++) {
       // Every draw happens whether or not the tongue survives, so the stream stays fixed.
-      const ang = (rand() - 0.5) * 2, L = creep * (0.5 + 0.5 * rand()), r0 = 6 + rand() * 3, tip = 3.6 + rand() * 1.4;
+      // A tongue starts at least 2 mm inside its patch, so it leaves the patch at a steep
+      // angle: two nearly equal round surfaces crossing leave crescent slivers.
+      const ang = (rand() - 0.5) * 0.6, L = creep * (0.5 + 0.5 * rand()), r0 = Math.min(6 + rand() * 3, R - 2), tip = 3.6 + rand() * 1.4;
       if (!start) continue;
       const n = start.normal;
       // The tangent nearest +z; on a level spot, the tangent nearest +x instead.

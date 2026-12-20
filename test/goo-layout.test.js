@@ -200,6 +200,15 @@ describe("gooSkin", () => {
       expect(tip).toBeLessThanOrEqual(5);
       for (let i = 1; i < t.r.length - 1; i++) expect(t.r[i]).toBeLessThan(t.r[i - 1]);
     }
+    // A tongue starts at least 2 mm inside its own patch, so it leaves the patch steeply.
+    // Each tongue starts at its patch's point moved onto the surface (within 2 mm of it).
+    for (const t of tongues) {
+      const gap = (sp) => Math.hypot(...sp.at.map((v, d) => v - t.points[0][d]));
+      const patch = spheres.reduce((a, b) => (gap(b) < gap(a) ? b : a));
+      expect(gap(patch)).toBeLessThan(2);
+      expect(t.r[0]).toBeLessThanOrEqual(patch.r - 2 + 1e-9);
+      expect(t.r[0]).toBeGreaterThanOrEqual(Math.min(6, patch.r - 2));
+    }
     expect(gooSkin(target, distance, skinPoints, { thickness: 2.5 }).children[0].d).toBe(2.5);
     expect(gooSkin(target, distance, skinPoints, { seed: 3 })).toEqual(gooSkin(target, distance, skinPoints, { seed: 3 }));
   });
@@ -219,6 +228,18 @@ describe("gooSkin", () => {
     // On the sphere's equator the tangent nearest +z is straight up, give or take the drift.
     const s = gooSkin(target, distance, [[21.5, 0, 40]], { seed: 5 });
     for (const t of skinTongues(s)) expect(t.points.at(-1)[2]).toBeGreaterThan(t.points[0][2]);
+  });
+
+  it("gooSkin's tongues from one patch fan out by at most 0.3 rad each side of uphill", () => {
+    // The first step leaves at most 0.3 rad from straight up on the equator, so its rise
+    // is at least cos(0.3) of its length (the step lands back on the surface, so allow a
+    // little for the curvature).
+    for (const seed of [1, 2, 3, 4, 5]) {
+      for (const t of skinTongues(gooSkin(target, distance, [[21.5, 0, 40]], { seed }))) {
+        const step = t.points[1].map((v, d) => v - t.points[0][d]);
+        expect(step[2] / Math.hypot(...step)).toBeGreaterThan(Math.cos(0.3) - 0.05);
+      }
+    }
   });
 
   it("gooSkin drops a tongue that cannot leave its start, and keeps the patch", () => {
