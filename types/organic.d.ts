@@ -164,17 +164,25 @@ export declare function gooPuddle(points: GooPoint[], options?: { spread?: numbe
  *  12. Its middle point is at least 16 mm from every branch already kept.
  *  13. Every point of it is at least 5 mm from the centre line of each strand other than A
  *      and B, and outside that strand (farther from its centre line than its radius).
- *  14. With `droop` above 0, after rules 1 to 13 pass: if the sag lowers any point below z
- *      = 6 (rule 11's floor), there is no branch.
- *  15. With `droop` above 0: if the sagged path comes within 5 mm of a third strand's
- *      centre line or inside it (rule 13, on the sagged points), there is no branch.
- * `droop` (0 to 0.3, default 0) lets branches sag: after rules 1 to 13, a third of branches
- * (drawn) hang straight and the rest are lowered by d · sin²(π t) along the branch (t from
- * 0 at its start to 1 at its landing), d = `droop` × chord × a draw from 0 to 1. The bump
- * and its slope are zero at both ends, so a sagged branch still leaves and joins its
- * strands tangent; it may run level or slightly uphill near its landing. Rules 1 to 13
- * judge the path before the sag (rule 12 its unsagged middle); the films follow the sagged
- * path. With `droop` 0 nothing is drawn and the output is exactly as without it.
+ *  14. With `droop` above 0, after rules 1 to 13 pass: a third of branches (drawn) hang
+ *      straight, and so does a branch whose chord is vertical. Every other branch sags:
+ *      each point moves by d · sin²(π t) (t from 0 at its start to 1 at its landing) along
+ *      the direction square to the chord in the vertical plane through it, pointing down,
+ *      so the sag is a belly hanging below the chord. d = `droop` × chord × a draw from 0.4
+ *      to 1. The bump and its slope are zero at both ends, so the branch still leaves and
+ *      joins its strands tangent; it may run level or slightly uphill near an end. Rules 1
+ *      to 13 judge the path before the sag (rule 12 its unsagged middle); the films follow
+ *      the sagged path.
+ *  15. No point the sag lowers is below z = 6 (rule 11's floor).
+ *  16. No sagged point is within 5 mm of a third strand's centre line or inside it (rule
+ *      13, on the sagged points).
+ *  17. No point of the belly (the middle 60% of the branch) is closer to A's or B's surface
+ *      than the branch's radius there + 1 mm, which would melt the belly back into its host
+ *      and hide it. A belly point the unsagged branch already holds that close (its neck,
+ *      beside a fat host) is not judged.
+ *  18. A sag that breaks rule 15, 16 or 17 is halved and tried again, up to 3 times; if it
+ *      still breaks one, the branch hangs straight. A sag never removes a branch. With
+ *      `droop` 0 nothing is drawn and the output is exactly as without it.
  * The first `branches` that pass are kept, so a web may get fewer than asked. Each acute
  * crotch gets a `gooSheet` film of half thickness `sheet`. Branches draw from their own generator: with `branches` 0 every other field is
  * as before, and asking for some moves no strand, sheet or junction.

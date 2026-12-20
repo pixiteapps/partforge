@@ -512,17 +512,25 @@ export function gooPuddle(points, { spread = 1, height = 3.6, seed = 1 } = {}) {
  *  12. Its middle point is at least 16 mm from every branch already kept.
  *  13. Every point of it is at least 5 mm from the centre line of each strand other than A
  *      and B, and outside that strand (farther from its centre line than its radius).
- *  14. With `droop` above 0, after rules 1 to 13 pass: if the sag lowers any point below z
- *      = 6 (rule 11's floor), there is no branch.
- *  15. With `droop` above 0: if the sagged path comes within 5 mm of a third strand's
- *      centre line or inside it (rule 13, on the sagged points), there is no branch.
- * `droop` (0 to 0.3, default 0) lets branches sag: after rules 1 to 13, a third of branches
- * (drawn) hang straight and the rest are lowered by d · sin²(π t) along the branch (t from
- * 0 at its start to 1 at its landing), d = `droop` × chord × a draw from 0 to 1. The bump
- * and its slope are zero at both ends, so a sagged branch still leaves and joins its
- * strands tangent; it may run level or slightly uphill near its landing. Rules 1 to 13
- * judge the path before the sag (rule 12 its unsagged middle); the films follow the sagged
- * path. With `droop` 0 nothing is drawn and the output is exactly as without it.
+ *  14. With `droop` above 0, after rules 1 to 13 pass: a third of branches (drawn) hang
+ *      straight, and so does a branch whose chord is vertical. Every other branch sags:
+ *      each point moves by d · sin²(π t) (t from 0 at its start to 1 at its landing) along
+ *      the direction square to the chord in the vertical plane through it, pointing down,
+ *      so the sag is a belly hanging below the chord. d = `droop` × chord × a draw from 0.4
+ *      to 1. The bump and its slope are zero at both ends, so the branch still leaves and
+ *      joins its strands tangent; it may run level or slightly uphill near an end. Rules 1
+ *      to 13 judge the path before the sag (rule 12 its unsagged middle); the films follow
+ *      the sagged path.
+ *  15. No point the sag lowers is below z = 6 (rule 11's floor).
+ *  16. No sagged point is within 5 mm of a third strand's centre line or inside it (rule
+ *      13, on the sagged points).
+ *  17. No point of the belly (the middle 60% of the branch) is closer to A's or B's surface
+ *      than the branch's radius there + 1 mm, which would melt the belly back into its host
+ *      and hide it. A belly point the unsagged branch already holds that close (its neck,
+ *      beside a fat host) is not judged.
+ *  18. A sag that breaks rule 15, 16 or 17 is halved and tried again, up to 3 times; if it
+ *      still breaks one, the branch hangs straight. A sag never removes a branch. With
+ *      `droop` 0 nothing is drawn and the output is exactly as without it.
  * The first `branches` candidates that pass are kept, so a crowded or sparse web may get
  * fewer than asked. Each acute crotch gets a `gooSheet` film of half thickness `sheet`
  * (none where its corners are in a line). Branches draw
@@ -665,8 +673,12 @@ const BRANCH_MIN_Z = 6, BRANCH_CLEAR = 5, BRANCH_APART = 16, BRANCH_PER_PAIR = 2
 // The film in each crotch reaches BRANCH_FILM of the branch's chord along the host and
 // of its points along the branch.
 const BRANCH_FILM = 0.3;
-// `droop`'s top, and the share of branches drawn to hang with no sag.
-const BRANCH_DROOP_MAX = 0.3, BRANCH_DROOP_NONE = 1 / 3;
+// `droop`'s top, the share of branches drawn to hang with no sag, the low end of a sag's
+// draw (× droop × chord), and how many times a sag that breaks a sag rule is halved.
+const BRANCH_DROOP_MAX = 0.5, BRANCH_DROOP_NONE = 1 / 3, BRANCH_DROOP_LO = 0.4, BRANCH_DROOP_TRIES = 3;
+// The sag rules judge the belly (the middle BRANCH_BELLY of the branch, by point index)
+// against its hosts with this much air beyond the two radii.
+const BRANCH_BELLY = 0.6, BRANCH_HOST_AIR = 1;
 
 const samePoint = (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 // The length along `points` at each point.
@@ -691,6 +703,20 @@ const polylineDistance = (p, points) => {
   for (let i = 1; i < points.length; i++) best = Math.min(best, segmentDistance(p, points[i - 1], points[i]));
   return best;
 };
+// Whether a sagged branch keeps the sag rules: no point the sag lowered is under the floor;
+// no point within BRANCH_CLEAR of a third strand's centre line or inside it; and the sag
+// brings no point of the belly closer to either host than the branch's radius there + the
+// host's surface + BRANCH_HOST_AIR (the belly would melt back into its host and not show).
+// A belly point the unsagged branch already holds closer than that is in its neck's blend
+// with a fat host already, and is not judged.
+function sagFits(sagged, points, r, strands, i, j) {
+  if (sagged.some((q, n) => q[2] < points[n][2] && q[2] < BRANCH_MIN_Z)) return false;
+  if (strands.some((S, s) => s !== i && s !== j && sagged.some((q) => polylineDistance(q, S.points) < BRANCH_CLEAR || surfaceDistance(q, S) < 0))) return false;
+  const lo = ((1 - BRANCH_BELLY) / 2) * BRANCH_STEPS, hi = BRANCH_STEPS - lo;
+  return !sagged.some((q, n) => n >= lo && n <= hi && [strands[i], strands[j]].some((S) =>
+    surfaceDistance(q, S) < r[n] + BRANCH_HOST_AIR && surfaceDistance(points[n], S) >= r[n] + BRANCH_HOST_AIR));
+}
+
 // A film, or none where its three corners are in a line (gooSheet's one refusal of
 // three finite points; anything else it throws is a bug and is not caught).
 const filmOrNone = (a, b, c, r) => {
@@ -753,31 +779,36 @@ function webBranches(strands, count, rand, waist, sheet, droop) {
     if (strands.some((S, s) => s !== i && s !== j && points.some((q) => polylineDistance(q, S.points) < BRANCH_CLEAR || surfaceDistance(q, S) < 0))) continue;
     // A catenoid necking half way, to `w`, widening to BRANCH_END of each host's radius.
     const w = waist * (BRANCH_NECK_LO + rand() * BRANCH_NECK_SPREAD);
-    // Droop: drawn after the neck (and only when asked for, so droop 0 draws nothing and
-    // every later branch is as before). About a third of branches hang straight; the rest
-    // sag by up to droop × chord, as a bump d · sin²(πt) that is zero, with zero slope, at
-    // both ends, so the branch still leaves and joins its hosts tangent.
-    if (droop > 0) {
-      const none = rand() < BRANCH_DROOP_NONE, d = droop * chord * rand();
-      if (!none && d > 0) {
-        const sagged = points.map((q, n) => {
-          const s = Math.sin((Math.PI * n) / BRANCH_STEPS);
-          return pt([q[0], q[1], q[2] - d * s * s]);
-        });
-        // Only what would break the part: the sag pushing a point under the floor, or the
-        // sagged path running into a third strand.
-        if (sagged.some((q, n) => q[2] < points[n][2] && q[2] < BRANCH_MIN_Z)) continue;
-        if (strands.some((S, s) => s !== i && s !== j && sagged.some((q) => polylineDistance(q, S.points) < BRANCH_CLEAR || surfaceDistance(q, S) < 0))) continue;
-        points.splice(0, points.length, ...sagged);
-      }
-    }
-    mids.push(mid);
-    perPair.set(pairKey, (perPair.get(pairKey) ?? 0) + 1);
     const ea = Math.max(w, A.r[ia] * BRANCH_END), eb = Math.max(w, B.r[ib] * BRANCH_END);
     const r = points.map((_, n) => {
       const t = n / BRANCH_STEPS, end = t < 0.5 ? ea : eb;
       return end <= w ? rad(w) : rad(w * Math.cosh((t - 0.5) / (0.5 / Math.acosh(end / w))));
     });
+    // Droop: drawn after the neck (and only when asked for, so droop 0 draws nothing and
+    // every later branch is as before). About a third of branches hang straight; the rest
+    // sag by d = droop × chord × (0.4 to 1), as a bump d · sin²(πt) that is zero, with zero
+    // slope, at both ends (the branch still leaves and joins its hosts tangent), along the
+    // downward direction square to the chord in the vertical plane through it: a belly
+    // hanging below the chord. A vertical chord has no such direction and gets no sag.
+    // A sag that breaks a sag rule is halved and tried again, at most BRANCH_DROOP_TRIES
+    // times; one that still breaks a rule leaves the branch unsagged. A sag never drops a
+    // branch.
+    if (droop > 0) {
+      const none = rand() < BRANCH_DROOP_NONE, u = rand();
+      const c = unit(sub(pb, pa)), down = c && unit([c[0] * c[2], c[1] * c[2], c[2] * c[2] - 1]);
+      if (!none && down) {
+        let d = droop * chord * (BRANCH_DROOP_LO + (1 - BRANCH_DROOP_LO) * u);
+        for (let attempt = 0; attempt <= BRANCH_DROOP_TRIES; attempt++, d /= 2) {
+          const sagged = points.map((q, n) => {
+            const sn = Math.sin((Math.PI * n) / BRANCH_STEPS), o = d * sn * sn;
+            return pt([q[0] + down[0] * o, q[1] + down[1] * o, q[2] + down[2] * o]);
+          });
+          if (sagFits(sagged, points, r, strands, i, j)) { points.splice(0, points.length, ...sagged); break; }
+        }
+      }
+    }
+    mids.push(mid);
+    perPair.set(pairKey, (perPair.get(pairKey) ?? 0) + 1);
     // A film in each acute crotch: from the branch's end, along its host (BRANCH_FILM of
     // the chord, in whole host segments, at least one) and along the branch.
     const k = Math.round(BRANCH_STEPS * BRANCH_FILM);

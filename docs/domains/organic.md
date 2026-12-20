@@ -1069,8 +1069,9 @@ junction part way down and fork again below it:
   round `tube` that peels off one strand, tangent to it, and merges into a neighbouring
   strand lower down, tangent to that one, with a film in each acute crotch: goo pulled
   between two strands, not a straight cross-tie. See "Branches" below.
-- `droop` (0 to 0.3, default 0) lets about two thirds of the branches sag between their
-  strands, by up to `droop` × the branch's chord. See "Droop" below.
+- `droop` (0 to 0.5, default 0) lets about two thirds of the branches sag between their
+  strands, as a belly below the chord, by up to `droop` × the branch's chord. Rules 14 to
+  18 under "Branches" below give the law.
 
 ```js
 const gooWebOut = gooWeb([[-20, 0, 60], [20, 0, 60]], [[-30, 0, 0], [30, 0, 0]], { seed: 3, density: 1, membranes: 1 });
@@ -1112,21 +1113,27 @@ form as `strands`, so `gooSection` takes it. The rules are fixed, not options:
 12. Its middle point is at least 16 mm from every branch already kept.
 13. Every point of it is at least 5 mm from the centre line of each strand other than A
     and B, and outside that strand (farther from its centre line than its radius).
-14. With `droop` above 0, after rules 1 to 13 pass: if the sag lowers any point below z =
-    6 (rule 11's floor), there is no branch.
-15. With `droop` above 0: if the sagged path comes within 5 mm of a third strand's centre
-    line or inside it (rule 13, on the sagged points), there is no branch.
+14. With `droop` above 0, after rules 1 to 13 pass: a third of branches (drawn) hang
+    straight, and so does a branch whose chord is vertical. Every other branch sags: each
+    point moves by d · sin²(π t) (t from 0 at its start to 1 at its landing) along the
+    direction square to the chord in the vertical plane through it, pointing down, so the
+    sag is a belly hanging below the chord. d = `droop` × chord × a draw from 0.4 to 1. The
+    bump and its slope are zero at both ends, so the branch still leaves and joins its
+    strands tangent; it may run level or slightly uphill near an end. Rules 1 to 13 judge
+    the path before the sag (rule 12 its unsagged middle); the films follow the sagged path.
+15. No point the sag lowers is below z = 6 (rule 11's floor).
+16. No sagged point is within 5 mm of a third strand's centre line or inside it (rule 13, on
+    the sagged points).
+17. No point of the belly (the middle 60% of the branch) is closer to A's or B's surface
+    than the branch's radius there + 1 mm, which would melt the belly back into its host and
+    hide it. A belly point the unsagged branch already holds that close (its neck, beside a
+    fat host) is not judged.
+18. A sag that breaks rule 15, 16 or 17 is halved and tried again, up to 3 times; if it
+    still breaks one, the branch hangs straight. A sag never removes a branch. With `droop`
+    0 nothing is drawn and the output is exactly as without it.
 
 The first `branches` candidates that pass are kept, so a crowded or sparse web can get
 fewer branches than you ask for.
-
-**Droop.** `droop` (0 to 0.3, default 0) lets branches sag: after rules 1 to 13, a third
-of branches (drawn) hang straight and the rest are lowered by d · sin²(π t) along the
-branch (t from 0 at its start to 1 at its landing), d = `droop` × chord × a draw from 0 to
-1. The bump and its slope are zero at both ends, so a sagged branch still leaves and joins
-its strands tangent; it may run level or slightly uphill near its landing. Rules 1 to 13
-judge the path before the sag (rule 12 its unsagged middle); the films follow the sagged
-path. With `droop` 0 nothing is drawn and the output is exactly as without it.
 
 - `sheets` holds a `gooSheet` film (half thickness `sheet`) in each of the two acute
   crotches, from the branch's end along its host and along the branch, 0.3 of the way.
@@ -1271,7 +1278,7 @@ ellipse, all from `gooRandom(seed)`. Read it beside this section:
   a fork's films and a strand meet, and small bubbles of air were left inside the goo.
 - Its Neck position and Curl controls pass `neck` (0.1 to 0.9) and `curl` (0 to 0.6) to
   `gooWeb`, its Branches control (0 to 16, default 10) passes `branches`, and its Droop
-  control (0 to 0.3, default 0.15) passes `droop`. It drops any
+  control (0 to 0.5, default 0.25) passes `droop`. It drops any
   branch with a point within 4 mm of the pad, redraws the rest with `gooSection` (an oval,
   turned at random from a generator of its own) with no radius below the part's `minR`
   floor (at the thinnest strands a branch's neck would otherwise be under two preview

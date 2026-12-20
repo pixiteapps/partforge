@@ -277,55 +277,83 @@ describe("gooWeb: branches", () => {
     for (const seed of seeds) {
       const off = gooWeb(bTop, bBottom, { seed, density: 1, branches: 16 });
       expect(JSON.stringify(gooWeb(bTop, bBottom, { seed, density: 1, branches: 16, droop: 0 }))).toBe(JSON.stringify(off));
-      const a = gooWeb(bTop, bBottom, { seed, density: 1, branches: 16, droop: 0.3 });
-      expect(JSON.stringify(gooWeb(bTop, bBottom, { seed, density: 1, branches: 16, droop: 0.3 }))).toBe(JSON.stringify(a));
-      for (const key of ["strands", "sheets", "junctions"]) expect(a[key]).toEqual(off[key]);
-    }
-  });
-
-  it("a drooped branch sags only downward, by a bump that keeps both ends and their tangents; some hang straight; none sags below the floor", () => {
-    let sagged = 0, straight = 0;
-    for (const seed of seeds) {
-      const { strands, branches } = gooWeb(bTop, bBottom, { seed, density: 1, branches: 16, droop: 0.3 });
-      const flat = gooWeb(bTop, bBottom, { seed, density: 1, branches: 16 }).branches;
-      for (const { tube, sheets } of branches) {
-        // The unsagged twin: same ends (droop moves no end).
-        const twin = flat.find((b) => dist(b.tube.points[0], tube.points[0]) === 0 && dist(b.tube.points.at(-1), tube.points.at(-1)) === 0);
-        if (!twin) continue;
-        const p = twin.tube.points, q = tube.points;
-        const drops = q.map((v, n) => p[n][2] - v[2]);
-        for (let n = 0; n < q.length; n++) {
-          expect(q[n][0]).toBe(p[n][0]); expect(q[n][1]).toBe(p[n][1]);
-          expect(drops[n]).toBeGreaterThanOrEqual(0);
-          if (drops[n] > 0.001) expect(q[n][2]).toBeGreaterThanOrEqual(6);
-        }
-        expect(drops[0]).toBe(0); expect(drops[14]).toBe(0);
-        const d = Math.max(...drops);
-        if (d < 0.002) { straight++; continue; }
-        sagged++;
-        // sin²: the bump is d · sin²(πt), so its slope at each end is zero — the first and
-        // last steps drop by at most d · sin²(π/14) (+ rounding).
-        expect(drops[1]).toBeLessThanOrEqual(d * Math.sin(Math.PI / 14) ** 2 + 0.002);
-        expect(drops[13]).toBeLessThanOrEqual(d * Math.sin(Math.PI / 14) ** 2 + 0.002);
-        expect(drops[7]).toBeCloseTo(d, 2);
-        expect(d).toBeLessThanOrEqual(0.3 * dist(p[0], p[14]) + 0.002);
-        // The films follow the sagged path.
-        for (const f of sheets) expect([f.c, f.a, f.b].some((c) => q.some((v) => dist(v, c) === 0))).toBe(true);
-        // Still clear of every third strand.
-        const [i, j] = hostOf(strands, tube);
-        strands.forEach((S, s) => {
-          if (s === i || s === j) return;
-          for (const v of q) for (const w of S.points) expect(dist(v, w)).toBeGreaterThan(4);
-        });
+      for (const droop of [0.25, 0.5]) {
+        const a = gooWeb(bTop, bBottom, { seed, density: 1, branches: 16, droop });
+        expect(JSON.stringify(gooWeb(bTop, bBottom, { seed, density: 1, branches: 16, droop }))).toBe(JSON.stringify(a));
+        for (const key of ["strands", "sheets", "junctions"]) expect(a[key]).toEqual(off[key]);
+        // A sag never removes a branch: the same branches, by their ends.
+        expect(a.branches.map((b) => [b.tube.points[0], b.tube.points.at(-1)])).toEqual(off.branches.map((b) => [b.tube.points[0], b.tube.points.at(-1)]));
       }
     }
-    expect(sagged).toBeGreaterThan(10);
-    expect(straight).toBeGreaterThan(3);
   });
 
-  it("refuses a droop outside 0 to 0.3", () => {
-    for (const v of [-0.01, 0.31, NaN, "0.1", Infinity]) {
-      expect(() => gooWeb(top, bottom, { droop: v }), String(v)).toThrow("gooWeb: droop must be a number from 0 to 0.3");
+  // Distance from a point to strand S's surface, by segment (as gooWeb judges it).
+  const segDist = (p, a, b) => {
+    const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], L = ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2;
+    const t = L === 0 ? 0 : Math.max(0, Math.min(1, ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1] + (p[2] - a[2]) * ab[2]) / L));
+    return dist(p, [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t]);
+  };
+  const surface = (p, S) => Math.min(...S.points.slice(1).map((q, n) => segDist(p, S.points[n], q) - Math.max(S.r[n], S.r[n + 1])));
+
+  it("a drooped branch hangs a belly below its chord: one direction square to the chord, pointing down, by bend · sin²; ends and tangents kept; rules 15 to 17 hold", () => {
+    for (const droop of [0.25, 0.5]) {
+      let sagged = 0, unreduced = 0, straight = 0;
+      for (const seed of seeds) {
+        const { strands, branches } = gooWeb(bTop, bBottom, { seed, density: 1, branches: 16, droop });
+        const flat = gooWeb(bTop, bBottom, { seed, density: 1, branches: 16 }).branches;
+        branches.forEach(({ tube, sheets }, k) => {
+          const p = flat[k].tube.points, q = tube.points;
+          expect(q[0]).toEqual(p[0]); expect(q[14]).toEqual(p[14]);
+          const off = q.map((v, n) => [v[0] - p[n][0], v[1] - p[n][1], v[2] - p[n][2]]);
+          const bend = Math.hypot(...off[7]);
+          if (bend < 0.002) { straight++; return; }
+          sagged++;
+          const chord = dist(p[0], p[14]), c = p[14].map((x, m) => (x - p[0][m]) / chord), u = off[7].map((x) => x / bend);
+          // The direction: square to the chord, in the vertical plane through it, pointing down.
+          expect(Math.abs(u[0] * c[0] + u[1] * c[1] + u[2] * c[2])).toBeLessThan(0.002);
+          expect(Math.abs(c[0] * u[1] - c[1] * u[0])).toBeLessThan(0.002);
+          expect(u[2]).toBeLessThan(0);
+          // Every point moves bend · sin²(πt) along it (+ rounding), so the ends keep their tangents.
+          off.forEach((o, n) => {
+            const want = bend * Math.sin((Math.PI * n) / 14) ** 2;
+            for (let m = 0; m < 3; m++) expect(Math.abs(o[m] - u[m] * want)).toBeLessThan(0.003);
+          });
+          // The visible bend: the farthest any point moves off the unsagged path is the bend.
+          expect(Math.max(...off.map((o) => Math.hypot(...o)))).toBeCloseTo(bend, 2);
+          // d = droop × chord × 0.4..1, halved at most three times.
+          const f = bend / (droop * chord);
+          expect(f).toBeLessThanOrEqual(1.001);
+          expect([1, 2, 4, 8].some((h) => f * h >= 0.4 - 0.002 && f * h <= 1.001)).toBe(true);
+          if (f >= 0.4 - 0.002) unreduced++;
+          // Rule 15: nothing the sag lowers is under the floor.
+          q.forEach((v, n) => { if (v[2] < p[n][2]) expect(v[2]).toBeGreaterThanOrEqual(6); });
+          // Rules 16 and 17: clear of every third strand; the belly clear of its hosts.
+          const [i, j] = hostOf(strands, tube);
+          strands.forEach((S, s) => {
+            if (s === i || s === j) {
+              for (let n = 3; n <= 11; n++) {
+                const need = tube.r[n] + 1;
+                if (surface(p[n], S) >= need) expect(surface(q[n], S)).toBeGreaterThanOrEqual(need - 0.003);
+              }
+              return;
+            }
+            for (const v of q) expect(surface(v, S)).toBeGreaterThanOrEqual(0);
+            for (const v of q) for (const w of S.points) expect(dist(v, w)).toBeGreaterThan(4);
+          });
+          // The films follow the sagged path.
+          for (const s of sheets) expect([s.c, s.a, s.b].some((c) => q.some((v) => dist(v, c) === 0))).toBe(true);
+        });
+      }
+      expect(sagged, String(droop)).toBeGreaterThan(10);
+      expect(unreduced, String(droop)).toBeGreaterThan(5);
+      expect(straight, String(droop)).toBeGreaterThan(3);
+    }
+  });
+
+  it("refuses a droop outside 0 to 0.5", () => {
+    expect(() => gooWeb(top, bottom, { droop: 0.5 })).not.toThrow();
+    for (const v of [-0.01, 0.51, NaN, "0.1", Infinity]) {
+      expect(() => gooWeb(top, bottom, { droop: v }), String(v)).toThrow("gooWeb: droop must be a number from 0 to 0.5");
     }
   });
 
