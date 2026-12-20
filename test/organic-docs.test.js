@@ -338,9 +338,9 @@ test("the Goo section names every helper, the reference part, and the code's rul
   expect([spec.preview, spec.resolution]).toEqual([1.2, 0.6]);
   expect(text).toContain("The slime stand uses 1.2 mm and\n  0.6 mm");
   const gooey = stand.parameters.flatMap((g) => g.controls).find((c) => c.key === "gooeyness");
-  expect([gooey.min, gooey.max, stand.defaults.gooeyness]).toEqual([2, 12, 6]);
+  expect([gooey.min, gooey.max, stand.defaults.gooeyness]).toEqual([3, 12, 6]);
   expect(organic.goo({ melt: [{ kind: "sphere", r: 1 }] }).k).toBe(6);
-  expect(text).toContain("runs from 2 to 12; `goo`'s default\n  is 6");
+  expect(text).toContain("runs from 3 to 12; `goo`'s default\n  is 6");
   // gooSkin was withdrawn before release: the guide points at the stand's contactNode.
   expect(organic.gooSkin).toBeUndefined();
   expect(text).not.toMatch(/gooSkin/);

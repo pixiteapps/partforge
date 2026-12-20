@@ -1215,8 +1215,8 @@ Follow these rules:
 - **A goo part sets its own `preview` and `resolution`.** The slime stand uses 1.2 mm and
   0.6 mm. Keep the thinnest strand and every sheet at least two preview cells thick
   (2.4 mm at 1.2 mm), or lint reports `implicit-thin-feature`.
-- **`k` sets the gooeyness.** The slime stand's control runs from 2 to 12; `goo`'s default
-  is 6.
+- **`k` sets the gooeyness.** The slime stand's control runs from 3 to 12; `goo`'s default
+  is 6. Below 3 the blend can leave small bubbles of air where many thin pieces meet.
 
 ### Worked example: a goo blob
 
