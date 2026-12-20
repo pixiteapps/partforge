@@ -100,7 +100,7 @@ function visit(c, id, x, y, z, r, pd) {
         firm[i] = a === null || (isU ? a.lo - T : T - a.hi) > firmTol(r, x, y, z, isU ? a.lo : a.hi, T);
       }
       if (n.k > 0) {
-        const spread = n.damped ? Math.sqrt(kept - 1) : kept - 1;   // the damped blend moves by sqrt(kept − 1) · k/4
+        const spread = n.damped ? Math.sqrt(Math.max(0, kept - 1)) : kept - 1;   // the damped blend moves by sqrt(kept − 1) · k/4
         if (isU) out -= (spread * n.k) / 4; else out += (spread * n.k) / 4;
       }
       return isU ? { lo: out, hi: E, dec: { id, kids, firm } } : { lo: E, hi: out, dec: { id, kids, firm } };

@@ -92,6 +92,9 @@ describe("shapes.js closed-form distances", () => {
     it("a blended union needs the implicit engine", () => {
       expect(() => distanceFor({ kind: "union", k: 2, children: [{ kind: "sphere", r: 1 }] })).toThrow(`grip.around: a blended union ${IMPLICIT}`);
     });
+    it("a damped blended union needs the implicit engine, not an unknown field", () => {
+      expect(() => distanceFor({ kind: "union", k: 2, damped: true, children: [{ kind: "sphere", r: 1 }] })).toThrow(`grip.around: a blended union ${IMPLICIT}`);
+    });
     it("an implicit-only kind needs the implicit engine", () => {
       expect(() => distanceFor({ kind: "twist", degPerMm: 2, child: { kind: "sphere", r: 1 } })).toThrow(`grip.around: node kind "twist" ${IMPLICIT}`);
       expect(() => distanceFor({ kind: "triangle", a: [0, 0, 0], b: [1, 0, 0], c: [0, 1, 0], r: 1 })).toThrow(`grip.around: node kind "triangle" ${IMPLICIT}`);
