@@ -61,8 +61,10 @@ export function gooStrand(a, b, { ends = 3.8, waist = 1.6, sag = 0.08, steps = 6
 
 /**
  * A `triangle` sheet `a b c` of half thickness `r`. With `0 < hole ≤ 1`, an oval hole
- * through it: a `subtract` (`k: 1.5`) of a capsule on the centroid, in the plane, along
- * centroid → `c`, of radius `hole · 0.75 · inradius` and half-length 0.7 of that radius.
+ * through it: a `subtract` (`k: 1.5`) of a capsule on the incentre, in the plane, along
+ * incentre → `c`, of radius `hole · 0.55 · inradius` and half-length 0.7 of that radius.
+ * It reaches at most 0.935 · hole · inradius from the incentre, which is one inradius
+ * from every edge, so the hole never breaks an edge, for any triangle.
  */
 export function gooSheet(a, b, c, { r = 1.2, hole = 0 } = {}) {
   const H = "gooSheet";
@@ -77,9 +79,10 @@ export function gooSheet(a, b, c, { r = 1.2, hole = 0 } = {}) {
   const sheet = { kind: "triangle", a: pt(a), b: pt(b), c: pt(c), r: rad(r) };
   if (hole === 0) return sheet;
   const inradius = len(cross) / (la + lb + lc);   // area / half perimeter
-  const hr = hole * 0.75 * inradius;
+  const hr = hole * 0.55 * inradius;
   if (hr <= r) fail(H, "the hole is smaller than the sheet is thick");
-  const g = [0, 1, 2].map((d) => (a[d] + b[d] + c[d]) / 3);
+  // The incentre: the corners weighted by the lengths of the sides opposite them.
+  const g = [0, 1, 2].map((d) => (la * a[d] + lb * b[d] + lc * c[d]) / (la + lb + lc));
   const toC = sub(c, g), dist = len(toC), half = 0.7 * hr;
   const dir = toC.map((v) => v / dist);
   return {

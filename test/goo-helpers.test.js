@@ -53,20 +53,45 @@ describe("gooSheet, gooDrip, goo: structure", () => {
   it("gooSheet without a hole is a triangle", () => {
     expect(gooSheet([0, 0, 0], [10, 0, 0], [0, 10, 0])).toEqual({ kind: "triangle", a: [0, 0, 0], b: [10, 0, 0], c: [0, 10, 0], r: 1.2 });
   });
-  it("gooSheet with a hole subtracts a capsule along centroid → c, in the plane", () => {
+  it("gooSheet with a hole subtracts a capsule along incentre → c, in the plane", () => {
     const n = gooSheet([0, 0, 0], [60, 0, 0], [30, 50, 0], { hole: 0.8 });
     expect(n.kind).toBe("subtract");
     expect(n.k).toBe(1.5);
     expect(n.children[0].kind).toBe("triangle");
     const cap = n.children[1];
     expect(cap.kind).toBe("capsule");
-    const inr = 2 * 1500 / (60 + 2 * Math.hypot(30, 50));
-    expect(cap.r).toBeCloseTo(0.8 * 0.75 * inr, 2);
-    const half = 0.7 * cap.r;
-    const g = [30, 50 / 3, 0];
-    expect(cap.a[0]).toBeCloseTo(30, 3); expect(cap.b[0]).toBeCloseTo(30, 3);
-    expect(cap.a[1]).toBeCloseTo(g[1] - half, 2); expect(cap.b[1]).toBeCloseTo(g[1] + half, 2);
-    expect(cap.a[2]).toBe(0); expect(cap.b[2]).toBe(0);
+    const side = Math.hypot(30, 50), inr = 2 * 1500 / (60 + 2 * side);
+    expect(cap.r).toBeCloseTo(0.8 * 0.55 * inr, 2);
+    const half = 0.7 * 0.8 * 0.55 * inr;
+    // Isosceles about x = 30: the incentre is on that line, one inradius above ab.
+    expect(cap.a).toEqual([30, Math.round((inr - half) * 1000) / 1000, 0]);
+    expect(cap.b).toEqual([30, Math.round((inr + half) * 1000) / 1000, 0]);
+  });
+  it("gooSheet: at hole 1 the capsule stays inside every triangle, a radius clear of each edge", () => {
+    const tris = {
+      equilateral: [[0, 0, 0], [40, 0, 0], [20, 20 * Math.sqrt(3), 0]],
+      right: [[0, 0, 0], [50, 0, 0], [0, 30, 0]],
+      longThin: [[0, 0, 0], [200, 0, 0], [100, 12, 0]],
+      thinTowardC: [[0, 0, 0], [12, 0, 0], [6, 200, 0]],
+      tilted: [[5, -3, 2], [45, 4, 30], [-8, 35, 18]],
+    };
+    const cross = (u, v) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    const sub = (u, v) => [u[0] - v[0], u[1] - v[1], u[2] - v[2]];
+    const unit = (u) => { const l = Math.hypot(...u); return u.map((x) => x / l); };
+    for (const [name, [a, b, c]] of Object.entries(tris)) {
+      const cap = gooSheet(a, b, c, { r: 0.5, hole: 1 }).children[1];
+      const n = unit(cross(sub(b, a), sub(c, a)));
+      for (let i = 0; i <= 10; i++) {
+        const p = [0, 1, 2].map((d) => cap.a[d] + (i / 10) * (cap.b[d] - cap.a[d]));
+        expect(Math.abs(dot(n, sub(p, a))), `${name}: in the plane`).toBeLessThan(2e-3);
+        for (const [u, v, w] of [[a, b, c], [b, c, a], [c, a, b]]) {
+          let m = unit(cross(sub(v, u), n));
+          if (dot(m, sub(w, u)) < 0) m = m.map((x) => -x);   // inward
+          expect(dot(m, sub(p, u)), `${name}: clear of an edge`).toBeGreaterThanOrEqual(cap.r - 2e-3);
+        }
+      }
+    }
   });
   it("gooDrip stays above the ground", () => {
     const [cap, ball] = gooDrip([0, 0, 8], { length: 30 });
@@ -202,15 +227,15 @@ describe("geometry", () => {
     wasm.setup();
     k = createManifoldKernel(wasm, { quality: "preview" });
   });
-  it("gooSheet: a triangle, and a hole that goes through", () => {
-    // A tall triangle: the stadium reaches 1.7 · its radius from the centroid along the
-    // axis, so on a near-equilateral triangle a large hole breaks through the far edge.
-    const tri = [[0, 0, 0], [40, 0, 0], [20, 80, 0]];
+  it("gooSheet: a triangle, and a hole that goes through, up to hole 1", () => {
+    const tri = [[0, 0, 0], [60, 0, 0], [30, 50, 0]];   // near-equilateral
     const plain = k.implicit({ preview: 0.5, root: gooSheet(...tri) });
     expect(plain.genus()).toBe(0);
-    const holed = k.implicit({ preview: 0.5, root: gooSheet(...tri, { hole: 0.8 }) });
-    expect(holed.genus()).toBe(1);
-    expect(holed.volume()).toBeLessThan(plain.volume());
+    for (const hole of [0.8, 1]) {
+      const holed = k.implicit({ preview: 0.5, root: gooSheet(...tri, { hole }) });
+      expect(holed.genus()).toBe(1);
+      expect(holed.volume()).toBeLessThan(plain.volume());
+    }
   });
   it("gooDrip builds above the ground", () => {
     const s = k.implicit({ preview: 0.5, root: { kind: "union", k: 2, children: gooDrip([0, 0, 8], { length: 30 }) } });

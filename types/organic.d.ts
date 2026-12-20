@@ -56,7 +56,8 @@ export declare function gooStrand(a: GooPoint, b: GooPoint, options?: { ends?: n
 
 /**
  * A `triangle` sheet of half thickness `r` (default 1.2); with `0 < hole ≤ 1`, a
- * `subtract` of a capsule on the centroid, radius `hole · 0.75 ·` the inradius.
+ * `subtract` of a capsule on the incentre, radius `hole · 0.55 ·` the inradius, which
+ * stays inside the outline for every triangle.
  */
 export declare function gooSheet(a: GooPoint, b: GooPoint, c: GooPoint, options?: { r?: number; hole?: number }): ImplicitNode;
 
