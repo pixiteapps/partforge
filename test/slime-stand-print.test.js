@@ -1,15 +1,20 @@
 // The slime stand at the print tier (the 0.6 mm grid a 3MF or STL export uses): the slime
-// is one watertight piece with a base at z = 0 (within 0.05 mm) at seeds 3, 12, 17, 26, 33
-// and 40, and at both ends of the clearance at seed 26. Its own file, so it runs beside
-// test/slime-stand.test.js: each build takes several seconds.
+// is one watertight piece with a base at z = 0 (within 0.05 mm) at seeds 3, 12, 17, 26, 30,
+// 33, 36 and 40, at both ends of the clearance at seed 26, and at the thinnest strand ends
+// at seed 40. Pieces are counted on the mesh as it is read out (`toMesh`) and welded as
+// the 3MF writer welds it: a second piece, or a void inside the slime, counts.
+// Its own file, so it runs beside test/slime-stand.test.js: each build takes several
+// seconds.
 //
-// Not every seed is clean, and this file does not claim it: the grip's goo meshes with
-// the odd zero-volume speck (under 0.25 mm across, under 1e-4 mm³) a millimetre or two off
-// the gamepad's underside. Over seeds 1–40 and both ends of every control at seeds 3, 12,
-// 26 and 40, two cases carry one: seed 36 (two specks) and seed 40 with ends = 2.
+// Why the read-out: the kernel can hold raw debris (an earlier version of this part had
+// closed specks of at most about 4e-8 mm³ at a few seeds) that its read-out drops, so a
+// count of the kernel's own pieces can differ from what an export holds. When this was
+// written, seeds 1–40 at the defaults and both ends of every control at seeds 3, 12, 26
+// and 40 were each one shell, with no debris either way.
 import { beforeAll, expect, it } from "vitest";
 import { bootManifoldKernel } from "../src/testing/manifold.js";
 import { exportEdgeFacts } from "../src/framework/geometry/export-edges.js";
+import { meshShells } from "./helpers/mesh-topology.js";
 import part, { buildSlime } from "../src/parts/slime-stand.js";
 
 let k;
@@ -24,10 +29,8 @@ function facts(params) {
   k.beginSubPart(`slime-${round++}`);
   try {
     const s = buildSlime(k, { ...part.defaults, ...params });
-    const parts = s._m.decompose();
-    const pieces = parts.length;
-    for (const q of parts) q.delete?.();
     const mesh = s.toMesh();
+    const pieces = meshShells(mesh.positions, mesh.indices).length;
     const { open, nonManifold } = exportEdgeFacts(mesh.positions, mesh.indices);
     return { pieces, watertight: open === 0 && nonManifold === 0, minZ: s.boundingBox().min[2] };
   } finally {
@@ -38,8 +41,9 @@ function facts(params) {
 }
 
 const cases = [
-  ...[3, 12, 17, 26, 33, 40].map((seed) => ({ seed })),
+  ...[3, 12, 17, 26, 30, 33, 36, 40].map((seed) => ({ seed })),
   { seed: 26, clearance: 0 }, { seed: 26, clearance: 2 },
+  { seed: 40, ends: 4 },
 ];
 
 for (const c of cases) {

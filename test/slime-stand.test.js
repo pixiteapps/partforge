@@ -9,6 +9,7 @@ import { bootManifoldKernel } from "../src/testing/manifold.js";
 import { measure, verify } from "../src/oracle.js";
 import { lintPart } from "../src/lint.js";
 import { exportEdgeFacts } from "../src/framework/geometry/export-edges.js";
+import { meshShells } from "./helpers/mesh-topology.js";
 import part, { buildSlime } from "../src/parts/slime-stand.js";
 
 let k;
@@ -18,12 +19,10 @@ beforeAll(async () => {
 
 const at = (params = {}) => ({ ...part.defaults, ...params });
 
-// The number of separate pieces in a solid.
+// The number of closed shells in the solid's mesh as an export reads it out (a second
+// piece, or a void inside one, each counts).
 function pieces(solid) {
-  const parts = solid._m.decompose();
-  const n = parts.length;
-  for (const p of parts) p.delete?.();
-  return n;
+  return meshShells(solid.toMesh().positions).length;
 }
 
 // The solid's mesh, welded as the 3MF writer welds it, has no open or non-manifold edge
