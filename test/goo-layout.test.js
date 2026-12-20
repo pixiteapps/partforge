@@ -114,6 +114,27 @@ describe("gooWeb", () => {
     expect(sheets[0]).toMatchObject({ a: top[0], b: top[1], c: junctions[0] });
   });
 
+  it("gooWeb with one bottom point: the strand that stops at a junction is no wider there than the tube it joins", () => {
+    let stops = 0, narrowed = 0;
+    for (const seed of [1, 2, 3, 5, 8, 12, 21, 40]) {
+      const { strands, junctions } = gooWeb(top, [[0, -10, 0]], { density: 1, membranes: 0, seed });
+      for (const j of junctions) {
+        const on = strands.filter((s) => s.points.some((q) => q.join() === j.join()));
+        const through = on.find((s) => s.points.at(-1).join() !== j.join());
+        const stop = on.find((s) => s.points.at(-1).join() === j.join());
+        expect(through && stop, `seed ${seed}`).toBeTruthy();
+        const atJ = through.r[through.points.findIndex((q) => q.join() === j.join())];
+        expect(stop.r.at(-1), `seed ${seed}`).toBeLessThanOrEqual(atJ);
+        // Its narrowest point is its end at the junction: it necks no further than it ends.
+        expect(Math.min(...stop.r)).toBe(stop.r.at(-1));
+        stops++;
+        if (stop.r.at(-1) === atJ) narrowed++;
+      }
+    }
+    expect(stops).toBeGreaterThanOrEqual(8);
+    expect(narrowed).toBeGreaterThan(0);   // the cap took effect for some seeds
+  });
+
   it("gooWeb with one top anchor gives it a direct strand", () => {
     const { strands, sheets, junctions } = gooWeb([[3, 4, 50]], bottom, { density: 1, membranes: 1 });
     expect(strands.length).toBe(1);

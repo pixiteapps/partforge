@@ -218,7 +218,8 @@ const TANGENT = 0.35;
 // Segments in each half (anchor to junction, junction to foot) of a web's through-tube:
 // enough that the catenoid's quick widening near the ends shows no facets.
 const WEB_STEPS = 8;
-// A strand's end on the ground is this much wider than its end at the top.
+// A strand's end on the ground takes its own `ends` draw times this. The draw is separate
+// from the top end's, so a foot can still be narrower than its top.
 const GROUND_FLARE = 1.1;
 const unit = (v) => { const l = len(v); return l > 0 ? [v[0] / l, v[1] / l, v[2] / l] : null; };
 const cross3 = (u, v) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
@@ -371,13 +372,17 @@ export function gooSkin(target, distance, points, { thickness = 10, creep = 20, 
  * (a, b) meets at a junction: from the pair's midpoint, 32–62% of the way toward the
  * mean of the pair's two nearest bottom points (by ground distance), at that fraction
  * down from the lower of a and b. a and b each run down through the junction and on to
- * the bottom point on their side (at z = 0, ground end 1.1× as wide as its top end) as one `tube`; with
- * one bottom point, b's strand stops at the junction. Every curve meets the junction
+ * the bottom point on their side (at z = 0) as one `tube`; with one bottom point, b's
+ * strand stops at the junction. Each end radius is its own draw from `ends` (× 0.85–1.25),
+ * and a foot's draw is then × 1.1; the top's and the foot's draws are separate, so a foot
+ * can be narrower than its top. Every curve meets the junction
  * tangent to one direction (the pair's midpoint toward its bottom points), so the two
  * strands touch side by side there and the fork reads as one strand splitting, not as
  * ends knotted together. Each through-tube takes gooStrand's taper along its whole
  * length, anchor to foot (`2 × 8` segments), so it neither swells nor pinches at the
- * junction; a strand that stops at the junction keeps `waist` on that side. These strands
+ * junction. A strand that stops at the junction ends there, and necks, at the smaller of
+ * its own waist draw and the through-tube's radius at the junction, so it makes no bead
+ * where it joins. These strands
  * take no `sag`;
  * the direct strands do. With probability `membranes` a `gooSheet` fills
  * (a, b, junction), and with half that (leg, leg, junction). Each top anchor in no kept
@@ -428,21 +433,29 @@ export function gooWeb(top, bottom, {
     // top anchor runs on through the junction to the leg on its side as one tube, so no
     // rounded end sits in the fork to bead it; with one leg, the other anchor's strand
     // stops at the junction. A through-tube takes one taper along its whole length, anchor
-    // to foot, so it neither swells nor pinches at the junction; a strand that stops at
-    // the junction keeps `waist` on its lower side.
+    // to foot, so it neither swells nor pinches at the junction. A strand that stops at the
+    // junction ends at no more than the through-tube's radius there (`throughAtJ`, set by
+    // the through-tube, which runs first), so it makes no bead where it joins it.
     const T = unit(sub(g, mid)) ?? [0, 0, -1];
     const ea = E(), wa = W(), eb = E(), wb = W();
     const legR = legs.map(() => [E() * GROUND_FLARE, W()]);
     const swap = legs.length === 2
       && len(sub(a, legs[0])) + len(sub(b, legs[1])) > len(sub(a, legs[1])) + len(sub(b, legs[0]));
+    let throughAtJ = Infinity;
     const through = (q, ra, w, li) => {
       // The control point lies on T, 0.35 of the span away, so the curve meets T at J.
       const up = curvePoints(q, J, J.map((v, d) => v - T[d] * TANGENT * len(sub(J, q))), WEB_STEPS);
-      if (li >= legs.length) { strands.push({ kind: "tube", points: up, r: strandRadii(up, [ra, w], w) }); return; }
+      if (li >= legs.length) {
+        const end = Math.min(w, throughAtJ);
+        strands.push({ kind: "tube", points: up, r: strandRadii(up, [ra, end], end) });
+        return;
+      }
       const foot = legs[li], [rb] = legR[li];
       const down = curvePoints(J, foot, J.map((v, d) => v + T[d] * TANGENT * len(sub(foot, J))), WEB_STEPS);
       const points = [...up, ...down.slice(1)];
-      strands.push({ kind: "tube", points, r: strandRadii(points, [ra, rb], w) });
+      const r = strandRadii(points, [ra, rb], w);
+      throughAtJ = r[WEB_STEPS];
+      strands.push({ kind: "tube", points, r });
     };
     through(a, ea, wa, swap ? 1 : 0);
     through(b, eb, wb, swap ? 0 : 1);

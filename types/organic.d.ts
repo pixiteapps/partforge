@@ -106,9 +106,11 @@ export declare function gooSkin(
  * nearest top anchors meet at a junction part-way down, and each runs on through it to the
  * ground as one tube, tangent to the other there. Each such tube takes gooStrand's taper
  * along its whole length, anchor to foot, so it neither swells nor pinches at the
- * junction. With only one bottom point, the second anchor's strand stops at the junction
- * and keeps `waist` on its lower side. `gooSheet`s fill some of the triangles. A top
- * anchor in no pair gets one direct strand. A strand's foot is 1.1 × as wide as its top.
+ * junction. With only one bottom point, the second anchor's strand stops at the junction,
+ * ending (and necking) at the smaller of its own waist and the through-tube's radius there.
+ * `gooSheet`s fill some of the triangles. A top anchor in no pair gets one direct strand.
+ * Each end radius is its own random draw from `ends`, a foot's then × 1.1; the draws are
+ * separate, so a foot can be narrower than its top.
  * Defaults: `ends` 8, `waist` 3. Every strand starts at its higher end;
  * `junctions` are in pair order.
  */

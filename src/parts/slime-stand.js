@@ -57,9 +57,10 @@ const TOP_SPOTS = [
 // is the pad grown by the contact thickness, kept only inside a ball around a strand's
 // top. The ball's centre is sunk into the pad (CONTACT_SINK along the normal, then
 // CONTACT_DROP lower), so the contact favours the underside and its edge meets the pad
-// at a slant. The intersect's blend (k 6) rounds the sheet's outer edge. Keep it at
-// about twice the thickness: a wider blend feathers the edge down onto the pad so
-// shallowly that the seat cut leaves specks of goo along it at the print grid. The balls
+// at a slant. The intersect's blend (k 6) rounds the sheet's outer edge. It is fixed at
+// 6 while the contact thickness control runs 2–6 mm. A wider blend (10 was tried) feathers
+// the edge down onto the pad so shallowly that the seat cut leaves specks of goo along it
+// at the print grid. The balls
 // are joined first, in a blended union (k 12), so neighbouring contacts make one saddle
 // with a scalloped edge. The seat cut later removes everything inside the pad, which
 // leaves a sheet `thickness` thick at most.
@@ -91,7 +92,8 @@ function crotchWeb(sheet, reachA, reachB, notch, strands) {
   const strandPoints = strands.filter((s) => s.points.some((q) => same(q, c))).flatMap((s) => s.points);
   const along = (q, t) => q.map((v, d) => c[d] + (v - c[d]) * t);
   const dist = (u, v) => Math.hypot(u[0] - v[0], u[1] - v[1], u[2] - v[2]);
-  const snap = (q) => strandPoints.reduce((best, t) => (dist(t, q) < dist(best, q) ? t : best), q.map((v) => v + 1e9));
+  if (strandPoints.length === 0) throw new Error("crotchWeb: no strand passes through the web's junction");
+  const snap = (q) => strandPoints.reduce((best, t) => (dist(t, q) < dist(best, q) ? t : best));
   const a1 = snap(along(a, reachA)), b1 = snap(along(b, reachB));
   const m = along(a1.map((v, d) => (v + b1[d]) / 2), 1 - notch);
   const out = [];
@@ -128,9 +130,10 @@ export function layout(p) {
 
   // Drips hang from the contacts, never from the bare pad (a drip there would be its own
   // piece once the seat is cut). The candidates are eight points round each anchor, 15 mm
-  // out on the ground plan, moved onto the pad. A drip hangs from those that face down and
-  // stand at least 14 mm (on the ground plan) from the axis of every strand, farthest
-  // first, at least 12 mm apart: a drip among the strands reads as a knot. So a crowded
+  // out on the ground plan and 3 mm lower, moved onto the surface 1 mm off the pad. A drip
+  // hangs from those that face down and stand at least 14 mm (on the ground plan) from
+  // every sample point of every strand, farthest first, at least 12 mm apart: a drip among
+  // the strands reads as a knot. So a crowded
   // layout may hang fewer drips than asked. Each feature draws from its own generator, so
   // changing one control moves only it.
   const dripRand = gooRandom(p.seed + 3);
