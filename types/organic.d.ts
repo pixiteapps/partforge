@@ -135,7 +135,7 @@ export declare function gooPuddle(points: GooPoint[], options?: { spread?: numbe
  * to that one. A branch starts where the other strand is 9 to 28 mm away, lands at least
  * 4 mm lower, spans at most 45 mm (chord), and necks half way to `waist` × (0.6 to 0.9).
  * One is left out where its middle is under z = 6, where it passes within 5 mm of a third
- * strand, near another branch, or where its two strands already share two, so a web may
+ * strand's centre line or through that strand, near another branch, or where its two strands already share two, so a web may
  * get fewer than asked. Each acute crotch gets a `gooSheet` film of half thickness
  * `sheet`. Branches draw from their own generator: with `branches` 0 every other field is
  * as before, and asking for some moves no strand, sheet or junction.

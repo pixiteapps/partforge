@@ -459,7 +459,8 @@ export function gooPuddle(points, { spread = 1, height = 3.6, seed = 1 } = {}) {
  * 1.6 × (0.8 to 1.4) × that gap further along the other, at least 4 mm lower, and is a
  * cubic of 15 points no longer than 45 mm (chord); it necks half way to `waist` ×
  * (0.6 to 0.9) and widens to 0.85 of each host's radius there. One is left out where its
- * middle is under z = 6, where it passes within 5 mm of a third strand, where its middle
+ * middle is under z = 6, where it passes within 5 mm of a third strand's centre line or
+ * through that strand, where its middle
  * is within 16 mm of another branch's, or where its two strands already share two. So a
  * crowded or sparse web may get fewer than asked. Each acute crotch gets a `gooSheet`
  * film of half thickness `sheet` (none where its corners are in a line). Branches draw
@@ -585,7 +586,9 @@ const BRANCH_STEPS = 14;
 // there, never below the neck.
 const BRANCH_NECK_LO = 0.6, BRANCH_NECK_SPREAD = 0.3, BRANCH_END = 0.85;
 // A branch is refused when its middle point is below BRANCH_MIN_Z, when any of its points
-// is within BRANCH_CLEAR of a strand other than its two hosts, when its middle point is
+// is within BRANCH_CLEAR of the centre line of a strand other than its two hosts or inside
+// that strand (closer to its centre line than its radius: a branch grazing a third strand
+// can close off a pocket of air inside the goo), when its middle point is
 // within BRANCH_APART of an accepted branch's, and when its two hosts already share
 // BRANCH_PER_PAIR branches.
 const BRANCH_MIN_Z = 6, BRANCH_CLEAR = 5, BRANCH_APART = 16, BRANCH_PER_PAIR = 2;
@@ -605,6 +608,11 @@ const segmentDistance = (p, a, b) => {
   const ab = sub(b, a), l2 = dot(ab, ab);
   const t = l2 > 0 ? Math.min(1, Math.max(0, dot(sub(p, a), ab) / l2)) : 0;
   return len(sub(p, [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t]));
+};
+const surfaceDistance = (p, S) => {
+  let best = Infinity;
+  for (let i = 1; i < S.points.length; i++) best = Math.min(best, segmentDistance(p, S.points[i - 1], S.points[i]) - Math.max(S.r[i - 1], S.r[i]));
+  return best;
 };
 const polylineDistance = (p, points) => {
   let best = Infinity;
@@ -667,7 +675,8 @@ function webBranches(strands, count, rand, waist, sheet) {
     const mid = points[BRANCH_STEPS / 2];
     if (mid[2] < BRANCH_MIN_Z) continue;
     if (mids.some((m) => len(sub(m, mid)) < BRANCH_APART)) continue;
-    if (strands.some((S, s) => s !== i && s !== j && points.some((q) => polylineDistance(q, S.points) < BRANCH_CLEAR))) continue;
+    // Clear of every other strand: 5 mm from its centre line, and outside its surface.
+    if (strands.some((S, s) => s !== i && s !== j && points.some((q) => polylineDistance(q, S.points) < BRANCH_CLEAR || surfaceDistance(q, S) < 0))) continue;
     mids.push(mid);
     perPair.set(pairKey, (perPair.get(pairKey) ?? 0) + 1);
     // A catenoid necking half way, to `w`, widening to BRANCH_END of each host's radius.

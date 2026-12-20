@@ -1080,7 +1080,9 @@ form as `strands`, so `gooSection` takes it. The rules are fixed, not options:
 - Its radius is a catenoid that necks half way to `waist` × (0.6 to 0.9) and widens to 0.85
   of each host strand's radius there, never below the neck.
 - A branch is left out where its middle point is under z = 6, where it passes within 5 mm
-  of a strand other than its two hosts, where its middle point is within 16 mm of another
+  of the centre line of a strand other than its two hosts or through that strand (closer to
+  its centre line than its radius: a branch grazing a third strand can close off a pocket of
+  air inside the goo), where its middle point is within 16 mm of another
   branch's, and where its two strands already share two branches. So a crowded or sparse
   web can get fewer branches than you ask for.
 - `sheets` holds a `gooSheet` film (half thickness `sheet`) in each of the two acute

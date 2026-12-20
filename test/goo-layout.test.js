@@ -228,7 +228,7 @@ describe("gooWeb: branches", () => {
     expect(count).toBeGreaterThan(30);
   });
 
-  it("no two branches share a pair of strands more than twice, and none passes within 5 mm of a third strand", () => {
+  it("no two branches share a pair of strands more than twice, and none passes within 5 mm of a third strand or through it", () => {
     const segDist = (p, a, b) => {
       const ab = a.map((v, d) => b[d] - v), l2 = ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2;
       const t = l2 > 0 ? Math.min(1, Math.max(0, ab.reduce((s, v, d) => s + v * (p[d] - a[d]), 0) / l2)) : 0;
@@ -245,7 +245,13 @@ describe("gooWeb: branches", () => {
         pairs.set(key, (pairs.get(key) ?? 0) + 1);
         strands.forEach((S, s) => {
           if (s === i || s === j) return;
-          for (const q of tube.points) for (let n = 1; n < S.points.length; n++) expect(segDist(q, S.points[n - 1], S.points[n])).toBeGreaterThanOrEqual(5);
+          for (const q of tube.points) {
+            for (let n = 1; n < S.points.length; n++) {
+              const d = segDist(q, S.points[n - 1], S.points[n]);
+              expect(d).toBeGreaterThanOrEqual(5);
+              expect(d).toBeGreaterThanOrEqual(Math.max(S.r[n - 1], S.r[n]));
+            }
+          }
         });
       }
       for (const n of pairs.values()) expect(n).toBeLessThanOrEqual(2);
