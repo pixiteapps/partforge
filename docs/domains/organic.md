@@ -1070,21 +1070,39 @@ come back in `branches`, one `{ tube, sheets }` per branch, so you can drop a wh
 (the reference part drops any that come near the pad). The `tube` is round, in the same
 form as `strands`, so `gooSection` takes it. The rules are fixed, not options:
 
-- A branch leaves strand A at one of its points (not the first, nor the last three) where
-  the nearest point of strand B is 9 to 28 mm away. It lands on B 1.6 × (0.8 to 1.4) × that
-  gap further along B, at least 4 mm lower than it started, and never at a point A passes
-  through too (a fork's junction).
-- It is a cubic curve of 15 points, tangent to A where it leaves and to B where it lands,
-  its control points 0.42 of the chord along each. A chord longer than 45 mm is refused.
-  With the 28 mm gap, this is the reach limit: no branch cuts a long diagonal across the web.
-- Its radius is a catenoid that necks half way to `waist` × (0.6 to 0.9) and widens to 0.85
-  of each host strand's radius there, never below the neck.
-- A branch is left out where its middle point is under z = 6, where it passes within 5 mm
-  of the centre line of a strand other than its two hosts or through that strand (closer to
-  its centre line than its radius: a branch grazing a third strand can close off a pocket of
-  air inside the goo), where its middle point is within 16 mm of another
-  branch's, and where its two strands already share two branches. So a crowded or sparse
-  web can get fewer branches than you ask for.
+- A branch is a cubic curve of 15 points, tangent to strand A where it leaves and to
+  strand B where it lands, its control points 0.42 of the chord along each. Its radius is
+  a catenoid that necks half way to `waist` × (0.6 to 0.9) and widens to 0.85 of each
+  host strand's radius there, never below the neck.
+- Candidates are tried in an order shuffled by the branch generator. One is kept only if
+  all of these hold, checked in this order (rules 2 and 7 are the reach limit: no branch
+  cuts a long diagonal across the web; rules 8 and 10 keep out rungs, since a branch that
+  is level anywhere reads as a straight cross-tie):
+
+1. It starts at a point of one strand (A) that is not A's first point nor one of its last
+   three.
+2. The nearest point of the other strand (B) is 9 to 28 mm from the start (the gap).
+3. It lands 1.6 × (0.8 to 1.4) × the gap further along B, measured by length from that
+   nearest point, and never at B's last point; where B ends before 0.7 × that run, there
+   is no branch.
+4. The landing is at least 4 mm lower than the start.
+5. It never lands on a point A also passes through (a fork's junction, shared by both
+   strands).
+6. Two strands share at most two branches.
+7. Its chord (start to landing) is at most 45 mm.
+8. Its drop (start z − landing z) is at least 0.35 × the chord (about 20°).
+9. Where A or B has no direction at the branch's end (two equal neighbouring points),
+   there is no branch.
+10. Every segment of its curve falls at least 0.28 × its length (about 16°), so no part of
+    it is level.
+11. Its middle point is at z ≥ 6.
+12. Its middle point is at least 16 mm from every branch already kept.
+13. Every point of it is at least 5 mm from the centre line of each strand other than A
+    and B, and outside that strand (farther from its centre line than its radius).
+
+The first `branches` candidates that pass are kept, so a crowded or sparse web can get
+fewer branches than you ask for.
+
 - `sheets` holds a `gooSheet` film (half thickness `sheet`) in each of the two acute
   crotches, from the branch's end along its host and along the branch, 0.3 of the way.
   A film whose corners fall in a line is left out.

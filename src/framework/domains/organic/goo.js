@@ -455,15 +455,33 @@ export function gooPuddle(points, { spread = 1, height = 3.6, seed = 1 } = {}) {
  * to its nearest bottom point. Every strand starts at its higher end.
  * `branches` (a whole number, default 0) is the most branches to make: thin strands that
  * peel off one strand, tangent to it, and merge into a neighbouring strand lower down,
- * tangent to that one. A branch leaves a strand where another is 9 to 28 mm away, lands
- * 1.6 × (0.8 to 1.4) × that gap further along the other, at least 4 mm lower, and is a
- * cubic of 15 points no longer than 45 mm (chord); it necks half way to `waist` ×
- * (0.6 to 0.9) and widens to 0.85 of each host's radius there. One is left out where its
- * middle is under z = 6, where it passes within 5 mm of a third strand's centre line or
- * through that strand, where its middle
- * is within 16 mm of another branch's, or where its two strands already share two. So a
- * crowded or sparse web may get fewer than asked. Each acute crotch gets a `gooSheet`
- * film of half thickness `sheet` (none where its corners are in a line). Branches draw
+ * tangent to that one: a cubic of 15 points whose control points sit 0.42 of its chord
+ * along each strand's direction. It necks half way to `waist` × (0.6 to 0.9) and widens to
+ * 0.85 of each strand's radius there. Candidates are tried in an order shuffled by the
+ * branch generator; one is kept only if all of these hold, checked in this order:
+ *  1. It starts at a point of one strand (A) that is not A's first point nor one of its
+ *     last three.
+ *  2. The nearest point of the other strand (B) is 9 to 28 mm from the start (the gap).
+ *  3. It lands 1.6 × (0.8 to 1.4) × the gap further along B, measured by length from that
+ *     nearest point, and never at B's last point; where B ends before 0.7 × that run, there
+ *     is no branch.
+ *  4. The landing is at least 4 mm lower than the start.
+ *  5. It never lands on a point A also passes through (a fork's junction, shared by both
+ *     strands).
+ *  6. Two strands share at most two branches.
+ *  7. Its chord (start to landing) is at most 45 mm.
+ *  8. Its drop (start z − landing z) is at least 0.35 × the chord (about 20°).
+ *  9. Where A or B has no direction at the branch's end (two equal neighbouring points),
+ *     there is no branch.
+ *  10. Every segment of its curve falls at least 0.28 × its length (about 16°), so no part
+ *      of it is level.
+ *  11. Its middle point is at z ≥ 6.
+ *  12. Its middle point is at least 16 mm from every branch already kept.
+ *  13. Every point of it is at least 5 mm from the centre line of each strand other than A
+ *      and B, and outside that strand (farther from its centre line than its radius).
+ * The first `branches` candidates that pass are kept, so a crowded or sparse web may get
+ * fewer than asked. Each acute crotch gets a `gooSheet` film of half thickness `sheet`
+ * (none where its corners are in a line). Branches draw
  * from their own generator (`seed + 11`), so asking for them moves nothing else.
  * Returns `{ strands, sheets, junctions, branches }`; `junctions` in pair order, and
  * `branches` an array of `{ tube, sheets }` (a round `tube` in the same form as the
@@ -566,11 +584,12 @@ export function gooWeb(top, bottom, {
 
 // --- branches: thin strands that peel off one web strand and merge into another --
 // The constants are the values checked by eye on the slime stand (a spike approved by the
-// owner), not options. A branch leaves strand A at a point that is neither its first nor
-// one of its last BRANCH_TAIL, where the nearest point of strand B is BRANCH_GAP_MIN to
-// BRANCH_GAP_MAX away, and lands on B BRANCH_RUN × (0.8 to 1.4) × that gap further along B
-// (by length), at least BRANCH_DROP lower than it started. GAP_MAX and CHORD_MAX are the
-// reach limit: without them a branch can cut a long diagonal across the web.
+// owner), not options. A branch leaves strand A and lands on strand B further down; the
+// refusal rules, in the order the code applies them, are listed (with these numbers) in
+// gooWeb's JSDoc, types/organic.d.ts and docs/domains/organic.md, which must stay in step.
+// GAP_MAX and CHORD_MAX are the reach limit: without them a branch can cut a long diagonal
+// across the web. STEEP and SLOPE keep out rungs: a branch that is level anywhere reads
+// as a straight cross-tie, which the owner rejected.
 const BRANCH_SEED = 11;
 const BRANCH_TAIL = 3;
 const BRANCH_GAP_MIN = 9, BRANCH_GAP_MAX = 28;
@@ -579,6 +598,12 @@ const BRANCH_RUN = 1.6, BRANCH_RUN_LO = 0.8, BRANCH_RUN_SPREAD = 0.6;
 const BRANCH_RUN_MIN = 0.7;
 const BRANCH_DROP = 4;
 const BRANCH_CHORD_MAX = 45;
+// The drop (start z − landing z) must be at least this fraction of the chord (about 20°).
+const BRANCH_STEEP = 0.35;
+// Every segment of the curve must fall at least this fraction of its length (about 16°):
+// the cubic leaves and meets its hosts steeply and can be level in the middle even when
+// its chord is steep (seed 12's rung on the slime stand fell 0.6 × its chord).
+const BRANCH_SLOPE = 0.28;
 // The cubic's control points sit this fraction of the chord along each host's tangent.
 const BRANCH_CONTROL = 0.42;
 const BRANCH_STEPS = 14;
@@ -662,6 +687,7 @@ function webBranches(strands, count, rand, waist, sheet) {
     if ((perPair.get(pairKey) ?? 0) >= BRANCH_PER_PAIR) continue;
     const chord = len(sub(pb, pa));
     if (chord > BRANCH_CHORD_MAX) continue;
+    if (pa[2] - pb[2] < BRANCH_STEEP * chord) continue;
     // Tangent to A where it leaves and to B where it lands: a cubic whose control points
     // run along each host's direction of travel.
     const ta = unit(sub(A.points[ia + 1], A.points[ia - 1])), tb = unit(sub(B.points[ib + 1], B.points[ib - 1]));
@@ -672,6 +698,7 @@ function webBranches(strands, count, rand, waist, sheet) {
       const t = n / BRANCH_STEPS, u = 1 - t;
       points.push(pt([0, 1, 2].map((d) => u * u * u * pa[d] + 3 * u * u * t * c1[d] + 3 * u * t * t * c2[d] + t * t * t * pb[d])));
     }
+    if (points.some((q, n) => n > 0 && points[n - 1][2] - q[2] < BRANCH_SLOPE * len(sub(q, points[n - 1])))) continue;
     const mid = points[BRANCH_STEPS / 2];
     if (mid[2] < BRANCH_MIN_Z) continue;
     if (mids.some((m) => len(sub(m, mid)) < BRANCH_APART)) continue;

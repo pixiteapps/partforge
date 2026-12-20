@@ -132,12 +132,32 @@ export declare function gooPuddle(points: GooPoint[], options?: { spread?: numbe
  * gooStrand's `neck`, passed to every strand.
  * `branches` (a whole number, default 0) is the most branches to make: thin round tubes
  * that peel off one strand, tangent to it, and merge into a neighbour lower down, tangent
- * to that one. A branch starts where the other strand is 9 to 28 mm away, lands at least
- * 4 mm lower, spans at most 45 mm (chord), and necks half way to `waist` × (0.6 to 0.9).
- * One is left out where its middle is under z = 6, where it passes within 5 mm of a third
- * strand's centre line or through that strand, near another branch, or where its two strands already share two, so a web may
- * get fewer than asked. Each acute crotch gets a `gooSheet` film of half thickness
- * `sheet`. Branches draw from their own generator: with `branches` 0 every other field is
+ * to that one: a 15-point cubic, control points 0.42 of the chord along each strand,
+ * necking half way to `waist` × (0.6 to 0.9) and widening to 0.85 of each strand's radius.
+ * Candidates are tried in a shuffled order; one is kept only if all of these hold, checked
+ * in this order:
+ *  1. It starts at a point of one strand (A) that is not A's first point nor one of its
+ *     last three.
+ *  2. The nearest point of the other strand (B) is 9 to 28 mm from the start (the gap).
+ *  3. It lands 1.6 × (0.8 to 1.4) × the gap further along B, measured by length from that
+ *     nearest point, and never at B's last point; where B ends before 0.7 × that run, there
+ *     is no branch.
+ *  4. The landing is at least 4 mm lower than the start.
+ *  5. It never lands on a point A also passes through (a fork's junction, shared by both
+ *     strands).
+ *  6. Two strands share at most two branches.
+ *  7. Its chord (start to landing) is at most 45 mm.
+ *  8. Its drop (start z − landing z) is at least 0.35 × the chord (about 20°).
+ *  9. Where A or B has no direction at the branch's end (two equal neighbouring points),
+ *     there is no branch.
+ *  10. Every segment of its curve falls at least 0.28 × its length (about 16°), so no part
+ *      of it is level.
+ *  11. Its middle point is at z ≥ 6.
+ *  12. Its middle point is at least 16 mm from every branch already kept.
+ *  13. Every point of it is at least 5 mm from the centre line of each strand other than A
+ *      and B, and outside that strand (farther from its centre line than its radius).
+ * The first `branches` that pass are kept, so a web may get fewer than asked. Each acute
+ * crotch gets a `gooSheet` film of half thickness `sheet`. Branches draw from their own generator: with `branches` 0 every other field is
  * as before, and asking for some moves no strand, sheet or junction.
  * Defaults: `ends` 8, `waist` 3. Every strand starts at its higher end;
  * `junctions` are in pair order; `branches` is one `{ tube, sheets }` per branch (0 to 2

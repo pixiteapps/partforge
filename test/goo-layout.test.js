@@ -216,10 +216,25 @@ describe("gooWeb: branches", () => {
         expect(mid[2]).toBeGreaterThanOrEqual(6);
         for (const m of mids) expect(dist(m, mid)).toBeGreaterThanOrEqual(16);
         mids.push(mid);
-        // Thinnest in the middle, never thinner than 0.6 × waist (3 mm), ends at most the host's.
+        // Not level anywhere: the drop is ≥ 0.35 × the chord, and every segment falls ≥ 0.28 × its length.
+        expect(start[2] - end[2]).toBeGreaterThanOrEqual(0.35 * dist(start, end));
+        for (let n = 1; n < 15; n++) {
+          expect(tube.points[n - 1][2] - tube.points[n][2]).toBeGreaterThanOrEqual(0.28 * dist(tube.points[n - 1], tube.points[n]) - 1e-9);
+        }
+        // Tangent to each host where it leaves and lands (the first and last segments run
+        // along the host's direction there).
+        const ib = strands[j].points.findIndex((p) => dist(p, end) === 0);
+        const dir = (a, b) => { const v = b.map((x, d) => x - a[d]), l = Math.hypot(...v); return v.map((x) => x / l); };
+        const cos = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+        expect(cos(dir(tube.points[0], tube.points[1]), dir(strands[i].points[ia - 1], strands[i].points[ia + 1]))).toBeGreaterThan(0.9);
+        expect(cos(dir(tube.points[13], tube.points[14]), dir(strands[j].points[ib - 1], strands[j].points[ib + 1]))).toBeGreaterThan(0.9);
+        // Thinnest in the middle, never thinner than 0.6 × waist (3 mm); each end is 0.85 of
+        // its host's radius there, or the neck where that is wider.
         expect(Math.min(...tube.r)).toBe(tube.r[7]);
         expect(tube.r[7]).toBeGreaterThanOrEqual(1.8 - 0.01);
         expect(tube.r[7]).toBeLessThanOrEqual(2.7 + 0.01);
+        expect(tube.r[0]).toBeCloseTo(Math.max(tube.r[7], 0.85 * strands[i].r[ia]), 1);
+        expect(tube.r[14]).toBeCloseTo(Math.max(tube.r[7], 0.85 * strands[j].r[ib]), 1);
         expect(sheets.length).toBeLessThanOrEqual(2);
         for (const s of sheets) expect(s.kind).toBe("triangle");
         valid([tube, ...sheets]);
