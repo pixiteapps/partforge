@@ -49,8 +49,13 @@ export function gooStrand(a, b, { ends = 3.8, waist = 1.6, sag = 0.08, steps = 6
   // Judged on the rounded ends, the ones the tube starts and stops at.
   if (len(sub(pt(b), pt(a))) === 0) fail(H, "a and b are the same point");
   const span = len(sub(b, a));
-  const [ra, rb] = pair;
   const c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2 - sag * span];
+  return curveTube(a, b, c, pair, waist, steps);
+}
+
+// A `tube` on the quadratic curve a → b with control point c, radius flaring from `waist`
+// to [ra, rb] at the ends as `waist + (ra − waist)(1 − t)⁴ + (rb − waist) t⁴`.
+function curveTube(a, b, c, [ra, rb], waist, steps) {
   const points = [], r = [];
   for (let i = 0; i <= steps; i++) {
     const t = i / steps, u = 1 - t;
@@ -172,6 +177,7 @@ export function onSurface(distance, point, offset = 0) {
 
 // --- layouts: whole goo bodies laid out from a few points -----------------------
 
+const TANGENT = 0.35;
 const unit = (v) => { const l = len(v); return l > 0 ? [v[0] / l, v[1] / l, v[2] / l] : null; };
 const cross3 = (u, v) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
 const mix = (a, b, t) => [0, 1, 2].map((d) => a[d] + (b[d] - a[d]) * t);
@@ -202,8 +208,8 @@ const nearest = (list, dist, skip = -1) => {
  * so it shows as a neck several cells wide. The central lobe sits on the centroid at a
  * foot lobe's size (14 · `spread`), so the puddle reads as lobes joined by necks, one
  * piece. A point on the centroid gets no runner. Point heights are ignored.
- * The ground cut is required, not optional: half of every lobe, finger and runner is
- * below z = 0, so use it only under an `intersect` with a `halfspace` at z = 0.
+ * A ground cut is required (an intersect with a halfspace at z = 0, or a mesh cut below
+ * z = 0): half of every lobe, finger and runner is below z = 0.
  */
 export function gooPuddle(points, { spread = 1, height = 3.6, seed = 1 } = {}) {
   const H = "gooPuddle";
@@ -254,11 +260,9 @@ const hasFrame = (node) => {
  * `{ kind: "intersect", k: 2, children: [{ kind: "offset", d: thickness, child: target },
  * { kind: "union", children: patches }] }`. The patches are a `sphere` (r 8–12) at each
  * point and 2–3 `tube` tongues from it, which walk 3 steps along the surface, their axis
- * 0.5 mm outside it (`onSurface`), `creep` mm in all at most, uphill turned aside by up
- * to 0.3 rad, so a patch's tongues fan out side by side as one lobed tongue. A tongue
- * starts at radius 6–9, at most 2 mm under its patch's radius, so it leaves the patch
- * steeply; it thins by 0.85 a step and ends in a blunt 3.6–5 mm tip, so about half of it
- * shows, as a low rounded lobe of goo, not a spike. A
+ * 0.5 mm outside it (`onSurface`), `creep` mm in all at most, uphill with a seeded
+ * sideways drift. A tongue starts at radius 6–9, thins by 0.85 a step and ends in a blunt
+ * 3.6–5 mm tip, so about half of it shows, as a low rounded lobe of goo, not a spike. A
  * tongue ends early where a step fails or lands more than 3 mm off the surface; one with
  * fewer than two points is dropped.
  * `distance` is target's distance function (implicitDistance(target), partforge/geometry).
@@ -282,15 +286,12 @@ export function gooSkin(target, distance, points, { thickness = 10, creep = 20, 
   };
   const spheres = [], tongues = [];
   for (const p of points) {
-    const R = 8 + rand() * 4;
-    spheres.push({ kind: "sphere", r: rad(R), at: pt(p) });
+    spheres.push({ kind: "sphere", r: rad(8 + rand() * 4), at: pt(p) });
     const count = 2 + (rand() < 0.5 ? 1 : 0);
     const start = land(p);
     for (let f = 0; f < count; f++) {
       // Every draw happens whether or not the tongue survives, so the stream stays fixed.
-      // A tongue starts at least 2 mm inside its patch, so it leaves the patch at a steep
-      // angle: two nearly equal round surfaces crossing leave crescent slivers.
-      const ang = (rand() - 0.5) * 0.6, L = creep * (0.5 + 0.5 * rand()), r0 = Math.min(6 + rand() * 3, R - 2), tip = 3.6 + rand() * 1.4;
+      const ang = (rand() - 0.5) * 2, L = creep * (0.5 + 0.5 * rand()), r0 = 6 + rand() * 3, tip = 3.6 + rand() * 1.4;
       if (!start) continue;
       const n = start.normal;
       // The tangent nearest +z; on a level spot, the tangent nearest +x instead.
@@ -326,10 +327,14 @@ export function gooSkin(target, distance, points, { thickness = 10, creep = 20, 
  * first anchor's index), and each pair is kept with probability `density`. A kept pair
  * (a, b) meets at a junction: from the pair's midpoint, 32–62% of the way toward the
  * mean of the pair's two nearest bottom points (by ground distance), at that fraction
- * down from the lower of a and b. Two strands run down to it, and two legs on to those
- * bottom points at z = 0, with their ground ends flared 1.5×. A junction end has radius
- * `waist`: the blend's own swelling where four strands meet makes the fork, and a wider
- * end there adds a bead to it. With probability `membranes` a `gooSheet` fills
+ * down from the lower of a and b. a and b each run down through the junction and on to
+ * the bottom point on their side (at z = 0, ground end flared 1.5×) as one `tube`; with
+ * one bottom point, b's strand stops at the junction. Every curve meets the junction
+ * tangent to one direction (the pair's midpoint toward its bottom points), so the two
+ * strands touch side by side there and the fork reads as one strand splitting, not as
+ * ends knotted together. A strand's radius is 0.8 · `waist` at the junction (two tubes
+ * side by side, plus the blend's swelling, make the rest). These strands take no `sag`;
+ * the direct strands do. With probability `membranes` a `gooSheet` fills
  * (a, b, junction), and with half that (leg, leg, junction). Each top anchor in no kept
  * pair gets one strand to its nearest bottom point. Every strand starts at its higher end.
  * Returns `{ strands, sheets, junctions }`; `junctions` in pair order.
@@ -373,10 +378,28 @@ export function gooWeb(top, bottom, {
     const g = mix(legs[0], legs.at(-1), 0.5);
     const t = 0.32 + rand() * 0.3;
     const J = pt([mid[0] + (g[0] - mid[0]) * t, mid[1] + (g[1] - mid[1]) * t, (1 - t) * Math.min(a[2], b[2])]);
-    const rj = waist;
-    strand(a, J, E(), rj, W());
-    strand(b, J, E(), rj, W());
-    for (const foot of legs) strand(J, foot, rj, E() * 1.5, W());
+    // The strands meet tangent to one direction T (from the pair's midpoint toward its
+    // legs), so a fork reads as one strand splitting, not four ends knotted together. Each
+    // top anchor runs on through the junction to the leg on its side as one tube, so no
+    // rounded end sits in the fork to bead it; with one leg, the other anchor's strand
+    // stops at the junction. The junction's radius is 0.8 of `waist`: two tubes pass side
+    // by side there, and the blend's own swelling makes up the rest.
+    const T = unit(sub(g, mid)) ?? [0, 0, -1];
+    const rj = 0.8 * waist;
+    const ea = E(), wa = W(), eb = E(), wb = W();
+    const legR = legs.map(() => [E() * 1.5, W()]);
+    const swap = legs.length === 2
+      && len(sub(a, legs[0])) + len(sub(b, legs[1])) > len(sub(a, legs[1])) + len(sub(b, legs[0]));
+    const through = (q, ra, w, li) => {
+      // The control point lies on T, 0.35 of the span away, so the curve meets T at J.
+      const up = curveTube(q, J, J.map((v, d) => v - T[d] * TANGENT * len(sub(J, q))), [ra, rj], w, 6);
+      if (li >= legs.length) { strands.push(up); return; }
+      const foot = legs[li], [rb, w2] = legR[li];
+      const down = curveTube(J, foot, J.map((v, d) => v + T[d] * TANGENT * len(sub(foot, J))), [rj, rb], w2, 6);
+      strands.push({ kind: "tube", points: [...up.points, ...down.points.slice(1)], r: [...up.r, ...down.r.slice(1)] });
+    };
+    through(a, ea, wa, swap ? 1 : 0);
+    through(b, eb, wb, swap ? 0 : 1);
     // In rare layouts a, b and the junction are in a line: that membrane has no area, so it is left out.
     if (rand() < membranes) {
       try { sheets.push(gooSheet(a, b, J, { r: sheet })); } catch (e) { if (!/in a line/.test(e?.message)) throw e; }

@@ -44,10 +44,10 @@ describe("gooWeb", () => {
       expect(strands.some((s) => s.points.at(-1)[2] === 0)).toBe(true);
       // Every strand runs from its higher end to its lower end.
       for (const s of strands) expect(s.points[0][2]).toBeGreaterThan(s.points.at(-1)[2]);
-      // Every junction is the lower end of two strands and the upper end of the legs.
+      // Every junction is on exactly two strands: both pass through it, or (one bottom
+      // point) one passes through and one stops there.
       for (const j of junctions) {
-        expect(strands.filter((s) => s.points.at(-1).join() === j.join()).length).toBe(2);
-        expect(strands.filter((s) => s.points[0].join() === j.join()).length).toBeGreaterThanOrEqual(1);
+        expect(strands.filter((s) => s.points.some((q) => q.join() === j.join())).length).toBe(2);
       }
     }
   });
@@ -66,8 +66,8 @@ describe("gooWeb", () => {
     const { strands, junctions, sheets } = gooWeb(top, bottom, { density: 1, membranes: 0, seed: 2 });
     expect(junctions.length).toBe(2);
     expect(sheets.length).toBe(0);
-    // Two strands into each junction, and two legs out of it: eight strands, no direct ones.
-    expect(strands.length).toBe(8);
+    // Each anchor runs on through its pair's junction to the ground: four strands, no direct ones.
+    expect(strands.length).toBe(4);
     for (const [j, [a, b]] of junctions.map((j, i) => [j, [[top[0], top[1]], [top[2], top[3]]][i]])) {
       const t = 1 - j[2] / Math.min(a[2], b[2]);
       expect(t).toBeGreaterThanOrEqual(0.32 - 1e-3);
@@ -75,16 +75,28 @@ describe("gooWeb", () => {
     }
   });
 
-  it("gooWeb: legs end on the ground at the pair's two nearest bottom points", () => {
+  it("gooWeb: each anchor runs through the junction to its own bottom point, as one tube", () => {
     const { strands, junctions } = gooWeb(top, bottom, { density: 1, seed: 2 });
-    const legs = strands.filter((s) => junctions.some((j) => s.points[0].join() === j.join()));
-    expect(legs.length).toBe(4);
     const feet = new Set(bottom.map((b) => [b[0], b[1], 0].join()));
-    for (const l of legs) expect(feet.has(l.points.at(-1).join())).toBe(true);
-    // The junction ends carry the waist, not `ends`, so they do not bead.
-    for (const s of strands) {
-      if (junctions.some((j) => s.points.at(-1).join() === j.join())) expect(s.r.at(-1)).toBe(1.6);
-      if (junctions.some((j) => s.points[0].join() === j.join())) expect(s.r[0]).toBe(1.6);
+    const unitOf = (u, v) => { const d = v.map((x, i) => x - u[i]), l = Math.hypot(...d); return d.map((x) => x / l); };
+    const dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    for (const j of junctions) {
+      const through = strands.filter((s) => s.points.some((q) => q.join() === j.join()));
+      expect(through.length).toBe(2);
+      // Two different feet, each the end of one tube.
+      const ends = through.map((s) => s.points.at(-1).join());
+      for (const e of ends) expect(feet.has(e)).toBe(true);
+      expect(ends[0]).not.toBe(ends[1]);
+      const tangents = through.map((s) => {
+        const i = s.points.findIndex((q) => q.join() === j.join());
+        expect(i).toBe(6);                          // six steps down to it, six on to the ground
+        expect(s.r[i]).toBe(1.28);                  // 0.8 of the waist: no bead in the fork
+        const before = unitOf(s.points[i - 1], s.points[i]), after = unitOf(s.points[i], s.points[i + 1]);
+        expect(dot(before, after)).toBeGreaterThan(0.95);   // no kink at the junction
+        return after;
+      });
+      // The two strands leave the junction side by side.
+      expect(dot(tangents[0], tangents[1])).toBeGreaterThan(0.95);
     }
   });
 
@@ -200,15 +212,6 @@ describe("gooSkin", () => {
       expect(tip).toBeLessThanOrEqual(5);
       for (let i = 1; i < t.r.length - 1; i++) expect(t.r[i]).toBeLessThan(t.r[i - 1]);
     }
-    // A tongue starts at least 2 mm inside its own patch, so it leaves the patch steeply.
-    // Each tongue starts at its patch's point moved onto the surface (within 2 mm of it).
-    for (const t of tongues) {
-      const gap = (sp) => Math.hypot(...sp.at.map((v, d) => v - t.points[0][d]));
-      const patch = spheres.reduce((a, b) => (gap(b) < gap(a) ? b : a));
-      expect(gap(patch)).toBeLessThan(2);
-      expect(t.r[0]).toBeLessThanOrEqual(patch.r - 2 + 1e-9);
-      expect(t.r[0]).toBeGreaterThanOrEqual(Math.min(6, patch.r - 2));
-    }
     expect(gooSkin(target, distance, skinPoints, { thickness: 2.5 }).children[0].d).toBe(2.5);
     expect(gooSkin(target, distance, skinPoints, { seed: 3 })).toEqual(gooSkin(target, distance, skinPoints, { seed: 3 }));
   });
@@ -228,18 +231,6 @@ describe("gooSkin", () => {
     // On the sphere's equator the tangent nearest +z is straight up, give or take the drift.
     const s = gooSkin(target, distance, [[21.5, 0, 40]], { seed: 5 });
     for (const t of skinTongues(s)) expect(t.points.at(-1)[2]).toBeGreaterThan(t.points[0][2]);
-  });
-
-  it("gooSkin's tongues from one patch fan out by at most 0.3 rad each side of uphill", () => {
-    // The first step leaves at most 0.3 rad from straight up on the equator, so its rise
-    // is at least cos(0.3) of its length (the step lands back on the surface, so allow a
-    // little for the curvature).
-    for (const seed of [1, 2, 3, 4, 5]) {
-      for (const t of skinTongues(gooSkin(target, distance, [[21.5, 0, 40]], { seed }))) {
-        const step = t.points[1].map((v, d) => v - t.points[0][d]);
-        expect(step[2] / Math.hypot(...step)).toBeGreaterThan(Math.cos(0.3) - 0.05);
-      }
-    }
   });
 
   it("gooSkin drops a tongue that cannot leave its start, and keeps the patch", () => {

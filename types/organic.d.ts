@@ -78,16 +78,15 @@ export declare function onSurface(distance: (x: number, y: number, z: number) =>
  * (11…17) · `spread`, `height` tall above z = 0), one or two flat `capsule` fingers
  * pointing away from the centroid and one flat `capsule` runner to it, plus a central
  * lobe of a foot lobe's size on the centroid: lobes joined by necks, one piece. Point
- * heights are ignored. The ground cut is required: half of every node is below z = 0,
- * so use it only under an `intersect` with a `halfspace` at z = 0.
+ * heights are ignored. A ground cut is required (an intersect with a halfspace at z = 0,
+ * or a mesh cut below z = 0): half of every node is below z = 0.
  */
 export declare function gooPuddle(points: GooPoint[], options?: { spread?: number; height?: number; seed?: number }): ImplicitNode[];
 
 /**
  * Goo on `target`'s surface near `points`: the target grown by `thickness` (default 10),
  * kept only inside a `sphere` at each point and 2–3 `tube` tongues that creep uphill along
- * the surface (turned aside by up to 0.3 rad, starting at least 2 mm inside their sphere),
- * `creep` mm (default 20) at most. `distance` is `implicitDistance(target)`.
+ * the surface, `creep` mm (default 20) at most. `distance` is `implicitDistance(target)`.
  * `target` must not use a `frame`. The result shares the caller's `target` object, not a copy.
  */
 export declare function gooSkin(
@@ -99,9 +98,10 @@ export declare function gooSkin(
 
 /**
  * The branching web from `top` anchors down to `bottom` points on the ground: pairs of
- * nearest top anchors meet at a junction part-way down, legs run on to the ground, and
- * `gooSheet`s fill some of the triangles. A top anchor in no pair gets one direct strand.
- * Every strand starts at its higher end; `junctions` are in pair order.
+ * nearest top anchors meet at a junction part-way down, and each runs on through it to the
+ * ground as one tube, tangent to the other there; `gooSheet`s fill some of the triangles.
+ * A top anchor in no pair gets one direct strand. Every strand starts at its higher end;
+ * `junctions` are in pair order.
  */
 export declare function gooWeb(top: GooPoint[], bottom: GooPoint[], options?: {
   seed?: number; density?: number; membranes?: number; ends?: number; waist?: number; sag?: number; sheet?: number;
