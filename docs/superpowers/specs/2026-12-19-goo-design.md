@@ -188,12 +188,12 @@ may adjust shapes, not the count.
 
 | Helper | Returns |
 | --- | --- |
-| `gooStrand(a, b, { ends, waist, sag })` | A `tube` from `a` to `b` whose radius is a catenoid, `waist · cosh((t − t0) / λ)` over the length, λ fitted on each side of the neck so it meets the end radii. The neck sits 0.38 of the length from the higher end, half way when the ends are level; on a strand shorter than 70 mm the end radii shrink in proportion to its length. A `neck` option (0.1 to 0.9, default 0.38) moves the neck. |
+| `gooStrand(a, b, { ends, waist, sag, steps, neck })` | A `tube` from `a` to `b` whose radius is a catenoid, `waist · cosh((t − t0) / λ)` over the length, λ fitted on each side of the neck so it meets the end radii. The neck sits 0.38 of the length from the higher end, half way when the ends are level; on a strand shorter than 70 mm the end radii shrink in proportion to its length, never below `waist`. A `neck` option (0.1 to 0.9, default 0.38) moves the neck. |
 | `gooSheet(a, b, c, { r, hole })` | A `triangle`, with an oval hole when `hole` is set: a capsule on the incentre of radius `hole · 0.55 · inradius`, which never breaks an edge. |
 | `gooPuddle(points, { spread, seed })` | Flat lobes round each ground point, plus fingers. |
 | `gooDrip(at, { length, r })` | A hanging taper with a bulb. |
 | `gooSkin(target, distance, points, { thickness, creep, seed })` | Goo on the surface of `target` (any node) near each point, with tongues that creep along it. `distance` is that node's distance function. |
-| `gooWeb(top, bottom, { seed, density, membranes, neck, curl })` | The branching web: pairs of top anchors meet at a junction part-way down, legs run on to the ground, membranes fill some of the triangles. Built from the helpers above. `neck` goes to every strand; `curl` (0 to 0.6, default 0.35) is how hard strands bend into a fork, from a sharp V at 0 to a long smooth fork at 0.6. |
+| `gooWeb(top, bottom, { seed, density, membranes, neck, curl })` | The branching web: pairs of top anchors meet at a junction part-way down, legs run on to the ground, membranes fill some of the triangles. Built from the helpers above. `neck` goes to every strand; `curl` (0 to 0.6, default 0.35) is the most strands bend into a fork, from a sharp V at 0 to a long smooth fork at 0.6, reduced where a strand would otherwise dip under the ground or rise over its anchor. |
 | `goo({ melt, crisp, k, fillet })` | The composition: `melt` nodes in one `damped` union of width `k`; `crisp` nodes (sheets, balls) joined to it with the narrow width `fillet`. |
 | `onSurface(distance, point, offset)` | The point moved onto the surface whose distance function is `distance`, `offset` mm outside it, and the surface normal there. |
 
@@ -243,8 +243,8 @@ parts, in the smoke-check list. Pinned to `meta.backend: "manifold"`.
 - It sets `preview` itself, to 1.2 mm, and its default strand waist and membrane are
   both at least two cells (2.4 mm) thick, so `implicit-thin-feature` stays quiet. The
   spike's 2 mm membranes would need a 1 mm grid, which costs half as much again.
-- A `verify` block: one watertight piece, a flat base at z = 0, and the seat clear of
-  the gamepad by the clearance.
+- A `verify` block: the slime watertight, with its base at z = 0. The seat's clearance
+  from the gamepad is checked by a test (`test/slime-stand.test.js`), not by `verify`.
 
 Look work the spike left open, to be judged by the owner from renders:
 

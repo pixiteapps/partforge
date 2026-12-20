@@ -105,17 +105,18 @@ export declare function gooSkin(
 /**
  * The branching web from `top` anchors down to `bottom` points on the ground: pairs of
  * nearest top anchors meet at a junction part-way down, and each runs on through it to the
- * ground as one tube, tangent to the other there. Each such tube takes gooStrand's taper
+ * ground as one tube (with `curl` above 0, tangent to the other there). Each such tube takes gooStrand's taper
  * along its whole length, anchor to foot, so it neither swells nor pinches at the
  * junction. With only one bottom point, the second anchor's strand stops at the junction,
  * ending (and necking) at the smaller of its own waist and the through-tube's radius there.
  * `gooSheet`s fill some of the triangles. A top anchor in no pair gets one direct strand.
  * Each end radius is its own random draw from `ends`, a foot's then × 1.1; the draws are
  * separate, so a foot can be narrower than its top.
- * `curl` (0 to 0.6, default 0.35) is how hard strands bend into a fork: 0 runs each
+ * `curl` (0 to 0.6, default 0.35) is the most strands bend into a fork: 0 runs each
  * strand straight to the junction and on to its foot, meeting the other in a sharp V;
  * 0.6 sweeps both into one shared direction well above and below the junction, a long
- * smooth fork. `neck` (0.1 to 0.9) is gooStrand's `neck`, passed to every strand.
+ * smooth fork. Where a fork sits low or a foot is far out, the bend is reduced so the
+ * strand never dips under the ground or rises over its anchor. `neck` (0.1 to 0.9) is gooStrand's `neck`, passed to every strand.
  * Defaults: `ends` 8, `waist` 3. Every strand starts at its higher end;
  * `junctions` are in pair order.
  */

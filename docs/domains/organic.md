@@ -1035,18 +1035,21 @@ junction part way down and fork again below it:
 
 - Each strand of the pair runs from its anchor, through the junction, to the bottom point
   on its side, as one `tube`. It takes one catenoid taper along its whole length, anchor
-  to foot, so it does not swell or pinch at the junction. Both strands meet the junction
-  tangent to one direction, so the fork reads as one strand splitting.
+  to foot, so it does not swell or pinch at the junction. With `curl` above 0, both
+  strands meet the junction tangent to one direction, so the fork reads as one strand
+  splitting.
 - With one bottom point, the second strand stops at the junction. It ends there at the
   smaller of its own waist and the through strand's radius at the junction.
 - With probability `membranes` (default 0.8) a `gooSheet` of half thickness `sheet`
   (default 1.2) fills the triangle of the two anchors and the junction, and with half that
   probability another fills the two feet and the junction.
-- `curl` (0 to 0.6, default 0.35) is how hard the two strands bend into the fork. At 0
+- `curl` (0 to 0.6, default 0.35) is the most the two strands bend into the fork. At 0
   each strand runs straight from its anchor to the junction and straight on to its foot,
   and the two meet at an angle, in a sharp V. At 0.6 they sweep into one shared direction
-  well above the junction and out of it well below, a long smooth fork. Above about 0.65
-  some layouts make a strand dip below the ground or rise again, so the range stops at 0.6.
+  well above the junction and out of it well below, a long smooth fork. Where a fork sits
+  low or a foot is far out, the bend is reduced so the strand never dips under the ground
+  or rises over its anchor. The range stops at 0.6 because that is the largest value
+  checked at the print grid on the slime stand.
 - `neck` is passed to every strand and tube, as `gooStrand`'s `neck`.
 - A top anchor in no kept pair gets one `gooStrand` to its nearest bottom point.
 - Each end radius is its own random draw from `ends` (× 0.85 to 1.25), and a foot's draw

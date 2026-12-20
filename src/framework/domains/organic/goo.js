@@ -225,11 +225,18 @@ export function onSurface(distance, point, offset = 0) {
 
 // --- layouts: whole goo bodies laid out from a few points -----------------------
 
-// `curl`'s default and range: how far, as a fraction of each half's span, a web strand's
-// control point sits along the fork direction T from its junction. Past about 0.65 some
-// layouts make a strand dip below the ground or rise again on its way down (sampled over
-// the slime stand's seeds 1–300 and the layout tests), so the range stops at 0.6.
+// `curl`'s default and range. `curl` is how far, as a fraction of each half's span, a web
+// strand's control point sits along the fork direction T from its junction: the most a
+// strand bends. Each half's control distance is clamped so that the half's z never leaves
+// its band (`bendLimit`): where a fork sits low or a foot is far out, the bend is reduced so
+// the strand never dips under the ground or rises over its anchor. 0.6 is the top because it
+// is the largest value checked at the print tier on the slime stand, not a safety bound.
 const TANGENT = 0.35, CURL_MIN = 0, CURL_MAX = 0.6;
+// The largest curl that keeps a quadratic half monotone in z. The half runs from `from` to
+// `to` with its control point `curl · span` along ±T from the junction; its z stays between
+// its ends' while the control point's z does, which holds while
+// curl · |T_z| · span ≤ |from_z − to_z|. T_z = 0 or a zero span moves no z: no clamp.
+const bendLimit = (curl, Tz, span, drop) => (Tz === 0 || span === 0 ? curl : Math.min(curl, drop / (Math.abs(Tz) * span)));
 // Segments in each half (anchor to junction, junction to foot) of a web's through-tube:
 // enough that the catenoid's quick widening near the ends shows no facets.
 const WEB_STEPS = 8;
@@ -393,20 +400,20 @@ export function gooSkin(target, distance, points, { thickness = 10, creep = 20, 
  * can be narrower than its top. With `curl` above 0, every curve meets the junction
  * tangent to one direction (the pair's midpoint toward its bottom points), so the two
  * strands touch side by side there and the fork reads as one strand splitting, not as
- * ends knotted together. `curl` (0 to 0.6, default 0.35) is how hard the strands bend into
- * that direction: at 0 each strand runs straight from its anchor to the junction and
+ * ends knotted together. `curl` (0 to 0.6, default 0.35) is the most the strands bend
+ * into that direction: at 0 each strand runs straight from its anchor to the junction and
  * straight on to its foot, so the two meet at an angle in a sharp V; at 0.6 they sweep
  * into the shared direction well above the junction and out of it well below, a long
- * smooth fork. `neck` (0.1 to 0.9) is passed to every strand and tube, as gooStrand's
- * `neck`. Each through-tube takes gooStrand's taper along its whole
- * length, anchor to foot (`2 × 8` segments), so it neither swells nor pinches at the
- * junction. A strand that stops at the junction ends there, and necks, at the smaller of
- * its own waist draw and the through-tube's radius at the junction, so it makes no bead
- * where it joins. These strands
- * take no `sag`;
- * the direct strands do. With probability `membranes` a `gooSheet` fills
- * (a, b, junction), and with half that (leg, leg, junction). Each top anchor in no kept
- * pair gets one strand to its nearest bottom point. Every strand starts at its higher end.
+ * smooth fork. Where a fork sits low or a foot is far out, the bend is reduced so the
+ * strand never dips under the ground or rises over its anchor. `neck` (0.1 to 0.9) is
+ * passed to every strand and tube, as gooStrand's `neck`. Each through-tube takes
+ * gooStrand's taper along its whole length, anchor to foot (`2 × 8` segments), so it
+ * neither swells nor pinches at the junction. A strand that stops at the junction ends
+ * there, and necks, at the smaller of its own waist draw and the through-tube's radius at
+ * the junction, so it makes no bead where it joins. These strands take no `sag`; the
+ * direct strands do. With probability `membranes` a `gooSheet` fills (a, b, junction),
+ * and with half that (leg, leg, junction). Each top anchor in no kept pair gets one strand
+ * to its nearest bottom point. Every strand starts at its higher end.
  * Returns `{ strands, sheets, junctions }`; `junctions` in pair order.
  */
 export function gooWeb(top, bottom, {
@@ -465,15 +472,18 @@ export function gooWeb(top, bottom, {
       && len(sub(a, legs[0])) + len(sub(b, legs[1])) > len(sub(a, legs[1])) + len(sub(b, legs[0]));
     let throughAtJ = Infinity;
     const through = (q, ra, w, li) => {
-      // The control point lies on T, `curl` of the span away, so the curve meets T at J.
-      const up = curvePoints(q, J, J.map((v, d) => v - T[d] * curl * len(sub(J, q))), WEB_STEPS);
+      // The control point lies on T, at most `curl` of the span away (bendLimit), so the
+      // curve meets T at J and stays between its anchor's height and the junction's.
+      const upSpan = len(sub(J, q)), upCurl = bendLimit(curl, T[2], upSpan, q[2] - J[2]);
+      const up = curvePoints(q, J, J.map((v, d) => v - T[d] * upCurl * upSpan), WEB_STEPS);
       if (li >= legs.length) {
         const end = Math.min(w, throughAtJ);
         strands.push({ kind: "tube", points: up, r: strandRadii(up, [ra, end], end, neck) });
         return;
       }
       const foot = legs[li], [rb] = legR[li];
-      const down = curvePoints(J, foot, J.map((v, d) => v + T[d] * curl * len(sub(foot, J))), WEB_STEPS);
+      const downSpan = len(sub(foot, J)), downCurl = bendLimit(curl, T[2], downSpan, J[2] - foot[2]);
+      const down = curvePoints(J, foot, J.map((v, d) => v + T[d] * downCurl * downSpan), WEB_STEPS);
       const points = [...up, ...down.slice(1)];
       const r = strandRadii(points, [ra, rb], w, neck);
       throughAtJ = r[WEB_STEPS];

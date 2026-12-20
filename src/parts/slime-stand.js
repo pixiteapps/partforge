@@ -58,11 +58,10 @@ const TOP_SPOTS = [
 // top. The ball's centre is sunk into the pad (CONTACT_SINK along the normal, then
 // CONTACT_DROP lower), so the contact favours the underside and its edge meets the pad
 // at a slant. The intersect's blend (k 6) rounds the sheet's outer edge. It is fixed at
-// 6 while the contact thickness control runs 2–6 mm. A wider blend (10 was tried) feathers
-// the edge down onto the pad so shallowly that the seat cut leaves specks of goo along it
-// at the print grid. The balls
-// are joined first, in a blended union (k 12), so neighbouring contacts make one saddle
-// with a scalloped edge. The seat cut later removes everything inside the pad, which
+// 6 while the contact thickness control runs 2–6 mm. A wider blend (10 was tried)
+// feathers the edge down onto the pad so shallowly that the seat cut leaves specks of goo
+// along it at the print grid. The balls are joined first, in a blended union (k 12), so
+// neighbouring contacts make one saddle with a scalloped edge. The seat cut later removes everything inside the pad, which
 // leaves a sheet `thickness` thick at most.
 const CONTACT_R = 18, CONTACT_SINK = 7, CONTACT_DROP = 5;
 function contactNode(top, thickness) {

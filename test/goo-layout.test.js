@@ -159,7 +159,8 @@ describe("gooWeb: neck and curl", () => {
   });
 
   it("the defaults give the old output, exactly", () => {
-    // Hashes of the output before neck and curl existed.
+    // Hashes of the output of goo.js at commit 482edfe7 (after the stopped-strand fix,
+    // before neck and curl existed).
     const h = (v) => createHash("sha256").update(JSON.stringify(v)).digest("hex").slice(0, 16);
     const old = { 1: "05c98bbdb3d72d05", 2: "d5eecbd24a648269", 3: "5516732d7d47b689", 12: "69772834e2bd65b2", 40: "25c196a189fb88ff" };
     for (const [seed, hash] of Object.entries(old)) {
@@ -216,6 +217,44 @@ describe("gooWeb: neck and curl", () => {
       expect(dot(...straight[n])).toBeLessThan(0.95);
       expect(dot(...curled[n])).toBeGreaterThan(0.99);
       expect(dot(...curled[n])).toBeGreaterThan(dot(...straight[n]));
+    }
+    // The curl value itself moves the curve: the point just past the junction lies further
+    // along the shared direction at 0.6 than at 0.35. This layout reaches no bend limit.
+    const pastJunction = (curl) => {
+      const { strands, junctions } = gooWeb(top, bottom, { seed: 2, density: 1, curl });
+      const j = junctions[0], s = strands.find((t) => t.points.some((q) => q.join() === j.join()));
+      const i = s.points.findIndex((q) => q.join() === j.join());
+      return [j, s.points[i - 1], s.points[i + 1]];
+    };
+    const [j35, before35, after35] = pastJunction(0.35), [j60, before60, after60] = pastJunction(0.6);
+    expect(j60).toEqual(j35);
+    expect(after60).not.toEqual(after35);
+    expect(before60).not.toEqual(before35);
+    // A harder bend keeps the strand closer to the shared line through the junction: the
+    // turn between the arriving and leaving segments is smaller at 0.6.
+    const turn = (b, j, a) => dot(unitOf(b, j), unitOf(j, a));
+    expect(turn(before60, j60, after60)).toBeGreaterThan(turn(before35, j35, after35));
+  });
+
+  it("the bend is reduced where a fork sits low or a foot is far out: no strand dips under the ground or rises over its anchor", () => {
+    const layouts = {
+      "anchors at z 30, feet ±60": [[[-10, 0, 30], [10, 0, 30]], [[-60, 0, 0], [60, 0, 0]]],
+      "anchors at z 20, feet ±80": [[[-10, 0, 20], [10, 0, 20]], [[-80, 0, 0], [80, 0, 0]]],
+      "anchors 150 mm apart, feet under the middle": [[[-75, 0, 30], [75, 0, 30]], [[-5, 0, 0], [5, 0, 0]]],
+    };
+    for (const [name, [tops, feet]] of Object.entries(layouts)) {
+      for (const curl of [0.35, 0.6]) {
+        for (let seed = 1; seed <= 20; seed++) {
+          const { strands, sheets } = gooWeb(tops, feet, { seed, density: 1, curl });
+          valid([...strands, ...sheets]);
+          for (const s of strands) {
+            const where = `${name}, curl ${curl}, seed ${seed}`;
+            expect(Math.min(...s.points.map((q) => q[2])), where).toBeGreaterThanOrEqual(0);
+            expect(Math.max(...s.points.map((q) => q[2])), where).toBeLessThanOrEqual(s.points[0][2]);
+            expect(sound(s), where).toBe(true);
+          }
+        }
+      }
     }
   });
 });
