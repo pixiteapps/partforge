@@ -209,8 +209,8 @@ export default {
     { id: "slime", title: "Slime", controls: [
       { key: "seed", label: "Seed", min: 1, max: 999, step: 1, description: "A different seed lays the strands, drips and puddle out differently." },
       { key: "gooeyness", label: "Gooeyness", min: 2, max: 12, step: 0.5, description: "How far the goo melts together where strands, drips and puddle meet." },
-      { key: "waist", label: "Strand thickness", unit: "mm", min: 1.5, max: 5, step: 0.1, description: "How thick a strand is at its thinnest point (see Neck position)." },
-      { key: "ends", label: "Strand ends", unit: "mm", min: 4, max: 12, step: 0.1, description: "How thick a strand is where it meets the controller or the puddle." },
+      { key: "waist", label: "Strand radius", unit: "mm", min: 1.5, max: 5, step: 0.1, description: "The radius of a strand at its thinnest point (see Neck position). A strand set to 3 is about 6 mm across there." },
+      { key: "ends", label: "End radius", unit: "mm", min: 4, max: 12, step: 0.1, description: "The radius of a strand where it meets the controller or the puddle." },
       { key: "neck", label: "Neck position", min: 0.1, max: 0.9, step: 0.01, description: "Where each strand is thinnest, as a fraction of its length measured down from its top." },
       { key: "curl", label: "Curl", min: 0, max: 0.6, step: 0.05, description: "How hard strands bend where they fork." },
       { key: "web", label: "Webs", min: 0, max: 1, step: 0.05, description: "How often two strands meet and fork part way down." },
