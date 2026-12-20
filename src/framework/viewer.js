@@ -26,7 +26,7 @@ import { orthoFrustum, perspectiveDistance, isFaceAligned, FACE_ALIGN_COS } from
 import { depthRangeFor } from "./depth-range.js";
 import { addViewerLights, captureLightPoses, createCaptureLights, createHemisphereLight } from "./viewer-lighting.js";
 import { makeCaptureCamera, recenteredView, captureDepthRange, coverRenderFrame } from "./capture-frame.js";
-import { CANONICAL_VIEWS, cameraPoseForView, cameraCueForPose } from "./view-angles.js";
+import { CANONICAL_VIEWS, framingDistance, cameraPoseForView, cameraCueForPose } from "./view-angles.js";
 
 import { srgbEncodeInPlace, RENDER_STYLES, getRenderStyle, CAD_LIGHT_THEME, CAD_DARK_THEME } from "./renderStyles.js";
 import { stylePose, modelToWorld } from "./style-camera.js";
@@ -251,7 +251,8 @@ export function createViewer(container, part, {
   // for fov and aspect; the ortho camera borrows both through projection.js so
   // a swap never changes the part's size on screen.
   const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 1000);
-  camera.position.set(18, 12, 18);
+  const homeDirection = new THREE.Vector3(18, 12, 18);
+  camera.position.copy(homeDirection);
   const orthoCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 1000);
   orthoCamera.position.copy(camera.position);
   let activeCamera = camera;
@@ -1696,6 +1697,27 @@ export function createViewer(container, part, {
     dampingBeforeTween = null;
   }
 
+  // Keep the opening distance where it fits. In portrait, allow enough
+  // depth for even the nearest bounds corners to clear the viewport edges.
+  function homeView(duration) {
+    const box = getVisibleWorldBounds();
+    const framing = cueFraming(box);
+    if (!framing) return;
+    const target = new THREE.Vector3().fromArray(framing.center);
+    const dir = homeDirection.clone().normalize();
+    const right = new THREE.Vector3().crossVectors(camera.up, dir).normalize();
+    const up = new THREE.Vector3().crossVectors(dir, right);
+    const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * 0.9;
+    let distance = framingDistance(framing.radius);
+    const { min, max } = box;
+    for (const x of [min.x, max.x]) for (const y of [min.y, max.y]) for (const z of [min.z, max.z]) {
+      const corner = new THREE.Vector3(x, y, z).sub(target);
+      const extent = Math.max(Math.abs(corner.dot(right)) / camera.aspect, Math.abs(corner.dot(up)));
+      distance = Math.max(distance, corner.dot(dir) + extent / tanV);
+    }
+    tweenToPose({ position: dir.multiplyScalar(distance).add(target).toArray(), target: framing.center }, { duration });
+  }
+
   // Tween the orbit camera to a canonical angle, framed on what's visible now.
   // Presentational only; a caller passing duration 0 gets a jump cut.
   //
@@ -1730,8 +1752,11 @@ export function createViewer(container, part, {
   // the part flat and then pop the depth in at an oblique angle, where the
   // difference is largest. A tween between two faces while ortho stays ortho
   // the whole way — no projection change at all, rather than two in 0.6s.
-  function tweenCameraTo(viewName, { duration = 0.6, onComplete, refit = false, autoProjection = false } = {}) {
-    const pose = cuePose(viewName);
+  function tweenCameraTo(viewName, options) {
+    tweenToPose(cuePose(viewName), options);
+  }
+
+  function tweenToPose(pose, { duration = 0.6, onComplete, refit = false, autoProjection = false } = {}) {
     if (!pose) { onComplete?.(); return; }
     const toDir = new THREE.Vector3().fromArray(pose.position).sub(new THREE.Vector3().fromArray(pose.target));
     const toFace = isFaceAligned(toDir.toArray());
@@ -1792,8 +1817,7 @@ export function createViewer(container, part, {
   // radius of the FULL max extent (not half), matching frameTo's framing
   // distance so a live camera cue doesn't land twice as close as the reframe
   // button and crop the part. Null with nothing on screen.
-  function cueFraming() {
-    const box = getVisibleWorldBounds();
+  function cueFraming(box = getVisibleWorldBounds()) {
     if (!box || box.isEmpty()) return null;
     const size = box.getSize(new THREE.Vector3());
     return { center: box.getCenter(new THREE.Vector3()).toArray(), radius: Math.max(size.x, size.y, size.z) || 12 };
@@ -2409,7 +2433,7 @@ export function createViewer(container, part, {
     // A silhouette-centred fill framing aims off the pivot: the target moves in
     // the screen plane (and the camera with it, keeping the view direction).
     controls.target.copy(filled?.offset ?? _origin);
-    activeCamera.position.copy(_frameDir).multiplyScalar(filled ? filled.distance : r * 2.6 + 6).add(controls.target);
+    activeCamera.position.copy(_frameDir).multiplyScalar(filled ? filled.distance : framingDistance(r)).add(controls.target);
     // Framing under ortho is a frustum, not a distance — without this the
     // reframe button moves the camera and nothing visibly changes. A fill
     // framing sizes the frustum to the projected box directly (the sync
@@ -4131,6 +4155,7 @@ export function createViewer(container, part, {
     onRendered,
     onAssemblyChange: (cb) => { assemblyListeners.add(cb); return () => assemblyListeners.delete(cb); },
     tweenCameraTo,
+    homeView,
     getCameraCue,
     cuePose,
     jumpCameraTo,

@@ -811,6 +811,7 @@ button.action:focus-visible, .adv-toggle:focus-visible, .sec-title:focus-visible
   background: var(--pf-border);
 }
 .pf-viewbar-divider[hidden] { display: none; }
+.pf-viewcube-home,
 .pf-viewcube-stack > .pf-view-style-button {
   width: 30px; height: 30px; border: 1px solid var(--pf-border); border-radius: var(--pf-radius-control);
   background: var(--pf-surface); box-shadow: var(--pf-shadow-float);
@@ -818,7 +819,8 @@ button.action:focus-visible, .adv-toggle:focus-visible, .sec-title:focus-visible
   display: flex; align-items: center; justify-content: center;
 }
 .pf-view-style-button[hidden] { display: none; }
-.pf-viewcube-stack > .pf-view-style-button:hover, .pf-viewcube-stack > .pf-view-style-button.on { color: var(--pf-text); background: var(--pf-surface-2); }
+.pf-viewcube-home:focus-visible { outline: 2px solid var(--pf-text); outline-offset: 2px; }
+.pf-viewcube-home:hover, .pf-viewcube-stack > .pf-view-style-button:hover, .pf-viewcube-stack > .pf-view-style-button.on { color: var(--pf-text); background: var(--pf-surface-2); }
 .pf-view-style-popover {
   position: absolute; z-index: 30;
   width: min(300px, calc(100% - 24px)); overflow: auto;

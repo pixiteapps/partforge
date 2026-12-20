@@ -1224,7 +1224,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
     // to compile, and comes back the same way.
     const initialMode = viewerState?.renderMode ?? loadRenderMode() ?? "cad";
     if (initialMode !== "cad") viewer.setRenderMode(initialMode);
-    const viewcube = attachViewcubeControls(viewer, { stage: els.viewer });
+    const viewcube = attachViewcubeControls(viewer, { stage: els.viewer, tooltip });
     cleanup.defer(() => viewcube.detach());
     // The view style button + popover (the style grid). With a #viewbar
     // (looked up the same way sketchHides does) it joins the bottom toolbar's

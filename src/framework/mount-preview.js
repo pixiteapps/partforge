@@ -557,7 +557,7 @@ export function mountPreview(container, options = {}) {
       tooltip = createTooltipPresenter({ id: null });
       const tip = tooltip;
       cleanups.push(() => tip.dispose());
-      const viewcube = attachViewcubeControls(viewer, { stage: container });
+      const viewcube = attachViewcubeControls(viewer, { stage: container, tooltip });
       cleanups.push(() => viewcube.detach());
       toolbar = container.querySelector("#viewbar");
       const style = viewStyle = attachViewStyleControls(viewer, { stage: container, toolbar, anchor: viewcube.element }, { tooltip });
