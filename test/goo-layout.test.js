@@ -142,6 +142,123 @@ describe("gooWeb", () => {
   });
 });
 
+describe("gooWeb: branches", () => {
+  // Nine anchors over seven feet, as the slime stand has: enough strands side by side
+  // that every seed here gives branches.
+  const bTop = [[-58, -30, 70], [58, -30, 70], [-34, -10, 80], [34, -10, 80], [-14, 0, 85], [14, 0, 85], [0, -20, 90], [-22, 20, 80], [24, 22, 80]];
+  const bBottom = [[-55, 0, 0], [-35, 35, 0], [0, 42, 0], [35, 35, 0], [55, 0, 0], [30, -30, 0], [-30, -30, 0]];
+  const seeds = [1, 2, 3, 4, 5];
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  const has = (s, q) => s.points.some((p) => p[0] === q[0] && p[1] === q[1] && p[2] === q[2]);
+  // The strands through a point (two at a fork's junction).
+  const hostsOf = (strands, q) => strands.flatMap((s, n) => (has(s, q) ? [n] : []));
+  // The branch's two hosts: a strand through its start and a different one through its end.
+  const hostOf = (strands, tube) => {
+    for (const i of hostsOf(strands, tube.points[0])) for (const j of hostsOf(strands, tube.points.at(-1))) if (i !== j) return [i, j];
+    return [-1, -1];
+  };
+
+  it("branches 0 (the default) changes nothing and gives branches: []", () => {
+    for (const seed of seeds) {
+      const off = gooWeb(bTop, bBottom, { seed }), zero = gooWeb(bTop, bBottom, { seed, branches: 0 });
+      expect(zero).toEqual(off);
+      expect(JSON.stringify(zero)).toBe(JSON.stringify(off));
+      expect(Object.keys(zero)).toEqual(["strands", "sheets", "junctions", "branches"]);
+      expect(zero.branches).toEqual([]);
+    }
+  });
+
+  it("asking for branches moves no strand, sheet or junction", () => {
+    for (const seed of seeds) {
+      const off = gooWeb(bTop, bBottom, { seed, density: 1 }), on = gooWeb(bTop, bBottom, { seed, density: 1, branches: 16 });
+      expect(on.branches.length, `seed ${seed}`).toBeGreaterThan(0);
+      for (const key of ["strands", "sheets", "junctions"]) expect(on[key], `${key}, seed ${seed}`).toEqual(off[key]);
+    }
+  });
+
+  it("is deterministic, and makes no more branches than asked", () => {
+    for (const seed of seeds) {
+      const a = gooWeb(bTop, bBottom, { seed, density: 1, branches: 10 }), b = gooWeb(bTop, bBottom, { seed, density: 1, branches: 10 });
+      expect(JSON.stringify(a)).toBe(JSON.stringify(b));
+      for (const n of [1, 4, 16]) expect(gooWeb(bTop, bBottom, { seed, density: 1, branches: n }).branches.length).toBeLessThanOrEqual(n);
+    }
+    expect(gooWeb(bTop, bBottom, { seed: 1, density: 1, branches: 4 }).branches.length).toBe(4);
+  });
+
+  it("each branch runs from a point on one strand to a lower point on another, within the reach limit", () => {
+    let count = 0;
+    for (const seed of seeds) {
+      const { strands, branches } = gooWeb(bTop, bBottom, { seed, density: 1, membranes: 0.8, branches: 16 });
+      const mids = [];
+      for (const { tube, sheets } of branches) {
+        count++;
+        expect(tube.kind).toBe("tube");
+        expect(tube.points.length).toBe(15);
+        expect(tube.r.length).toBe(15);
+        const start = tube.points[0], end = tube.points.at(-1);
+        // On the centre lines of two different strands, exactly at one of their points.
+        const [i, j] = hostOf(strands, tube);
+        expect(i).toBeGreaterThanOrEqual(0);
+        expect(j).toBeGreaterThanOrEqual(0);
+        expect(j).not.toBe(i);
+        // Not A's first point, nor one of its last three.
+        const ia = strands[i].points.findIndex((p) => dist(p, start) === 0);
+        expect(ia).toBeGreaterThanOrEqual(1);
+        expect(ia).toBeLessThan(strands[i].points.length - 3);
+        // The gap to B's nearest point is 9 to 28 mm; the chord at most 45 mm; it drops ≥ 4 mm.
+        const gap = Math.min(...strands[j].points.map((q) => dist(q, start)));
+        expect(gap).toBeGreaterThanOrEqual(9);
+        expect(gap).toBeLessThanOrEqual(28);
+        expect(dist(start, end)).toBeLessThanOrEqual(45);
+        expect(end[2]).toBeLessThanOrEqual(start[2] - 4);
+        // Its middle is above z = 6, and 16 mm from every other branch's middle.
+        const mid = tube.points[7];
+        expect(mid[2]).toBeGreaterThanOrEqual(6);
+        for (const m of mids) expect(dist(m, mid)).toBeGreaterThanOrEqual(16);
+        mids.push(mid);
+        // Thinnest in the middle, never thinner than 0.6 × waist (3 mm), ends at most the host's.
+        expect(Math.min(...tube.r)).toBe(tube.r[7]);
+        expect(tube.r[7]).toBeGreaterThanOrEqual(1.8 - 0.01);
+        expect(tube.r[7]).toBeLessThanOrEqual(2.7 + 0.01);
+        expect(sheets.length).toBeLessThanOrEqual(2);
+        for (const s of sheets) expect(s.kind).toBe("triangle");
+        valid([tube, ...sheets]);
+      }
+    }
+    expect(count).toBeGreaterThan(30);
+  });
+
+  it("no two branches share a pair of strands more than twice, and none passes within 5 mm of a third strand", () => {
+    const segDist = (p, a, b) => {
+      const ab = a.map((v, d) => b[d] - v), l2 = ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2;
+      const t = l2 > 0 ? Math.min(1, Math.max(0, ab.reduce((s, v, d) => s + v * (p[d] - a[d]), 0) / l2)) : 0;
+      return dist(p, a.map((v, d) => v + ab[d] * t));
+    };
+    for (const seed of seeds) {
+      const { strands, branches } = gooWeb(bTop, bBottom, { seed, density: 1, branches: 16 });
+      const pairs = new Map();
+      for (const { tube } of branches) {
+        const [i, j] = hostOf(strands, tube);
+        // It never lands on its own start strand (two strands of a fork share the junction).
+        expect(has(strands[i], tube.points.at(-1))).toBe(false);
+        const key = `${Math.min(i, j)},${Math.max(i, j)}`;
+        pairs.set(key, (pairs.get(key) ?? 0) + 1);
+        strands.forEach((S, s) => {
+          if (s === i || s === j) return;
+          for (const q of tube.points) for (let n = 1; n < S.points.length; n++) expect(segDist(q, S.points[n - 1], S.points[n])).toBeGreaterThanOrEqual(5);
+        });
+      }
+      for (const n of pairs.values()) expect(n).toBeLessThanOrEqual(2);
+    }
+  });
+
+  it("refuses a branches count that is not a whole number ≥ 0", () => {
+    for (const v of [-1, 1.5, NaN, "2", Infinity]) {
+      expect(() => gooWeb(top, bottom, { branches: v }), String(v)).toThrow("gooWeb: branches must be a whole number ≥ 0");
+    }
+  });
+});
+
 describe("gooWeb: neck and curl", () => {
   const unitOf = (u, v) => { const d = v.map((x, i) => x - u[i]), l = Math.hypot(...d); return d.map((x) => x / l); };
   const dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
@@ -162,7 +279,9 @@ describe("gooWeb: neck and curl", () => {
     for (const [seed, hash] of Object.entries(old)) {
       const s = Number(seed);
       const outs = [gooWeb(top, bottom, { seed: s, density: 1 }), gooWeb(top, bottom.slice(0, 1), { seed: s, density: 1 }), gooWeb(top, bottom, { seed: s })];
-      expect(h(outs), `seed ${seed}`).toBe(hash);
+      // `branches` (2026-12-20) is the one field added since; with none asked it is empty.
+      for (const o of outs) expect(o.branches).toEqual([]);
+      expect(h(outs.map(({ branches, ...rest }) => rest)), `seed ${seed}`).toBe(hash);
       expect(gooWeb(top, bottom, { seed: s, curl: 0.35 })).toEqual(outs[2]);
     }
   });

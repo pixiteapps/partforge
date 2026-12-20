@@ -130,10 +130,20 @@ export declare function gooPuddle(points: GooPoint[], options?: { spread?: numbe
  * smooth fork. Where a fork sits low or a foot is far out, the bend is reduced so the
  * strand never dips under the ground or rises over its anchor. `neck` (0.1 to 0.9) is
  * gooStrand's `neck`, passed to every strand.
+ * `branches` (a whole number, default 0) is the most branches to make: thin round tubes
+ * that peel off one strand, tangent to it, and merge into a neighbour lower down, tangent
+ * to that one. A branch starts where the other strand is 9 to 28 mm away, lands at least
+ * 4 mm lower, spans at most 45 mm (chord), and necks half way to `waist` × (0.6 to 0.9).
+ * One is left out where its middle is under z = 6, where it passes within 5 mm of a third
+ * strand, near another branch, or where its two strands already share two, so a web may
+ * get fewer than asked. Each acute crotch gets a `gooSheet` film of half thickness
+ * `sheet`. Branches draw from their own generator: with `branches` 0 every other field is
+ * as before, and asking for some moves no strand, sheet or junction.
  * Defaults: `ends` 8, `waist` 3. Every strand starts at its higher end;
- * `junctions` are in pair order.
+ * `junctions` are in pair order; `branches` is one `{ tube, sheets }` per branch (0 to 2
+ * films), so a caller can drop a whole branch.
  */
 export declare function gooWeb(top: GooPoint[], bottom: GooPoint[], options?: {
   seed?: number; density?: number; membranes?: number; ends?: number; waist?: number;
-  sag?: number; sheet?: number; neck?: number; curl?: number;
-}): { strands: ImplicitNode[]; sheets: ImplicitNode[]; junctions: GooPoint[] };
+  sag?: number; sheet?: number; neck?: number; curl?: number; branches?: number;
+}): { strands: ImplicitNode[]; sheets: ImplicitNode[]; junctions: GooPoint[]; branches: { tube: ImplicitNode; sheets: ImplicitNode[] }[] };

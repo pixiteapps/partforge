@@ -934,7 +934,7 @@ only randomness is a `seed`. They round every point to 0.001 mm and every radius
 | `gooSheet(a, b, c, { r, hole })` | A `triangle` sheet, or a `subtract` of a `triangle` and a capsule when `hole` is set. |
 | `gooDrip(at, { length, r, tip, bulb })` | Two nodes: a tapered `capsule` that hangs from `at`, and a `sphere` bulb at its foot. |
 | `gooPuddle(points, { spread, height, seed })` | An array of nodes: flat lobes on the ground, fingers and runners. |
-| `gooWeb(top, bottom, { seed, density, membranes, ends, waist, sag, sheet, neck, curl })` | `{ strands, sheets, junctions }`: strands from the `top` anchors to the ground that fork and join, and sheets in some forks. |
+| `gooWeb(top, bottom, { seed, density, membranes, ends, waist, sag, sheet, neck, curl, branches })` | `{ strands, sheets, junctions, branches }`: strands from the `top` anchors to the ground that fork and join, sheets in some forks, and thin branches between neighbouring strands. |
 | `gooSection(tube, { shape, flat, turn, twist, across, minR, endFlat })` | A `union` of two or three thinner tubes side by side: the strand redrawn with a section that is not round. |
 | `goo({ melt, crisp, k, fillet })` | The composition: `melt` in one `damped` union of width `k` (default 6), `crisp` joined to it with width `fillet` (default 2). |
 | `onSurface(distance, point, offset)` | `{ point, normal }`: `point` moved onto a surface, `offset` mm outside it, and the unit normal there. |
@@ -1054,11 +1054,47 @@ junction part way down and fork again below it:
 - Each end radius is its own random draw from `ends` (× 0.85 to 1.25), and a foot's draw
   is then × 1.1. The top's and the foot's draws are separate, so a foot can be narrower
   than its top. `waist` is drawn the same way (× 0.9 to 1.4).
+- `branches` (a whole number, default 0) is the most branches to make. A branch is a thin
+  round `tube` that peels off one strand, tangent to it, and merges into a neighbouring
+  strand lower down, tangent to that one, with a film in each acute crotch: goo pulled
+  between two strands, not a straight cross-tie. See "Branches" below.
 
 ```js
 const gooWebOut = gooWeb([[-20, 0, 60], [20, 0, 60]], [[-30, 0, 0], [30, 0, 0]], { seed: 3, density: 1, membranes: 1 });
-Object.keys(gooWebOut);   // ["strands", "sheets", "junctions"]
+Object.keys(gooWebOut);   // ["strands", "sheets", "junctions", "branches"]
 gooWebOut.junctions;   // [[0, 0, 39.954]]
+```
+
+**Branches.** With `branches` above 0, `gooWeb` adds up to that many branches between its strands. They
+come back in `branches`, one `{ tube, sheets }` per branch, so you can drop a whole branch
+(the reference part drops any that come near the pad). The `tube` is round, in the same
+form as `strands`, so `gooSection` takes it. The rules are fixed, not options:
+
+- A branch leaves strand A at one of its points (not the first, nor the last three) where
+  the nearest point of strand B is 9 to 28 mm away. It lands on B 1.6 × (0.8 to 1.4) × that
+  gap further along B, at least 4 mm lower than it started, and never at a point A passes
+  through too (a fork's junction).
+- It is a cubic curve of 15 points, tangent to A where it leaves and to B where it lands,
+  its control points 0.42 of the chord along each. A chord longer than 45 mm is refused.
+  With the 28 mm gap, this is the reach limit: no branch cuts a long diagonal across the web.
+- Its radius is a catenoid that necks half way to `waist` × (0.6 to 0.9) and widens to 0.85
+  of each host strand's radius there, never below the neck.
+- A branch is left out where its middle point is under z = 6, where it passes within 5 mm
+  of a strand other than its two hosts, where its middle point is within 16 mm of another
+  branch's, and where its two strands already share two branches. So a crowded or sparse
+  web can get fewer branches than you ask for.
+- `sheets` holds a `gooSheet` film (half thickness `sheet`) in each of the two acute
+  crotches, from the branch's end along its host and along the branch, 0.3 of the way.
+  A film whose corners fall in a line is left out.
+- Branches draw from their own generator (`seed + 11`), after the rest of the web is laid
+  out. With `branches` 0 every other field is exactly as before, and asking for branches
+  moves no strand, sheet or junction.
+
+```js
+const gooBranched = gooWeb([[-20, 0, 80], [0, 6, 84], [20, 0, 80]], [[-30, 0, 0], [0, 12, 0], [30, 0, 0]], { seed: 3, density: 0, branches: 2 });
+gooBranched.branches.length;   // 2
+[gooBranched.branches[0].tube.points[0], gooBranched.branches[0].tube.points.at(-1)];   // [[-22.083, 0, 61.206], [0, 10, 25.006]]
+gooBranched.branches[0].sheets.length;   // 2
 ```
 
 ### Strands that are not round: `gooSection`

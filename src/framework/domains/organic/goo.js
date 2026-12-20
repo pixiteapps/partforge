@@ -453,10 +453,23 @@ export function gooPuddle(points, { spread = 1, height = 3.6, seed = 1 } = {}) {
  * direct strands do. With probability `membranes` a `gooSheet` fills (a, b, junction),
  * and with half that (leg, leg, junction). Each top anchor in no kept pair gets one strand
  * to its nearest bottom point. Every strand starts at its higher end.
- * Returns `{ strands, sheets, junctions }`; `junctions` in pair order.
+ * `branches` (a whole number, default 0) is the most branches to make: thin strands that
+ * peel off one strand, tangent to it, and merge into a neighbouring strand lower down,
+ * tangent to that one. A branch leaves a strand where another is 9 to 28 mm away, lands
+ * 1.6 × (0.8 to 1.4) × that gap further along the other, at least 4 mm lower, and is a
+ * cubic of 15 points no longer than 45 mm (chord); it necks half way to `waist` ×
+ * (0.6 to 0.9) and widens to 0.85 of each host's radius there. One is left out where its
+ * middle is under z = 6, where it passes within 5 mm of a third strand, where its middle
+ * is within 16 mm of another branch's, or where its two strands already share two. So a
+ * crowded or sparse web may get fewer than asked. Each acute crotch gets a `gooSheet`
+ * film of half thickness `sheet` (none where its corners are in a line). Branches draw
+ * from their own generator (`seed + 11`), so asking for them moves nothing else.
+ * Returns `{ strands, sheets, junctions, branches }`; `junctions` in pair order, and
+ * `branches` an array of `{ tube, sheets }` (a round `tube` in the same form as the
+ * strands, and its 0 to 2 films), one per branch, so a caller can drop a whole branch.
  */
 export function gooWeb(top, bottom, {
-  seed = 1, density = 0.75, membranes = 0.8, ends = 8, waist = 3, sag = 0.08, sheet = 1.2, neck, curl = TANGENT,
+  seed = 1, density = 0.75, membranes = 0.8, ends = 8, waist = 3, sag = 0.08, sheet = 1.2, neck, curl = TANGENT, branches = 0,
 } = {}) {
   const H = "gooWeb";
   pointList(H, "top", top); pointList(H, "bottom", bottom);
@@ -465,6 +478,7 @@ export function gooWeb(top, bottom, {
   if (!isNum(sag)) fail(H, "sag must be a finite number");
   neckOf(H, neck);
   if (!isNum(curl) || curl < CURL_MIN || curl > CURL_MAX) fail(H, `curl must be a number from ${CURL_MIN} to ${CURL_MAX}`);
+  if (!Number.isInteger(branches) || branches < 0) fail(H, "branches must be a whole number ≥ 0");
   const tops = top.map(pt);
   if (tops.some((p) => p[2] <= 0)) fail(H, "top points must be above the ground (z > 0)");
   for (let i = 0; i < tops.length; i++) {
@@ -543,5 +557,134 @@ export function gooWeb(top, bottom, {
     const foot = feet[nearest(feet, (q) => flatDist(q, p))];
     strand(p, foot, E(), E() * GROUND_FLARE, W());
   });
-  return { strands, sheets, junctions };
+  // Branches draw from their own generator, after everything else is laid out, so asking
+  // for them moves no strand, sheet or junction.
+  const branched = branches === 0 ? [] : webBranches(strands, branches, gooRandom(seed + BRANCH_SEED), waist, sheet);
+  return { strands, sheets, junctions, branches: branched };
+}
+
+// --- branches: thin strands that peel off one web strand and merge into another --
+// The constants are the values checked by eye on the slime stand (a spike approved by the
+// owner), not options. A branch leaves strand A at a point that is neither its first nor
+// one of its last BRANCH_TAIL, where the nearest point of strand B is BRANCH_GAP_MIN to
+// BRANCH_GAP_MAX away, and lands on B BRANCH_RUN × (0.8 to 1.4) × that gap further along B
+// (by length), at least BRANCH_DROP lower than it started. GAP_MAX and CHORD_MAX are the
+// reach limit: without them a branch can cut a long diagonal across the web.
+const BRANCH_SEED = 11;
+const BRANCH_TAIL = 3;
+const BRANCH_GAP_MIN = 9, BRANCH_GAP_MAX = 28;
+const BRANCH_RUN = 1.6, BRANCH_RUN_LO = 0.8, BRANCH_RUN_SPREAD = 0.6;
+// A landing found less than this fraction of the run along B (B ends first) is refused.
+const BRANCH_RUN_MIN = 0.7;
+const BRANCH_DROP = 4;
+const BRANCH_CHORD_MAX = 45;
+// The cubic's control points sit this fraction of the chord along each host's tangent.
+const BRANCH_CONTROL = 0.42;
+const BRANCH_STEPS = 14;
+// The neck is `waist` × (0.6 to 0.9); each end is this fraction of its host's radius
+// there, never below the neck.
+const BRANCH_NECK_LO = 0.6, BRANCH_NECK_SPREAD = 0.3, BRANCH_END = 0.85;
+// A branch is refused when its middle point is below BRANCH_MIN_Z, when any of its points
+// is within BRANCH_CLEAR of a strand other than its two hosts, when its middle point is
+// within BRANCH_APART of an accepted branch's, and when its two hosts already share
+// BRANCH_PER_PAIR branches.
+const BRANCH_MIN_Z = 6, BRANCH_CLEAR = 5, BRANCH_APART = 16, BRANCH_PER_PAIR = 2;
+// The film in each crotch reaches BRANCH_FILM of the branch's chord along the host and
+// of its points along the branch.
+const BRANCH_FILM = 0.3;
+
+const samePoint = (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+// The length along `points` at each point.
+const arcLengths = (points) => {
+  const at = [0];
+  for (let i = 1; i < points.length; i++) at.push(at[i - 1] + len(sub(points[i], points[i - 1])));
+  return at;
+};
+// The distance from `p` to the segment a–b.
+const segmentDistance = (p, a, b) => {
+  const ab = sub(b, a), l2 = dot(ab, ab);
+  const t = l2 > 0 ? Math.min(1, Math.max(0, dot(sub(p, a), ab) / l2)) : 0;
+  return len(sub(p, [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t]));
+};
+const polylineDistance = (p, points) => {
+  let best = Infinity;
+  for (let i = 1; i < points.length; i++) best = Math.min(best, segmentDistance(p, points[i - 1], points[i]));
+  return best;
+};
+// A film, or none where its three corners are in a line (gooSheet's one refusal of
+// three finite points; anything else it throws is a bug and is not caught).
+const filmOrNone = (a, b, c, r) => {
+  try { return [gooSheet(a, b, c, { r })]; } catch (e) { if (/in a line/.test(e?.message)) return []; throw e; }
+};
+
+// Up to `count` branches between the round web strands, each `{ tube, sheets }`.
+function webBranches(strands, count, rand, waist, sheet) {
+  const arcs = strands.map((s) => arcLengths(s.points));
+  // Every candidate, in a fixed order (A, then B, then the point on A), each with its run
+  // drawn; then a Fisher–Yates shuffle from the same generator, so the order has no ties.
+  const cands = [];
+  strands.forEach((A, i) => strands.forEach((B, j) => {
+    if (i === j) return;
+    const nA = A.points.length, nB = B.points.length, sB = arcs[j];
+    for (let ia = 1; ia < nA - BRANCH_TAIL; ia++) {
+      const pa = A.points[ia];
+      const nb = nearest(B.points, (q) => len(sub(q, pa)));
+      const gap = len(sub(B.points[nb], pa));
+      if (gap < BRANCH_GAP_MIN || gap > BRANCH_GAP_MAX) continue;
+      const run = gap * BRANCH_RUN * (BRANCH_RUN_LO + rand() * BRANCH_RUN_SPREAD);
+      let ib = nb;
+      while (ib < nB - 2 && sB[ib] - sB[nb] < run) ib++;
+      if (ib < 1 || sB[ib] - sB[nb] < run * BRANCH_RUN_MIN) continue;
+      cands.push({ i, j, ia, ib });
+    }
+  }));
+  for (let n = cands.length - 1; n > 0; n--) {
+    const m = Math.floor(rand() * (n + 1));
+    [cands[n], cands[m]] = [cands[m], cands[n]];
+  }
+  const out = [], mids = [], perPair = new Map();
+  for (const { i, j, ia, ib } of cands) {
+    if (out.length >= count) break;
+    const A = strands[i], B = strands[j], pa = A.points[ia], pb = B.points[ib];
+    if (pb[2] > pa[2] - BRANCH_DROP) continue;
+    // Two strands of a fork share their junction point: a branch landing there would join
+    // A to itself.
+    if (A.points.some((q) => samePoint(q, pb))) continue;
+    const pairKey = `${Math.min(i, j)},${Math.max(i, j)}`;
+    if ((perPair.get(pairKey) ?? 0) >= BRANCH_PER_PAIR) continue;
+    const chord = len(sub(pb, pa));
+    if (chord > BRANCH_CHORD_MAX) continue;
+    // Tangent to A where it leaves and to B where it lands: a cubic whose control points
+    // run along each host's direction of travel.
+    const ta = unit(sub(A.points[ia + 1], A.points[ia - 1])), tb = unit(sub(B.points[ib + 1], B.points[ib - 1]));
+    if (!ta || !tb) continue;
+    const c1 = pa.map((v, d) => v + ta[d] * chord * BRANCH_CONTROL), c2 = pb.map((v, d) => v - tb[d] * chord * BRANCH_CONTROL);
+    const points = [];
+    for (let n = 0; n <= BRANCH_STEPS; n++) {
+      const t = n / BRANCH_STEPS, u = 1 - t;
+      points.push(pt([0, 1, 2].map((d) => u * u * u * pa[d] + 3 * u * u * t * c1[d] + 3 * u * t * t * c2[d] + t * t * t * pb[d])));
+    }
+    const mid = points[BRANCH_STEPS / 2];
+    if (mid[2] < BRANCH_MIN_Z) continue;
+    if (mids.some((m) => len(sub(m, mid)) < BRANCH_APART)) continue;
+    if (strands.some((S, s) => s !== i && s !== j && points.some((q) => polylineDistance(q, S.points) < BRANCH_CLEAR))) continue;
+    mids.push(mid);
+    perPair.set(pairKey, (perPair.get(pairKey) ?? 0) + 1);
+    // A catenoid necking half way, to `w`, widening to BRANCH_END of each host's radius.
+    const w = waist * (BRANCH_NECK_LO + rand() * BRANCH_NECK_SPREAD);
+    const ea = Math.max(w, A.r[ia] * BRANCH_END), eb = Math.max(w, B.r[ib] * BRANCH_END);
+    const r = points.map((_, n) => {
+      const t = n / BRANCH_STEPS, end = t < 0.5 ? ea : eb;
+      return end <= w ? rad(w) : rad(w * Math.cosh((t - 0.5) / (0.5 / Math.acosh(end / w))));
+    });
+    // A film in each acute crotch: from the branch's end, along its host (BRANCH_FILM of
+    // the chord, in whole host segments, at least one) and along the branch.
+    const k = Math.round(BRANCH_STEPS * BRANCH_FILM);
+    const stepOf = (S, s) => arcs[s].at(-1) / (S.points.length - 1);
+    const fa = A.points[Math.min(A.points.length - 1, ia + Math.max(1, Math.round((BRANCH_FILM * chord) / stepOf(A, i))))];
+    const fb = B.points[Math.max(0, ib - Math.max(1, Math.round((BRANCH_FILM * chord) / stepOf(B, j))))];
+    const films = [...filmOrNone(pa, fa, points[k], sheet), ...filmOrNone(pb, fb, points[BRANCH_STEPS - k], sheet)];
+    out.push({ tube: { kind: "tube", points, r }, sheets: films });
+  }
+  return out;
 }
