@@ -1224,7 +1224,11 @@ ellipse, all from `gooRandom(seed)`. Read it beside this section:
   and the webs and blobs in `crisp`, with `k` from the Gooeyness control (2 to 12,
   default 6).
 - Its Neck position and Curl controls pass `neck` (0.1 to 0.9) and `curl` (0 to 0.6) to
-  `gooWeb`.
+  `gooWeb`, and its Branches control (0 to 16, default 10) passes `branches`. It drops any
+  branch with a point within 4 mm of the pad, redraws the rest with `gooSection` (an oval,
+  turned at random from a generator of its own), and puts them and their films in `crisp`.
+  In `melt`, beside their hosts, the contact and the webs, some branches closed off small
+  bubbles of air inside the goo.
 - `buildSlime(k, p)` cuts the seat (the pad grown by the clearance) and everything below
   the desk with mesh booleans, after the goo is meshed. Hard cuts in the tree left flecks
   smaller than a cell at the print grid, where the contact meets the pad at a shallow angle.

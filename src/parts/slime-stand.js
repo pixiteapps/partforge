@@ -23,6 +23,9 @@
 //   sets how far they go from round; at 0 they are the round tubes. A thin strand flattens
 //   less, so no lobe is under two preview cells thick or swallowed by the gooeyness blend
 //   (`minR`).
+// - Branches (gooWeb's `branches`) are thin strands that peel off one strand and run into a
+//   neighbour lower down, with a film in each crotch. Any that come within 4 mm of the pad
+//   are dropped; the rest are oval sections joined with their films in `crisp`.
 // - `buildSlime` cuts the seat (the pad grown by the clearance) and everything below the
 //   desk away with mesh booleans, after the goo is meshed: both cuts are hard and exact.
 import { implicitDistance } from "partforge/geometry";
@@ -32,6 +35,8 @@ import { gooRandom, gooSheet, gooWeb, gooPuddle, gooDrip, goo, onSurface, gooSec
 const PREVIEW = 1.2, RESOLUTION = 0.6;
 const SECTION_SHAPES = ["oval", "ribbon", "ridged", "lobed"];
 const r3 = (v) => v.map((x) => Math.round(x * 1000) / 1000 + 0);
+// A branch with a point closer than this to the pad is left out.
+const BRANCH_PAD_CLEAR = 4;
 
 // ---- the held object: a stand-in gamepad, in part coordinates -----------------
 // Pad-local axes: x across, y toward the bumpers, z out of the face. The pad leans back
@@ -130,7 +135,7 @@ export function layout(p) {
   }
   const web = gooWeb(top, bottom, {
     seed: p.seed, density: p.web, membranes: p.membranes, ends: p.ends, waist: p.waist, sheet: p.membrane / 2,
-    neck: p.neck, curl: p.curl,
+    neck: p.neck, curl: p.curl, branches: p.branches,
   });
   const puddle = gooPuddle(bottom, { spread: p.puddle, seed: p.seed + 1 });
   const strandPoints = web.strands.flatMap((s) => s.points);
@@ -192,7 +197,24 @@ export function layout(p) {
     const turn = sectionRand() * Math.PI, twist = (sectionRand() - 0.5) * 2.4;
     return gooSection(s, { shape, flat: p.flat, turn, twist, minR });
   });
-  return { top, bottom, web, strands, sheets, puddle, contact, drips, balls };
+  // Branches: thin strands from one web strand to a neighbour, with films in their
+  // crotches. A branch that comes within 4 mm of the pad is dropped whole: the seat cut
+  // would leave it hanging, or nick it. A branch necks to 0.6–0.9 of the strand radius, so
+  // at the thinnest strands its neck would be under two preview cells across: no radius
+  // goes below `minR` (at the default strand radius none is that thin). Each kept branch is
+  // an oval section, turned at random from a generator of its own, so asking for branches
+  // moves nothing else. Branches join the goo with the crisp fillet, not the melt: melted
+  // into the damped blend beside their hosts, the contact and the webs, some closed off a
+  // bubble of air inside the goo (16 mm³ at seed 23, 1.6 mm³ at seed 1 at the print grid).
+  const branchRand = gooRandom(p.seed + 13);
+  const floorR = Math.ceil(minR * 100) / 100;
+  const branches = web.branches
+    .filter((b) => b.tube.points.every((q) => PAD_DISTANCE(q[0], q[1], q[2]) >= BRANCH_PAD_CLEAR))
+    .map((b) => {
+      const tube = { ...b.tube, r: b.tube.r.map((r) => Math.max(r, floorR)) };
+      return { tube: gooSection(tube, { shape: "oval", flat: p.flat, turn: branchRand() * Math.PI, minR }), sheets: b.sheets };
+    });
+  return { top, bottom, web, strands, sheets, branches, puddle, contact, drips, balls };
 }
 
 /**
@@ -203,7 +225,7 @@ export function slimeSpec(p) {
   return {
     root: goo({
       melt: [...L.strands, L.contact, ...L.puddle, ...L.drips],
-      crisp: [...L.sheets, ...L.balls],
+      crisp: [...L.sheets, ...L.balls, ...L.branches.flatMap((b) => [b.tube, ...b.sheets])],
       k: p.gooeyness, fillet: 2,
     }),
     preview: PREVIEW,
@@ -238,11 +260,14 @@ export default {
       { key: "flat", label: "Flatness", min: 0, max: 1, step: 0.05, description: "How far strands flatten from round into ribbons and ridged bands. 0 gives round strands. Thin strands flatten less." },
       { key: "neck", label: "Neck position", min: 0.1, max: 0.9, step: 0.01, description: "Where each strand is thinnest, as a fraction of its length measured down from its top." },
       { key: "curl", label: "Curl", min: 0, max: 0.6, step: 0.05, description: "How hard strands bend where they fork." },
-      { key: "web", label: "Webs", min: 0, max: 1, step: 0.05, description: "How often two strands meet and fork part way down." },
-      { key: "membranes", label: "Membranes", min: 0, max: 1, step: 0.05, description: "How often a thin sheet of goo stretches across a fork." },
       { key: "puddle", label: "Puddle size", min: 0.5, max: 1.6, step: 0.05, description: "How wide the puddle spreads on the desk." },
       { key: "drips", label: "Drips", min: 0, max: 7, step: 1, description: "Drips hanging from the underside of the controller." },
       { key: "balls", label: "Blobs", min: 0, max: 4, step: 1, description: "Round blobs sitting in the puddle." },
+    ] },
+    { id: "web", title: "Web", controls: [
+      { key: "web", label: "Webs", min: 0, max: 1, step: 0.05, description: "How often two strands meet and fork part way down." },
+      { key: "membranes", label: "Membranes", min: 0, max: 1, step: 0.05, description: "How often a thin sheet of goo stretches across a fork." },
+      { key: "branches", label: "Branches", min: 0, max: 16, step: 1, description: "The most thin strands that peel off one strand and run into a neighbour lower down. Crowded strands get fewer." },
     ] },
     { id: "fit", title: "Fit", controls: [
       { key: "contact", label: "Contact thickness", unit: "mm", min: 2, max: 6, step: 0.5, description: "How thick the sheet of goo is where it sticks to the controller." },
@@ -251,7 +276,7 @@ export default {
     ] },
   ],
   defaults: {
-    seed: 12, gooeyness: 6, waist: 3, ends: 8, flat: 1, neck: 0.38, curl: 0.35, web: 0.75, membranes: 0.8, puddle: 1.2, drips: 4, balls: 2,
+    seed: 12, gooeyness: 6, waist: 3, ends: 8, flat: 1, neck: 0.38, curl: 0.35, web: 0.75, membranes: 0.8, branches: 10, puddle: 1.2, drips: 4, balls: 2,
     contact: 3, clearance: 0.4, membrane: 3.2,
   },
   parts: {
