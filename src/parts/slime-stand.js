@@ -26,7 +26,7 @@
 // - Branches (gooWeb's `branches`) are thin strands that peel off one strand and run into a
 //   neighbour lower down, with a film in each crotch. Any that come within 4 mm of the pad
 //   are dropped; the rest are oval sections joined with their films in `crisp`. Droop
-//   (gooWeb's `droop`) lets about two thirds of them sag between their strands.
+//   (gooWeb's `droop`) lets about two thirds of them hang a belly below their chord.
 // - `buildSlime` cuts the seat (the pad grown by the clearance) and everything below the
 //   desk away with mesh booleans, after the goo is meshed: both cuts are hard and exact.
 import { implicitDistance } from "partforge/geometry";
@@ -273,7 +273,7 @@ export default {
       { key: "web", label: "Webs", min: 0, max: 1, step: 0.05, description: "How often two strands meet and fork part way down." },
       { key: "membranes", label: "Membranes", min: 0, max: 1, step: 0.05, description: "How often a thin sheet of goo stretches across a fork." },
       { key: "branches", label: "Branches", min: 0, max: 16, step: 1, description: "The most thin strands that peel off one strand and run into a neighbour lower down. Crowded strands get fewer." },
-      { key: "droop", label: "Droop", min: 0, max: 0.3, step: 0.02, description: "How far some branches sag between their strands, as goo hanging under its own weight. About a third hang straight." },
+      { key: "droop", label: "Droop", min: 0, max: 0.5, step: 0.05, description: "How far some branches sag below the line between their ends, as goo hanging under its own weight. About a third hang straight." },
     ] },
     { id: "fit", title: "Fit", controls: [
       { key: "contact", label: "Contact thickness", unit: "mm", min: 2, max: 6, step: 0.5, description: "How thick the sheet of goo is where it sticks to the controller." },
@@ -282,7 +282,7 @@ export default {
     ] },
   ],
   defaults: {
-    seed: 12, gooeyness: 6, waist: 3, ends: 8, flat: 1, neck: 0.38, curl: 0.35, web: 0.75, membranes: 0.8, branches: 10, droop: 0.15, puddle: 1.2, drips: 4, balls: 2,
+    seed: 12, gooeyness: 6, waist: 3, ends: 8, flat: 1, neck: 0.38, curl: 0.35, web: 0.75, membranes: 0.8, branches: 10, droop: 0.25, puddle: 1.2, drips: 4, balls: 2,
     contact: 3, clearance: 0.4, membrane: 3.2,
   },
   parts: {

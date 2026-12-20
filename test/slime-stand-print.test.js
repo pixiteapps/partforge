@@ -4,7 +4,7 @@
 // the clearance at seed 26, at the thinnest strand ends at seed 40, with no branches at
 // seeds 3, 12 and 40, with the most (16) at seeds 3, 12, 26 and 40, at seeds 1 and 23,
 // where branches once closed off a bubble, with no droop at seeds 3, 12 and 40, with the
-// most (0.3) at seeds 3, 12, 26 and 40, and at the lowest Gooeyness (3) at seed 12. Pieces
+// most (0.5) at seeds 3, 12, 26 and 40, and at the lowest Gooeyness (3) at seed 12. Pieces
 // are counted on the mesh as it is read out (`toMesh`) and welded as the 3MF writer welds
 // it: a second piece, or a void inside the slime, counts.
 // Its own file, so it runs beside test/slime-stand.test.js: each build takes several
@@ -55,8 +55,8 @@ const cases = [
   // at these seeds (1.6 mm³ at 1 at the print grid); branches now join with the crisp fillet.
   { seed: 1 }, { seed: 23 },
   ...[3, 12, 40].map((seed) => ({ seed, droop: 0 })),
-  ...[3, 12, 26, 40].map((seed) => ({ seed, droop: 0.3 })),
-  { seed: 12, gooeyness: 3 }, { seed: 12, gooeyness: 3, droop: 0.3 },
+  ...[3, 12, 26, 40].map((seed) => ({ seed, droop: 0.5 })),
+  { seed: 12, gooeyness: 3 }, { seed: 12, gooeyness: 3, droop: 0.5 },
 ];
 
 for (const c of cases) {
