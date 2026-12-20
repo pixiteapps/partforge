@@ -398,6 +398,8 @@ describe("gooSection", () => {
       [strand, { across: [1, 0] }, /across must be three finite numbers/],
       [strand, { across: [0, 0, 0] }, /across must not be \[0, 0, 0\]/],
       [strand, { minR: -1 }, /minR must be a number ≥ 0/],
+      [strand, { endFlat: 1.2 }, /endFlat must be a number from 0 to 1/],
+      [strand, { endFlat: -0.5 }, /endFlat must be a number from 0 to 1/],
     ];
     for (const [tube, opts, re] of bad) expect(() => gooSection(tube, opts)).toThrow(re);
     expect(() => gooSection(strand, { shape: "star" })).toThrow(/^gooSection: /);
@@ -477,14 +479,24 @@ describe("gooSection", () => {
     valid(p);
   });
 
-  it("eases the offsets to half at each end, full from 30% to 70% of the length", () => {
+  it("by default keeps the full width to both ends", () => {
     const out = gooSection(vertical, { shape: "ribbon" });
+    const ratio = (i) => d3(out.children[0].points[i], vertical.points[i]) / (1.05 * vertical.r[i]);
+    for (let i = 0; i <= 24; i++) expect(ratio(i)).toBeCloseTo(1, 2);
+    expect(gooSection(vertical, { shape: "ribbon", endFlat: 1 })).toEqual(out);
+  });
+
+  it("endFlat below 1 eases the offsets to endFlat at each end, full from 30% to 70% of the length", () => {
+    const out = gooSection(vertical, { shape: "ribbon", endFlat: 0.5 });
     const ratio = (i) => d3(out.children[0].points[i], vertical.points[i]) / (1.05 * vertical.r[i]);
     expect(ratio(0)).toBeCloseTo(0.5, 2);
     expect(ratio(24)).toBeCloseTo(0.5, 2);
     for (let i = 8; i <= 16; i++) expect(ratio(i)).toBeCloseTo(1, 2);   // t from 1/3 to 2/3
     expect(ratio(3)).toBeGreaterThan(0.5);
     expect(ratio(3)).toBeLessThan(1);
+    // At 0 the ends close to the centre line.
+    const shut = gooSection(vertical, { shape: "ribbon", endFlat: 0 });
+    expect(d3(shut.children[0].points[0], vertical.points[0])).toBeLessThan(0.002);
   });
 
   it("minR lowers flat until no lobe is thinner, down to the round tube", () => {

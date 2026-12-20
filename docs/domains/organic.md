@@ -935,7 +935,7 @@ only randomness is a `seed`. They round every point to 0.001 mm and every radius
 | `gooDrip(at, { length, r, tip, bulb })` | Two nodes: a tapered `capsule` that hangs from `at`, and a `sphere` bulb at its foot. |
 | `gooPuddle(points, { spread, height, seed })` | An array of nodes: flat lobes on the ground, fingers and runners. |
 | `gooWeb(top, bottom, { seed, density, membranes, ends, waist, sag, sheet, neck, curl })` | `{ strands, sheets, junctions }`: strands from the `top` anchors to the ground that fork and join, and sheets in some forks. |
-| `gooSection(tube, { shape, flat, turn, twist, across, minR })` | A `union` of two or three thinner tubes side by side: the strand redrawn with a section that is not round. |
+| `gooSection(tube, { shape, flat, turn, twist, across, minR, endFlat })` | A `union` of two or three thinner tubes side by side: the strand redrawn with a section that is not round. |
 | `goo({ melt, crisp, k, fillet })` | The composition: `melt` in one `damped` union of width `k` (default 6), `crisp` joined to it with width `fillet` (default 2). |
 | `onSurface(distance, point, offset)` | `{ point, normal }`: `point` moved onto a surface, `offset` mm outside it, and the unit normal there. |
 
@@ -1080,9 +1080,11 @@ same centre line and the same radius law, joined in one plain blended `union`:
   radians, and `twist` adds `twist · (t − 0.5)` along it, with `t` the point's index
   fraction. Where `across` lies along the strand, the world axis least in line with the
   strand stands in for it.
-- Near each end the offsets ease down to half their size (full from 30% to 70% of the
-  length), so a wide section does not stick out where the strand meets what it hangs
-  from.
+- By default the section keeps its full width to both ends, which suits a strand that
+  melts into a sheet or a puddle. For a strand that ends in a ball, pass `endFlat` below
+  1 (0.5 reads well): the offsets are then `endFlat` of their size at each end and grow
+  to full from 30% to 70% of the length, so the wide section does not stick out as
+  "ears" beside the ball.
 - The union's blend width is the shape's own width for a tube 3 mm thin at its neck,
   scaled by the tube's smallest radius / 3 and by `flat`. It stays narrower than every
   lobe, so it never swallows one.

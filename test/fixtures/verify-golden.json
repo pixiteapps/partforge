@@ -33696,16 +33696,16 @@
             "metric": "nearMiss",
             "kind": "warn",
             "expr": "intent undeclared",
-            "actual": 0.35429521,
+            "actual": 0.354274245,
             "status": "warn",
             "pass": false,
             "message": "0.354mm gap",
             "hint": "sub-parts nearly touch here — if they should meet, declare the pair in verify.expect._view.contacts and close the gap; if a free fit is intended, declare it under clearance",
             "pattern": "near-miss-gap",
             "location": [
-              -38.1214653,
-              16.7449827,
-              85.5993233
+              -38.1217117,
+              16.7449335,
+              85.5992539
             ]
           },
           {
@@ -33746,16 +33746,16 @@
         "metric": "nearMiss",
         "kind": "warn",
         "expr": "intent undeclared",
-        "actual": 0.35429521,
+        "actual": 0.354274245,
         "status": "warn",
         "pass": false,
         "message": "0.354mm gap",
         "hint": "sub-parts nearly touch here — if they should meet, declare the pair in verify.expect._view.contacts and close the gap; if a free fit is intended, declare it under clearance",
         "pattern": "near-miss-gap",
         "location": [
-          -38.1214653,
-          16.7449827,
-          85.5993233
+          -38.1217117,
+          16.7449335,
+          85.5992539
         ]
       }
     ],

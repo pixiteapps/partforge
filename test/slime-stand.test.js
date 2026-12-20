@@ -99,7 +99,7 @@ it("builds at both ends of every control", () => {
       expect(Math.abs(s.boundingBox().min[2]), `${c.key} = ${v}`).toBeLessThan(0.05);
     }
   }
-}, 330_000);   // about 83 s locally (28 builds); 4× for a slower runner
+}, 330_000);   // about 87 s locally (28 builds); 4× for a slower runner
 
 it("builds at the preview tier within the budget", () => {
   // Seed 7 is built nowhere else in this file, so its goo is not in the kernel's cache and
@@ -107,7 +107,7 @@ it("builds at the preview tier within the budget", () => {
   const t = performance.now();
   buildSlime(k, at({ seed: 7 }));
   // A loose ceiling for CI; the 4 s target is in docs/research/goo-timing.md. The build
-  // takes about 3.2 s locally here (2.4 s in a fresh process) since the strands became
+  // takes about 3.4 s locally here (2.5-2.8 s in a fresh process) since the strands became
   // sectioned (about 1.8 s with round strands). The repo's rule for a slower runner is
   // 3-4× a healthy run.
   expect(performance.now() - t).toBeLessThan(13000);

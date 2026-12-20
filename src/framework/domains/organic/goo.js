@@ -237,10 +237,11 @@ const SECTIONS = {
 };
 // The tube radius the table's `k` is written for.
 const SECTION_K_RADIUS = 3;
-// Near each end the lobes' offsets ease down to END_FLAT of their full size, so a wide
-// section does not stand out as "ears" where a strand meets a ball or a contact. The ease
-// is a smoothstep over the first and last END_EASE of the tube's length.
-const END_FLAT = 0.5, END_EASE = 0.3;
+// With `endFlat` below 1, the lobes' offsets ease down to `endFlat` of their full size at
+// each end, so a wide section does not stand out as "ears" where a strand ends in a ball.
+// The ease is a smoothstep over the first and last END_EASE of the tube's length. 0.5 is
+// the value checked by eye on single strands between balls.
+const END_EASE = 0.3;
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const crossOf = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const smooth = (x) => { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t); };
@@ -267,15 +268,16 @@ const perpendicular = (across, tan) => {
  * vertical) made perpendicular to the tangent there, then turned about the tangent by
  * `turn + twist · (t − 0.5)` radians, t the point's index fraction. Where `across` is
  * parallel to the tangent, the world axis least aligned with the tangent stands in for it.
- * Near the ends the offsets ease down (a smoothstep from 0.5 of their size at each end to
- * all of it from 30% to 70% of the length), so the section does not stick out where the
- * strand meets what it hangs from. `minR` (mm, default 0) is the smallest lobe radius:
+ * `endFlat` (0 to 1, default 1) eases the offsets near the ends: below 1, they are
+ * `endFlat` of their size at each end, growing (a smoothstep) to all of it from 30% to 70%
+ * of the length, so a wide section does not stick out as "ears" where a strand ends in a
+ * ball (0.5 reads well there). At 1 the section keeps its full width to both ends. `minR` (mm, default 0) is the smallest lobe radius:
  * where a lobe at `flat` would be thinner anywhere, `flat` is lowered for this tube until
  * none is, down to 0 (the round tube) when the tube itself is thinner than `minR`. The
  * union's blend width is the shape's width for a tube 3 mm thin, × the tube's smallest
  * radius / 3, × `flat`, so it never swallows a lobe.
  */
-export function gooSection(tube, { shape = "oval", flat = 1, turn = 0, twist = 0, across, minR = 0 } = {}) {
+export function gooSection(tube, { shape = "oval", flat = 1, turn = 0, twist = 0, across, minR = 0, endFlat = 1 } = {}) {
   const H = "gooSection";
   if (!isNode(tube) || tube.kind !== "tube") fail(H, "tube must be a tube node");
   const { points } = tube;
@@ -296,6 +298,7 @@ export function gooSection(tube, { shape = "oval", flat = 1, turn = 0, twist = 0
     if (len(across) === 0) fail(H, "across must not be [0, 0, 0]");
   }
   nonneg(H, "minR", minR);
+  unitRange(H, "endFlat", endFlat);
   // The thinnest point holds the smallest lobe: lower flat until that lobe is minR.
   const rmin = Math.min(...R), smin = Math.min(...S.lobes.map((l) => l[2]));
   const f = rmin <= minR ? 0 : Math.min(flat, (1 - minR / rmin) / (1 - smin));
@@ -316,7 +319,7 @@ export function gooSection(tube, { shape = "oval", flat = 1, turn = 0, twist = 0
     const u0 = perpendicular(ref, tan), v0 = crossOf(tan, u0);
     const a = turn + twist * (t - 0.5), c = Math.cos(a), sn = Math.sin(a);
     const u = [0, 1, 2].map((d) => u0[d] * c + v0[d] * sn), v = [0, 1, 2].map((d) => v0[d] * c - u0[d] * sn);
-    const ease = END_FLAT + (1 - END_FLAT) * smooth(Math.min(s, 1 - s) / END_EASE);
+    const ease = endFlat === 1 ? 1 : endFlat + (1 - endFlat) * smooth(Math.min(s, 1 - s) / END_EASE);
     const reach = f * ease * R[i];
     S.lobes.forEach(([lu, lv, ls], j) => {
       lobes[j].points.push(pt([0, 1, 2].map((d) => points[i][d] + (u[d] * lu + v[d] * lv) * reach)));
