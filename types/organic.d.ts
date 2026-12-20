@@ -4,7 +4,7 @@
 // builder, for code with no kernel (derive).
 // Worker-safe: the grammar's leaf modules only — no mesher, no native core, no three.js, no DOM.
 
-import type { ImplicitOptions, Cage, CageOptions } from "./kernel.js";
+import type { ImplicitOptions, ImplicitNode, Cage, CageOptions } from "./kernel.js";
 
 /**
  * The cage builder `k.cage` calls: same options, same Cage. Use it where there is no
@@ -39,3 +39,35 @@ export declare function validateImplicit(spec: ImplicitOptions, options?: { imag
 export declare const IMPLICIT_NODE_KINDS: readonly string[];
 /** Every `kind` the grammar accepts in a spec's `detail` list. */
 export declare const IMPLICIT_DETAIL_KINDS: readonly string[];
+
+// --- goo helpers: plain functions returning plain-data k.implicit nodes -------
+
+type GooPoint = [number, number, number];
+
+/** A seeded generator of numbers in [0, 1): xorshift32 on `Math.round(seed) >>> 0 || 1`. */
+export declare function gooRandom(seed: number): () => number;
+
+/**
+ * A `tube` from `a` to `b` on a quadratic curve that sags down by `sag · |b − a|` at its
+ * control point; its radius flares to `ends` (one number or `[atA, atB]`, default 3.8)
+ * and necks to `waist` (default 1.6). `steps` (default 6) segments.
+ */
+export declare function gooStrand(a: GooPoint, b: GooPoint, options?: { ends?: number | [number, number]; waist?: number; sag?: number; steps?: number }): ImplicitNode;
+
+/**
+ * A `triangle` sheet of half thickness `r` (default 1.2); with `0 < hole ≤ 1`, a
+ * `subtract` of a capsule on the centroid, radius `hole · 0.75 ·` the inradius.
+ */
+export declare function gooSheet(a: GooPoint, b: GooPoint, c: GooPoint, options?: { r?: number; hole?: number }): ImplicitNode;
+
+/** A tapered `capsule` hanging `length` from 2 mm above `at`, and a `sphere` bulb at its foot, never below z = `bulb`. */
+export declare function gooDrip(at: GooPoint, options?: { length?: number; r?: number; tip?: number; bulb?: number }): [ImplicitNode, ImplicitNode];
+
+/** `melt` in one damped union of width `k` (default 6); `crisp` joined to it with width `fillet` (default 2), not damped. */
+export declare function goo(options: { melt: ImplicitNode[]; crisp?: ImplicitNode[]; k?: number; fillet?: number }): ImplicitNode;
+
+/**
+ * `point` moved onto the surface `offset` mm outside the one `distance` describes (from
+ * `implicitDistance`, partforge/geometry), and the unit normal there.
+ */
+export declare function onSurface(distance: (x: number, y: number, z: number) => number, point: GooPoint, offset?: number): { point: GooPoint; normal: GooPoint };

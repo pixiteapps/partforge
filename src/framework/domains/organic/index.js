@@ -9,6 +9,8 @@ export { ImplicitSpecError, ImplicitSizeError } from "../../geometry/implicit/er
 // The cage builder k.cage calls, for code that runs without a kernel: `derive` reading
 // face centres to place drag handles. Plain arithmetic, so it stays light.
 export { createCage as cage } from "../../geometry/subdiv/cage.js";
+// The goo helpers: plain functions returning plain-data k.implicit nodes. Pure data, so light.
+export { gooRandom, gooStrand, gooSheet, gooDrip, goo, onSurface } from "./goo.js";
 
 /** Throws one ImplicitSpecError listing every issue in a k.implicit spec, with its path; returns nothing when the spec is valid. */
 export function validateImplicit(spec, { imageNames = null } = {}) {

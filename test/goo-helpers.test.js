@@ -1,0 +1,228 @@
+// The goo shape helpers in partforge/organic: plain functions that return plain-data
+// k.implicit nodes (a strand, a sheet, a drip, the melt/crisp composition), a seeded
+// generator, and onSurface, which takes its distance function from the caller.
+import { beforeAll, describe, it, expect } from "vitest";
+import Module from "manifold-3d";
+import { gooRandom, gooStrand, gooSheet, gooDrip, goo, onSurface, validateImplicit } from "../src/framework/domains/organic/index.js";
+import { implicitDistance } from "../src/framework/geometry/polygon.js";
+import { createManifoldKernel } from "../src/framework/geometry/manifold-backend.js";
+
+const valid = (root) => expect(() => validateImplicit({ root })).not.toThrow();
+
+describe("gooRandom", () => {
+  it("is deterministic per seed and differs across seeds", () => {
+    const five = (seed) => { const r = gooRandom(seed); return [r(), r(), r(), r(), r()]; };
+    expect(five(12)).toEqual(five(12));
+    expect(five(12)).not.toEqual(five(13));
+    for (const v of five(12)) { expect(v).toBeGreaterThanOrEqual(0); expect(v).toBeLessThan(1); }
+  });
+  it("rounds the seed, and treats a seed of 0 as 1", () => {
+    const first = (seed) => gooRandom(seed)();
+    expect(first(12.4)).toBe(first(12));
+    expect(first(0)).toBe(first(1));
+  });
+});
+
+describe("gooStrand", () => {
+  it("end radii, waist, and end points", () => {
+    const s = gooStrand([0, 0, 50], [10, 0, 0], { ends: [4, 6], waist: 1.5 });
+    expect(s.kind).toBe("tube");
+    expect(s.points.length).toBe(7);
+    expect(s.r.length).toBe(7);
+    expect(s.points[0]).toEqual([0, 0, 50]);
+    expect(s.points.at(-1)).toEqual([10, 0, 0]);
+    expect(s.r[0]).toBeCloseTo(4);
+    expect(s.r.at(-1)).toBeCloseTo(6);
+    expect(Math.min(...s.r)).toBeGreaterThanOrEqual(1.5);
+  });
+  it("sags below the straight line, by sag · length at the control point", () => {
+    const s = gooStrand([0, 0, 10], [20, 0, 10], { sag: 0.1, steps: 2 });
+    // The curve's midpoint is halfway between the chord's midpoint and the control point.
+    expect(s.points[1]).toEqual([10, 0, 9]);
+    expect(s.r[0]).toBe(3.8); expect(s.r[2]).toBe(3.8);
+    expect(s.r[1]).toBeCloseTo(1.6 + 2.2 / 16 * 2, 1);   // waist + both ends' flare at t = 0.5
+  });
+  it("rounds coordinates to 1e-3 mm and radii to 1e-2 mm", () => {
+    const s = gooStrand([0.1234567, 0, 0], [3.3333333, 1, 2], { steps: 3, waist: 1.23456 });
+    for (const p of s.points) for (const v of p) expect(Math.round(v * 1000) / 1000).toBe(v);
+    for (const v of s.r) expect(Math.round(v * 100) / 100).toBe(v);
+  });
+});
+
+describe("gooSheet, gooDrip, goo: structure", () => {
+  it("gooSheet without a hole is a triangle", () => {
+    expect(gooSheet([0, 0, 0], [10, 0, 0], [0, 10, 0])).toEqual({ kind: "triangle", a: [0, 0, 0], b: [10, 0, 0], c: [0, 10, 0], r: 1.2 });
+  });
+  it("gooSheet with a hole subtracts a capsule along centroid → c, in the plane", () => {
+    const n = gooSheet([0, 0, 0], [60, 0, 0], [30, 50, 0], { hole: 0.8 });
+    expect(n.kind).toBe("subtract");
+    expect(n.k).toBe(1.5);
+    expect(n.children[0].kind).toBe("triangle");
+    const cap = n.children[1];
+    expect(cap.kind).toBe("capsule");
+    const inr = 2 * 1500 / (60 + 2 * Math.hypot(30, 50));
+    expect(cap.r).toBeCloseTo(0.8 * 0.75 * inr, 2);
+    const half = 0.7 * cap.r;
+    const g = [30, 50 / 3, 0];
+    expect(cap.a[0]).toBeCloseTo(30, 3); expect(cap.b[0]).toBeCloseTo(30, 3);
+    expect(cap.a[1]).toBeCloseTo(g[1] - half, 2); expect(cap.b[1]).toBeCloseTo(g[1] + half, 2);
+    expect(cap.a[2]).toBe(0); expect(cap.b[2]).toBe(0);
+  });
+  it("gooDrip stays above the ground", () => {
+    const [cap, ball] = gooDrip([0, 0, 8], { length: 30 });
+    expect(cap.kind).toBe("capsule");
+    expect(ball.kind).toBe("sphere");
+    expect(cap.a).toEqual([0, 0, 10]);
+    expect(cap.r).toEqual([3.4, 1.5]);
+    expect(ball.r).toBe(3);
+    expect(ball.at).toEqual(cap.b);
+    expect(cap.b[2] - 1.5).toBeGreaterThanOrEqual(0);
+    expect(ball.at[2] - ball.r).toBeGreaterThanOrEqual(0);
+    expect(ball.at[2]).toBe(3);
+  });
+  it("gooDrip hangs its full length when there is room", () => {
+    const [cap, ball] = gooDrip([1, 2, 40]);
+    expect(cap.a).toEqual([1, 2, 42]);
+    expect(cap.b).toEqual([1, 2, 22]);
+    expect(ball.at).toEqual([1, 2, 22]);
+  });
+  it("goo: melt is damped, crisp is not in the melt", () => {
+    const m = [{ kind: "sphere", r: 5 }, { kind: "sphere", r: 5, at: [6, 0, 0] }];
+    const c = [{ kind: "triangle", a: [0, 0, 0], b: [10, 0, 0], c: [0, 10, 0], r: 1 }];
+    const g = goo({ melt: m, crisp: c });
+    expect(g).toEqual({ kind: "union", k: 2, children: [{ kind: "union", k: 6, damped: true, children: m }, ...c] });
+    expect(g.damped).toBeUndefined();
+    expect(g.children[0].children).not.toBe(m);   // a copy, so a later push into `m` does not reach the spec
+    expect(goo({ melt: m, k: 4 })).toEqual({ kind: "union", k: 4, damped: true, children: m });
+    expect(goo({ melt: m, crisp: c, fillet: 0.5 }).k).toBe(0.5);
+  });
+  it("goo with k 0 is a hard union the grammar accepts, still marked damped", () => {
+    const m = [{ kind: "sphere", r: 5 }, { kind: "sphere", r: 5, at: [6, 0, 0] }];
+    const g = goo({ melt: m, k: 0 });
+    expect(g).toEqual({ kind: "union", k: 0, damped: true, children: m });
+    valid(g);
+  });
+  it("keeps key order stable, so a spec's hash is stable", () => {
+    expect(Object.keys(gooStrand([0, 0, 0], [10, 0, 0]))).toEqual(["kind", "points", "r"]);
+    expect(Object.keys(gooSheet([0, 0, 0], [10, 0, 0], [0, 10, 0]))).toEqual(["kind", "a", "b", "c", "r"]);
+    expect(Object.keys(gooSheet([0, 0, 0], [60, 0, 0], [30, 50, 0], { hole: 0.5 }))).toEqual(["kind", "k", "children"]);
+    const [cap, ball] = gooDrip([0, 0, 40]);
+    expect(Object.keys(cap)).toEqual(["kind", "a", "b", "r"]);
+    expect(Object.keys(ball)).toEqual(["kind", "r", "at"]);
+    const g = goo({ melt: [{ kind: "sphere", r: 1 }], crisp: [{ kind: "sphere", r: 1 }] });
+    expect(Object.keys(g)).toEqual(["kind", "k", "children"]);
+    expect(Object.keys(g.children[0])).toEqual(["kind", "k", "damped", "children"]);
+    expect(JSON.stringify(gooStrand([1, 2, 3], [9, 8, 7]))).toBe(JSON.stringify(gooStrand([1, 2, 3], [9, 8, 7])));
+  });
+});
+
+describe("onSurface", () => {
+  it("lands on the level set", () => {
+    const distance = implicitDistance({ kind: "sphere", r: 10 });
+    const { point, normal } = onSurface(distance, [3, 4, 20], 1.5);
+    expect(Math.abs(distance(...point) - 1.5)).toBeLessThan(1e-3);
+    const len = Math.hypot(...point);
+    const radial = point.map((v) => v / len);
+    expect(normal[0] * radial[0] + normal[1] * radial[1] + normal[2] * radial[2]).toBeGreaterThan(0.999);
+    expect(Math.hypot(...normal)).toBeCloseTo(1, 9);
+  });
+  it("defaults the offset to 0, and works from inside", () => {
+    const distance = implicitDistance({ kind: "sphere", r: 10 });
+    const { point } = onSurface(distance, [1, 2, 3]);
+    expect(Math.abs(distance(...point))).toBeLessThan(1e-3);
+  });
+});
+
+it("every helper output validates", () => {
+  valid(gooStrand([0, 0, 50], [10, 0, 0], { ends: [4, 6], waist: 1.5 }));
+  valid(gooStrand([0, 0, 0], [10, 0, 0], { ends: 2, steps: 1 }));
+  valid(gooSheet([0, 0, 0], [10, 0, 0], [0, 10, 0]));
+  valid(gooSheet([0, 0, 0], [60, 0, 0], [30, 50, 0], { hole: 0.8 }));
+  for (const n of gooDrip([0, 0, 8], { length: 30 })) valid(n);
+  const melt = [gooStrand([0, 0, 50], [10, 0, 0]), ...gooDrip([5, 0, 30])];
+  valid(goo({ melt }));
+  valid(goo({ melt, crisp: [gooSheet([0, 0, 0], [60, 0, 0], [30, 50, 0], { hole: 0.8 })] }));
+});
+
+it("bad input throws with the helper's name", () => {
+  expect(() => gooStrand([0, 0, 0], [0, 0, 0])).toThrow("gooStrand: a and b are the same point");
+  expect(() => gooSheet([0, 0, 0], [1, 0, 0], [2, 0, 0])).toThrow("gooSheet: the three points are in a line");
+  expect(() => goo({ melt: [] })).toThrow("goo: melt needs at least one node");
+
+  expect(() => gooRandom(NaN)).toThrow("gooRandom: seed must be a finite number");
+  expect(() => gooStrand([0, 0], [1, 0, 0])).toThrow("gooStrand: a must be three finite numbers");
+  expect(() => gooStrand([0, 0, 0], [1, Infinity, 0])).toThrow("gooStrand: b must be three finite numbers");
+  expect(() => gooStrand([0, 0, 0], [1, 0, 0], { ends: [1, 2, 3] })).toThrow("gooStrand: ends must be a number > 0 or [atA, atB]");
+  expect(() => gooStrand([0, 0, 0], [1, 0, 0], { ends: -1 })).toThrow("gooStrand: ends must be a number > 0 or [atA, atB]");
+  expect(() => gooStrand([0, 0, 0], [1, 0, 0], { waist: 0 })).toThrow("gooStrand: waist must be a number > 0");
+  expect(() => gooStrand([0, 0, 0], [1, 0, 0], { sag: NaN })).toThrow("gooStrand: sag must be a finite number");
+  expect(() => gooStrand([0, 0, 0], [1, 0, 0], { steps: 0 })).toThrow("gooStrand: steps must be a whole number ≥ 1");
+  expect(() => gooStrand([0, 0, 0], [1, 0, 0], { steps: 2.5 })).toThrow("gooStrand: steps must be a whole number ≥ 1");
+
+  expect(() => gooSheet([0, 0, 0], [1, 0, 0], [0, 0, 0])).toThrow("gooSheet: the three points are in a line");
+  expect(() => gooSheet([0, 0, 0], [1, 0, 0], ["0", 1, 0])).toThrow("gooSheet: c must be three finite numbers");
+  expect(() => gooSheet([0, 0, 0], [10, 0, 0], [0, 10, 0], { r: 0 })).toThrow("gooSheet: r must be a number > 0");
+  expect(() => gooSheet([0, 0, 0], [10, 0, 0], [0, 10, 0], { hole: 1.5 })).toThrow("gooSheet: hole must be a number from 0 to 1");
+  expect(() => gooSheet([0, 0, 0], [10, 0, 0], [0, 10, 0], { hole: 0.1 })).toThrow("gooSheet: the hole is smaller than the sheet is thick");
+
+  expect(() => gooDrip([0, 0, NaN])).toThrow("gooDrip: at must be three finite numbers");
+  expect(() => gooDrip([0, 0, 1])).toThrow("gooDrip: no room to hang below at");
+  expect(() => gooDrip([0, 0, 10], { length: 0 })).toThrow("gooDrip: length must be a number > 0");
+  expect(() => gooDrip([0, 0, 10], { r: -1 })).toThrow("gooDrip: r must be a number > 0");
+  expect(() => gooDrip([0, 0, 10], { tip: 0 })).toThrow("gooDrip: tip must be a number > 0");
+  expect(() => gooDrip([0, 0, 10], { bulb: Infinity })).toThrow("gooDrip: bulb must be a number > 0");
+
+  expect(() => goo({})).toThrow("goo: melt must be an array of nodes");
+  expect(() => goo({ melt: [5] })).toThrow("goo: melt must be an array of nodes");
+  expect(() => goo({ melt: [{ kind: "sphere", r: 1 }], crisp: {} })).toThrow("goo: crisp must be an array of nodes");
+  expect(() => goo({ melt: [{ kind: "sphere", r: 1 }], k: -1 })).toThrow("goo: k must be a number ≥ 0");
+  expect(() => goo({ melt: [{ kind: "sphere", r: 1 }], fillet: NaN })).toThrow("goo: fillet must be a number ≥ 0");
+  expect(() => goo()).toThrow("goo: melt must be an array of nodes");
+
+  const d = implicitDistance({ kind: "sphere", r: 10 });
+  expect(() => onSurface(null, [0, 0, 20])).toThrow("onSurface: distance must be a function (x, y, z) => mm");
+  expect(() => onSurface(d, [0, 20])).toThrow("onSurface: point must be three finite numbers");
+  expect(() => onSurface(d, [0, 0, 20], NaN)).toThrow("onSurface: offset must be a finite number");
+  expect(() => onSurface(() => 1, [0, 0, 20])).toThrow("onSurface: the distance has no slope at point");
+  expect(() => onSurface(() => NaN, [0, 0, 20])).toThrow("onSurface: the distance is not a finite number at point");
+});
+
+it("the helpers are pure: every call returns new arrays", () => {
+  const a = [0, 0, 50], b = [10, 0, 0];
+  const s = gooStrand(a, b);
+  s.points[0][0] = 99;
+  expect(a).toEqual([0, 0, 50]);
+  expect(gooStrand(a, b).points[0]).toEqual([0, 0, 50]);
+});
+
+describe("geometry", () => {
+  let k;
+  beforeAll(async () => {
+    const wasm = await Module();
+    wasm.setup();
+    k = createManifoldKernel(wasm, { quality: "preview" });
+  });
+  it("gooSheet: a triangle, and a hole that goes through", () => {
+    // A tall triangle: the stadium reaches 1.7 · its radius from the centroid along the
+    // axis, so on a near-equilateral triangle a large hole breaks through the far edge.
+    const tri = [[0, 0, 0], [40, 0, 0], [20, 80, 0]];
+    const plain = k.implicit({ preview: 0.5, root: gooSheet(...tri) });
+    expect(plain.genus()).toBe(0);
+    const holed = k.implicit({ preview: 0.5, root: gooSheet(...tri, { hole: 0.8 }) });
+    expect(holed.genus()).toBe(1);
+    expect(holed.volume()).toBeLessThan(plain.volume());
+  });
+  it("gooDrip builds above the ground", () => {
+    const s = k.implicit({ preview: 0.5, root: { kind: "union", k: 2, children: gooDrip([0, 0, 8], { length: 30 }) } });
+    expect(s.boundingBox().min[2]).toBeGreaterThanOrEqual(-0.05);
+  });
+  it("goo: a strand, a drip and a sheet build as one body", () => {
+    const root = goo({
+      melt: [gooStrand([0, 0, 40], [30, 0, 0]), ...gooDrip([15, 0, 25])],
+      crisp: [gooSheet([0, 0, 40], [30, 0, 0], [30, 0, 40])],
+    });
+    const s = k.implicit({ preview: 0.5, root });
+    expect(s.volume()).toBeGreaterThan(0);
+    expect(s.genus()).toBe(0);
+  });
+});
