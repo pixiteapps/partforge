@@ -192,11 +192,11 @@ An unknown field is an error. "axis" fields take `"x"`, `"y"`, `"z"` or a non-ze
 | --- | --- | --- | --- |
 | `sphere` | `r` | | A sphere of radius `r`, centred on the node's origin. |
 | `ellipsoid` | `r` | | Radii `[rx, ry, rz]`, each > 0. Its field is a scaled sphere, not an exact distance. |
-| `capsule` | `b`, `r` | `a` | A capsule from `a` (default `[0, 0, 0]`) to `b`. `r` is one radius, or `[r at a, r at b]` for a taper. |
+| `capsule` | `b`, `r` | `a`, `thickness`, `across` | A capsule from `a` (default `[0, 0, 0]`) to `b`. `r` is one radius, or `[r at a, r at b]` for a taper. With `thickness` and `across` it is flat: a fin, a fluke, an ear. See "Smooth tubes and flat capsules". |
 | `box` | `size` | `round` | A box of full widths `[x, y, z]`, centred. `round` (≥ 0) rounds its edges; at most half the smallest size. |
 | `cylinder` | `h`, `r` | `round`, `axis` | Height `h` (centred) and radius `r`, along `axis` (default `"z"`). `round` is at most `min(r, h/2)`. |
 | `torus` | `R`, `r` | `axis` | A ring of radius `R` about `axis` (default `"z"`), tube radius `r`. |
-| `tube` | `points`, `r` | | Capsules through at least two `[x, y, z]` points. `r` is one radius, or one radius per point. |
+| `tube` | `points`, `r` | `smooth` | Capsules through at least two `[x, y, z]` points. `r` is one radius, or one radius per point. `smooth: true` curves the path through the points. See "Smooth tubes and flat capsules". |
 | `halfspace` | `normal` | `offset` | Everything on the far side of the plane `normal · p = offset` from `normal` (default `offset` 0). With `normal: "z", offset: 1`, everything below z = 1. Unbounded: use it only inside an `intersect` or `subtract`. |
 | `union` | `children` | `k` | All children. `k` is the blend width in mm (default 0, a sharp union). |
 | `intersect` | `children` | `k` | Where all children overlap, blended by `k`. |
@@ -216,6 +216,45 @@ An unknown field is an error. "axis" fields take `"x"`, `"y"`, `"z"` or a non-ze
 `round` (`{ child, r }`) is an older name for `offset` with `d = r`. It still builds.
 
 A tree is checked as a whole: every issue is listed, with its path, in one error.
+
+### Smooth tubes and flat capsules
+
+A plain `tube` is straight capsules joined end to end. Where it bends, the inside of the
+bend has a crease, and a blend with a neighbouring shape carries that crease onto the
+surface as a hard line. **`smooth: true`** removes it. The path becomes a curve through
+the points (a tail, a neck, a tentacle, a handle), the radius changes evenly from point
+to point, and the tube keeps the radii you gave. Use it for any tube with three or more
+points that is part of a blended body. Leave it off for a tube that should keep its
+corners.
+
+A smooth tube up to 50 times as long as its radius keeps that radius to within 1%, and up
+to 100 times to within 5%. A longer one is cut into longer pieces and ripples by up to an
+eighth of its radius. Build a very long thin tube as two or three tubes. A path that runs
+back over itself keeps the same radius where it overlaps; it does not swell.
+
+A plain `capsule` is round in section. A fin, a fluke, an ear or a petal is flat. Give
+the capsule **`thickness`** (mm) and **`across`** (an axis) and it is flat:
+
+- `r` is then the radius of the outline's round end, so the blade is `2 × r` wide at that
+  end, measured along `across`. `[r at a, r at b]` tapers the outline, as for a round
+  capsule. When the two ends are close together, the larger end's round reaches past the
+  smaller end and the blade is wider there than `2 × r`.
+- `thickness` is the full thickness, the same from `a` to `b`. The rim is a full round.
+  It is at most twice the smaller radius.
+- `across` is the direction the width runs in. The part of it along the capsule is
+  ignored, so it must not point from `a` to `b`, or within a millionth of that direction. The flat faces look along the third
+  direction, square to both.
+
+The ends must be farther apart than their radii differ. The distance is exact, so a flat
+capsule blends and offsets like a sphere or a box.
+
+```js
+const flipper = k.implicit({ preview: 0.5, root: { kind: "union", k: 3, children: [
+  { kind: "tube", points: [[0, 0, 0], [12, 0, 3], [18, 0, 12], [17, 0, 22]], r: [6, 5, 3.5, 2.5], smooth: true },
+  { kind: "capsule", a: [17, 0, 22], b: [13, 10, 25], r: [5, 2.5], thickness: 3, across: "x" },
+  { kind: "capsule", a: [17, 0, 22], b: [13, -10, 25], r: [5, 2.5], thickness: 3, across: "x" },
+] } });
+```
 
 ### Blends and contact
 
@@ -647,6 +686,8 @@ other reference part, `src/parts/organic-whale.js`, also lints clean and passes 
   the same frame), not an `at` on a parent node that its framed children then ignore.
 - **Rotate steps turn about the frame's own axes, in order.** Swap two steps and the
   limb points somewhere else. Report the frames to check.
+- **A bent `tube` in a blend shows a line** on the inside of each bend. Give it
+  `smooth: true`.
 - **A blend wider than the pieces eats them.** Keep `k` below the smallest piece it
   joins. Use `contact` where pieces should press, not fuse.
 - **`offset` with a positive `d` grows the shape** by `d`, and `onion` makes a shell `2·t` thick centred on the
