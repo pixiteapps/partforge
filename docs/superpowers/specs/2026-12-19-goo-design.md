@@ -177,6 +177,9 @@ not need to switch a rule off.
 
 ### 4. Goo helpers
 
+Updated 2026-12-19 to match the built helpers and part: the strand radius law, the
+`gooSheet` hole and the cut rule below.
+
 Exported from `partforge/organic`. Each is a pure function that returns plain node
 data (or frames plus nodes), so a part can mix them with hand-written nodes. Points
 are `[x, y, z]` in mm. Names and argument shapes below are the proposal; the builder
@@ -184,8 +187,8 @@ may adjust shapes, not the count.
 
 | Helper | Returns |
 | --- | --- |
-| `gooStrand(a, b, { ends, waist, sag })` | A `tube` from `a` to `b` whose radius flares at both ends and necks in the middle. |
-| `gooSheet(a, b, c, { r, hole })` | A `triangle`, with an oval hole when `hole` is set. |
+| `gooStrand(a, b, { ends, waist, sag })` | A `tube` from `a` to `b` whose radius is a catenoid, `waist · cosh((t − t0) / λ)` over the length, λ fitted on each side of the neck so it meets the end radii. The neck sits 0.38 of the length from the higher end, half way when the ends are level; on a strand shorter than 70 mm the end radii shrink in proportion to its length. |
+| `gooSheet(a, b, c, { r, hole })` | A `triangle`, with an oval hole when `hole` is set: a capsule on the incentre of radius `hole · 0.55 · inradius`, which never breaks an edge. |
 | `gooPuddle(points, { spread, seed })` | Flat lobes round each ground point, plus fingers. |
 | `gooDrip(at, { length, r })` | A hanging taper with a bulb. |
 | `gooSkin(target, distance, points, { thickness, creep, seed })` | Goo on the surface of `target` (any node) near each point, with tongues that creep along it. `distance` is that node's distance function. |
@@ -201,8 +204,12 @@ Rules:
   shape, or a `round`ed flat box, is the starting point.
 - A sheet never goes in the melt. The spike showed a wide blend turns a sheet lying
   along two strands into a slab.
-- The seat and the flat base are sharp: `subtract` and `intersect` with `k: 0` at the
-  root, as the spike does. A sharp cut inside a blend gives a ragged rim.
+- The seat and the flat base are hard cuts, never blended: a sharp cut inside a blend
+  gives a ragged rim. For a simple body they go in the tree, `subtract` and `intersect`
+  with `k: 0` at the root. Where the goo meets the cut surface at a shallow angle they are
+  mesh booleans after meshing, as the reference part makes them: in-tree hard cuts left
+  flecks smaller than a cell at the print grid there. `gooPuddle` needs a ground cut
+  either way.
 - `onSurface` and `gooSkin` take a distance function from the caller, who gets it from
   `implicitDistance(target)` (`partforge/geometry`). The helpers cannot call it
   themselves: `test/organic-domain.test.js:67-72` keeps `partforge/organic` light, and
@@ -215,13 +222,23 @@ The spike's layout (`spike/slime-stand/slime-stand.js`) is the starting point fo
 
 ### 5. Reference part
 
+Updated 2026-12-19 to match the built part: the cuts are mesh booleans and the grip is
+a contact sheet, not `gooSkin`.
+
 `src/parts/slime-stand.js`, with a demo page and worker like the other reference
 parts, in the smoke-check list. Pinned to `meta.backend: "manifold"`.
 
 - Two sub-parts: the slime, and a stand-in gamepad (not exportable) shown in a second
   view.
 - Controls, 12 or fewer per section: seed, gooeyness (`k`), strand waist and ends,
-  web density, membranes, puddle spread, drips, balls, skin thickness, clearance.
+  web density, membranes, puddle spread, drips, balls, contact thickness, clearance,
+  membrane thickness.
+- The seat (the gamepad grown by the clearance) and everything below the desk are cut
+  with mesh booleans after the goo is meshed (`buildSlime`), not as halfspaces in the
+  tree.
+- Where a strand meets the pad the goo is a thin contact, not `gooSkin`: the pad grown by
+  the contact thickness, intersected with a blended union of balls sunk into the pad at
+  the anchors (`contactNode`).
 - It sets `preview` itself, to 1.2 mm, and its default strand waist and membrane are
   both at least two cells (2.4 mm) thick, so `implicit-thin-feature` stays quiet. The
   spike's 2 mm membranes would need a 1 mm grid, which costs half as much again.

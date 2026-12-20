@@ -85,14 +85,14 @@ beforeAll(async () => {
     expect(plain(run()), src).toEqual(evalValue(text));
     checked.push(src);
   };
-  const body = `${fences("js").map(toScript).join("\n")}\nreturn { part, pawSpec, hookPart, hookSpec, countersunk, whaleCage, cageHand, poseDigits };`;
+  const body = `${fences("js").map(toScript).join("\n")}\nreturn { part, pawSpec, hookPart, hookSpec, countersunk, whaleCage, cageHand, poseDigits, blobSpec };`;
   scope = new Function("k", "limb", "implicitDistance", "check", ...Object.keys(organic), body)(k, limb, implicitDistance, check, ...Object.values(organic));
   scope.checked = checked;
 });
 
 test("every runnable example in the guide returns the value it shows", () => {
   expect(fences("js").length).toBeGreaterThanOrEqual(7);
-  expect(scope.checked.length).toBe(72);   // every shown value; a parse change that drops one fails here
+  expect(scope.checked.length).toBe(89);   // every shown value; a parse change that drops one fails here
 });
 
 test("the import line names exactly the partforge/organic exports", () => {
@@ -308,6 +308,42 @@ test("the guide is indexed by the core guide and points at its neighbours", () =
   expect(read("../docs/AUTHORING-PARTS.md")).toContain("[`docs/domains/organic.md`](domains/organic.md)");
   expect(guide).toContain("test/fixtures/implicit-trees.js");
   expect(guide).toContain("docs/domains/kinematics.md");
+});
+
+test("the Goo section names every helper, the reference part, and the code's rules", async () => {
+  // The section with its ### subsections (section() stops at the first).
+  const text = guide.slice(guide.indexOf("\n## Goo\n"), guide.indexOf("\n## A controlled surface"));
+  const helpers = ["gooRandom", "gooStrand", "gooSheet", "gooDrip", "gooPuddle", "gooSkin", "gooWeb", "goo", "onSurface"];
+  const rows = section("Goo").split("\n").filter((l) => /^\| `/.test(l)).map((l) => /`(\w+)\(/.exec(l)[1]);
+  expect(rows).toEqual(helpers);
+  for (const h of helpers) expect(typeof organic[h], h).toBe("function");
+  expect(text).toContain("`src/parts/slime-stand.js`");
+  expect(organicManifest.referenceParts).toContain("src/parts/slime-stand.js");
+  expect(guide).toContain("`damped: true`");
+  expect(section("Node reference")).toContain("| `triangle` |");
+  // The blend bounds the guide states.
+  const blends = section("Blends and contact", "###").replace(/\s+/g, " ");
+  expect(blends).toContain("`(n − 1) · k/4`");
+  expect(blends).toContain("`sqrt(n − 1) · k/4`");
+  // The examples run inside the Goo section (each its own fenced block).
+  expect(fences("js", text).length).toBeGreaterThanOrEqual(8);
+  // The worked example's cut and its mesh-boolean twin leave the same flat base.
+  const box = k.implicit(scope.blobSpec).boundingBox();
+  expect(box.min[2]).toBeCloseTo(0, 6);
+  expect(box.max[2]).toBeCloseTo(55, 0);
+  // The slime stand's own rules: its cuts are mesh booleans after meshing, its grids are
+  // its own, and gooeyness runs 2–12 from a default of 6.
+  const { default: stand, slimeSpec } = await import("../src/parts/slime-stand.js");
+  const spec = slimeSpec(stand.defaults);
+  expect([spec.preview, spec.resolution]).toEqual([1.2, 0.6]);
+  expect(text).toContain("The slime stand uses 1.2 mm and\n  0.6 mm");
+  const gooey = stand.parameters.flatMap((g) => g.controls).find((c) => c.key === "gooeyness");
+  expect([gooey.min, gooey.max, stand.defaults.gooeyness]).toEqual([2, 12, 6]);
+  expect(organic.goo({ melt: [{ kind: "sphere", r: 1 }] }).k).toBe(6);
+  expect(text).toContain("runs from 2 to 12; `goo`'s default\n  is 6");
+  // Its contact is no gooSkin, as the guide says.
+  expect(read("../src/parts/slime-stand.js")).not.toMatch(/gooSkin/);
+  expect(text).toContain("The slime stand does not use it");
 });
 
 // The subdivision cage section.
