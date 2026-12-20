@@ -64,9 +64,11 @@ The three runs were within 3% of each other in every row. No size was refused.
 - At `k` = 9 the blend joins the drips to the rest: one piece.
 - The damped union at `k` = 3 is faster than the plain one (394 against 500 ms
   at 1.2 mm), with about 3% less volume.
-- Time grows with `k`: the blend widens the band the engine must sample.
-- The triangle count at `k` = 9, 1.0 mm is lower than at 1.2 mm. The preview
-  cleanup decimates the large smooth surfaces more at that grid.
+- Time grows with `k`. A likely explanation, not measured: the blend widens the
+  band the engine must sample.
+- The triangle count at `k` = 9, 1.0 mm is lower than at 1.2 mm. A likely
+  explanation, not measured: the preview cleanup decimates the large smooth
+  surfaces more at that grid.
 
 One run outside the script, at 1.2 mm only, went further: `k` = 12 took 0.95 s,
 16 took 1.3 s and 20 took 1.8 s. These are single runs, not medians.
