@@ -1,5 +1,7 @@
 // The goo helpers' reference part (src/parts/slime-stand.js): a gamepad held above the desk
-// on strands of goo. At the preview tier: it lints with no errors and no warnings; the
+// on strands of goo. At the preview tier: it lints with no errors and no warnings, at the
+// defaults and at both ends of every control (and at the thinnest and thickest strands at
+// full flatness); Flatness redraws only the strands, and at 0 they are the round tubes; the
 // slime is one watertight piece with a base at z = 0 (within 0.05 mm) at seeds 3, 12 and
 // 40, and at both ends of every control at the default seed; verify passes; the seat
 // clears the gamepad; and it builds inside the preview budget. The print tier is in
@@ -10,7 +12,7 @@ import { measure, verify } from "../src/oracle.js";
 import { lintPart } from "../src/lint.js";
 import { exportEdgeFacts } from "../src/framework/geometry/export-edges.js";
 import { meshShells } from "./helpers/mesh-topology.js";
-import part, { buildSlime } from "../src/parts/slime-stand.js";
+import part, { buildSlime, layout, slimeSpec } from "../src/parts/slime-stand.js";
 
 let k;
 beforeAll(async () => {
@@ -37,6 +39,32 @@ it("lints with no errors and no warnings", () => {
   const { errors, warnings } = lintPart(part);
   expect(errors).toEqual([]);
   expect(warnings).toEqual([]);
+});
+
+it("lints clean at both ends of every control, and at the thinnest and thickest strands", () => {
+  const lintAt = (over) => lintPart({ ...part, defaults: at(over) });
+  const cases = [
+    ...part.parameters.flatMap((g) => g.controls).flatMap((c) => [{ [c.key]: c.min }, { [c.key]: c.max }]),
+    { waist: 1.5, flat: 1 }, { waist: 5, flat: 1 },
+  ];
+  for (const over of cases) {
+    const { errors, warnings } = lintAt(over);
+    expect(errors, JSON.stringify(over)).toEqual([]);
+    expect(warnings, JSON.stringify(over)).toEqual([]);
+  }
+}, 60_000);
+
+it("Flatness redraws only the strands, from their own generator; at 0 they are round", () => {
+  const round = layout(at({ flat: 0 })), flat = layout(at({ flat: 1 }));
+  // Every other field of the layout is the same at any flatness.
+  for (const key of ["top", "bottom", "web", "sheets", "puddle", "contact", "drips", "balls"]) {
+    expect(JSON.stringify(flat[key]), key).toBe(JSON.stringify(round[key]));
+  }
+  expect(round.strands).toEqual(round.web.strands);
+  expect(flat.strands.length).toBe(flat.web.strands.length);
+  expect(flat.strands.every((s) => s.kind === "union" && s.children.every((c) => c.kind === "tube"))).toBe(true);
+  // The melt holds the sectioned strands, not the round ones.
+  expect(slimeSpec(at()).root.children[0].children.slice(0, flat.strands.length)).toEqual(flat.strands);
 });
 
 it("the slime is one watertight piece with a flat base, at three seeds", () => {
@@ -71,7 +99,7 @@ it("builds at both ends of every control", () => {
       expect(Math.abs(s.boundingBox().min[2]), `${c.key} = ${v}`).toBeLessThan(0.05);
     }
   }
-}, 120_000);
+}, 330_000);   // about 83 s locally (28 builds); 4× for a slower runner
 
 it("builds at the preview tier within the budget", () => {
   // Seed 7 is built nowhere else in this file, so its goo is not in the kernel's cache and
@@ -79,8 +107,10 @@ it("builds at the preview tier within the budget", () => {
   const t = performance.now();
   buildSlime(k, at({ seed: 7 }));
   // A loose ceiling for CI; the 4 s target is in docs/research/goo-timing.md. The build
-  // takes about 1.8 s locally. The repo's rule for a slower runner is 3-4× a healthy run.
-  expect(performance.now() - t).toBeLessThan(10000);
+  // takes about 3.2 s locally here (2.4 s in a fresh process) since the strands became
+  // sectioned (about 1.8 s with round strands). The repo's rule for a slower runner is
+  // 3-4× a healthy run.
+  expect(performance.now() - t).toBeLessThan(13000);
 });
 
 it("the gamepad is display only, and shown with the slime only in the held view", () => {

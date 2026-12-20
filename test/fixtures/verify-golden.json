@@ -33617,6 +33617,7 @@
           "gooeyness": 6,
           "waist": 3,
           "ends": 8,
+          "flat": 1,
           "neck": 0.38,
           "curl": 0.35,
           "web": 0.75,
@@ -33676,6 +33677,7 @@
           "gooeyness": 6,
           "waist": 3,
           "ends": 8,
+          "flat": 1,
           "neck": 0.38,
           "curl": 0.35,
           "web": 0.75,
@@ -33694,16 +33696,16 @@
             "metric": "nearMiss",
             "kind": "warn",
             "expr": "intent undeclared",
-            "actual": 0.354266755,
+            "actual": 0.35429521,
             "status": "warn",
             "pass": false,
             "message": "0.354mm gap",
             "hint": "sub-parts nearly touch here — if they should meet, declare the pair in verify.expect._view.contacts and close the gap; if a free fit is intended, declare it under clearance",
             "pattern": "near-miss-gap",
             "location": [
-              -38.1217569,
-              16.7449242,
-              85.5992433
+              -38.1214653,
+              16.7449827,
+              85.5993233
             ]
           },
           {
@@ -33744,16 +33746,16 @@
         "metric": "nearMiss",
         "kind": "warn",
         "expr": "intent undeclared",
-        "actual": 0.354266755,
+        "actual": 0.35429521,
         "status": "warn",
         "pass": false,
         "message": "0.354mm gap",
         "hint": "sub-parts nearly touch here — if they should meet, declare the pair in verify.expect._view.contacts and close the gap; if a free fit is intended, declare it under clearance",
         "pattern": "near-miss-gap",
         "location": [
-          -38.1217569,
-          16.7449242,
-          85.5992433
+          -38.1214653,
+          16.7449827,
+          85.5993233
         ]
       }
     ],

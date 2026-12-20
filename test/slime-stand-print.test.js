@@ -1,7 +1,7 @@
 // The slime stand at the print tier (the 0.6 mm grid a 3MF or STL export uses): the slime
 // is one watertight piece with a base at z = 0 (within 0.05 mm) at seeds 3, 12, 17, 26, 30,
-// 33, 36 and 40, at both ends of the clearance at seed 26, and at the thinnest strand ends
-// at seed 40. Pieces are counted on the mesh as it is read out (`toMesh`) and welded as
+// 33, 36 and 40, with flat (sectioned) strands and with round ones (flat 0), at both ends of
+// the clearance at seed 26, and at the thinnest strand ends at seed 40. Pieces are counted on the mesh as it is read out (`toMesh`) and welded as
 // the 3MF writer welds it: a second piece, or a void inside the slime, counts.
 // Its own file, so it runs beside test/slime-stand.test.js: each build takes several
 // seconds.
@@ -42,6 +42,7 @@ function facts(params) {
 
 const cases = [
   ...[3, 12, 17, 26, 30, 33, 36, 40].map((seed) => ({ seed })),
+  ...[3, 12, 17, 26, 30, 33, 36, 40].map((seed) => ({ seed, flat: 0 })),
   { seed: 26, clearance: 0 }, { seed: 26, clearance: 2 },
   { seed: 40, ends: 4 },
 ];

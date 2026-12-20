@@ -17,11 +17,20 @@
 //   membranes are cut down to webs in the forks (`crotchWeb`). Everything that should
 //   melt together goes in one damped blend (`goo`'s melt); the webs and the blobs keep
 //   their own shape with a tight fillet (`crisp`).
+// - The strands are not round: `gooSection` redraws each as two or three thinner tubes side
+//   by side (an oval, a ribbon, a ridged or a lobed band), turned and twisted at random
+//   from their own generator, so the rest of the layout does not move. `flat` (Flatness)
+//   sets how far they go from round; at 0 they are the round tubes. A thin strand flattens
+//   less, so no lobe is under two preview cells thick or swallowed by the gooeyness blend
+//   (`minR`).
 // - `buildSlime` cuts the seat (the pad grown by the clearance) and everything below the
 //   desk away with mesh booleans, after the goo is meshed: both cuts are hard and exact.
 import { implicitDistance } from "partforge/geometry";
-import { gooRandom, gooSheet, gooWeb, gooPuddle, gooDrip, goo, onSurface } from "partforge/organic";
+import { gooRandom, gooSheet, gooWeb, gooPuddle, gooDrip, goo, onSurface, gooSection } from "partforge/organic";
 
+// The goo's grids: the preview tier's cell and the print tier's.
+const PREVIEW = 1.2, RESOLUTION = 0.6;
+const SECTION_SHAPES = ["oval", "ribbon", "ridged", "lobed"];
 const r3 = (v) => v.map((x) => Math.round(x * 1000) / 1000 + 0);
 
 // ---- the held object: a stand-in gamepad, in part coordinates -----------------
@@ -170,7 +179,20 @@ export function layout(p) {
     const b = bottom[(i * 3 + 2) % bottom.length];
     balls.push({ kind: "sphere", r: 9, at: r3([b[0] * 0.9 + bj(4), b[1] * 0.9 + bj(4), 3]) });
   }
-  return { top, bottom, web, sheets, puddle, contact, drips, balls };
+  // The strands as melted: each redrawn by gooSection, with its shape, turn and twist from
+  // its own generator (drawn whatever `flat` is, so Flatness moves nothing else). `web.strands`
+  // stay round, since the webs and the drips are placed from their centre lines. No lobe may
+  // be thinner than a preview cell (two cells across), nor than an eighth of the gooeyness
+  // (the damped blend swallows a child under a quarter of its width); a strand too thin to
+  // hold that at `flat` flattens less.
+  const sectionRand = gooRandom(p.seed + 9);
+  const minR = Math.max(PREVIEW, p.gooeyness / 8) + 0.01;
+  const strands = web.strands.map((s) => {
+    const shape = SECTION_SHAPES[Math.floor(sectionRand() * SECTION_SHAPES.length)];
+    const turn = sectionRand() * Math.PI, twist = (sectionRand() - 0.5) * 2.4;
+    return gooSection(s, { shape, flat: p.flat, turn, twist, minR });
+  });
+  return { top, bottom, web, strands, sheets, puddle, contact, drips, balls };
 }
 
 /**
@@ -180,12 +202,12 @@ export function slimeSpec(p) {
   const L = layout(p);
   return {
     root: goo({
-      melt: [...L.web.strands, L.contact, ...L.puddle, ...L.drips],
+      melt: [...L.strands, L.contact, ...L.puddle, ...L.drips],
       crisp: [...L.sheets, ...L.balls],
       k: p.gooeyness, fillet: 2,
     }),
-    preview: 1.2,
-    resolution: 0.6,
+    preview: PREVIEW,
+    resolution: RESOLUTION,
   };
 }
 
@@ -213,6 +235,7 @@ export default {
       { key: "gooeyness", label: "Gooeyness", min: 2, max: 12, step: 0.5, description: "How far the goo melts together where strands, drips and puddle meet." },
       { key: "waist", label: "Strand radius", unit: "mm", min: 1.5, max: 5, step: 0.1, description: "The radius of a strand at its thinnest point (see Neck position). A strand set to 3 is about 6 mm across there." },
       { key: "ends", label: "End radius", unit: "mm", min: 4, max: 12, step: 0.1, description: "The radius of a strand where it meets the controller or the puddle." },
+      { key: "flat", label: "Flatness", min: 0, max: 1, step: 0.05, description: "How far strands flatten from round into ribbons and ridged bands. 0 gives round strands. Thin strands flatten less." },
       { key: "neck", label: "Neck position", min: 0.1, max: 0.9, step: 0.01, description: "Where each strand is thinnest, as a fraction of its length measured down from its top." },
       { key: "curl", label: "Curl", min: 0, max: 0.6, step: 0.05, description: "How hard strands bend where they fork." },
       { key: "web", label: "Webs", min: 0, max: 1, step: 0.05, description: "How often two strands meet and fork part way down." },
@@ -228,7 +251,7 @@ export default {
     ] },
   ],
   defaults: {
-    seed: 12, gooeyness: 6, waist: 3, ends: 8, neck: 0.38, curl: 0.35, web: 0.75, membranes: 0.8, puddle: 1.2, drips: 4, balls: 2,
+    seed: 12, gooeyness: 6, waist: 3, ends: 8, flat: 1, neck: 0.38, curl: 0.35, web: 0.75, membranes: 0.8, puddle: 1.2, drips: 4, balls: 2,
     contact: 3, clearance: 0.4, membrane: 3.2,
   },
   parts: {
