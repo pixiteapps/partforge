@@ -1,7 +1,8 @@
 // A slime stand: a gamepad held about 80 mm above the desk on strands of stretched goo.
 // The goo helpers' reference part (partforge/organic): thick strands that fork and neck
-// down as they fall, each spreading at the top into a thin sheet stuck to the controller, webs
-// stretched in the forks, drips with a bulb at the tip, and a lobed puddle on the desk.
+// down as they fall, each spreading at the top into a thin sheet stuck to the controller,
+// webs stretched in the forks, drips with a bulb at the tip, and a lobed puddle on the
+// desk.
 //
 // How it fits together:
 // - The gamepad is a stand-in: an implicit union of four capsules written in part
@@ -11,11 +12,11 @@
 //   from `gooRandom(seed)`, so the whole layout is a pure function of the parameters.
 // - `gooWeb` runs strands from the anchors to the ground and `gooPuddle` pools them. Each
 //   strand is widest at its ends, and at the top it melts into a contact: a thin sheet
-//   that follows the pad's surface, as pulled gum sticks (`contactNode`). `gooDrip`s hang from the
-//   contacts where the web is thinnest. gooWeb's membranes are cut down to webs in the
-//   forks (`crotchWeb`). Everything that should melt together goes in one damped blend
-//   (`goo`'s melt); the webs and the blobs keep their own shape with a tight fillet
-//   (`crisp`).
+//   that follows the pad's surface, as pulled gum sticks (`contactNode`). `gooDrip`s hang
+//   from the contacts, on the face-down spots farthest from any strand. gooWeb's
+//   membranes are cut down to webs in the forks (`crotchWeb`). Everything that should
+//   melt together goes in one damped blend (`goo`'s melt); the webs and the blobs keep
+//   their own shape with a tight fillet (`crisp`).
 // - `buildSlime` cuts the seat (the pad grown by the clearance) and everything below the
 //   desk away with mesh booleans, after the goo is meshed: both cuts are hard and exact.
 import { implicitDistance } from "partforge/geometry";
@@ -61,8 +62,8 @@ const TOP_SPOTS = [
 // 6 while the contact thickness control runs 2–6 mm. A wider blend (10 was tried)
 // feathers the edge down onto the pad so shallowly that the seat cut leaves specks of goo
 // along it at the print grid. The balls are joined first, in a blended union (k 12), so
-// neighbouring contacts make one saddle with a scalloped edge. The seat cut later removes everything inside the pad, which
-// leaves a sheet `thickness` thick at most.
+// neighbouring contacts make one saddle with a scalloped edge. The seat cut later removes
+// everything inside the pad, which leaves a sheet `thickness` thick at most.
 const CONTACT_R = 18, CONTACT_SINK = 7, CONTACT_DROP = 5;
 function contactNode(top, thickness) {
   const balls = top.map((q) => {
@@ -133,9 +134,10 @@ export function layout(p) {
   // out on the ground plan and 3 mm lower, moved onto the surface 1 mm off the pad. A drip
   // hangs from those that face down and stand at least 14 mm (on the ground plan) from
   // every sample point of every strand, farthest first, at least 12 mm apart: a drip among
-  // the strands reads as a knot. So a crowded
-  // layout may hang fewer drips than asked. Each feature draws from its own generator, so
-  // changing one control moves only it.
+  // the strands reads as a knot. So a crowded layout may hang fewer drips than asked.
+  // The drips draw from their own generator, so the other features' random draws do not
+  // move them. The strands still do: a change to `web`, `ends` or `curl` moves the
+  // strands, and so the spots the drips can hang from.
   const dripRand = gooRandom(p.seed + 3);
   const clear = (q) => Math.min(...strandPoints.map((t) => Math.hypot(t[0] - q[0], t[1] - q[1])));
   const ring = top.flatMap((q) => [0, 1, 2, 3, 4, 5, 6, 7].map((i) => {
