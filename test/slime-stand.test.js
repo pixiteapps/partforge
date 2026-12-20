@@ -75,6 +75,8 @@ it("builds at both ends of every control", () => {
 }, 120_000);
 
 it("builds at the preview tier within the budget", () => {
+  // Seed 7 is built nowhere else in this file, so its goo is not in the kernel's cache and
+  // is timed cold (only the seat, the same at every seed, may come from the cache).
   const t = performance.now();
   buildSlime(k, at({ seed: 7 }));
   // A loose ceiling for CI; the 4 s target is in docs/research/goo-timing.md.

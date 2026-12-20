@@ -2,6 +2,11 @@
 // is one watertight piece with a base at z = 0 (within 0.05 mm) at seeds 3, 12, 17, 26, 33
 // and 40, and at both ends of the clearance at seed 26. Its own file, so it runs beside
 // test/slime-stand.test.js: each build takes several seconds.
+//
+// Not every seed is clean, and this file does not claim it: the grip's goo meshes with
+// the odd zero-volume speck (under 0.25 mm across, under 1e-4 mm³) a millimetre or two off
+// the gamepad's underside. Over seeds 1–40 and both ends of every control at seeds 3, 12,
+// 26 and 40, two cases carry one: seed 36 (two specks) and seed 40 with ends = 2.
 import { beforeAll, expect, it } from "vitest";
 import { bootManifoldKernel } from "../src/testing/manifold.js";
 import { exportEdgeFacts } from "../src/framework/geometry/export-edges.js";
