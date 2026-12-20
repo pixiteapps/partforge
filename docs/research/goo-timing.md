@@ -74,3 +74,19 @@ One run outside the script, at 1.2 mm only, went further: `k` = 12 took 0.95 s,
 16 took 1.3 s and 20 took 1.8 s. These are single runs, not medians.
 
 To repeat: `nvm use && node scripts/bench-goo.mjs`.
+
+## The slime stand with branches (2026-12-20)
+
+The numbers above time a test tree. The slime stand itself, a fresh preview build of its
+`held` view at the defaults (1.2 mm grid, fresh process, median of three runs on the same
+desktop):
+
+| Branches | Default seed | Seed 7 |
+| --- | --- | --- |
+| 0 | 2.9 s | 2.5 s |
+| 10 (the default) | 3.6 s | 3.4 s |
+
+Ten branches add about 0.7–0.9 s, from the extra tubes and films in the crisp fillet. The
+same build inside the full test suite, with other files running beside it, takes about
+4.9 s; `test/slime-stand.test.js` holds it to its budget there. So "well under 4 s" above
+is true of the test tree, and only just of the stand.

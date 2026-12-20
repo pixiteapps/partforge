@@ -204,8 +204,10 @@ export function layout(p) {
   // goes below `minR` (at the default strand radius none is that thin). Each kept branch is
   // an oval section, turned at random from a generator of its own, so asking for branches
   // moves nothing else. Branches join the goo with the crisp fillet, not the melt: melted
-  // into the damped blend beside their hosts, the contact and the webs, some closed off a
-  // bubble of air inside the goo (16 mm³ at seed 23, 1.6 mm³ at seed 1 at the print grid).
+  // into the damped blend beside their hosts, the contact and the webs, branches under the
+  // first rules closed off a bubble of air inside the goo (1.6 mm³ at seed 1 at the print
+  // grid). Under the steepness rules no seed from 1 to 40 does that even in the melt; crisp
+  // stays as the margin.
   const branchRand = gooRandom(p.seed + 13);
   const floorR = Math.ceil(minR * 100) / 100;
   const branches = web.branches
