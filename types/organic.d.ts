@@ -61,7 +61,7 @@ export declare function gooStrand(a: GooPoint, b: GooPoint, options?: { ends?: n
  */
 export declare function gooSheet(a: GooPoint, b: GooPoint, c: GooPoint, options?: { r?: number; hole?: number }): ImplicitNode;
 
-/** A tapered `capsule` hanging `length` from 2 mm above `at`, and a `sphere` bulb at its foot, never below z = `bulb`. */
+/** A tapered `capsule` hanging `length` from 2 mm above `at`, and a `sphere` bulb at its foot, never below z = max(`bulb`, `tip`). */
 export declare function gooDrip(at: GooPoint, options?: { length?: number; r?: number; tip?: number; bulb?: number }): [ImplicitNode, ImplicitNode];
 
 /** `melt` in one damped union of width `k` (default 6); `crisp` joined to it with width `fillet` (default 2), not damped. */
@@ -72,3 +72,34 @@ export declare function goo(options: { melt: ImplicitNode[]; crisp?: ImplicitNod
  * `implicitDistance`, partforge/geometry), and the unit normal there.
  */
 export declare function onSurface(distance: (x: number, y: number, z: number) => number, point: GooPoint, offset?: number): { point: GooPoint; normal: GooPoint };
+
+/**
+ * A puddle on the ground: per point a flat rounded `cylinder` lobe (footprint radius
+ * (11…17) · `spread`, `height` tall above z = 0) and one or two flat `capsule` fingers
+ * pointing away from the centroid, plus a central lobe that reaches every other lobe.
+ * Point heights are ignored. Cut it at z = 0 with a `halfspace`.
+ */
+export declare function gooPuddle(points: GooPoint[], options?: { spread?: number; height?: number; seed?: number }): ImplicitNode[];
+
+/**
+ * Goo on `target`'s surface near `points`: the target grown by `thickness` (default 4),
+ * kept only inside a `sphere` at each point and 2–3 `tube` tongues that creep uphill along
+ * the surface, `creep` mm (default 20) at most. `distance` is `implicitDistance(target)`.
+ * `target` must not use a `frame`.
+ */
+export declare function gooSkin(
+  target: ImplicitNode,
+  distance: (x: number, y: number, z: number) => number,
+  points: GooPoint[],
+  options?: { thickness?: number; creep?: number; seed?: number },
+): ImplicitNode;
+
+/**
+ * The branching web from `top` anchors down to `bottom` points on the ground: pairs of
+ * nearest top anchors meet at a junction part-way down, legs run on to the ground, and
+ * `gooSheet`s fill some of the triangles. A top anchor in no pair gets one direct strand.
+ * Every strand starts at its higher end; `junctions` are in pair order.
+ */
+export declare function gooWeb(top: GooPoint[], bottom: GooPoint[], options?: {
+  seed?: number; density?: number; membranes?: number; ends?: number; waist?: number; sag?: number; sheet?: number;
+}): { strands: ImplicitNode[]; sheets: ImplicitNode[]; junctions: GooPoint[] };

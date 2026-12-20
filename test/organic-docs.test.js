@@ -96,9 +96,9 @@ test("every runnable example in the guide returns the value it shows", () => {
 });
 
 test("the import line names exactly the partforge/organic exports", () => {
-  const line = 'import { validateImplicit, ImplicitSpecError, ImplicitSizeError, IMPLICIT_NODE_KINDS, IMPLICIT_DETAIL_KINDS, cage, gooRandom, gooStrand, gooSheet, gooDrip, goo, onSurface } from "partforge/organic";';
+  const line = 'import { validateImplicit, ImplicitSpecError, ImplicitSizeError, IMPLICIT_NODE_KINDS, IMPLICIT_DETAIL_KINDS, cage, gooRandom, gooStrand, gooSheet, gooDrip, goo, onSurface, gooPuddle, gooSkin, gooWeb } from "partforge/organic";';
   expect(guide).toContain(line);
-  expect(Object.keys(organic).sort()).toEqual(["IMPLICIT_DETAIL_KINDS", "IMPLICIT_NODE_KINDS", "ImplicitSizeError", "ImplicitSpecError", "cage", "goo", "gooDrip", "gooRandom", "gooSheet", "gooStrand", "onSurface", "validateImplicit"]);
+  expect(Object.keys(organic).sort()).toEqual(["IMPLICIT_DETAIL_KINDS", "IMPLICIT_NODE_KINDS", "ImplicitSizeError", "ImplicitSpecError", "cage", "goo", "gooDrip", "gooPuddle", "gooRandom", "gooSheet", "gooSkin", "gooStrand", "gooWeb", "onSurface", "validateImplicit"]);
 });
 
 // A markdown table's rows → { kind: [required[], optional[]] }, from its first three columns.

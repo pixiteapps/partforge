@@ -12,7 +12,7 @@ with `k.cage` and smooth it into a solid with `k.subdiv`. See "A controlled surf
 the subdivision cage" near the end of this guide for that, and for when to use which.
 
 ```js
-import { validateImplicit, ImplicitSpecError, ImplicitSizeError, IMPLICIT_NODE_KINDS, IMPLICIT_DETAIL_KINDS, cage, gooRandom, gooStrand, gooSheet, gooDrip, goo, onSurface } from "partforge/organic";
+import { validateImplicit, ImplicitSpecError, ImplicitSizeError, IMPLICIT_NODE_KINDS, IMPLICIT_DETAIL_KINDS, cage, gooRandom, gooStrand, gooSheet, gooDrip, goo, onSurface, gooPuddle, gooSkin, gooWeb } from "partforge/organic";
 ```
 
 The ops themselves stay on the kernel: **`k.implicit(spec)`** builds the solid and

@@ -169,3 +169,204 @@ export function onSurface(distance, point, offset = 0) {
   const { g, n2 } = grad(p), n = Math.sqrt(n2);
   return { point: p, normal: [g[0] / n, g[1] / n, g[2] / n] };
 }
+
+// --- layouts: whole goo bodies laid out from a few points -----------------------
+
+const unit = (v) => { const l = len(v); return l > 0 ? [v[0] / l, v[1] / l, v[2] / l] : null; };
+const cross3 = (u, v) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+const mix = (a, b, t) => [0, 1, 2].map((d) => a[d] + (b[d] - a[d]) * t);
+const flat = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const pointList = (helper, name, v) => {
+  if (!Array.isArray(v) || !v.every((p) => Array.isArray(p) && p.length === 3 && p.every(isNum))) {
+    fail(helper, `${name} must be an array of [x, y, z] points`);
+  }
+  if (v.length === 0) fail(helper, `${name} needs at least one point`);
+  return v;
+};
+const seedOf = (helper, v) => { if (!isNum(v)) fail(helper, "seed must be a finite number"); return v; };
+const unitRange = (helper, name, v) => { if (!isNum(v) || v < 0 || v > 1) fail(helper, `${name} must be a number from 0 to 1`); return v; };
+// The point's index in `list` with the smallest `dist`; the lower index wins a tie.
+const nearest = (list, dist, skip = -1) => {
+  let best = -1, bestD = Infinity;
+  list.forEach((q, i) => { if (i === skip) return; const d = dist(q); if (d < bestD) { best = i; bestD = d; } });
+  return best;
+};
+
+/**
+ * A puddle on the ground. Per point, a flat rounded lobe (a `cylinder` of half height
+ * `height` with a full `round`, centred on the ground, so a ground cut leaves a pancake
+ * `height` tall, footprint radius (11…17) · `spread`) and one or two fingers pointing
+ * away from the points' centroid: tapered `capsule`s sunk into the ground, so what
+ * shows above it is low and flat. One central lobe on the centroid, wide enough to reach
+ * every point's lobe, so the puddle is one piece. Point heights are ignored. Pair it with
+ * a cut at z = 0 (an `intersect` with a `halfspace`).
+ */
+export function gooPuddle(points, { spread = 1, height = 3.6, seed = 1 } = {}) {
+  const H = "gooPuddle";
+  pointList(H, "points", points);
+  pos(H, "spread", spread); pos(H, "height", height); seedOf(H, seed);
+  const rand = gooRandom(seed), jit = (a) => (rand() - 0.5) * 2 * a;
+  const cx = points.reduce((s, p) => s + p[0], 0) / points.length;
+  const cy = points.reduce((s, p) => s + p[1], 0) / points.length;
+  const h = rad(2 * height);
+  // A cylinder's round is at most min(r, h/2); floor it to 1e-2 so rounding never breaks that.
+  const lobe = (x, y, r) => ({ kind: "cylinder", h, r, round: Math.floor(Math.min(r, h / 2) * 100) / 100, at: pt([x, y, 0]) });
+  const lobes = [], fingers = [];
+  let reach = 30 * spread;
+  for (const q of points) {
+    const r = rad((11 + rand() * 6) * spread);
+    lobes.push(lobe(q[0], q[1], r));
+    // The centre lobe overlaps this one by half its radius.
+    reach = Math.max(reach, Math.hypot(q[0] - cx, q[1] - cy) - 0.5 * r);
+    const count = 1 + (rand() < 0.5 ? 1 : 0);
+    for (let f = 0; f < count; f++) {
+      const ang = Math.atan2(q[1] - cy, q[0] - cx) + jit(0.7);
+      const L = r * (0.55 + rand() * 0.5), w = r * (0.42 + rand() * 0.16);
+      const dir = [Math.cos(ang), Math.sin(ang)];
+      const r0 = rad(w), r1 = rad(w * 0.6);
+      // Each end's axis is sunk so its top is 0.85 (root) or 0.75 (tip) of the lobe's height.
+      const at = (d, top, rr) => pt([q[0] + dir[0] * d, q[1] + dir[1] * d, top - rr]);
+      fingers.push({ kind: "capsule", a: at(r * 0.4, 0.85 * height, r0), b: at(r * 0.55 + 1.2 * L, 0.75 * height, r1), r: [r0, r1] });
+    }
+  }
+  return [...lobes, ...fingers, lobe(cx, cy, rad(reach))];
+}
+
+const hasFrame = (node) => {
+  if (!isNode(node)) return false;
+  if (Object.hasOwn(node, "frame")) return true;
+  if (hasFrame(node.child)) return true;
+  return Array.isArray(node.children) && node.children.some(hasFrame);
+};
+
+/**
+ * Goo stuck to `target`: its surface grown by `thickness`, kept only near `points`.
+ * `{ kind: "intersect", k: 2, children: [{ kind: "offset", d: thickness, child: target },
+ * { kind: "union", children: patches }] }`. The patches are a `sphere` (r 8–12) at each
+ * point and 2–3 `tube` tongues from it, which walk 3 steps along the surface 1.5 mm
+ * outside it (`onSurface`), `creep` mm in all at most, uphill with a seeded sideways
+ * drift, tapering to a 2.2–3.4 mm tip. A tongue ends early where a step fails or lands
+ * more than 3 mm off the surface; one with fewer than two points is dropped.
+ * `distance` is target's distance function (implicitDistance(target), partforge/geometry).
+ * `target` must not use a `frame`: the distance function cannot read one.
+ */
+export function gooSkin(target, distance, points, { thickness = 4, creep = 20, seed = 1 } = {}) {
+  const H = "gooSkin";
+  if (!isNode(target)) fail(H, "target must be a node");
+  if (hasFrame(target)) fail(H, "target must not use a frame");
+  if (typeof distance !== "function") fail(H, "distance must be a function");
+  pointList(H, "points", points);
+  pos(H, "thickness", thickness); pos(H, "creep", creep); seedOf(H, seed);
+  const rand = gooRandom(seed), OFF = 1.5;
+  const land = (p) => {
+    try {
+      const o = onSurface(distance, p, OFF);
+      return Math.abs(distance(...o.point)) <= 3 ? o : null;
+    } catch { return null; }
+  };
+  const spheres = [], tongues = [];
+  for (const p of points) {
+    spheres.push({ kind: "sphere", r: rad(8 + rand() * 4), at: pt(p) });
+    const count = 2 + (rand() < 0.5 ? 1 : 0);
+    const start = land(p);
+    for (let f = 0; f < count; f++) {
+      // Every draw happens whether or not the tongue survives, so the stream stays fixed.
+      const ang = (rand() - 0.5) * 2, L = creep * (0.5 + 0.5 * rand()), r0 = 6 + rand() * 3, tip = 2.2 + rand() * 1.2;
+      if (!start) continue;
+      const n = start.normal;
+      // The tangent nearest +z; on a level spot, the tangent nearest +x instead.
+      const up = unit(sub([0, 0, 1], n.map((v) => v * n[2]))) ?? unit(sub([1, 0, 0], n.map((v) => v * n[0])));
+      if (!up) continue;
+      const side = cross3(n, up);
+      let dir = [0, 1, 2].map((d) => up[d] * Math.cos(ang) + side[d] * Math.sin(ang));
+      const path = [start.point];
+      for (let s = 1; s <= 3; s++) {
+        const prev = path.at(-1);
+        const o = land([0, 1, 2].map((d) => prev[d] + dir[d] * L / 3));
+        if (!o) break;
+        const next = unit(sub(o.point, prev));
+        if (!next) break;
+        path.push(o.point);
+        dir = next;
+      }
+      if (path.length < 2) continue;
+      const r = path.map((_, i) => r0 * 0.72 ** i);
+      r[r.length - 1] = tip;
+      tongues.push({ kind: "tube", points: path.map(pt), r: r.map(rad) });
+    }
+  }
+  return {
+    kind: "intersect", k: 2,
+    children: [{ kind: "offset", d: thickness, child: target }, { kind: "union", children: [...spheres, ...tongues] }],
+  };
+}
+
+/**
+ * The branching web from `top` anchors down to `bottom` points on the ground. Each top
+ * anchor is paired with its nearest other one (pairs kept once, in the order of the
+ * first anchor's index), and each pair is kept with probability `density`. A kept pair
+ * (a, b) meets at a junction: from the pair's midpoint, 32–62% of the way toward the
+ * mean of the pair's two nearest bottom points (by ground distance), at that fraction
+ * down from the lower of a and b. Two strands run down to it, and two legs on to those
+ * bottom points at z = 0, with their ground ends flared 1.5×. A junction end has radius
+ * `waist · 1.5`, so it does not bead. With probability `membranes` a `gooSheet` fills
+ * (a, b, junction), and with half that (leg, leg, junction). Each top anchor in no kept
+ * pair gets one strand to its nearest bottom point. Every strand starts at its higher end.
+ * Returns `{ strands, sheets, junctions }`; `junctions` in pair order.
+ */
+export function gooWeb(top, bottom, {
+  seed = 1, density = 0.75, membranes = 0.8, ends = 3.8, waist = 1.6, sag = 0.08, sheet = 1.2,
+} = {}) {
+  const H = "gooWeb";
+  pointList(H, "top", top); pointList(H, "bottom", bottom);
+  seedOf(H, seed); unitRange(H, "density", density); unitRange(H, "membranes", membranes);
+  pos(H, "ends", ends); pos(H, "waist", waist); pos(H, "sheet", sheet);
+  if (!isNum(sag)) fail(H, "sag must be a finite number");
+  const tops = top.map(pt);
+  if (tops.some((p) => p[2] <= 0)) fail(H, "top points must be above the ground (z > 0)");
+  for (let i = 0; i < tops.length; i++) {
+    for (let j = i + 1; j < tops.length; j++) if (len(sub(tops[i], tops[j])) === 0) fail(H, "two top points are the same");
+  }
+  // The ground points, each once: two bottom points over the same spot are one foot.
+  const feet = [];
+  for (const b of bottom) {
+    const f = pt([b[0], b[1], 0]);
+    if (!feet.some((g) => g[0] === f[0] && g[1] === f[1])) feet.push(f);
+  }
+  const rand = gooRandom(seed);
+  const E = () => ends * (0.85 + rand() * 0.4), W = () => waist * (0.9 + rand() * 0.5);
+  const strands = [], sheets = [], junctions = [], used = new Set();
+  const strand = (a, b, ra, rb, w) => strands.push(gooStrand(a, b, { ends: [ra, rb], waist: w, sag }));
+
+  const pairs = [], seen = new Set();
+  tops.forEach((p, i) => {
+    const j = nearest(tops, (q) => len(sub(q, p)), i);
+    if (j < 0) return;
+    const key = `${Math.min(i, j)},${Math.max(i, j)}`;
+    if (!seen.has(key)) { seen.add(key); pairs.push([i, j]); }
+  });
+  for (const [i, j] of pairs) {
+    if (rand() >= density) continue;
+    const a = tops[i], b = tops[j], mid = mix(a, b, 0.5);
+    const f0 = nearest(feet, (q) => flat(q, mid)), f1 = nearest(feet, (q) => flat(q, mid), f0);
+    const legs = f1 < 0 ? [feet[f0]] : [feet[f0], feet[f1]];
+    const g = mix(legs[0], legs.at(-1), 0.5);
+    const t = 0.32 + rand() * 0.3;
+    const J = pt([mid[0] + (g[0] - mid[0]) * t, mid[1] + (g[1] - mid[1]) * t, (1 - t) * Math.min(a[2], b[2])]);
+    const rj = waist * 1.5;
+    strand(a, J, E(), rj, W());
+    strand(b, J, E(), rj, W());
+    for (const foot of legs) strand(J, foot, rj, E() * 1.5, W());
+    // In rare layouts a, b and the junction are in a line: that membrane has no area, so it is left out.
+    if (rand() < membranes) { try { sheets.push(gooSheet(a, b, J, { r: sheet })); } catch { /* in a line */ } }
+    if (rand() < membranes / 2 && legs.length === 2) sheets.push(gooSheet(legs[0], legs[1], J, { r: sheet }));
+    junctions.push(J);
+    used.add(i); used.add(j);
+  }
+  tops.forEach((p, i) => {
+    if (used.has(i)) return;
+    const foot = feet[nearest(feet, (q) => flat(q, p))];
+    strand(p, foot, E(), E() * 1.5, W());
+  });
+  return { strands, sheets, junctions };
+}
