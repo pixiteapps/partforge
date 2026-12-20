@@ -110,7 +110,7 @@ it("the slime is one watertight piece with a flat base, at three seeds", () => {
     expect(Math.abs(slime.bounds.min[2]), `seed ${seed}`).toBeLessThan(0.05);
     expect(pieces(buildSlime(k, at({ seed }))), `seed ${seed}`).toBe(1);
   }
-});
+}, 100_000);   // about 23 s locally (three measures and three builds); 4× for a slower runner
 
 it("verify passes at the defaults", () => {
   expect(verify(k, part).ok).toBe(true);
