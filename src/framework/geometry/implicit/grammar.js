@@ -39,7 +39,6 @@ const TYPES = {
   // its identity (one mesh slot per distinct hash).
   solidRef: (v) => (v != null && typeof v === "object" && typeof v._hash === "string" && typeof v.toMesh === "function"
     ? null : "must be a solid (the result of a kernel op)"),
-  bool: (v) => (v === true || v === false ? null : "must be true or false"),
   uniforms: (v) => (isObj(v) && Object.values(v).every(isNum) ? null : "must be an object of finite numbers"),
   child: (v, path, ctx) => { if (!isObj(v)) return "must be a node object"; walkNode(v, path, ctx); return null; },
   children: (v, path, ctx) => {
