@@ -80,6 +80,11 @@ const IMPLICIT = {
     { kind: "capsule", a: [0, 0, 0], b: [0, 0, 1], r: [4, 1] },
     { kind: "tube", points: [[10, 0, 0], [10, 0, 0], [10, 0, 8]], r: [3, 1, 1] },
   ] }, preview: 0.8 }]),
+  // A smooth tube (a chain of narrow blends) and a flat capsule (an expr), blended.
+  "implicit smooth tube and flat capsule": implicitPart([{ root: { kind: "union", k: 3, children: [
+    { kind: "tube", points: [[0, 0, 0], [14, 0, 2], [20, 0, 12], [18, 0, 22]], r: [6, 5, 3.5, 2.5], smooth: true },
+    { kind: "capsule", a: [18, 0, 22], b: [14, 10, 25], r: [5, 2.5], thickness: 3, across: "x" },
+  ] }, preview: 0.8 }]),
   "implicit flush pocket":implicitPart([{ root: { kind: "subtract", children: [{ kind: "box", size: [10, 10, 10] }, { kind: "box", size: [4, 4, 10], at: [0, 0, 5] }] }, preview: 0.5 }]),
   // The MESH op (solid leaves): the plate and boss join at both tiers, the blob shrink.
   "implicit solid join": solidPart((k) => solidJoin(k, { preview: 0.6 })),

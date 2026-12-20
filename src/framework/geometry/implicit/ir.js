@@ -16,6 +16,7 @@ import { resolveFrames, compose, invert, translation, rotation, axisVector, xfor
 import { compileExprSource } from "./expr-lower.js";
 import { makeTexture, checkTextureBudget } from "./textures.js";
 import { PRIM, WARP, roundConeParams, primLipschitz } from "./primitives.js";
+import { smoothTube, flatCapsule } from "./limbs.js";
 import { BULGE_DEFAULT, ATTACH_STRIDE, MAX_OWNER_K } from "./contact.js";
 import { contactRegions, regionDigest } from "./regions.js";
 import { ImplicitSpecError } from "./errors.js";
@@ -157,6 +158,12 @@ export function lowerSpec(spec, { images = new Map(), meshFieldOf = defaultMeshF
         const a = node.a ?? [0, 0, 0], b = node.b;
         const [r1, r2] = Array.isArray(node.r) ? node.r : [node.r, node.r];
         const R = Math.max(r1, r2);
+        if (node.thickness != null) {
+          // A flat capsule is an exact distance in the expr language: no primitive of its own.
+          const flat = flatCapsule(a, b, r1, r2, node.thickness, axisVector(node.across));
+          const lowered = lowerSource(flat.sdf, flat.uniforms, null, path);
+          return finish({ kind: "expr", expr: lowered, children: [], L: 1 }, box(flat.min, flat.max), node.thickness);
+        }
         const lb = boxPad(box(a.map((v, i) => Math.min(v, b[i])), a.map((v, i) => Math.max(v, b[i]))), R);
         if (r1 === r2) return prim(PRIM.CAPSULE, Float64Array.of(...a, ...b, r1), lb, 2 * r1);
         // Endpoints no farther apart than |r1 - r2|: the larger end's sphere holds the other,
@@ -191,6 +198,17 @@ export function lowerSpec(spec, { images = new Map(), meshFieldOf = defaultMeshF
       }
       case "tube": {
         const pts = node.points, radii = Array.isArray(node.r) ? node.r : pts.map(() => node.r);
+        if (node.smooth) {
+          // A chain of narrow blends: each segment joins the run before it. The tube's own
+          // frame, offset and label go on the outermost union.
+          const { segments, ks } = smoothTube(pts, radii);
+          let chain = { kind: "capsule", ...segments[0] };
+          for (let j = 1; j < segments.length; j++) chain = { kind: "union", k: ks[j], children: [chain, { kind: "capsule", ...segments[j] }] };
+          if (chain.kind !== "union") chain = { kind: "union", children: [chain] };
+          const placed = { ...chain };
+          for (const key of ["frame", "at", "label"]) if (node[key] != null) placed[key] = node[key];
+          return lower(placed, Wparent, path, parentFrame, rigid);
+        }
         const segs = [];
         for (let i = 0; i + 1 < pts.length; i++) segs.push({ kind: "capsule", a: pts[i], b: pts[i + 1], r: radii[i] === radii[i + 1] ? radii[i] : [radii[i], radii[i + 1]] });
         const ids = kids(segs, "segments");
