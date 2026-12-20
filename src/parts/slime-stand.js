@@ -67,15 +67,18 @@ function crotchWeb(sheet, reachA, reachB, notch) {
   return out;
 }
 
-/** The layout at `p`: anchors, feet, and the goo's nodes. Pure. */
+/**
+ * The layout at `p`: anchors, feet, and the goo's nodes. Pure: it reads only `p` and the
+ * pad node, a module constant that names no frame.
+ */
 export function layout(p) {
   const rand = gooRandom(p.seed), jit = (a) => (rand() - 0.5) * 2 * a;
-  // Each spot lands twice: 1.5 mm outside the pad for the strands, and on the pad for the
-  // grip, so the grip's patch shows as a dome of goo rather than a ball. Sunk deeper, its
-  // edge meets the seat at a grazing angle and crumbles into flecks.
+  // Each spot lands on the pad's surface. The strands start there and the grip's patches
+  // are centred there; the seat carve trims both, so a patch shows as a dome of goo
+  // rather than a ball.
   const spots = TOP_SPOTS.map(([x, y, z]) => toWorld([x + jit(3), y + jit(3), z]));
   const top = spots.map((q) => r3(onSurface(PAD_DISTANCE, q, 0).point));
-  const grip = spots.map((q) => r3(onSurface(PAD_DISTANCE, q, 0).point));
+  const grip = top;
   const bottom = [];
   const FEET = 7;
   for (let i = 0; i < FEET; i++) {
@@ -109,7 +112,8 @@ export function layout(p) {
   }
   const drips = hung.flatMap((q) => gooDrip(q, { length: 14 + dripRand() * 30, bulb: 2.7 + dripRand() * 0.9 }));
 
-  // Blobs: half-sunk balls on the puddle, beside a foot.
+  // Blobs: balls of r 9 centred 3 mm up, so the base cut leaves most of each standing on
+  // the puddle, beside a foot.
   const ballRand = gooRandom(p.seed + 4), bj = (a) => (ballRand() - 0.5) * 2 * a;
   const balls = [];
   for (let i = 0; i < Math.round(p.balls); i++) {

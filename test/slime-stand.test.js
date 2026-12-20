@@ -7,11 +7,12 @@ import Module from "manifold-3d";
 import { createManifoldKernel } from "../src/framework/geometry/manifold-backend.js";
 import { measure, verify } from "../src/oracle.js";
 import { lintPart } from "../src/lint.js";
+import { exportEdgeFacts } from "../src/framework/geometry/export-edges.js";
 import part, { slimeSpec } from "../src/parts/slime-stand.js";
 
-let k;
+let k, wasm;
 beforeAll(async () => {
-  const wasm = await Module();
+  wasm = await Module();
   wasm.setup();
   k = createManifoldKernel(wasm, { quality: "preview" });
 });
@@ -24,6 +25,14 @@ function pieces(solid) {
   const n = parts.length;
   for (const p of parts) p.delete?.();
   return n;
+}
+
+// The solid's mesh, welded as the 3MF writer welds it, has no open or non-manifold edge
+// (the same test measure's watertight fact uses).
+function watertight(solid) {
+  const mesh = solid.toMesh();
+  const { open, nonManifold } = exportEdgeFacts(mesh.positions, mesh.indices);
+  return open === 0 && nonManifold === 0;
 }
 
 it("lints with no errors and no warnings", () => {
@@ -60,10 +69,22 @@ it("builds at both ends of every control", () => {
       const s = k.implicit(slimeSpec(at({ [c.key]: v })));
       expect(s.volume(), `${c.key} = ${v}`).toBeGreaterThan(0);
       expect(pieces(s), `${c.key} = ${v}`).toBe(1);
-      expect(s.boundingBox().min[2], `${c.key} = ${v}`).toBeGreaterThanOrEqual(-0.05);
+      expect(watertight(s), `${c.key} = ${v}`).toBe(true);
+      expect(Math.abs(s.boundingBox().min[2]), `${c.key} = ${v}`).toBeLessThan(0.05);
     }
   }
 }, 120_000);
+
+// At the print tier (the 0.6 mm resolution grid). Some seeds there carry one sub-cell
+// fleck, a zero-volume shell where the hard seat carve grazes the grip's rim (seeds 17,
+// 26 and 33 among 1–40); the default seed does not.
+it("at full resolution the slime is one watertight piece at the default seed", () => {
+  const kp = createManifoldKernel(wasm, { quality: "print" });
+  const s = kp.implicit(slimeSpec(at()));
+  expect(pieces(s)).toBe(1);
+  expect(watertight(s)).toBe(true);
+  expect(Math.abs(s.boundingBox().min[2])).toBeLessThan(0.05);
+}, 60_000);
 
 it("previews in the engine within the budget", () => {
   const spec = slimeSpec(at());
