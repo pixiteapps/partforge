@@ -13,6 +13,7 @@
 // when the build-step vocabulary was added but not taught to the probe.) The
 // validating probe DOES need an allowlist, so it takes one from kernel.js's op
 // lists, which test/kernel-contract.test.js pins to both backend implementations.
+import { runFeature } from "./feature.js";
 import {
   KERNEL_OPS, KERNEL_OPTIONAL_OPS,
   SOLID_OPS, SOLID_OPTIONAL_OPS, SHAPE2D_OPS, ROUTED_CAD_OPS,
@@ -122,6 +123,8 @@ function makeProbe(onCall, onQuery = () => {}) {
     get(_t, key) {
       if (key === "_hash" && scope === "solid") return PROBE_SOLID_HASH;
       if (ignore(key)) return undefined;
+      if (scope === "kernel" && key === "feature")
+        return (options, build) => runFeature(options, build, result => result === proxy);
       if (key in queries) {
         return (...args) => {
           onCall(scope, key, args);

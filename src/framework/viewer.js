@@ -1,3 +1,4 @@
+import { inspectionScene } from "./construction/scene.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { guardStaleTouches } from "./stale-touch-guard.js";
@@ -3730,6 +3731,30 @@ export function createViewer(container, part, {
     });
   }
 
+  // Only the live canvas switches scenes. Captures still use the assembly,
+  // its camera, cutaway, and materials. The overlay owns preview gestures.
+  let inspection = null;
+  function beginInspection(surface) {
+    cancelCameraTween();
+    inspection = inspectionScene(activeCamera.clone(), controls.target, surface, requestRender);
+    const session = inspection;
+    return {
+      clear: session.clear,
+      fit: session.fit,
+      setGhosts: session.setGhosts,
+      show(data, name, nativeFrame) {
+        const parent = nativeFrame ? pivot : subMesh[name];
+        return session.show(data, parent);
+      },
+      dispose() {
+        if (inspection !== session) return;
+        inspection = null;
+        session.dispose();
+        requestRender();
+      },
+    };
+  }
+
   // --- render loop ----------------------------------------------------------
   // The tween is applied after controls.update() so the cue wins the frame, and
   // the frame listeners run before render so a playback frame draws its own pose.
@@ -3771,8 +3796,11 @@ export function createViewer(container, part, {
       const next = projectPoint([anchorDot.position.x, anchorDot.position.y, anchorDot.position.z]);
       if (anchorMoved(lastAnchor, next)) publishAnchor(next);
     }
-    renderWithBackdrop(scene, activeCamera);
-    cutaway.renderOverlay(renderer, activeCamera);
+    if (inspection) inspection.render(renderer, cadBackground(currentTheme));
+    else {
+      renderWithBackdrop(scene, activeCamera);
+      cutaway.renderOverlay(renderer, activeCamera);
+    }
     for (const cb of [...renderedListeners]) {
       try { cb(); } catch (e) { console.warn("partforge: rendered listener failed", e); }
     }
@@ -4041,6 +4069,8 @@ export function createViewer(container, part, {
   function dispose() {
     if (disposed) return;
     disposed = true;
+    inspection?.dispose();
+    inspection = null;
     ro.disconnect();
     renderer.setAnimationLoop(null);
     // Embedder callbacks must not outlive teardown — a disposed viewer has no
@@ -4122,6 +4152,7 @@ export function createViewer(container, part, {
 
   return withRenderRequests({
     requestRender,
+    beginInspection,
     showAssembly,
     hideAssembly,
     setSubGeometry,

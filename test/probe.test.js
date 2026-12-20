@@ -147,3 +147,8 @@ test("policy.backendFor is the max over backendsFor, latch included", () => {
   policy.noteNeedsOcct({ t: 0 }, ["lid"]);
   expect(policy.backendFor({ t: 0 })).toBe("occt");
 });
+
+test("routing sees shell operations inside construction groups", () => {
+  const build = k => k.feature("Housing", () => shellOn(k));
+  expect(detectBackend({ ...plain, parts:{a:{views:["v"],build}} })).toBe("occt");
+});

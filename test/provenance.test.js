@@ -102,3 +102,21 @@ test("originsFor skips a run that has no triangles", () => {
   expect(Array.from(o.originIds)).toEqual([1, 1]);
   expect(prov.origins).toEqual([["b"]]);
 });
+
+test("construction groups keep face attribution local to each operation", () => {
+  const mesh = buildWith((k,p) => {
+    const base = k.feature("Blank", () => k.box({size:[p.width,20,5]}));
+    return k.feature("Bore", () => base.cut(k.cylinder({d:p.bore,h:8})));
+  }, {width:20,bore:4});
+  expect(keysAt(mesh,faceWithNormal(mesh,[0,0,1]))).toEqual(["width"]);
+  expect(mesh.origins).toContainEqual(["bore"]);
+});
+
+test("every patterned face retains seed dimensions and shared placement reads on cache hits", async () => {
+  const { circularPattern } = await import("partforge/geometry");
+  const build = (k,p) => k.union(circularPattern(k.cylinder({d:p.d,h:5}),4,{radius:p.pitch/2,rotateCopies:false}));
+  for (let i=0;i<2;i++) {
+    const mesh = buildWith(build,{d:2,pitch:16});
+    for (const id of new Set(mesh.originIds)) expect(mesh.origins[id-1]).toEqual(["pitch","d"]);
+  }
+});

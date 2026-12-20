@@ -3,6 +3,9 @@
 // DOM-free and kernel-free: this is the entry a part's build functions import
 // (importing "partforge" inside a worker throws `document is not defined`).
 
+/** Label a generated polygon for inspection. Returns the same points unchanged. */
+export function namedOutline<T extends number[][]>(label: string, points: T, parameters?: Record<string, number | string>): T;
+
 import type {
   ArcContour,
   Contour,
@@ -180,6 +183,9 @@ export function offsetPolygon(
 /** `count` copies of `solid` translated by `i * step`. Feed to `k.union` / `s.cutAll`. */
 export function linearPattern(solid: Solid, count: number, step: Point3): Solid[];
 
+/** Translate a clone by each relative offset in order. */
+export function placementPattern(solid: Solid, offsets: Point3[]): Solid[];
+
 /**
  * `count` copies spaced `angle / count` degrees apart around `axis` through
  * `center`. `rotateCopies: false` keeps each copy's original orientation.
@@ -192,6 +198,10 @@ export function circularPattern(
     axis?: "X" | "Y" | "Z" | Point3;
     angle?: number;
     rotateCopies?: boolean;
+    /** Place the local origin on this circle instead of orbiting the seed. */
+    radius?: number;
+    /** First placement in degrees, for the radius form. */
+    startAngle?: number;
   },
 ): Solid[];
 

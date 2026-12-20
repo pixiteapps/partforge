@@ -17,6 +17,8 @@ import { vectorsFor, ensureVectors } from "./vectors.js";
 import { exportSubParts, resolveParamsAttributed, recordedParams, buildPosed } from "./part-model.js";
 import { newReadSink, expandReads, orderedReads } from "./read-recorder.js";
 import { nudgeAttribution } from "./derive-nudge.js";
+import { previewBuffers } from "./construction/signature.js";
+import { recordConstruction } from "./construction/record.js";
 import { createProvenance, provenanceKernel } from "./geometry/provenance.js";
 import { controlNodes } from "./panel/model.js";
 import { desugar } from "./panel/legacy.js";
@@ -518,7 +520,14 @@ async function runJob(kernel, part, msg, post, opts, retryable) {
     // What the model exports (export-models.js) need from this job.
     const modelCtx = () => ({ kernel, part, posed, label, exportName, onProgress, quality: msg.quality ?? "print" });
 
-    if (msg.type === "generate") {
+    if (msg.type === "construction-preview") {
+      const { preview } = recordConstruction(kernel, part.parts[msg.name].build, p, d, msg.target);
+      const transfer = previewBuffers(preview);
+      post({ type: msg.type, jobId: msg.jobId, preview }, transfer);
+    } else if (msg.type === "construction-graph") {
+      const { graph } = recordConstruction(kernel, part.parts[msg.name].build, p, d, null, attribution, nudgedFor(part, p));
+      post({ type: "construction-graph", jobId: msg.jobId, graph });
+    } else if (msg.type === "generate") {
       const t0 = Date.now();
       const useCache = msg.cache !== false; // ?debug toggle can disable caching (cache:false)
       const meshes = [];

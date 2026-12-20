@@ -52,7 +52,11 @@ export function nudgeAttribution(
     if (!s) depsOfPath.set(path, (s = new Set()));
     s.add(key);
   };
+  // Ranking can use a conservative fallback. A graph control needs
+  // evidence that the nudge actually changed a value.
+  const uncertain = new Set();
   const addAll = (key) => {
+    uncertain.add(key);
     for (const path of base.keys()) add(path, key);
   };
 
@@ -117,5 +121,5 @@ export function nudgeAttribution(
       q = q.slice(0, cut);
     }
   };
-  return { depsOfPath, inputs, depsForPath };
+  return { depsOfPath, inputs, depsForPath, uncertain };
 }

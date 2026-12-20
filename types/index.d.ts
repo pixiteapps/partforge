@@ -285,6 +285,14 @@ export interface ImageCatalog {
 }
 
 export interface MountOptions {
+  /** Add a construction graph with related parameter controls to the viewer toolbar. Off by default. */
+  constructionGraph?: boolean | {
+    /** Original module displayed verbatim in the Code tab. */
+    source?: string;
+    /** Optional host bridge for construction graph labels and read-only explanations. */
+    request?: (message: { action: "load" | "rename" | "name" | "ask" | "cached"; part: string; [key: string]: unknown }, signal: AbortSignal) =>
+      Promise<{ labels?: {key: string; name: string; manual?: boolean}[]; answer?: string; cached?: boolean }>;
+  };
   /**
    * Spawns a geometry worker. Called once per backend with `name` as the
    * Worker's `name` option. The `new Worker(new URL(...))` call must stay

@@ -914,6 +914,39 @@ magic vectors. Three habits:
 The bare `rotate(deg, center, axis)` remains available as the low-level primitive for
 anything `rotateX/Y/Z`/`rotateAbout` can't express, but prefer the vocabulary above.
 
+### Construction groups (`k.feature`)
+
+Document substantial designs with a short overview of their construction order,
+interfaces and manufacturing assumptions. Group operations by function. Use
+stable names, explain design choices in comments and describe the purpose of
+each group in one or two sentences. Keep repeated instances together and
+include the joining or cutting operation. Simple builds can stay ungrouped.
+
+```js
+// Flange for a shaft. Leave a flat underside for printing.
+function build(k, p) {
+  // 1. Flange
+  const flange = k.feature("Flange", () =>
+    k.cylinder({ d: p.diameter, h: p.height }));
+
+  // 2. Shaft opening
+  return k.feature({
+    name: "Shaft opening",
+    description: "The central bore lets the shaft pass through the flange."
+  }, () => {
+    // Extend the cutter beyond both faces to avoid coincident caps.
+    const tool = k.cylinder({ d: p.bore, h: p.height + 2 }).at([0, 0, -1]);
+    return flange.cut(tool);
+  });
+}
+```
+
+The callback runs once and must synchronously return one solid. Calls in
+helpers count too. Nested groups belong to the outermost group. Use the
+returned solid for downstream work. If an internal result also escapes,
+the group stays expanded. Groups organize the diagram. Keep using
+`solid.label()` to name surfaces for picking.
+
 ### Naming features (`.label()`)
 
 Label your part's features, and label them **thoroughly** — this is how a user points
@@ -1795,13 +1828,52 @@ in STEP.
 **Laser-cut flat stock** (plywood, acrylic, MDF panels) is built differently — with
 `sheetPart()` and the joinery helpers; see [Sheet parts](#sheet-parts).
 
-**Patterns** (return `Solid[]` — feed to `k.union(...)` for features or `s.cutAll(...)` for holes):
-`linearPattern(solid, count, [dx,dy,dz])`, `circularPattern(solid, count, { center, axis, angle, rotateCopies })`.
+**Patterns** return ordinary `Solid[]` arrays. Import the helpers from
+`partforge/geometry`. Construct one seed, reuse matching placement parameters
+and keep the seed, pattern and consuming Boolean in the same `k.feature`.
+Prefer explicit patterns whenever only the placement varies. Use a loop or
+individual operations when each instance really needs different geometry.
+
+- Use `circularPattern(seed, count, options)` for PCB posts, bolt circles and
+  radial fins. Copies are spaced by `angle / count` degrees, even for partial
+  spans. Defaults are 360°, axis "Z", center [0,0,0] and rotating copies.
+  Without `radius`, first position the seed, then orbit it around the axis
+  through `center`. With a finite nonnegative `radius`, the local origin
+  lands on the circle. Local elevation is preserved for a Z-axis layout.
+  `startAngle` defaults to 0° in this form, measured from +X projected onto
+  the plane (+Y for an X axis), right-handed around "X", "Y", "Z" or a
+  nonzero direction vector. Use `rotateCopies: false` for fixed orientation.
+- Use `linearPattern(seed, count, [dx,dy,dz])` for ribs and vent slots.
+  Copy zero stays in place. Each subsequent copy advances by one step.
+- Use `placementPattern(seed, [[x,y,z], ...])` for irregular feet. Offsets
+  are finite translations from the seed in the supplied order.
 
 ```js
-const hole = k.cylinder({ r: 2, h: 20 }).translate([20, 0, 0]);
-body = body.cutAll(circularPattern(hole, 8, { axis: "Z" }));   // 8 bolt holes on a 40mm circle
+import { circularPattern, linearPattern } from "partforge/geometry";
+
+function mountBoard(k, p, base) {
+  return k.feature("PCB mounting posts", () => {
+    const layout = { radius: p.pitch / 2, startAngle: 225, rotateCopies: false };
+    const post = k.cylinder({ d: p.bossOD, h: 8.2 }).at([0, 0, p.floor - 0.2]);
+    const posts = circularPattern(post, 4, layout);
+    const joined = k.union([base, ...posts]);
+    // Drill after joining. Independent cutters can reach into the floor.
+    const pilot = k.cylinder({ d: p.pilot, h: 10.2 }).at([0, 0, p.floor - 2]);
+    return joined.cutAll(circularPattern(pilot, 4, layout));
+  });
+}
+
+function vents(k, plate) {
+  return k.feature("Ventilation slots", () => {
+    const slot = k.box({ min: [0, 0, -1], max: [2, 20, 6] });
+    return plate.cutAll(linearPattern(slot, 6, [5, 0, 0]));
+  });
+}
 ```
+
+The graph folds a complete pattern consumed together into one card.
+Selecting, transforming or using copies separately keeps their dependencies
+visible. Handwritten loops stay expanded.
 
 **Helical & threaded features** (screws, threads, bolts, worms, helical ridges):
 

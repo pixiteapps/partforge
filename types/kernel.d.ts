@@ -682,6 +682,8 @@ export interface HeightfieldOptions {
 
 // --- the kernel -------------------------------------------------------------
 
+export interface FeatureOptions { name: string; description?: string }
+
 /**
  * The backend-agnostic kernel handed to `build(k, p, d)`. The same code runs on
  * Manifold (mesh CSG) and OCCT/replicad (exact B-rep).
@@ -691,6 +693,7 @@ export interface HeightfieldOptions {
  * and are deliberately NOT declared here.
  */
 export interface GeometryKernel {
+  feature(feature: string | FeatureOptions, build: () => Solid): Solid;
   cylinder(o: CylinderOptions): Solid;
   /** Compound: a bored-through cylinder as one cache node. */
   boredCylinder(o: BoredCylinderOptions): Solid;

@@ -90,6 +90,141 @@ Test your parts headlessly with `partforge/testing`
 (or `node scripts/check-app.mjs <entry>.html`) — it loads the app and verifies the kernel
 boots with no errors. Needs Playwright: `npm i -D playwright && npx playwright install chromium`.
 
+### Construction graph
+
+Pass `constructionGraph: true` to `mount` to add a **Construction graph**
+button to the toolbar. Try it on `demo.html`, `bracket.html` or `gearbox.html`.
+These demos include a **Code** tab that displays the original JavaScript
+module with its comments and defaults. Slider changes affect the running
+model only. To enable this tab, import your source with Vite's
+`import source from "./parts/my-part.js?raw"` and pass
+`constructionGraph: { source }` to `mount`. Only include source you want
+viewers to read.
+
+Group related operations with `k.feature({ name, description }, () => solid)`.
+Select a feature for a preview of its returned solid, related controls and
+**Show code** when source is available. Use its chevron to open operations
+in place, or **Expand all** / **Collapse all** to change the whole graph.
+Only the outermost feature groups operations. A group that shares an
+intermediate result stays open so its connections remain visible.
+
+Use **Focus feature** or press **F** on a selected feature or operation to
+isolate its construction. Follow an input to its source feature. The breadcrumb
+returns to the design, fits the current feature or closes an expanded pattern.
+**Back** or **Alt + ←** restores the earlier diagram, selection and pin.
+With keyboard focus in the graph, **Z** frames the selection and **Shift + Z**
+fits the diagram. Enter or Space selects the focused card.
+
+Use [explicit patterns](docs/AUTHORING-PARTS.md#profiles--patterns) for repeated
+geometry. **Show instances** opens the recorded clones and transforms so you
+can inspect a single copy. **Expand all** opens features independently.
+
+A call such as `body.cutAll(tools).label("USB-C opening")` gives the cut
+card its title. Select it to preview the cut and its tools. For chained
+labels the last name wins, and the inspector lists them all. A label on a
+shared result keeps its own card so other branches retain their names.
+Hover over the operation count to see the total before folding.
+
+Select an operation and open **Code** to jump to its highlighted call.
+For a 2D profile, the highlight follows the profile input back to its
+definition when available. Click any segment of a `pathProfile()` chain to
+select the profile, or click `extrude()` to inspect the resulting solid.
+Click an underlined call or its line to return to the graph. If several operations
+share the same source, choose one by node number. A pinned preview stays
+pinned across both tabs. **Copy code** copies the original module without
+line numbers. Links are inferred from the current component's build function,
+local helpers and recorded reads. Dynamic dispatch, imported helpers and
+ambiguous branches can leave calls unlinked.
+
+The inspector describes the current operation using its recorded arguments
+and the active display units. These descriptions run locally. A host may
+supply an optional `constructionGraph.request(message, signal)` callback
+to enable names and read-only questions. Without it there are no graph
+network requests or AI controls.
+
+In a connected editor **Name nodes** skips cards with folded labels and
+requests names for remaining unnamed operations in batches of up to 24.
+**Edit name** can override an authored title. **Reset** restores it.
+**Show original names** temporarily hides saved aliases. Aliases are display
+metadata and do not change recorded operations, source or the pinned preview.
+**Explain more** answers questions about the selected operation, even while
+another is pinned. New AI requests can send operation arguments, parameter
+values, nearby source and questions to the host's provider and incur charges.
+Changing dimensions never requests a new AI answer automatically.
+
+The host handles `load` (keys), `rename` (key and name, empty to reset)
+and `name` (nodes and nearby operations) by returning `{labels}` with
+`{key, name, manual}` entries. For `ask` and cache-only `cached`, it
+receives node context, units, question and recent history and returns
+`{answer, cached}`. Treat keys as opaque, scope them to the design and
+sub-part, respect the abort signal and keep credentials outside the viewer.
+
+Select a cylinder to edit related model parameters in the inspector. Changes
+use the same controls, units and limits as the main panel. Subtraction also
+includes parameters from the cutting tool. On small screens drag the divider
+above the inspector to resize it.
+
+The graph associates parameter reads with nearby operation calls and samples
+derived values to find their inputs. This is approximate, especially for
+values calculated ahead of time or reused across calls. Operation arguments,
+calculated values and constants stay read-only. Text, asset and custom
+controls remain in the main panel.
+
+Toggle the spacer flange and select **Union** to see the solid before the
+bore is cut. Select **Cut** to see the result. Dashed edges mark cutting
+tools. The **Ghost tool** toggle shows the positioned cutter in translucent
+orange, including portions hidden inside the body. Batch cuts show all tools.
+For unions and intersections, **Ghost input** highlights the operands after
+the first. Toggle the overlay off to see the result alone.
+Drag to pan the graph, or scroll or pinch to zoom.
+
+Select a **2D profile** to see a dimensioned drawing on a millimetre grid.
+For a revolution, the dashed line is the Z axis. Horizontal distances from
+it are radii. Select **Revolve** to see that section inside the solid, with
+an arrow showing the sweep angle. **Show profile** toggles the purple overlay
+independently of the orange boolean tools. Extrusions, sweeps, screw sweeps
+and lofts also show their input sections. For lofts with more than six
+sections, use **Expand sections** to inspect the individual inputs.
+
+Each operation previews its own geometry in the viewport. Orbit, pan and
+zoom independently of the finished model. Use **Fit preview** to frame a
+small feature or **Top view** to inspect a flat profile. Narrow screens
+fit the first selection automatically. A component without a separate
+rigid placement is shown in local coordinates. Selecting a node pauses
+playback. Resume it manually after inspection.
+
+Choose **Pin preview** to keep an operation in the viewport while inspecting
+other nodes. For example, pin **Cut**, then select either cylinder and edit its
+dimensions to see the updated cut with the same camera and ghost settings.
+The pin marks the previewed node and the highlighted border marks the node
+being edited. **Unpin** returns the preview to that selection. Leaving the
+preview or switching components clears the pin.
+
+Select **Output**, click empty graph space or press Escape to return to
+the finished model. Escape then leaves focus before closing the panel. Changing dimensions
+refreshes the selected operation while the graph structure still matches.
+Exports and captures always use the finished assembly. Inspection may run
+the build again on a cache miss. The panel keeps up to eight results
+within a 64 MiB geometry buffer budget until the build changes or it closes.
+
+Opening the panel runs the selected sub-part's build again in the geometry
+worker. The graph follows the displayed geometry as it rebuilds. It shows the
+solid and profile operations that contribute to the result, excluding assembly
+placement and ordinary JavaScript calculations. Compound operations such as
+subdivision appear as single nodes. Large graphs show a neighbourhood around
+the selected operation. Node numbers belong to the current build only.
+
+To expose a polygon computed in JavaScript, import `namedOutline` from
+`partforge/geometry` and pass `namedOutline("Gear outline", points, { teeth })`
+as the profile's outer contour. It returns the original XY array. The graph
+shows the named contour as a selectable input to the operation that uses it.
+See the three gears in `src/parts/gearbox.js`.
+
+Run `node scripts/check-construction-graph.mjs` with the dev server running
+on port 5173 to exercise all three examples in Chromium. Run
+`node scripts/check-pattern-focus.mjs` to check navigation, pattern
+previews and live edits on a drill plate.
+
 ### Embedding (0.12.0+)
 
 `mount()` returns a runtime handle and accepts element references, so an

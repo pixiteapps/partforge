@@ -4,6 +4,7 @@
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import part from "./parts/gearbox.js";
+import source from "./parts/gearbox.js?raw";
 import { mount } from "./framework/index.js";
 
 // Example app for the gearbox (parts/gearbox.js), the rotary-handle reference part.
@@ -14,6 +15,7 @@ import { mount } from "./framework/index.js";
 window.__pfPart = part;
 window.__pfCommits = [];
 window.__pfRuntime = mount(part, {
+  constructionGraph: { source },
   createWorker: (name) =>
     new Worker(new URL("./gearbox-worker.js", import.meta.url), { type: "module", name }),
   onParamsCommit: (commit) => { window.__pfCommits.push(commit); },

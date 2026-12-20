@@ -329,6 +329,7 @@ above. All ops return a `Solid`.
 
 | Op | Contract |
 |---|---|
+| `feature(nameOrOptions, build)` | Construction group. Accepts a nonempty string or `{name, description?}` and a synchronous zero-argument callback. Runs it once, returns its solid unchanged, and records the outermost group only. No new geometry, attribution or cache identity. |
 | `cylinder({r\|d, h, center?})` · `cylinder({r1, r2, h, center?})` \| `{d1, d2, h}` | Cylinder along +Z from z = 0 (straight: exactly one of `r`/`d`); the cone form (`r1`/`r2` or `d1`/`d2` ends) gives a frustum. `center: true` centers on z = 0. |
 | `boredCylinder({od, h, bore})` | Compound: cylinder of diameter `od` with a through-bore `bore`. Semantically identical to the composition in `kernel-front.js`; a backend may override only for caching, never for different geometry. |
 | `sphere({r\|d})` | Sphere centered at the origin; bare `sphere(r)` stays valid. |
@@ -823,9 +824,16 @@ source-domain truth first.
 lists or arc profiles — *data already in this contract's input format*, with no kernel
 dependency at all. The naming rule: `*Profile` builders return path contours with symbolic
 arcs, `*Polygon` builders return point lists. (`circleProfile` returned `circlePolygon`'s 48
-points until 0.132.) The **solid patterns** (`linearPattern`, `circularPattern`) take a
+points until 0.132.) The **solid patterns** (`linearPattern`, `circularPattern`,
+`placementPattern`) take a
 `Solid` and call only ops from the tables above (`clone`/`translate`/`rotate`/
-`boundingBox`). The **profile transform** (`offsetPolygon`) takes a point list or
+`boundingBox`). Each returns a plain array of independent copies. A radius
+places the seed origin on a circle, with the first point at `startAngle`
+and subsequent angles spaced by `angle / count`. Without a radius the
+original seed orbits the axis through the center. Placement offsets are
+relative to the seed. Graph metadata stays outside the solid and its hash.
+
+The **profile transform** (`offsetPolygon`) takes a point list or
 `{outer, holes}` region and grows or shrinks it by a delta in mm — printer-clearance
 offsetting with round/chamfer/sharp corner styles — validating its input and result and
 throwing rather than ever returning degenerate (self-intersecting or collapsed)
@@ -833,6 +841,9 @@ geometry. All are therefore portable by construction: a host implements the kern
 the helpers come along unmodified. (`test/kernel-contract.test.js` asserts every
 `polygon.js` export is named here.)
 
+- `namedOutline` associates a label and optional operation values with an XY
+  point array for the construction graph. It returns the same array and leaves
+  the kernel input unchanged.
 - `pathProfile` — fluent builder for a curve-native path contour (`lineTo` /
   `arcTo` / `cubicTo` / `close`); cubic segments become exact B-rep on OCCT and
   facet at mesh LOD on Manifold.

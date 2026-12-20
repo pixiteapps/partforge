@@ -41,6 +41,8 @@ import { createPickRequestClient, resolvePickServerUrl, PICK_SERVER_DEFAULT_URL 
 import { exportableRows, exportFormatList } from "./export-rows.js";
 import { describeKitRows } from "./export/kit/describe.js";
 import { createExportController } from "./export-controller.js";
+import { relatedControls } from "./construction/parameters.js";
+import { attachGraph } from "./construction/panel.js";
 import { createCaptureBuild } from "./capture-build.js";
 import { attachAnimationControls } from "./animation-controls.js";
 import { resolveDefaultView } from "./default-view.js";
@@ -670,7 +672,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
                               annotateSend = "viewbar",
                               selectionPopover,
                               cacheBudgetMB,
-                              progressiveBuild = false,
+                              constructionGraph = false, progressiveBuild = false,
                               container: legacyContainer, controls: legacyControls } = {}) {
   // The top-level `display` map, merged into each named sub-part's own block
   // once, here: everything below reads `part.parts[name].display` as before.
@@ -1628,8 +1630,10 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
     // the loop is: before the first build has an outcome (the kernel has not announced
     // itself, so the loop has sent nothing), and while a STEP import's tessellation is
     // outstanding (its import-meshes kicks the retry).
+    let graphPanel;
     const settleWaiters = [];
     function settleIfIdle() {
+      if (graphPanel && loop.isIdle() && importMeshState !== "requested") graphPanel.sync();
       if (!settleWaiters.length || !loop.isIdle() || importMeshState === "requested") return;
       const missing = loopMissingParts();
       if (missing.length && !readySettled) return;
@@ -2090,6 +2094,10 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       // Like exportCtl, it also claims a disposed mount's late capture reply on
       // a worker the host kept, so a stale "error" never reads as a failed build.
       if (captureBuild.handleMessage(data)) return;
+      if (typeof data.jobId === "string" && data.jobId.startsWith("graph-")) {
+        graphPanel?.receive(data);
+        return;
+      }
       switch (data.type) {
         case "ready":
           loop.ready(); // auto-build the default view (keeps the busy spinner up)
@@ -2380,6 +2388,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
           // refreshView FIRST: its all-current branch clears the status line,
           // so writing the failure after it keeps the message on screen.
           refreshView();
+          if (fresh) graphPanel?.failed(data.message);
           ui.setStatus(`failed: ${data.message}`, true);
           onBuild?.({ status: "error", error: data.message });
           if (!readySettled) { readySettled = true; rejectReady(new Error(data.message)); }
@@ -2396,6 +2405,57 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
     const captureBuild = createCaptureBuild({ send: (msg, backend) => service.send(msg, backend) });
     cleanup.defer(() => captureBuild.dispose());
 
+    let graphControls;
+    if (constructionGraph) {
+      const tree = buildTree(desugar(part.parameters));
+      graphPanel = attachGraph(els.viewer, {
+        source: constructionGraph.source,
+        request: constructionGraph.request,
+        parameters: () => params,
+        editor: {
+          design: part.meta?.title, units,
+          keys: (node, byId) => relatedControls(node, byId, tree, params, lastRelevant),
+          mount(root, keys) {
+            const snapshot = () => keys.map(k => params[k]);
+            let last = snapshot();
+            const changed = () => keys.filter((k, i) => !Object.is(last[i], params[k]));
+            const sub = buildControls(root, part.parameters, params, () => {
+              const edits = changed();
+              last = snapshot();
+              panel.syncValues(edits);
+              panelDirty();
+            }, panelCommit, { bare: true, only: new Set(keys), units });
+            sub.refresh({ relevant: lastRelevant });
+            graphControls = {
+              refresh(state) {
+                const edits = changed();
+                last = snapshot();
+                if (edits.length) sub.syncValues(edits);
+                sub.refresh(state);
+              },
+              dispose() { graphControls = null; sub.dispose(); },
+            };
+            return graphControls;
+          },
+        },
+        ready: () => !missingParts().length,
+        list: () => viewSubParts(part, view(), params).map(name => ({
+          name, label: part.parts[name].label ?? name, delivery: deliveredAt.get(name),
+        })),
+        view,
+        beginInspection(surface) {
+          animCtl?.runtime.pause();
+          return viewer.beginInspection(surface);
+        },
+        send(jobId, name, at, target) {
+          const backend = backendPolicy.backendsFor(params)[name] ?? "manifold";
+          const type = target ? "construction-preview" : "construction-graph";
+          service.send({ type, target, jobId, name, view: view(), params: at.params }, backend);
+        },
+      });
+      cleanup.defer(() => graphPanel.dispose());
+    }
+
     const exportCtl = createExportController({
       send: (msg, backend) => service.send(msg, backend),
       currentView: () => view(),
@@ -2408,18 +2468,20 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
     cleanup.defer(() => exportCtl.dispose("viewer disposed"));
 
     let animCtl = null; // assigned below; panel edits must pause active playback
-    const panel = buildControls(els.controls, part.parameters, params, () => {
+    function panelDirty() {
       animCtl?.notifyUserEdit();
       spotPanel?.syncValues();
       onParamChange({ interactive: true });
-    }, (changed) => {
+    }
+    function panelCommit(changed) {
       // A release at a cage pose the drag check refused goes back to the last valid one
       // first, so the commit and the build below both carry valid values.
       revertHeldCagePose();
       // A release ends a pose drag: the exact build goes out now, not after the pause.
       if (skin.isDragging()) { skin.endDrag(); loop.flush(); }
       commitParams(changed);
-    },
+    }
+    const panel = buildControls(els.controls, part.parameters, params, panelDirty, panelCommit,
       // What the part is actually using for each asset key, so a control opens
       // showing the bundled default instead of an empty tile. Rebuilt per panel
       // build, because the declaration is a function of the current params.
@@ -2440,6 +2502,8 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       lastRelevant = relevant;
       panel.refresh({ relevant, derived });
       spotPanel?.refresh({ relevant, derived });
+      graphControls?.refresh({ relevant, derived });
+      graphPanel?.refresh();
       if (poseMode) syncPoseVisible(relevant);
     };
     updateRelevance(); // initial view
@@ -2469,6 +2533,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
         for (const name of posed) pendingPosed.add(name);
         dbg?.update({ posed: pendingPosed.size }); // partial: merges over the last build's numbers
       }
+      if (graphPanel && missingParts().length) graphPanel.changing();
       noteGroundChange({ animated });
       refreshView();    // keep showing the now-stale mesh (no flicker); disable export
       updateRelevance();

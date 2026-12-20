@@ -31,7 +31,10 @@ import { screwCrossSection, screwStepsPerTurn } from "./screw-profile.js";
 import { smoothLoftRings } from "./loft-smooth.js";
 import { DOMAINS } from "../domains/registry.js";
 
+import { runFeature } from "./feature.js";
+
 export function finishKernel(k) {
+  k.feature = (options, build) => runFeature(options, build);
   // Runs a composition that tessellates curves itself without its facets being reported
   // as the author's sampled arcs (profile-warnings.js). The lint probe's kernel has no
   // warner, so there it just runs fn.
