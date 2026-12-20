@@ -49,8 +49,12 @@ export declare function gooRandom(seed: number): () => number;
 
 /**
  * A `tube` from `a` to `b` on a quadratic curve that sags down by `sag · |b − a|` at its
- * control point; its radius flares to `ends` (one number or `[atA, atB]`, default 3.8)
- * and necks to `waist` (default 1.6). `steps` (default 6) segments.
+ * control point, `steps` (default 24) segments. Its radius is a catenoid, the shape of a
+ * liquid film: `waist · cosh((t − t0) / λ)` along the tube, flaring to `ends` (one number
+ * or `[atA, atB]`, default 8) and necked to `waist` (default 3). The neck t0 is 0.38 of the
+ * length from the higher end, or half way when the ends are level within 0.5 mm. On a
+ * strand shorter than 70 mm the end radii are scaled by length / 70, never under `waist`;
+ * an end no wider than `waist` keeps that side at `waist`.
  */
 export declare function gooStrand(a: GooPoint, b: GooPoint, options?: { ends?: number | [number, number]; waist?: number; sag?: number; steps?: number }): ImplicitNode;
 
@@ -85,8 +89,9 @@ export declare function gooPuddle(points: GooPoint[], options?: { spread?: numbe
 
 /**
  * Goo on `target`'s surface near `points`: the target grown by `thickness` (default 10),
- * kept only inside a `sphere` at each point and 2–3 `tube` tongues that creep uphill along
- * the surface, `creep` mm (default 20) at most. `distance` is `implicitDistance(target)`.
+ * kept only inside a `sphere` at each point and 2–3 `tube` tongues that creep along the
+ * surface, `creep` mm (default 20) at most. A tongue leaves within ±1 rad of uphill, and
+ * each step may turn it further as the surface curves. `distance` is `implicitDistance(target)`.
  * `target` must not use a `frame`. The result shares the caller's `target` object, not a copy.
  */
 export declare function gooSkin(
@@ -99,8 +104,12 @@ export declare function gooSkin(
 /**
  * The branching web from `top` anchors down to `bottom` points on the ground: pairs of
  * nearest top anchors meet at a junction part-way down, and each runs on through it to the
- * ground as one tube, tangent to the other there; `gooSheet`s fill some of the triangles.
- * A top anchor in no pair gets one direct strand. Every strand starts at its higher end;
+ * ground as one tube, tangent to the other there. Each such tube takes gooStrand's taper
+ * along its whole length, anchor to foot, so it neither swells nor pinches at the
+ * junction. With only one bottom point, the second anchor's strand stops at the junction
+ * and keeps `waist` on its lower side. `gooSheet`s fill some of the triangles. A top
+ * anchor in no pair gets one direct strand. A strand's foot is 1.1 × as wide as its top.
+ * Defaults: `ends` 8, `waist` 3. Every strand starts at its higher end;
  * `junctions` are in pair order.
  */
 export declare function gooWeb(top: GooPoint[], bottom: GooPoint[], options?: {

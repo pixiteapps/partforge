@@ -89,12 +89,19 @@ describe("gooWeb", () => {
       expect(ends[0]).not.toBe(ends[1]);
       const tangents = through.map((s) => {
         const i = s.points.findIndex((q) => q.join() === j.join());
-        expect(i).toBe(6);                          // six steps down to it, six on to the ground
-        expect(s.r[i]).toBe(1.28);                  // 0.8 of the waist: no bead in the fork
+        expect(i).toBe(8);                          // eight steps down to it, eight on to the ground
+        expect(s.points.length).toBe(17);
         const before = unitOf(s.points[i - 1], s.points[i]), after = unitOf(s.points[i], s.points[i + 1]);
         expect(dot(before, after)).toBeGreaterThan(0.95);   // no kink at the junction
         return after;
       });
+      // One taper along the whole tube: the radius falls to a single neck and rises from
+      // it, so there is no swelling or pinch at the junction.
+      for (const s of through) {
+        const n = s.r.indexOf(Math.min(...s.r));
+        for (let i = 1; i <= n; i++) expect(s.r[i]).toBeLessThanOrEqual(s.r[i - 1]);
+        for (let i = n + 1; i < s.r.length; i++) expect(s.r[i]).toBeGreaterThanOrEqual(s.r[i - 1]);
+      }
       // The two strands leave the junction side by side.
       expect(dot(tangents[0], tangents[1])).toBeGreaterThan(0.95);
     }

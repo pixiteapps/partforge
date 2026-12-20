@@ -24,23 +24,67 @@ describe("gooRandom", () => {
 });
 
 describe("gooStrand", () => {
+  // The catenoid law, as the JSDoc states it: r = waist · cosh((t − t0) / λ), λ set on each
+  // side of the neck t0 so that r meets that end's radius.
+  const law = (t, t0, ra, rb, w) => {
+    const [end, half] = t < t0 ? [ra, t0] : [rb, 1 - t0];
+    return end <= w ? w : w * Math.cosh((t - t0) / (half / Math.acosh(end / w)));
+  };
+  // A straight strand (sag 0) with evenly spaced points, so t is the point's index / steps.
+  const straight = (a, b, opts) => gooStrand(a, b, { sag: 0, ...opts });
+
   it("end radii, waist, and end points", () => {
-    const s = gooStrand([0, 0, 50], [10, 0, 0], { ends: [4, 6], waist: 1.5 });
+    const s = gooStrand([0, 0, 100], [10, 0, 0], { ends: [4, 6], waist: 1.5 });
     expect(s.kind).toBe("tube");
-    expect(s.points.length).toBe(7);
-    expect(s.r.length).toBe(7);
-    expect(s.points[0]).toEqual([0, 0, 50]);
+    expect(s.points.length).toBe(25);   // 24 steps by default
+    expect(s.r.length).toBe(25);
+    expect(s.points[0]).toEqual([0, 0, 100]);
     expect(s.points.at(-1)).toEqual([10, 0, 0]);
-    expect(s.r[0]).toBeCloseTo(4);
-    expect(s.r.at(-1)).toBeCloseTo(6);
-    expect(Math.min(...s.r)).toBeGreaterThanOrEqual(1.5);
+    expect(s.r[0]).toBe(4);
+    expect(s.r.at(-1)).toBe(6);
+    expect(Math.min(...s.r)).toBe(1.5);
+  });
+  it("defaults: ends 8, waist 3", () => {
+    const s = gooStrand([0, 0, 100], [0, 0, 0]);
+    expect(s.r[0]).toBe(8); expect(s.r.at(-1)).toBe(8);
+    expect(Math.min(...s.r)).toBe(3);
+  });
+  it("follows the catenoid, necked 0.38 of the way from the higher end", () => {
+    const s = straight([0, 0, 100], [0, 0, 0], { ends: [8, 6], waist: 3, steps: 50 });
+    s.r.forEach((r, i) => expect(r).toBeCloseTo(law(i / 50, 0.38, 8, 6, 3), 2));
+    expect(s.r[19]).toBe(3);   // the neck, 0.38 · 50 along
+    // Thinnest at the neck and widening toward each end. Next to the neck the rounding to
+    // 1e-2 mm can tie two neighbours; further out every step widens: no flat middle.
+    for (let i = 1; i <= 19; i++) expect(s.r[i]).toBeLessThanOrEqual(s.r[i - 1]);
+    for (let i = 20; i <= 50; i++) expect(s.r[i]).toBeGreaterThanOrEqual(s.r[i - 1]);
+    for (let i = 1; i <= 16; i++) expect(s.r[i]).toBeLessThan(s.r[i - 1]);
+    for (let i = 23; i <= 50; i++) expect(s.r[i]).toBeGreaterThan(s.r[i - 1]);
+  });
+  it("starting at the lower end puts the neck 0.62 of the way along; level ends, half way", () => {
+    const up = straight([0, 0, 0], [0, 0, 100], { steps: 50 });
+    up.r.forEach((r, i) => expect(r).toBeCloseTo(law(i / 50, 0.62, 8, 8, 3), 2));
+    expect(up.r[31]).toBe(3);
+    const level = straight([0, 0, 10], [100, 0, 10.4], { steps: 50 });   // within 0.5 mm
+    level.r.forEach((r, i) => expect(r).toBeCloseTo(law(i / 50, 0.5, 8, 8, 3), 2));
+  });
+  it("an end no wider than the waist keeps that side at the waist", () => {
+    const s = straight([0, 0, 100], [0, 0, 0], { ends: [2, 8], waist: 3, steps: 50 });
+    for (let i = 0; i <= 19; i++) expect(s.r[i]).toBe(3);
+    expect(s.r.at(-1)).toBe(8);
+    const thin = straight([0, 0, 100], [0, 0, 0], { ends: 3, waist: 3 });
+    expect(new Set(thin.r)).toEqual(new Set([3]));
+  });
+  it("scales the ends down on a strand shorter than 70 mm, never under the waist", () => {
+    expect(straight([0, 0, 35], [0, 0, 0], { ends: 8, waist: 3 }).r[0]).toBe(4);      // 8 · 35/70
+    expect(straight([0, 0, 70], [0, 0, 0], { ends: 8, waist: 3 }).r[0]).toBe(8);
+    const short = straight([0, 0, 10], [0, 0, 0], { ends: 8, waist: 3 });
+    expect(new Set(short.r)).toEqual(new Set([3]));                                    // 8 · 10/70 < 3
   });
   it("sags below the straight line, by sag · length at the control point", () => {
     const s = gooStrand([0, 0, 10], [20, 0, 10], { sag: 0.1, steps: 2 });
     // The curve's midpoint is halfway between the chord's midpoint and the control point.
     expect(s.points[1]).toEqual([10, 0, 9]);
-    expect(s.r[0]).toBe(3.8); expect(s.r[2]).toBe(3.8);
-    expect(s.r[1]).toBeCloseTo(1.6 + 2.2 / 16 * 2, 1);   // waist + both ends' flare at t = 0.5
+    expect(s.r[0]).toBe(s.r[2]);   // level ends: the neck is half way
   });
   it("rounds coordinates to 1e-3 mm and radii to 1e-2 mm", () => {
     const s = gooStrand([0.1234567, 0, 0], [3.3333333, 1, 2], { steps: 3, waist: 1.23456 });
