@@ -90,3 +90,10 @@ Ten branches add about 0.7–0.9 s, from the extra tubes and films in the crisp 
 same build inside the full test suite, with other files running beside it, takes about
 4.9 s; `test/slime-stand.test.js` holds it to its budget there. So "well under 4 s" above
 is true of the test tree, and only just of the stand.
+
+### Droop and smooth tubes (2026-12-20)
+
+Droop (default 0.15) does not move the stand's preview time: 3.5 / 3.4 s (default seed /
+seed 7), as before. Smooth tubes (`smooth: true` on every strand lobe and branch) were
+measured and left off: 32.0 / 26.8 s, about nine times slower, with no difference visible
+at 1100 px.

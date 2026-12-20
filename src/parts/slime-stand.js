@@ -25,7 +25,8 @@
 //   (`minR`).
 // - Branches (gooWeb's `branches`) are thin strands that peel off one strand and run into a
 //   neighbour lower down, with a film in each crotch. Any that come within 4 mm of the pad
-//   are dropped; the rest are oval sections joined with their films in `crisp`.
+//   are dropped; the rest are oval sections joined with their films in `crisp`. Droop
+//   (gooWeb's `droop`) lets about two thirds of them sag between their strands.
 // - `buildSlime` cuts the seat (the pad grown by the clearance) and everything below the
 //   desk away with mesh booleans, after the goo is meshed: both cuts are hard and exact.
 import { implicitDistance } from "partforge/geometry";
@@ -135,7 +136,7 @@ export function layout(p) {
   }
   const web = gooWeb(top, bottom, {
     seed: p.seed, density: p.web, membranes: p.membranes, ends: p.ends, waist: p.waist, sheet: p.membrane / 2,
-    neck: p.neck, curl: p.curl, branches: p.branches,
+    neck: p.neck, curl: p.curl, branches: p.branches, droop: p.droop,
   });
   const puddle = gooPuddle(bottom, { spread: p.puddle, seed: p.seed + 1 });
   const strandPoints = web.strands.flatMap((s) => s.points);
@@ -256,7 +257,9 @@ export default {
   parameters: [
     { id: "slime", title: "Slime", controls: [
       { key: "seed", label: "Seed", min: 1, max: 999, step: 1, description: "A different seed lays the strands, drips and puddle out differently." },
-      { key: "gooeyness", label: "Gooeyness", min: 2, max: 12, step: 0.5, description: "How far the goo melts together where strands, drips and puddle meet." },
+      // Not below 3: at 2 and 2.5 the damped blend left small bubbles of air inside the goo
+      // where a branch, a fork's films and a strand meet (seeds 2, 4, 5, 8 and 12).
+      { key: "gooeyness", label: "Gooeyness", min: 3, max: 12, step: 0.5, description: "How far the goo melts together where strands, drips and puddle meet." },
       { key: "waist", label: "Strand radius", unit: "mm", min: 1.5, max: 5, step: 0.1, description: "The radius of a strand at its thinnest point (see Neck position). A strand set to 3 is about 6 mm across there." },
       { key: "ends", label: "End radius", unit: "mm", min: 4, max: 12, step: 0.1, description: "The radius of a strand where it meets the controller or the puddle." },
       { key: "flat", label: "Flatness", min: 0, max: 1, step: 0.05, description: "How far strands flatten from round into ribbons and ridged bands. 0 gives round strands. Thin strands flatten less." },
@@ -270,6 +273,7 @@ export default {
       { key: "web", label: "Webs", min: 0, max: 1, step: 0.05, description: "How often two strands meet and fork part way down." },
       { key: "membranes", label: "Membranes", min: 0, max: 1, step: 0.05, description: "How often a thin sheet of goo stretches across a fork." },
       { key: "branches", label: "Branches", min: 0, max: 16, step: 1, description: "The most thin strands that peel off one strand and run into a neighbour lower down. Crowded strands get fewer." },
+      { key: "droop", label: "Droop", min: 0, max: 0.3, step: 0.02, description: "How far some branches sag between their strands, as goo hanging under its own weight. About a third hang straight." },
     ] },
     { id: "fit", title: "Fit", controls: [
       { key: "contact", label: "Contact thickness", unit: "mm", min: 2, max: 6, step: 0.5, description: "How thick the sheet of goo is where it sticks to the controller." },
@@ -278,7 +282,7 @@ export default {
     ] },
   ],
   defaults: {
-    seed: 12, gooeyness: 6, waist: 3, ends: 8, flat: 1, neck: 0.38, curl: 0.35, web: 0.75, membranes: 0.8, branches: 10, puddle: 1.2, drips: 4, balls: 2,
+    seed: 12, gooeyness: 6, waist: 3, ends: 8, flat: 1, neck: 0.38, curl: 0.35, web: 0.75, membranes: 0.8, branches: 10, droop: 0.15, puddle: 1.2, drips: 4, balls: 2,
     contact: 3, clearance: 0.4, membrane: 3.2,
   },
   parts: {
