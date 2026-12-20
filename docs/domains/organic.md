@@ -930,12 +930,12 @@ only randomness is a `seed`. They round every point to 0.001 mm and every radius
 | helper | returns |
 | --- | --- |
 | `gooRandom(seed)` | A seeded generator of numbers in [0, 1) (xorshift32). |
-| `gooStrand(a, b, { ends, waist, sag, steps })` | One `tube` from `a` to `b` that is wide at its ends and necks between them. |
+| `gooStrand(a, b, { ends, waist, sag, steps, neck })` | One `tube` from `a` to `b` that is wide at its ends and necks between them. |
 | `gooSheet(a, b, c, { r, hole })` | A `triangle` sheet, or a `subtract` of a `triangle` and a capsule when `hole` is set. |
 | `gooDrip(at, { length, r, tip, bulb })` | Two nodes: a tapered `capsule` that hangs from `at`, and a `sphere` bulb at its foot. |
 | `gooPuddle(points, { spread, height, seed })` | An array of nodes: flat lobes on the ground, fingers and runners. |
 | `gooSkin(target, distance, points, { thickness, creep, seed })` | An `intersect`: `target` grown by `thickness`, kept only in patches and tongues near `points`. |
-| `gooWeb(top, bottom, { seed, density, membranes, ends, waist, sag, sheet })` | `{ strands, sheets, junctions }`: strands from the `top` anchors to the ground that fork and join, and sheets in some forks. |
+| `gooWeb(top, bottom, { seed, density, membranes, ends, waist, sag, sheet, neck, curl })` | `{ strands, sheets, junctions }`: strands from the `top` anchors to the ground that fork and join, and sheets in some forks. |
 | `goo({ melt, crisp, k, fillet })` | The composition: `melt` in one `damped` union of width `k` (default 6), `crisp` joined to it with width `fillet` (default 2). |
 | `onSurface(distance, point, offset)` | `{ point, normal }`: `point` moved onto a surface, `offset` mm outside it, and the unit normal there. |
 
@@ -949,8 +949,9 @@ film stretched between two rings:
 - `r = waist · cosh((t − t0) / λ)`, where `t` is the fraction of the length along the
   curve from `a`. The radius is `waist` at the neck `t0` and grows smoothly to each end.
   `λ` is fitted separately on each side of the neck, so that `r` meets each end's radius.
-- The neck sits 0.38 of the length from the higher end (goo drains down). When the two
-  ends are within 0.5 mm of the same height, it sits half way.
+- The neck sits `neck` of the length from the higher end (goo drains down). `neck` runs
+  from 0.1 to 0.9; the default is 0.38. When the two ends are within 0.5 mm of the same
+  height, the neck sits half way, or, if you pass `neck`, `neck` of the length from `a`.
 - `ends` is one number (default 8) or `[atA, atB]`. An end no wider than `waist` keeps
   that side of the neck at `waist`.
 - On a strand shorter than 70 mm, the end radii are scaled by length / 70 (never below
@@ -961,14 +962,15 @@ film stretched between two rings:
 gooStrand([0, 0, 80], [0, 0, 0], { ends: 8, waist: 3, sag: 0, steps: 10 }).r;   // [8, 5.46, 3.95, 3.18, 3, 3.15, 3.52, 4.14, 5.04, 6.3, 8]
 gooStrand([0, 0, 80], [0, 0, 0], { ends: [8, 5], waist: 3, sag: 0, steps: 10 }).r;   // [8, 5.46, 3.95, 3.18, 3, 3.07, 3.23, 3.5, 3.87, 4.37, 5]
 gooStrand([0, 0, 35], [0, 0, 0], { ends: 8, waist: 3, sag: 0, steps: 4 }).r;   // [4, 3.11, 3.04, 3.34, 4]
+gooStrand([0, 0, 80], [0, 0, 0], { ends: 8, waist: 3, sag: 0, steps: 10, neck: 0.7 }).r;   // [8, 6.47, 5.29, 4.41, 3.77, 3.33, 3.08, 3, 3.46, 4.97, 8]
 gooStrand([-40, 0, 30], [40, 0, 30], { ends: 8, waist: 3, steps: 4 });
 // { kind: "tube", points: [[-40, 0, 30], [-20, 0, 27.6], [0, 0, 26.8], [20, 0, 27.6], [40, 0, 30]], r: [8, 4.05, 3, 4.05, 8] }
 ```
 
-You control the end radii (`ends`), the neck radius (`waist`), the sag (`sag`) and the
-number of segments (`steps`). The law, the neck position and the short-strand rule are
-fixed. For a different profile or neck position, write a `tube` node yourself with your
-own points and one radius per point:
+You control the end radii (`ends`), the neck radius (`waist`), where the neck sits
+(`neck`), the sag (`sag`) and the number of segments (`steps`). The catenoid law and the
+short-strand rule are fixed. For a different profile, or a curve other than one quadratic
+sag, write a `tube` node yourself with your own points and one radius per point:
 
 ```js
 const myStrand = { kind: "tube", points: [[0, 0, 60], [0, 0, 45], [0, 0, 20], [0, 0, 0]], r: [7, 3, 2.5, 9] };
@@ -1040,6 +1042,12 @@ junction part way down and fork again below it:
 - With probability `membranes` (default 0.8) a `gooSheet` of half thickness `sheet`
   (default 1.2) fills the triangle of the two anchors and the junction, and with half that
   probability another fills the two feet and the junction.
+- `curl` (0 to 0.6, default 0.35) is how hard the two strands bend into the fork. At 0
+  each strand runs straight from its anchor to the junction and straight on to its foot,
+  and the two meet at an angle, in a sharp V. At 0.6 they sweep into one shared direction
+  well above the junction and out of it well below, a long smooth fork. Above about 0.65
+  some layouts make a strand dip below the ground or rise again, so the range stops at 0.6.
+- `neck` is passed to every strand and tube, as `gooStrand`'s `neck`.
 - A top anchor in no kept pair gets one `gooStrand` to its nearest bottom point.
 - Each end radius is its own random draw from `ends` (× 0.85 to 1.25), and a foot's draw
   is then × 1.1. The top's and the foot's draws are separate, so a foot can be narrower
@@ -1127,6 +1135,8 @@ ellipse, all from `gooRandom(seed)`. Read it beside this section:
 - `slimeSpec` puts the strands, the contact, the puddle and the drips in `goo`'s `melt`,
   and the webs and blobs in `crisp`, with `k` from the Gooeyness control (2 to 12,
   default 6).
+- Its Neck position and Curl controls pass `neck` (0.1 to 0.9) and `curl` (0 to 0.6) to
+  `gooWeb`.
 - `buildSlime(k, p)` cuts the seat (the pad grown by the clearance) and everything below
   the desk with mesh booleans, after the goo is meshed. Hard cuts in the tree left flecks
   smaller than a cell at the print grid, where the contact meets the pad at a shallow angle.

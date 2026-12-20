@@ -178,7 +178,8 @@ not need to switch a rule off.
 ### 4. Goo helpers
 
 Updated 2026-12-19 to match the built helpers and part: the strand radius law, the
-`gooSheet` hole and the cut rule below.
+`gooSheet` hole and the cut rule below, and the `neck` and `curl` options the owner asked
+for.
 
 Exported from `partforge/organic`. Each is a pure function that returns plain node
 data (or frames plus nodes), so a part can mix them with hand-written nodes. Points
@@ -187,12 +188,12 @@ may adjust shapes, not the count.
 
 | Helper | Returns |
 | --- | --- |
-| `gooStrand(a, b, { ends, waist, sag })` | A `tube` from `a` to `b` whose radius is a catenoid, `waist · cosh((t − t0) / λ)` over the length, λ fitted on each side of the neck so it meets the end radii. The neck sits 0.38 of the length from the higher end, half way when the ends are level; on a strand shorter than 70 mm the end radii shrink in proportion to its length. |
+| `gooStrand(a, b, { ends, waist, sag })` | A `tube` from `a` to `b` whose radius is a catenoid, `waist · cosh((t − t0) / λ)` over the length, λ fitted on each side of the neck so it meets the end radii. The neck sits 0.38 of the length from the higher end, half way when the ends are level; on a strand shorter than 70 mm the end radii shrink in proportion to its length. A `neck` option (0.1 to 0.9, default 0.38) moves the neck. |
 | `gooSheet(a, b, c, { r, hole })` | A `triangle`, with an oval hole when `hole` is set: a capsule on the incentre of radius `hole · 0.55 · inradius`, which never breaks an edge. |
 | `gooPuddle(points, { spread, seed })` | Flat lobes round each ground point, plus fingers. |
 | `gooDrip(at, { length, r })` | A hanging taper with a bulb. |
 | `gooSkin(target, distance, points, { thickness, creep, seed })` | Goo on the surface of `target` (any node) near each point, with tongues that creep along it. `distance` is that node's distance function. |
-| `gooWeb(top, bottom, { seed, density, membranes })` | The branching web: pairs of top anchors meet at a junction part-way down, legs run on to the ground, membranes fill some of the triangles. Built from the helpers above. |
+| `gooWeb(top, bottom, { seed, density, membranes, neck, curl })` | The branching web: pairs of top anchors meet at a junction part-way down, legs run on to the ground, membranes fill some of the triangles. Built from the helpers above. `neck` goes to every strand; `curl` (0 to 0.6, default 0.35) is how hard strands bend into a fork, from a sharp V at 0 to a long smooth fork at 0.6. |
 | `goo({ melt, crisp, k, fillet })` | The composition: `melt` nodes in one `damped` union of width `k`; `crisp` nodes (sheets, balls) joined to it with the narrow width `fillet`. |
 | `onSurface(distance, point, offset)` | The point moved onto the surface whose distance function is `distance`, `offset` mm outside it, and the surface normal there. |
 
@@ -231,8 +232,8 @@ parts, in the smoke-check list. Pinned to `meta.backend: "manifold"`.
 - Two sub-parts: the slime, and a stand-in gamepad (not exportable) shown in a second
   view.
 - Controls, 12 or fewer per section: seed, gooeyness (`k`), strand waist and ends,
-  web density, membranes, puddle spread, drips, balls, contact thickness, clearance,
-  membrane thickness.
+  neck position, curl, web density, membranes, puddle spread, drips, balls, contact
+  thickness, clearance, membrane thickness.
 - The seat (the gamepad grown by the clearance) and everything below the desk are cut
   with mesh booleans after the goo is meshed (`buildSlime`), not as halfspaces in the
   tree.

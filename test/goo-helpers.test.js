@@ -93,6 +93,74 @@ describe("gooStrand", () => {
   });
 });
 
+describe("gooStrand: neck", () => {
+  // Arc-length fractions of a tube's points, and where its radius is least (the fractions
+  // of every point at the minimum, since radii are rounded to 0.01).
+  const fractions = (pts) => {
+    const at = [0];
+    for (let i = 1; i < pts.length; i++) at.push(at[i - 1] + Math.hypot(...pts[i].map((v, d) => v - pts[i - 1][d])));
+    return at.map((v) => v / at.at(-1));
+  };
+  const neckSpan = (s) => {
+    const f = fractions(s.points), m = Math.min(...s.r);
+    const at = f.filter((_, i) => s.r[i] === m);
+    return [Math.min(...at), Math.max(...at)];
+  };
+  const steps = 64, tol = 1 / steps;
+  // Falling: a high, b low. 120 mm long, so the ends are not scaled.
+  const hi = [0, 0, 100], lo = [60, 10, 0];
+
+  it("the default is the old output, exactly", () => {
+    expect(gooStrand([0, 0, 80], [0, 0, 0], { sag: 0, steps: 10 }).r).toEqual([8, 5.46, 3.95, 3.18, 3, 3.15, 3.52, 4.14, 5.04, 6.3, 8]);
+    expect(gooStrand([0, 0, 35], [0, 0, 0], { sag: 0, steps: 4 }).r).toEqual([4, 3.11, 3.04, 3.34, 4]);
+    expect(gooStrand([-40, 0, 30], [40, 0, 30], { steps: 4 }).r).toEqual([8, 4.05, 3, 4.05, 8]);
+    for (const [a, b] of [[hi, lo], [lo, hi]]) {
+      expect(gooStrand(a, b)).toEqual(gooStrand(a, b, { neck: 0.38 }));
+    }
+  });
+
+  it("puts the thinnest point at neck of the length from the higher end; the ends keep their radii", () => {
+    for (const neck of [0.1, 0.5, 0.9]) {
+      for (const sag of [0, 0.15]) {
+        const s = gooStrand(hi, lo, { neck, steps, sag, ends: [8, 6], waist: 2.5 });
+        const [from, to] = neckSpan(s);
+        expect(neck, `neck ${neck}, sag ${sag}`).toBeGreaterThanOrEqual(from - tol);
+        expect(neck, `neck ${neck}, sag ${sag}`).toBeLessThanOrEqual(to + tol);
+        expect(Math.min(...s.r)).toBe(2.5);
+        expect([s.r[0], s.r.at(-1)]).toEqual([8, 6]);
+        valid(s);
+      }
+    }
+  });
+
+  it("a rising strand measures the neck from b, its higher end", () => {
+    const s = gooStrand(lo, hi, { neck: 0.2, steps, sag: 0 });
+    const [from, to] = neckSpan(s);
+    expect(0.8).toBeGreaterThanOrEqual(from - tol);
+    expect(0.8).toBeLessThanOrEqual(to + tol);
+  });
+
+  it("a level strand: half way without neck, neck of the length from a with it", () => {
+    const a = [-60, 0, 30], b = [60, 0, 30.4];
+    const [f0, t0] = neckSpan(gooStrand(a, b, { steps, sag: 0 }));
+    expect(0.5).toBeGreaterThanOrEqual(f0 - tol);
+    expect(0.5).toBeLessThanOrEqual(t0 + tol);
+    const [f1, t1] = neckSpan(gooStrand(a, b, { steps, sag: 0, neck: 0.2 }));
+    expect(0.2).toBeGreaterThanOrEqual(f1 - tol);
+    expect(0.2).toBeLessThanOrEqual(t1 + tol);
+    // Measured from a, not from the (barely) higher b.
+    expect(t1).toBeLessThan(0.5);
+  });
+
+  it("refuses a neck outside 0.1 to 0.9, or not a number", () => {
+    for (const neck of [0.09, 0.95, 0, 1, -0.5, NaN, Infinity, "0.5", null]) {
+      expect(() => gooStrand(hi, lo, { neck }), String(neck)).toThrow("gooStrand: neck must be a number from 0.1 to 0.9");
+    }
+    expect(() => gooStrand(hi, lo, { neck: 0.1 })).not.toThrow();
+    expect(() => gooStrand(hi, lo, { neck: 0.9 })).not.toThrow();
+  });
+});
+
 describe("gooSheet, gooDrip, goo: structure", () => {
   it("gooSheet without a hole is a triangle", () => {
     expect(gooSheet([0, 0, 0], [10, 0, 0], [0, 10, 0])).toEqual({ kind: "triangle", a: [0, 0, 0], b: [10, 0, 0], c: [0, 10, 0], r: 1.2 });

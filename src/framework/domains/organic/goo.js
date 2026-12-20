@@ -38,21 +38,30 @@ export function gooRandom(seed) {
 // the end's radius at t = 0 and t = 1. It is thinnest at t0 and widens smoothly to each
 // end, with no flat middle. An end no wider than `waist` keeps that side at `waist`.
 // The neck sits NECK of the way along from the higher end (goo drains downward), or half
-// way when the ends are within LEVEL_MM of the same height.
+// way when the ends are within LEVEL_MM of the same height. A caller's `neck` replaces
+// NECK; on a level strand a passed `neck` is measured from the first point.
 const NECK = 0.38, LEVEL_MM = 0.5;
+const NECK_MIN = 0.1, NECK_MAX = 0.9;
+// `neck` is optional: undefined keeps the default rule; anything else must be in range.
+const neckOf = (helper, v) => {
+  if (v === undefined) return undefined;
+  if (!isNum(v) || v < NECK_MIN || v > NECK_MAX) fail(helper, `neck must be a number from ${NECK_MIN} to ${NECK_MAX}`);
+  return v;
+};
 // A strand shorter than FULL_LENGTH has its end radii scaled by length / FULL_LENGTH (never
 // under `waist`), so a short strand does not turn into a cone.
 const FULL_LENGTH = 70;
 
 // The radii for a tube through `points` that flares to [ra, rb] at its ends and necks to
-// `waist`, by the law above, along the tube's length.
-function strandRadii(points, [ra, rb], waist) {
+// `waist`, by the law above, along the tube's length. `neck` (optional) moves the neck.
+function strandRadii(points, [ra, rb], waist, neck) {
   const at = [0];
   for (let i = 1; i < points.length; i++) at.push(at[i - 1] + len(sub(points[i], points[i - 1])));
   const L = at.at(-1), scale = Math.min(1, L / FULL_LENGTH);
   const ea = Math.max(waist, ra * scale), eb = Math.max(waist, rb * scale);
   const dz = points[0][2] - points.at(-1)[2];
-  const t0 = Math.abs(dz) <= LEVEL_MM ? 0.5 : dz > 0 ? NECK : 1 - NECK;
+  const level = Math.abs(dz) <= LEVEL_MM, n = neck ?? NECK;
+  const t0 = level ? (neck === undefined ? 0.5 : neck) : dz > 0 ? n : 1 - n;
   return at.map((s) => {
     const t = L > 0 ? s / L : 0;
     const [end, half] = t < t0 ? [ea, t0] : [eb, 1 - t0];
@@ -66,12 +75,13 @@ function strandRadii(points, [ra, rb], waist) {
  * point is the chord's midpoint moved down by `sag · |b − a|`. Its radius flares to
  * `ends` (one number, or `[atA, atB]`) and necks to `waist` as a catenoid, the shape of a
  * liquid film: `r = waist · cosh((t − t0) / λ)` along the tube, λ set on each side so r
- * meets each end's radius. The neck t0 is 0.38 of the length from the higher end, or half
- * way when the ends are level (within 0.5 mm). On a strand shorter than 70 mm the end radii
- * are scaled by length / 70, never under `waist`; an end no wider than `waist` keeps that
- * side at `waist`.
+ * meets each end's radius. The neck t0 is `neck` (0.1 to 0.9, default 0.38) of the length
+ * from the higher end. When the ends are level (within 0.5 mm) the neck is half way, or,
+ * if `neck` is passed, `neck` of the length from `a`. On a strand shorter than 70 mm the
+ * end radii are scaled by length / 70, never under `waist`; an end no wider than `waist`
+ * keeps that side at `waist`.
  */
-export function gooStrand(a, b, { ends = 8, waist = 3, sag = 0.08, steps = 24 } = {}) {
+export function gooStrand(a, b, { ends = 8, waist = 3, sag = 0.08, steps = 24, neck } = {}) {
   const H = "gooStrand";
   vec3(H, "a", a); vec3(H, "b", b);
   const pair = Array.isArray(ends) ? ends : [ends, ends];
@@ -79,17 +89,18 @@ export function gooStrand(a, b, { ends = 8, waist = 3, sag = 0.08, steps = 24 } 
   pos(H, "waist", waist);
   if (!isNum(sag)) fail(H, "sag must be a finite number");
   if (!Number.isInteger(steps) || steps < 1 || steps > 64) fail(H, "steps must be a whole number from 1 to 64");
+  neckOf(H, neck);
   // Judged on the rounded ends, the ones the tube starts and stops at.
   if (len(sub(pt(b), pt(a))) === 0) fail(H, "a and b are the same point");
   const span = len(sub(b, a));
   const c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2 - sag * span];
-  return curveTube(a, b, c, pair, waist, steps);
+  return curveTube(a, b, c, pair, waist, steps, neck);
 }
 
 // A `tube` on the quadratic curve a → b with control point c, its radii by strandRadii.
-function curveTube(a, b, c, ends, waist, steps) {
+function curveTube(a, b, c, ends, waist, steps, neck) {
   const points = curvePoints(a, b, c, steps);
-  return { kind: "tube", points, r: strandRadii(points, ends, waist) };
+  return { kind: "tube", points, r: strandRadii(points, ends, waist, neck) };
 }
 
 // `steps + 1` points on the quadratic curve a → b with control point c.
@@ -214,7 +225,11 @@ export function onSurface(distance, point, offset = 0) {
 
 // --- layouts: whole goo bodies laid out from a few points -----------------------
 
-const TANGENT = 0.35;
+// `curl`'s default and range: how far, as a fraction of each half's span, a web strand's
+// control point sits along the fork direction T from its junction. Past about 0.65 some
+// layouts make a strand dip below the ground or rise again on its way down (sampled over
+// the slime stand's seeds 1–300 and the layout tests), so the range stops at 0.6.
+const TANGENT = 0.35, CURL_MIN = 0, CURL_MAX = 0.6;
 // Segments in each half (anchor to junction, junction to foot) of a web's through-tube:
 // enough that the catenoid's quick widening near the ends shows no facets.
 const WEB_STEPS = 8;
@@ -375,10 +390,15 @@ export function gooSkin(target, distance, points, { thickness = 10, creep = 20, 
  * the bottom point on their side (at z = 0) as one `tube`; with one bottom point, b's
  * strand stops at the junction. Each end radius is its own draw from `ends` (× 0.85–1.25),
  * and a foot's draw is then × 1.1; the top's and the foot's draws are separate, so a foot
- * can be narrower than its top. Every curve meets the junction
+ * can be narrower than its top. With `curl` above 0, every curve meets the junction
  * tangent to one direction (the pair's midpoint toward its bottom points), so the two
  * strands touch side by side there and the fork reads as one strand splitting, not as
- * ends knotted together. Each through-tube takes gooStrand's taper along its whole
+ * ends knotted together. `curl` (0 to 0.6, default 0.35) is how hard the strands bend into
+ * that direction: at 0 each strand runs straight from its anchor to the junction and
+ * straight on to its foot, so the two meet at an angle in a sharp V; at 0.6 they sweep
+ * into the shared direction well above the junction and out of it well below, a long
+ * smooth fork. `neck` (0.1 to 0.9) is passed to every strand and tube, as gooStrand's
+ * `neck`. Each through-tube takes gooStrand's taper along its whole
  * length, anchor to foot (`2 × 8` segments), so it neither swells nor pinches at the
  * junction. A strand that stops at the junction ends there, and necks, at the smaller of
  * its own waist draw and the through-tube's radius at the junction, so it makes no bead
@@ -390,13 +410,15 @@ export function gooSkin(target, distance, points, { thickness = 10, creep = 20, 
  * Returns `{ strands, sheets, junctions }`; `junctions` in pair order.
  */
 export function gooWeb(top, bottom, {
-  seed = 1, density = 0.75, membranes = 0.8, ends = 8, waist = 3, sag = 0.08, sheet = 1.2,
+  seed = 1, density = 0.75, membranes = 0.8, ends = 8, waist = 3, sag = 0.08, sheet = 1.2, neck, curl = TANGENT,
 } = {}) {
   const H = "gooWeb";
   pointList(H, "top", top); pointList(H, "bottom", bottom);
   seedOf(H, seed); unitRange(H, "density", density); unitRange(H, "membranes", membranes);
   pos(H, "ends", ends); pos(H, "waist", waist); pos(H, "sheet", sheet);
   if (!isNum(sag)) fail(H, "sag must be a finite number");
+  neckOf(H, neck);
+  if (!isNum(curl) || curl < CURL_MIN || curl > CURL_MAX) fail(H, `curl must be a number from ${CURL_MIN} to ${CURL_MAX}`);
   const tops = top.map(pt);
   if (tops.some((p) => p[2] <= 0)) fail(H, "top points must be above the ground (z > 0)");
   for (let i = 0; i < tops.length; i++) {
@@ -411,7 +433,7 @@ export function gooWeb(top, bottom, {
   const rand = gooRandom(seed);
   const E = () => ends * (0.85 + rand() * 0.4), W = () => waist * (0.9 + rand() * 0.5);
   const strands = [], sheets = [], junctions = [], used = new Set();
-  const strand = (a, b, ra, rb, w) => strands.push(gooStrand(a, b, { ends: [ra, rb], waist: w, sag }));
+  const strand = (a, b, ra, rb, w) => strands.push(gooStrand(a, b, { ends: [ra, rb], waist: w, sag, neck }));
 
   const pairs = [], seen = new Set();
   tops.forEach((p, i) => {
@@ -443,17 +465,17 @@ export function gooWeb(top, bottom, {
       && len(sub(a, legs[0])) + len(sub(b, legs[1])) > len(sub(a, legs[1])) + len(sub(b, legs[0]));
     let throughAtJ = Infinity;
     const through = (q, ra, w, li) => {
-      // The control point lies on T, 0.35 of the span away, so the curve meets T at J.
-      const up = curvePoints(q, J, J.map((v, d) => v - T[d] * TANGENT * len(sub(J, q))), WEB_STEPS);
+      // The control point lies on T, `curl` of the span away, so the curve meets T at J.
+      const up = curvePoints(q, J, J.map((v, d) => v - T[d] * curl * len(sub(J, q))), WEB_STEPS);
       if (li >= legs.length) {
         const end = Math.min(w, throughAtJ);
-        strands.push({ kind: "tube", points: up, r: strandRadii(up, [ra, end], end) });
+        strands.push({ kind: "tube", points: up, r: strandRadii(up, [ra, end], end, neck) });
         return;
       }
       const foot = legs[li], [rb] = legR[li];
-      const down = curvePoints(J, foot, J.map((v, d) => v + T[d] * TANGENT * len(sub(foot, J))), WEB_STEPS);
+      const down = curvePoints(J, foot, J.map((v, d) => v + T[d] * curl * len(sub(foot, J))), WEB_STEPS);
       const points = [...up, ...down.slice(1)];
-      const r = strandRadii(points, [ra, rb], w);
+      const r = strandRadii(points, [ra, rb], w, neck);
       throughAtJ = r[WEB_STEPS];
       strands.push({ kind: "tube", points, r });
     };

@@ -51,12 +51,13 @@ export declare function gooRandom(seed: number): () => number;
  * A `tube` from `a` to `b` on a quadratic curve that sags down by `sag · |b − a|` at its
  * control point, `steps` (default 24) segments. Its radius is a catenoid, the shape of a
  * liquid film: `waist · cosh((t − t0) / λ)` along the tube, flaring to `ends` (one number
- * or `[atA, atB]`, default 8) and necked to `waist` (default 3). The neck t0 is 0.38 of the
- * length from the higher end, or half way when the ends are level within 0.5 mm. On a
+ * or `[atA, atB]`, default 8) and necked to `waist` (default 3). The neck t0 is `neck`
+ * (0.1 to 0.9, default 0.38) of the length from the higher end. When the ends are level
+ * within 0.5 mm the neck is half way, or `neck` of the length from `a` if `neck` is passed. On a
  * strand shorter than 70 mm the end radii are scaled by length / 70, never under `waist`;
  * an end no wider than `waist` keeps that side at `waist`.
  */
-export declare function gooStrand(a: GooPoint, b: GooPoint, options?: { ends?: number | [number, number]; waist?: number; sag?: number; steps?: number }): ImplicitNode;
+export declare function gooStrand(a: GooPoint, b: GooPoint, options?: { ends?: number | [number, number]; waist?: number; sag?: number; steps?: number; neck?: number }): ImplicitNode;
 
 /**
  * A `triangle` sheet of half thickness `r` (default 1.2); with `0 < hole ≤ 1`, a
@@ -111,9 +112,14 @@ export declare function gooSkin(
  * `gooSheet`s fill some of the triangles. A top anchor in no pair gets one direct strand.
  * Each end radius is its own random draw from `ends`, a foot's then × 1.1; the draws are
  * separate, so a foot can be narrower than its top.
+ * `curl` (0 to 0.6, default 0.35) is how hard strands bend into a fork: 0 runs each
+ * strand straight to the junction and on to its foot, meeting the other in a sharp V;
+ * 0.6 sweeps both into one shared direction well above and below the junction, a long
+ * smooth fork. `neck` (0.1 to 0.9) is gooStrand's `neck`, passed to every strand.
  * Defaults: `ends` 8, `waist` 3. Every strand starts at its higher end;
  * `junctions` are in pair order.
  */
 export declare function gooWeb(top: GooPoint[], bottom: GooPoint[], options?: {
   seed?: number; density?: number; membranes?: number; ends?: number; waist?: number; sag?: number; sheet?: number;
+  neck?: number; curl?: number;
 }): { strands: ImplicitNode[]; sheets: ImplicitNode[]; junctions: GooPoint[] };

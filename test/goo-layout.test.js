@@ -1,6 +1,7 @@
 // The goo layout helpers in partforge/organic: gooWeb (strands, membranes, junctions
 // from anchors down to the ground), gooPuddle (flat lobes and fingers on the ground)
 // and gooSkin (goo on a target's surface, with tongues). Pure data, seeded.
+import { createHash } from "node:crypto";
 import { beforeAll, describe, it, expect } from "vitest";
 import Module from "manifold-3d";
 import * as organic from "../src/framework/domains/organic/index.js";
@@ -142,6 +143,80 @@ describe("gooWeb", () => {
     expect(junctions).toEqual([]);
     expect(strands[0].points[0]).toEqual([3, 4, 50]);
     expect(strands[0].points.at(-1)).toEqual([20, 25, 0]);   // the nearest bottom point, by ground distance
+  });
+});
+
+describe("gooWeb: neck and curl", () => {
+  const unitOf = (u, v) => { const d = v.map((x, i) => x - u[i]), l = Math.hypot(...d); return d.map((x) => x / l); };
+  const dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+  // A strand is sound when no two neighbouring points repeat and it only ever goes down,
+  // turning less than a right angle at each point: it never folds back through itself.
+  const sound = (s) => s.points.every((q, i) => {
+    if (i === 0) return true;
+    const p = s.points[i - 1];
+    if (q.join() === p.join() || q[2] > p[2] || q[2] < 0) return false;
+    return i === 1 || dot(unitOf(s.points[i - 2], p), unitOf(p, q)) > 0;
+  });
+
+  it("the defaults give the old output, exactly", () => {
+    // Hashes of the output before neck and curl existed.
+    const h = (v) => createHash("sha256").update(JSON.stringify(v)).digest("hex").slice(0, 16);
+    const old = { 1: "05c98bbdb3d72d05", 2: "d5eecbd24a648269", 3: "5516732d7d47b689", 12: "69772834e2bd65b2", 40: "25c196a189fb88ff" };
+    for (const [seed, hash] of Object.entries(old)) {
+      const s = Number(seed);
+      const outs = [gooWeb(top, bottom, { seed: s, density: 1 }), gooWeb(top, bottom.slice(0, 1), { seed: s, density: 1 }), gooWeb(top, bottom, { seed: s })];
+      expect(h(outs), `seed ${seed}`).toBe(hash);
+      expect(gooWeb(top, bottom, { seed: s, curl: 0.35 })).toEqual(outs[2]);
+    }
+  });
+
+  it("neck reaches every strand", () => {
+    // density 1: every strand runs through a fork; density 0: every strand is direct.
+    for (const [neck, density] of [[0.1, 1], [0.9, 1], [0.1, 0], [0.9, 0]]) {
+      const { strands } = gooWeb(top, bottom, { seed: 2, density, neck });
+      expect(strands.length).toBe(4);
+      for (const s of strands) {
+        const at = [0];
+        for (let i = 1; i < s.points.length; i++) at.push(at[i - 1] + Math.hypot(...s.points[i].map((v, d) => v - s.points[i - 1][d])));
+        const m = Math.min(...s.r);
+        const f = at.filter((_, i) => s.r[i] === m).map((v) => v / at.at(-1));
+        expect(neck).toBeGreaterThanOrEqual(Math.min(...f) - 1 / 12);
+        expect(neck).toBeLessThanOrEqual(Math.max(...f) + 1 / 12);
+      }
+    }
+    expect(() => gooWeb(top, bottom, { neck: 0.05 })).toThrow("gooWeb: neck must be a number from 0.1 to 0.9");
+  });
+
+  it("both ends of curl give a valid web at every seed", () => {
+    for (const curl of [0, 0.6]) {
+      for (const seed of [1, 2, 3, 5, 8, 12, 21, 26, 40]) {
+        for (const feet of [bottom, bottom.slice(0, 1)]) {
+          const { strands, sheets } = gooWeb(top, feet, { seed, density: 1, membranes: 1, curl });
+          valid([...strands, ...sheets]);
+          for (const s of strands) expect(sound(s), `curl ${curl}, seed ${seed}`).toBe(true);
+        }
+      }
+    }
+    for (const curl of [-0.01, 0.61, NaN, "0.3"]) {
+      expect(() => gooWeb(top, bottom, { curl }), String(curl)).toThrow("gooWeb: curl must be a number from 0 to 0.6");
+    }
+  });
+
+  it("curl 0 meets the junction along each strand's own line; curl 0.6 along one shared direction", () => {
+    // The direction each through-tube arrives at its junction, per curl.
+    const arrivals = (curl) => {
+      const { strands, junctions } = gooWeb(top, bottom, { seed: 2, density: 1, curl });
+      return junctions.map((j) => strands
+        .filter((s) => s.points.some((q) => q.join() === j.join()))
+        .map((s) => { const i = s.points.findIndex((q) => q.join() === j.join()); return unitOf(s.points[i - 1], s.points[i]); }));
+    };
+    const straight = arrivals(0), curled = arrivals(0.6);
+    for (let n = 0; n < straight.length; n++) {
+      // At 0 the two strands meet at an angle; at 0.6 they arrive side by side.
+      expect(dot(...straight[n])).toBeLessThan(0.95);
+      expect(dot(...curled[n])).toBeGreaterThan(0.99);
+      expect(dot(...curled[n])).toBeGreaterThan(dot(...straight[n]));
+    }
   });
 });
 
@@ -334,18 +409,18 @@ describe("geometry", () => {
     k = createManifoldKernel(wasm, { quality: "preview" });
   });
 
-  it("a whole goo body builds as one watertight piece at three seeds", () => {
-    for (const seed of [3, 12, 40]) {
-      const web = gooWeb(top, bottom, { seed });
+  it("a whole goo body builds as one watertight piece at three seeds, at the default curl and both ends", () => {
+    for (const [seed, curl] of [3, 12, 40].flatMap((sd) => [[sd, 0.35], [sd, 0], [sd, 0.6]])) {
+      const web = gooWeb(top, bottom, { seed, curl });
       const body = goo({ melt: [...web.strands, ...gooPuddle(bottom, { seed })], crisp: web.sheets, k: 6 });
       const root = { kind: "intersect", k: 0, children: [body, { kind: "halfspace", normal: [0, 0, -1], offset: 0 }] };
       const s = k.implicit({ preview: 1.2, root });
       const m = s._m;
-      expect(m.status(), `seed ${seed}`).toBe("NoError");
+      expect(m.status(), `seed ${seed}, curl ${curl}`).toBe("NoError");
       const pieces = m.decompose();
       const count = pieces.length;
       for (const p of pieces) p.delete?.();
-      expect(count, `seed ${seed}`).toBe(1);
+      expect(count, `seed ${seed}, curl ${curl}`).toBe(1);
       expect(s.boundingBox().min[2]).toBeGreaterThanOrEqual(-0.05);   // the mesher's tolerance at a cut
     }
   });

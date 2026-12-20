@@ -121,6 +121,7 @@ export function layout(p) {
   }
   const web = gooWeb(top, bottom, {
     seed: p.seed, density: p.web, membranes: p.membranes, ends: p.ends, waist: p.waist, sheet: p.membrane / 2,
+    neck: p.neck, curl: p.curl,
   });
   const puddle = gooPuddle(bottom, { spread: p.puddle, seed: p.seed + 1 });
   const strandPoints = web.strands.flatMap((s) => s.points);
@@ -209,8 +210,10 @@ export default {
     { id: "slime", title: "Slime", controls: [
       { key: "seed", label: "Seed", min: 1, max: 999, step: 1, description: "A different seed lays the strands, drips and puddle out differently." },
       { key: "gooeyness", label: "Gooeyness", min: 2, max: 12, step: 0.5, description: "How far the goo melts together where strands, drips and puddle meet." },
-      { key: "waist", label: "Strand thickness", unit: "mm", min: 1.5, max: 5, step: 0.1, description: "How thick a strand is at its thinnest point, a little above half way down." },
+      { key: "waist", label: "Strand thickness", unit: "mm", min: 1.5, max: 5, step: 0.1, description: "How thick a strand is at its thinnest point (see Neck position)." },
       { key: "ends", label: "Strand ends", unit: "mm", min: 4, max: 12, step: 0.1, description: "How thick a strand is where it meets the controller or the puddle." },
+      { key: "neck", label: "Neck position", min: 0.1, max: 0.9, step: 0.01, description: "Where each strand is thinnest, as a fraction of its length measured down from its top." },
+      { key: "curl", label: "Curl", min: 0, max: 0.6, step: 0.05, description: "How hard strands bend where they fork." },
       { key: "web", label: "Webs", min: 0, max: 1, step: 0.05, description: "How often two strands meet and fork part way down." },
       { key: "membranes", label: "Membranes", min: 0, max: 1, step: 0.05, description: "How often a thin sheet of goo stretches across a fork." },
       { key: "puddle", label: "Puddle size", min: 0.5, max: 1.6, step: 0.05, description: "How wide the puddle spreads on the desk." },
@@ -224,7 +227,7 @@ export default {
     ] },
   ],
   defaults: {
-    seed: 12, gooeyness: 6, waist: 3, ends: 8, web: 0.75, membranes: 0.8, puddle: 1.2, drips: 4, balls: 2,
+    seed: 12, gooeyness: 6, waist: 3, ends: 8, neck: 0.38, curl: 0.35, web: 0.75, membranes: 0.8, puddle: 1.2, drips: 4, balls: 2,
     contact: 3, clearance: 0.4, membrane: 3.2,
   },
   parts: {
