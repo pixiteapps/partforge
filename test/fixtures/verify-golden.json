@@ -33606,6 +33606,158 @@
     "declared": 0,
     "evaluated": 0
   },
+  "slime-stand.js#stand": {
+    "ok": true,
+    "view": "stand",
+    "cases": [
+      {
+        "name": "defaults",
+        "params": {
+          "seed": 12,
+          "gooeyness": 6,
+          "waist": 1.6,
+          "ends": 3.8,
+          "web": 0.75,
+          "membranes": 0.8,
+          "puddle": 1,
+          "drips": 4,
+          "balls": 2,
+          "skin": 10,
+          "clearance": 0.4,
+          "membrane": 2.4
+        },
+        "checks": [
+          {
+            "scope": "subpart",
+            "subpart": "slime",
+            "metric": "watertight",
+            "kind": "gate",
+            "expr": "true",
+            "actual": true,
+            "status": "pass",
+            "pass": true,
+            "message": "true == true"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "slime",
+            "metric": "bounds.min",
+            "kind": "gate",
+            "expr": "[*,*,-0.05..0.05]",
+            "actual": [
+              -84.0398331,
+              -45.6658783,
+              -0.00231372961
+            ],
+            "status": "pass",
+            "pass": true,
+            "message": "[-84.03983306884766,-45.66587829589844,-0.0023137296084314585] in [*,*,-0.05..0.05]"
+          }
+        ]
+      }
+    ],
+    "failures": [],
+    "warnings": [],
+    "costs": [],
+    "unevaluated": [],
+    "declared": 2,
+    "evaluated": 2
+  },
+  "slime-stand.js#held": {
+    "ok": true,
+    "view": "held",
+    "cases": [
+      {
+        "name": "defaults",
+        "params": {
+          "seed": 12,
+          "gooeyness": 6,
+          "waist": 1.6,
+          "ends": 3.8,
+          "web": 0.75,
+          "membranes": 0.8,
+          "puddle": 1,
+          "drips": 4,
+          "balls": 2,
+          "skin": 10,
+          "clearance": 0.4,
+          "membrane": 2.4
+        },
+        "checks": [
+          {
+            "scope": "view",
+            "subpart": "slime×pad",
+            "metric": "nearMiss",
+            "kind": "warn",
+            "expr": "intent undeclared",
+            "actual": 0.379344971,
+            "status": "warn",
+            "pass": false,
+            "message": "0.379mm gap",
+            "hint": "sub-parts nearly touch here — if they should meet, declare the pair in verify.expect._view.contacts and close the gap; if a free fit is intended, declare it under clearance",
+            "pattern": "near-miss-gap",
+            "location": [
+              -38.97094,
+              -16.6175803,
+              81.3157799
+            ]
+          },
+          {
+            "scope": "subpart",
+            "subpart": "slime",
+            "metric": "watertight",
+            "kind": "gate",
+            "expr": "true",
+            "actual": true,
+            "status": "pass",
+            "pass": true,
+            "message": "true == true"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "slime",
+            "metric": "bounds.min",
+            "kind": "gate",
+            "expr": "[*,*,-0.05..0.05]",
+            "actual": [
+              -84.0398331,
+              -45.6658783,
+              -0.00231372961
+            ],
+            "status": "pass",
+            "pass": true,
+            "message": "[-84.03983306884766,-45.66587829589844,-0.0023137296084314585] in [*,*,-0.05..0.05]"
+          }
+        ]
+      }
+    ],
+    "failures": [],
+    "warnings": [
+      {
+        "case": "defaults",
+        "scope": "view",
+        "subpart": "slime×pad",
+        "metric": "nearMiss",
+        "kind": "warn",
+        "expr": "intent undeclared",
+        "actual": 0.379344971,
+        "status": "warn",
+        "pass": false,
+        "message": "0.379mm gap",
+        "hint": "sub-parts nearly touch here — if they should meet, declare the pair in verify.expect._view.contacts and close the gap; if a free fit is intended, declare it under clearance",
+        "pattern": "near-miss-gap",
+        "location": [
+          -38.97094,
+          -16.6175803,
+          81.3157799
+        ]
+      }
+    ],
+    "costs": [],
+    "unevaluated": [],
+    "declared": 2,
+    "evaluated": 2
+  },
   "solid-leaf-demo.js#main": {
     "ok": null,
     "view": "main",

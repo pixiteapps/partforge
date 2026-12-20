@@ -84,7 +84,7 @@ export declare function onSurface(distance: (x: number, y: number, z: number) =>
 export declare function gooPuddle(points: GooPoint[], options?: { spread?: number; height?: number; seed?: number }): ImplicitNode[];
 
 /**
- * Goo on `target`'s surface near `points`: the target grown by `thickness` (default 4),
+ * Goo on `target`'s surface near `points`: the target grown by `thickness` (default 10),
  * kept only inside a `sphere` at each point and 2–3 `tube` tongues that creep uphill along
  * the surface, `creep` mm (default 20) at most. `distance` is `implicitDistance(target)`.
  * `target` must not use a `frame`. The result shares the caller's `target` object, not a copy.

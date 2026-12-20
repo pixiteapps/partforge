@@ -81,10 +81,10 @@ describe("gooWeb", () => {
     expect(legs.length).toBe(4);
     const feet = new Set(bottom.map((b) => [b[0], b[1], 0].join()));
     for (const l of legs) expect(feet.has(l.points.at(-1).join())).toBe(true);
-    // The junction ends carry waist · 1.5, not `ends`, so they do not bead.
+    // The junction ends carry the waist, not `ends`, so they do not bead.
     for (const s of strands) {
-      if (junctions.some((j) => s.points.at(-1).join() === j.join())) expect(s.r.at(-1)).toBe(2.4);
-      if (junctions.some((j) => s.points[0].join() === j.join())) expect(s.r[0]).toBe(2.4);
+      if (junctions.some((j) => s.points.at(-1).join() === j.join())) expect(s.r.at(-1)).toBe(1.6);
+      if (junctions.some((j) => s.points[0].join() === j.join())) expect(s.r[0]).toBe(1.6);
     }
   });
 
@@ -186,7 +186,7 @@ describe("gooSkin", () => {
     expect(Object.keys(s)).toEqual(["kind", "k", "children"]);
     expect(s.kind).toBe("intersect");
     expect(s.k).toBe(2);
-    expect(s.children[0]).toEqual({ kind: "offset", d: 4, child: target });
+    expect(s.children[0]).toEqual({ kind: "offset", d: 10, child: target });
     const patches = s.children[1].children;
     const spheres = patches.filter((n) => n.kind === "sphere");
     expect(spheres.length).toBe(skinPoints.length);
@@ -196,8 +196,8 @@ describe("gooSkin", () => {
     expect(tongues.length).toBeLessThanOrEqual(3 * skinPoints.length);
     for (const t of tongues) {
       const tip = t.r.at(-1);
-      expect(tip).toBeGreaterThanOrEqual(2.2);
-      expect(tip).toBeLessThanOrEqual(3.4);
+      expect(tip).toBeGreaterThanOrEqual(3.6);
+      expect(tip).toBeLessThanOrEqual(5);
       for (let i = 1; i < t.r.length - 1; i++) expect(t.r[i]).toBeLessThan(t.r[i - 1]);
     }
     expect(gooSkin(target, distance, skinPoints, { thickness: 2.5 }).children[0].d).toBe(2.5);

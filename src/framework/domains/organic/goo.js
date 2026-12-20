@@ -248,26 +248,30 @@ const hasFrame = (node) => {
 };
 
 /**
- * Goo stuck to `target`: its surface grown by `thickness`, kept only near `points`.
+ * Goo stuck to `target`: its surface grown by `thickness`, kept only near `points`. The
+ * default 10 mm is thicker than a tongue stands, so the patches keep their rounded
+ * shapes; a thin grown surface trims them into flat plates.
  * `{ kind: "intersect", k: 2, children: [{ kind: "offset", d: thickness, child: target },
  * { kind: "union", children: patches }] }`. The patches are a `sphere` (r 8–12) at each
- * point and 2–3 `tube` tongues from it, which walk 3 steps along the surface 1.5 mm
- * outside it (`onSurface`), `creep` mm in all at most, uphill with a seeded sideways
- * drift, tapering to a 2.2–3.4 mm tip. A tongue ends early where a step fails or lands
- * more than 3 mm off the surface; one with fewer than two points is dropped.
+ * point and 2–3 `tube` tongues from it, which walk 3 steps along the surface, their axis
+ * 0.5 mm outside it (`onSurface`), `creep` mm in all at most, uphill with a seeded
+ * sideways drift. A tongue starts at radius 6–9, thins by 0.85 a step and ends in a blunt
+ * 3.6–5 mm tip, so about half of it shows, as a low rounded lobe of goo, not a spike. A
+ * tongue ends early where a step fails or lands more than 3 mm off the surface; one with
+ * fewer than two points is dropped.
  * `distance` is target's distance function (implicitDistance(target), partforge/geometry).
  * `target` must not use a `frame`: the distance function cannot read one. The result
  * shares the caller's `target` object (the `offset` holds it, not a copy): change the
  * target after the call and the skin changes with it.
  */
-export function gooSkin(target, distance, points, { thickness = 4, creep = 20, seed = 1 } = {}) {
+export function gooSkin(target, distance, points, { thickness = 10, creep = 20, seed = 1 } = {}) {
   const H = "gooSkin";
   if (!isNode(target)) fail(H, "target must be a node");
   if (hasFrame(target)) fail(H, "target must not use a frame");
   if (typeof distance !== "function") fail(H, "distance must be a function");
   pointList(H, "points", points);
   pos(H, "thickness", thickness); pos(H, "creep", creep); seedOf(H, seed);
-  const rand = gooRandom(seed), OFF = 1.5;
+  const rand = gooRandom(seed), OFF = 0.5;
   const land = (p) => {
     try {
       const o = onSurface(distance, p, OFF);
@@ -281,7 +285,7 @@ export function gooSkin(target, distance, points, { thickness = 4, creep = 20, s
     const start = land(p);
     for (let f = 0; f < count; f++) {
       // Every draw happens whether or not the tongue survives, so the stream stays fixed.
-      const ang = (rand() - 0.5) * 2, L = creep * (0.5 + 0.5 * rand()), r0 = 6 + rand() * 3, tip = 2.2 + rand() * 1.2;
+      const ang = (rand() - 0.5) * 2, L = creep * (0.5 + 0.5 * rand()), r0 = 6 + rand() * 3, tip = 3.6 + rand() * 1.4;
       if (!start) continue;
       const n = start.normal;
       // The tangent nearest +z; on a level spot, the tangent nearest +x instead.
@@ -300,7 +304,7 @@ export function gooSkin(target, distance, points, { thickness = 4, creep = 20, s
         dir = next;
       }
       if (path.length < 2) continue;
-      const r = path.map((_, i) => r0 * 0.72 ** i);
+      const r = path.map((_, i) => r0 * 0.85 ** i);
       r[r.length - 1] = tip;
       tongues.push({ kind: "tube", points: path.map(pt), r: r.map(rad) });
     }
@@ -319,7 +323,8 @@ export function gooSkin(target, distance, points, { thickness = 4, creep = 20, s
  * mean of the pair's two nearest bottom points (by ground distance), at that fraction
  * down from the lower of a and b. Two strands run down to it, and two legs on to those
  * bottom points at z = 0, with their ground ends flared 1.5×. A junction end has radius
- * `waist · 1.5`, so it does not bead. With probability `membranes` a `gooSheet` fills
+ * `waist`: the blend's own swelling where four strands meet makes the fork, and a wider
+ * end there adds a bead to it. With probability `membranes` a `gooSheet` fills
  * (a, b, junction), and with half that (leg, leg, junction). Each top anchor in no kept
  * pair gets one strand to its nearest bottom point. Every strand starts at its higher end.
  * Returns `{ strands, sheets, junctions }`; `junctions` in pair order.
@@ -363,7 +368,7 @@ export function gooWeb(top, bottom, {
     const g = mix(legs[0], legs.at(-1), 0.5);
     const t = 0.32 + rand() * 0.3;
     const J = pt([mid[0] + (g[0] - mid[0]) * t, mid[1] + (g[1] - mid[1]) * t, (1 - t) * Math.min(a[2], b[2])]);
-    const rj = waist * 1.5;
+    const rj = waist;
     strand(a, J, E(), rj, W());
     strand(b, J, E(), rj, W());
     for (const foot of legs) strand(J, foot, rj, E() * 1.5, W());
