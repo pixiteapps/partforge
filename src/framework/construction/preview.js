@@ -65,12 +65,15 @@ export function attachPreview(stage, panel, { beginInspection, send, onExit, onL
   setPinned(false);
   pin.onclick = () => setPinned(onPin());
   const ghost = overlay.querySelector(".node-ghost");
-  let ghosted = true, profiles = true, drawing;
+  const visibility = { input: true, profile: true, screw: false };
+  let ghostKind = "input", drawing;
   const setGhosts = visible => (drawing ?? session).setGhosts(visible);
   ghost.onclick = () => {
-    const active = ghost.classList.contains("section-toggle") ? (profiles = !profiles) : (ghosted = !ghosted);
+    const active = !visibility[ghostKind];
+    visibility[ghostKind] = active;
     ghost.setAttribute("aria-pressed", String(active));
     setGhosts(active);
+    if (ghostKind === "screw") session.fit();
   };
   const top = overlay.querySelector(".node-top");
   const fit = overlay.querySelector(".node-fit");
@@ -113,7 +116,7 @@ export function attachPreview(stage, panel, { beginInspection, send, onExit, onL
   function refreshTitle() {
     if (!wanted || overlay.dataset.state === "loading") return;
     const { delivery, node } = wanted;
-    const title = node.displayName ?? node.label ?? (node.op === "profile" ? "2D profile" : node.op);
+    const title = node.displayName ?? node.label ?? node.hole?.title ?? (node.op === "profile" ? "2D profile" : node.op);
     caption.textContent = (node.pattern ? title + " · " + node.pattern.instances.length + " instances"
       : node.copyResult ? "Copy " + node.copy + " · " + title
       : node.op === "feature" ? title : `#${node.id} · ${title}`) +
@@ -135,9 +138,10 @@ export function attachPreview(stage, panel, { beginInspection, send, onExit, onL
     ghost.hidden = !(section || data.ghosts?.length) || !visible;
     ghost.classList.toggle("section-toggle", section);
     if (!ghost.hidden) {
-      ghost.textContent = section ? "Show profile" : node.op.startsWith("cut") ? "Ghost tool" : "Ghost input";
+      ghost.textContent = data.screw ? "Show screw" : section ? "Show profile" : node.op.startsWith("cut") ? "Ghost tool" : "Ghost input";
       if ((section ? data.overlays : data.ghosts).length > 1) ghost.textContent += "s";
-      const active = section ? profiles : ghosted;
+      ghostKind = data.screw ? "screw" : section ? "profile" : "input";
+      const active = visibility[ghostKind];
       ghost.setAttribute("aria-pressed", String(active));
       setGhosts(active);
     }
@@ -146,7 +150,7 @@ export function attachPreview(stage, panel, { beginInspection, send, onExit, onL
     refreshTitle();
     top.hidden = !visible || !data.regions;
     fit.disabled = !visible;
-    if (visible && !drawing && (native || section || data.instances || node.copy) && shown !== node.id) session.fit();
+    if (visible && !drawing && (native || data.screw || section || data.instances || node.copy) && shown !== node.id) session.fit();
     shown = visible ? node.id : null;
   }
   // Workers run synchronously. While a request is running retain only the

@@ -47,7 +47,16 @@ export function createInspector(aside, choose, editor, assistant, {toggleFeature
     const a = current.args[0];
     const rows = current.pattern ? patternRows(current.pattern,length) : [];
     for (const label of current.foldedLabels ?? []) rows.push(["Label #" + label.id, label.args[0]]);
-    if (current.op === "profile") {
+    if (current.hole) {
+      const h = current.hole;
+      rows.push(["Bore", length(h.bore)], [h.through ? "Material thickness" : "Blind depth", length(h.depth)]);
+      if (h.recessDepth) {
+        rows.push(["Seat diameter", length(h.seatDiameter)], ["Recess depth", length(h.recessDepth)]);
+        if (h.seat === "countersink") rows.push(["Included angle", h.angle + "°"]);
+        rows.push(["Head position", Math.abs(h.headTop) < 1e-8 ? "Flush" :
+          length(Math.abs(h.headTop)) + (h.headTop > 0 ? " proud" : " recessed")]);
+      }
+    } else if (current.op === "profile") {
       const { min, max, radial } = current.profile;
       const span = i => length(min[i]) + " – " + length(max[i]);
       rows.push([radial ? "Radius" : "X",span(0)], [radial ? "Z" : "Y",span(1)]);

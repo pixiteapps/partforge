@@ -419,6 +419,30 @@ export interface ScrewSweepOptions {
   lefthand?: boolean;
 }
 
+/** Entry at the origin, drilling along -Z. Lengths in mm. */
+export interface ScrewHoleOptions {
+  size?: "M2" | "M2.5" | "M3" | "M4" | "M5" | "M6" | "custom";
+  type?: "clearance" | "pilot";
+  fit?: "close" | "normal" | "loose";
+  seat?: "none" | "countersink" | "counterbore";
+  depth: number;
+  through?: boolean;
+  /** Required for custom sizes. */
+  diameter?: number;
+  /** Required for pilot holes and custom sizes. */
+  boreDiameter?: number;
+  headDiameter?: number;
+  headHeight?: number;
+  angle?: number;
+  /** Additional diametral clearance. */
+  clearance?: number;
+  /** Positive to recess the head, negative to leave it proud. */
+  offset?: number;
+  recessDepth?: number;
+  /** Straight shank length for preview only. */
+  length?: number;
+}
+
 /** `k.tappedBore` — a tapped (internally threaded) hole as ONE cut tool: the
  *  plain bore and its thread, fused, with the thread's root sunk inside the bore
  *  so the two never share a face. Hand-assembling the pair puts the bore wall and
@@ -713,6 +737,8 @@ export interface GeometryKernel {
   helixSweptTube(o: HelixSweptTubeOptions): Solid;
   /** Sweep an axial lathe profile by screw motion — threads. */
   screwSweep(o: ScrewSweepOptions): Solid;
+  /** Clearance or pilot bore with optional head seat, entering along -Z. */
+  screwHole(o: ScrewHoleOptions): Solid;
   /** A tapped hole as one cut tool — bore plus thread, never tangent. */
   tappedBore(o: TappedBoreOptions): Solid;
   /** Spline-interpolated loft of sparse control sections. */

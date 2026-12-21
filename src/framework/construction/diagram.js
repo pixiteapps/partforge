@@ -21,8 +21,9 @@ const families = [
 ];
 const title = op => ({ profile: "2D profile", shape2d: "2D profile", cutAll: "Batch cut", at: "Translate" }[op] ?? op[0].toUpperCase() + op.slice(1));
 const format = a => JSON.stringify(a, (_, v) => typeof v === "number" ? +v.toFixed(4) : v);
-const nodeTitle = node => node.displayName ?? node.label ?? (node.copyResult ? "Copy " + node.copy + " · " + title(node.op) : title(node.op));
-function caption({ pattern, op, args, inputs, profile, degrees, sectionCount, height }) {
+const nodeTitle = node => node.displayName ?? node.label ?? node.hole?.title ?? (node.copyResult ? "Copy " + node.copy + " · " + title(node.op) : title(node.op));
+function caption({ pattern, hole, op, args, inputs, profile, degrees, sectionCount, height }) {
+  if (hole) return "Ø" + format(hole.bore) + " × " + format(hole.depth) + " mm · " + (hole.through ? "Through" : "Blind");
   if (pattern) return patternCaption(pattern);
   if (op === "reference") return "External input";
   if (profile) return dimensions(profile);
@@ -143,7 +144,7 @@ export function createDiagram(panel, onSelect, editor) {
   canvas.onpointerup = canvas.onpointercancel = canvas.onpointerleave = e => pointers.delete(e.pointerId);
   canvas.onclick = e => { if (e.target === canvas) choose(null); };
 
-  const cardWidth = n => n.op === "reference" ? 158 : n.pattern ? 218 : n.op === "feature" ? 258 : n.foldedLabels ? 260 : editor.request ? 202 : 148;
+  const cardWidth = n => n.op === "reference" ? 158 : n.pattern ? 218 : n.op === "feature" ? 258 : n.foldedLabels || n.hole ? 260 : editor.request ? 202 : 148;
   const assistant = editor.request && assistance(editor, () => {
     for (const node of projection.nodes) {
       node.displayName = assistant.label(node);

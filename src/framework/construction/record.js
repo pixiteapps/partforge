@@ -1,3 +1,4 @@
+import { screwHoleDimensions, screwProfile } from "../geometry/screw-hole.js";
 import { patternHook } from "../geometry/pattern-hook.js";
 import { labelSections, profileRecorder } from "./profiles.js";
 import { newReadSink, orderedReads } from "../read-recorder.js";
@@ -187,6 +188,8 @@ export function recordConstruction(kernel, build, p = {}, d = {}, target, attrib
           }
           const id = nodes.length + 1;
           const node = { id, op, inputs, ...reads, ...section?.info, args: args.map(a => summary(a, refs)) };
+          // Keep calculated titles out of identity and saved-name keys.
+          if (op === "screwHole") node.hole = screwHoleDimensions(raw[0]);
           if (note) node.note = note;
           cursor = log.length;
           if (["implicit", "subdiv", "import"].includes(op)) node.note = "Compound geometry shown as one operation";
@@ -194,6 +197,10 @@ export function recordConstruction(kernel, build, p = {}, d = {}, target, attrib
           if (id === target?.id) {
             preview = snapshot(result);
             if (section?.overlays) preview.overlays = section.overlays;
+            if (node.hole) {
+              preview.screw = true;
+              preview.ghosts = [snapshot(kernel.revolve({profile:screwProfile(node.hole)}))];
+            }
             if (ghosts?.length) preview.ghosts = ghosts;
           }
           const proxy = wrap(result, node);

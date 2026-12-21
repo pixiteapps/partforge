@@ -33,6 +33,9 @@ export function describe(node, byId, units) {
   const [a] = node.args;
   const diameter = (arg) => (finite(arg?.d) ? arg.d : finite(arg?.r) ? 2 * arg.r : null);
   switch (node.op) {
+    case "screwHole":
+      return (node.hole.through ? "Through" : "Blind") + " " + node.hole.type +
+        " cutter, entering at the origin along −Z.";
     case "profile":
       return node.profile?.radial
         ? "Radial cross-section. Distance from the dashed Z axis sets the radius. Vertical position sets the height."

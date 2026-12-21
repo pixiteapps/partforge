@@ -3,6 +3,20 @@
 // DOM-free and kernel-free: this is the entry a part's build functions import
 // (importing "partforge" inside a worker throws `document is not defined`).
 
+import type { ScrewHoleOptions } from "./kernel.js";
+import type { Defaults, NodeSection } from "./part.js";
+
+export function screwHoleParameters(prefix?: string): {
+  sections: NodeSection[];
+  defaults: Defaults;
+  options(p: Defaults, thickness: number): ScrewHoleOptions;
+};
+export function screwHoleDimensions(options: ScrewHoleOptions): {
+  title: string; type: "clearance" | "pilot"; seat: "none" | "countersink" | "counterbore";
+  through: boolean; depth: number; diameter: number; bore: number; seatDiameter: number;
+  recessDepth: number; headDiameter: number; headHeight: number; headTop: number; angle: number; length: number;
+};
+
 /** Label a generated polygon for inspection. Returns the same points unchanged. */
 export function namedOutline<T extends number[][]>(label: string, points: T, parameters?: Record<string, number | string>): T;
 

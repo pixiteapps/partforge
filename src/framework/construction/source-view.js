@@ -10,7 +10,7 @@ export function sourceView(pre, entry, navigate, sourceFiles) {
   const links = new Map();
   const lines = [...pre.querySelectorAll(".source-line")];
   const lineOf = pos => source.slice(0,pos).split(/\r\n|[\r\n]/).length-1;
-  const title = n => (n.pattern || n.id < 0 ? "" : "#" + n.id + " ") + (n.displayName ?? n.label ?? n.op);
+  const title = n => (n.pattern || n.id < 0 ? "" : "#" + n.id + " ") + (n.displayName ?? n.label ?? n.hole?.title ?? n.op);
 
   function activate(event) {
     if (event.type === "keydown") {

@@ -1,3 +1,4 @@
+export { screwHoleDimensions, screwHoleParameters } from "./screw-hole.js";
 import { patternHook } from "./pattern-hook.js";
 // 2-D polygon helpers shared by parts that call kernel.prism().
 export { namedOutline } from "../construction/outline.js";

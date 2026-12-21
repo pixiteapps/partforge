@@ -18,6 +18,7 @@ test("opening a graph loads saved names and names only untitled operations", asy
     box(1), box(2), box(3),
     { id: 4, op: "label", inputs: [{ id: 3, role: "body" }], args: ["Base"] },
     { ...box(5), op: "profile", label: "Outer profile" },
+    { ...box(6), op: "screwHole", hole: { title: "M3 Countersunk Hole" } },
   ];
   const saved = new Map();
   const request = vi.fn(async ({ action, keys, nodes }) => {

@@ -69,7 +69,7 @@ export function assistance(editor, refresh) {
         labels = new Map(result.labels.map((l) => [l.key, l]));
         refresh();
         const missing = [...records.values()].filter(r =>
-          !cards.get(r.id)?.label && !labels.has(r.key) && !attempted.has(r.key));
+          r.op !== "screwHole" && !cards.get(r.id)?.label && !labels.has(r.key) && !attempted.has(r.key));
         nameMissing(missing);
       },
       namingError,
@@ -148,7 +148,7 @@ export function assistance(editor, refresh) {
     const field = input("Node name", 60);
     edit.append(summary, field);
     edit.ontoggle = () => {
-      if (edit.open) field.value = savedName(node, lookup) ?? node.label ?? "";
+      if (edit.open) field.value = savedName(node, lookup) ?? node.label ?? node.hole?.title ?? "";
     };
     const info = document.createElement("span");
     info.setAttribute("aria-live", "polite");
