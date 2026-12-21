@@ -92,14 +92,15 @@ export const NODE_KINDS = {
   sphere: { req: { r: "pos" } },
   ellipsoid: { req: { r: "pos3" } },
   capsule: { req: { b: "vec3", r: "radius" }, opt: { a: "vec3", thickness: "pos", across: "axis" } },
+  triangle: { req: { a: "vec3", b: "vec3", c: "vec3", r: "pos" } },
   box: { req: { size: "pos3" }, opt: { round: "nonneg" } },
   cylinder: { req: { h: "pos", r: "pos" }, opt: { round: "nonneg", axis: "axis" } },
   torus: { req: { R: "pos", r: "pos" }, opt: { axis: "axis" } },
   tube: { req: { points: "points", r: "tubeRadius" }, opt: { smooth: "bool" } },
   halfspace: { req: { normal: "axis" }, opt: { offset: "num" } },
-  union: { req: { children: "children" }, opt: { k: "nonneg" } },
-  intersect: { req: { children: "children" }, opt: { k: "nonneg" } },
-  subtract: { req: { children: "children" }, opt: { k: "nonneg" } },
+  union: { req: { children: "children" }, opt: { k: "nonneg", damped: "bool" } },
+  intersect: { req: { children: "children" }, opt: { k: "nonneg", damped: "bool" } },
+  subtract: { req: { children: "children" }, opt: { k: "nonneg", damped: "bool" } },
   contact: { req: { children: "children" }, opt: { gap: "nonneg", bulge: "nonneg", attach: "attach" } },
   mirror: { req: { child: "child" }, opt: { plane: "plane" } },
   offset: { req: { child: "child", d: "nonzero" } },
@@ -180,6 +181,16 @@ function checkFlatCapsule(node, path, ctx) {
   else if (!flatAcross(a, node.b, axisVector(node.across))) ctx.issues.push(`${path}.across: must not point along the capsule (a to b)`);
 }
 
+// Zero area, relative to the triangle's size: |(b − a) × (c − a)|² ≤ 1e-18 × (longest edge)⁴.
+function triangleIsLine(a, b, c) {
+  const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+  const w = [c[0] - b[0], c[1] - b[1], c[2] - b[2]];
+  const nx = u[1] * v[2] - u[2] * v[1], ny = u[2] * v[0] - u[0] * v[2], nz = u[0] * v[1] - u[1] * v[0];
+  const sq = (e) => e[0] * e[0] + e[1] * e[1] + e[2] * e[2];
+  const L2 = Math.max(sq(u), sq(v), sq(w));
+  return nx * nx + ny * ny + nz * nz <= 1e-18 * L2 * L2;
+}
+
 function walkNode(node, path, ctx) {
   const schema = Object.hasOwn(NODE_KINDS, node.kind) ? NODE_KINDS[node.kind]
     : Object.hasOwn(LEGACY_NODE_KINDS, node.kind) ? LEGACY_NODE_KINDS[node.kind] : null;
@@ -195,6 +206,9 @@ function walkNode(node, path, ctx) {
     ctx.issues.push(`${path}.r: needs one radius per point (${node.points.length})`);
   }
   if (node.kind === "capsule") checkFlatCapsule(node, path, ctx);
+  if (node.kind === "triangle" && isVec3(node.a) && isVec3(node.b) && isVec3(node.c) && triangleIsLine(node.a, node.b, node.c)) {
+    ctx.issues.push(`${path}: a triangle needs three corners that are not in a line`);
+  }
   if (node.kind === "box" && isNum(node.round) && isVec3(node.size) && node.round > Math.min(...node.size) / 2) {
     ctx.issues.push(`${path}.round: must be at most half the smallest size (${Math.min(...node.size) / 2})`);
   }
