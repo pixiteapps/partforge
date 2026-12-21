@@ -49,7 +49,7 @@ describe("validateSpec", () => {
     expect(issues(spec, { imageNames: new Set() })).toContain('root.textures.skin.image: unknown image "skinMap" — declare it in the part\'s `images` field');
   });
   test("every documented kind has a schema", () => {
-    for (const k of ["sphere", "ellipsoid", "capsule", "box", "cylinder", "torus", "tube", "halfspace",
+    for (const k of ["sphere", "ellipsoid", "capsule", "triangle", "box", "cylinder", "torus", "tube", "halfspace",
       "union", "intersect", "subtract", "mirror", "offset", "onion", "displace", "twist", "bend", "taper", "repeat", "expr"]) {
       expect(NODE_KINDS[k], k).toBeTruthy();
     }
