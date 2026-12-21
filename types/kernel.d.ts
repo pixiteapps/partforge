@@ -225,7 +225,7 @@ export interface Shape2D {
   /** No regions left (a cut/intersect removed everything)? Guard before `extrude`/`revolve`, which throw on an empty shape. */
   isEmpty(): boolean;
   /** Sugar for `k.extrude({ profile: this, ... })`. Throws if the shape is empty — guard with `isEmpty()`. */
-  extrude(opts: { h: number; twist?: number; scaleTop?: number }): Solid;
+  extrude(opts: Omit<ExtrudeOptions, "profile">): Solid;
   /** Sugar for `k.revolve({ profile: this, ... })`. Throws if the shape is empty — guard with `isEmpty()`. */
   revolve(opts?: { degrees?: number }): Solid;
 }
@@ -351,6 +351,10 @@ export interface ExtrudeOptions {
   h: number;
   twist?: number;
   scaleTop?: number;
+  /** Profile axes, in order. XY (default) grows along +Z, XZ along −Y, YZ along +X. */
+  plane?: "XY" | "XZ" | "YZ";
+  /** Start coordinate on the omitted world axis in mm (default 0). */
+  offset?: number;
   /** 45° rim bevel (no `twist`/`scaleTop`; `bottom + top < h`). */
   bevel?: number | { bottom?: number; top?: number };
 }
@@ -728,7 +732,7 @@ export interface GeometryKernel {
   box(o: BoxOptions): Solid;
   /** Extrude a polygon (or arc profile) from z = 0. */
   prism(o: PrismOptions): Solid;
-  /** Extrude a polygon-with-holes region from z = 0. */
+  /** Extrude a polygon-with-holes region from a sketch plane (default z = 0). */
   extrude(o: ExtrudeOptions): Solid;
   /** Revolve a lathe profile around Z. */
   revolve(o: RevolveOptions): Solid;

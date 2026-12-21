@@ -1,4 +1,5 @@
 // Inspection-only data. Never substitute sampled rings into the author's build.
+import { extrusionFrame } from "../geometry/extrusion-frame.js";
 import { profileBounds } from "../geometry/contour-ops.js";
 import { tessellateProfile } from "../geometry/profile.js";
 import { regularPolygon } from "../geometry/polygon.js";
@@ -93,7 +94,8 @@ function plane(op, options, section) {
     const axis = (p) => p.map((v, i) => (v - origin[i]) / delta);
     return { origin, x: axis(a), y: axis(b) };
   }
-  return { origin: [0, 0, 0], x: [1, 0, 0], y: op === "extrude" ? [0, 1, 0] : [0, 0, 1] };
+  if (op === "extrude") return extrusionFrame(options.plane, options.offset);
+  return { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 0, 1] };
 }
 
 export function profileRecorder(nodes, refs, target) {

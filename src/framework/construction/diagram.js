@@ -34,7 +34,7 @@ function caption({ pattern, hole, op, args, inputs, profile, degrees, sectionCou
   if (op === "screwSweep") return format(a.turns) + " turns";
   if (op === "outline") return a.points + " points";
   if (op === "cylinder" && a && typeof a === "object") return "Ø" + format(a.d ?? 2*a.r) + " × " + format(a.h) + " mm";
-  if (op === "extrude" && height != null) return format(height) + " mm";
+  if (op === "extrude" && height != null) return (a?.plane ? a.plane + " · " : "") + format(height) + " mm";
   if (op === "shape2d") return a?.segments ? (Array.isArray(a.segments) ? a.segments.length : parseInt(a.segments,10)) + " segments" : "Planar contour";
   if (op === "cutAll" && Array.isArray(a)) return a.length + " profiles";
   if (op === "output") return "Final solid";

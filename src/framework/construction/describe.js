@@ -57,6 +57,11 @@ export function describe(node, byId, units) {
     }
     case "extrude": {
       const h = a?.h ?? a;
+      if (a?.plane || a?.offset != null) {
+        const plane = a.plane ?? "XY";
+        const direction = { XY: "+Z", XZ: "−Y", YZ: "+X" }[plane];
+        return `Extends the ${plane} profile from ${direction[1]} = ${length(a.offset ?? 0)} by ${length(h)} along ${direction}.`;
+      }
       return "Extends a flat profile" + (finite(h) ? " by " + length(h) : "") + " to make a solid.";
     }
     case "at":

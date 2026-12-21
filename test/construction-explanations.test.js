@@ -45,3 +45,8 @@ test("unmapped repeated operations stay distinct and don't inherit another branc
   expect(first.get(1).key).not.toBe(first.get(2).key);
   expect(graphContext([a], "base", "invalid source!", {}).get(1).key).not.toBe(first.get(1).key);
 });
+
+test("side extrusion distinguishes the start coordinate from the direction of travel", () => {
+  const node = { op: "extrude", args: [{ plane: "XZ", offset: 25.4, h: 50.8 }] };
+  expect(describe(node, new Map(), "in")).toBe("Extends the XZ profile from Y = 1 in by 2 in along −Y.");
+});

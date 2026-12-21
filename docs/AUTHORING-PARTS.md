@@ -675,7 +675,7 @@ and the detection rule.
 | `k.cylinder({ r\|d, h, center? })` · `k.cylinder({ r1, r2, h, center? })` \| `{ d1, d2, h }` | cylinder/cone along +Z (frustum for the cone form); straight takes exactly one of `r`/`d` |
 | `k.box({ size, center? })` · `k.box({ min, max })` | `{size:[x,y,z]}` = centered X/Y, base at z=0 (`center:true` also centers Z); `{min,max}` = explicit `[x,y,z]` corners |
 | `k.prism({ points, h, twist?, scaleTop? })` | extrude a 2-D polygon (or an **arc profile** from `roundedProfile`) from z=0; optional `twist` (degrees over the height) and `scaleTop` (uniform top taper: 1 straight, <1 taper in, 0 → point/cone) |
-| `k.extrude({ profile, h, twist?, scaleTop? })` | extrude a **polygon-with-holes** region from z=0 in one op — `profile` is `{ outer, holes? }` where each contour is a points array **or an arc profile** (`roundedProfile`, for true STEP fillets), or a bare points array / arc profile for outer-only; same `twist`/`scaleTop` as `prism` (both backends) |
+| `k.extrude({ profile, h, twist?, scaleTop?, bevel?, plane?, offset? })` | extrude a **polygon-with-holes** region from a sketch plane (default z=0) in one op — `profile` is `{ outer, holes? }` where each contour is a points array **or an arc profile** (`roundedProfile`, for true STEP fillets), or a bare points array / arc profile for outer-only; same `twist`/`scaleTop` as `prism` (both backends) |
 | `k.loft({ rings, ruled?, closed?, shading? })` | stack polygon cross-sections into a solid — ruled walls between consecutive rings, capped ends (both backends; `closed:true` capless loops are Manifold-only). A ring's `polygon` may be a point list, `sides`+`radius`, a curve contour, or a single-region hole-free `Shape2D` (multi-region / holed shapes throw). Identical all-line rings are bit-identical on both backends (unchanged legacy). Identical curve-structure rings loft curve-natively on OCCT (STEP keeps true arcs) and facet at fixed LOD on Manifold; structurally different rings auto-resample to a common vertex count with a deterministic seam and share the same faceted STEP at sampling LOD on both backends. `ruled:false` (smooth C2 blend) is honoured only by OCCT/STEP export; the Manifold preview always shows faceted straight walls. `shading?: "smooth" \| "faceted"` overrides facet/smooth shading inference (point-ring default: <32-side rings shade as flat facets, drawing no same-surface lines at all — not even their own cap rims — though cut seams against other solids still draw; ≥32 sides shade smooth. Curve/resample rings shade by tessellation provenance — smooth only along smooth contour spans, with dividing lines at sharp corners and silhouette-kink rings; see the shading-intent note) |
 | `k.sweep({ profile, path, cornerRadius?, closed?, ruled?, smooth? })` | sweep a fixed 2-D profile along a 3-D polyline path — sharp mitered corners (or `cornerRadius` fillets), capped ends (both backends). `closed:true` capless loops and `smooth:true` (OCCT-native swept B-rep, STEP-exact / preview-faceted) are backend-specific, like loft's `closed`/`ruled:false`. `closed:true` loops must be **planar** — RMF frame-transport holonomy can seam-twist a non-planar closed loop where the last station rejoins the first, so only planar closed loops are supported/tested |
 | `k.sphere({ r\|d })` | sphere centred at the origin; bare `k.sphere(r)` also stays valid |
@@ -2022,7 +2022,7 @@ const plate = k.shape2d(roundedRectProfile(40, 24, 4))
   .extrude({ h: 3 });   // sugar for k.extrude({ profile: …, h: 3 }); .revolve({ degrees }) too
 ```
 
-A `Shape2D` also carries `.extrude({ h, twist?, scaleTop?, bevel? })` and `.revolve({ degrees? })`
+A `Shape2D` also carries `.extrude({ h, twist?, scaleTop?, bevel?, plane?, offset? })` and `.revolve({ degrees? })`
 sugar (equivalent to the `k.extrude`/`k.revolve` forms — every option is passed through, so
 `shape.extrude({ h, bevel: 1 })` bevels the rims exactly as `k.extrude` does; before partforge
 0.163.2 the sugar dropped `bevel` and any unknown key without a word), and `.regions()` — scission, which
@@ -6679,6 +6679,24 @@ edge**, on top of the OCCT boolean tax. Two habits keep it tolerable:
   costs seconds — and if the distance doesn't fit the tooth lands, the failure-rescue
   bisection re-runs it ~8× (`ERROR-PATTERNS.md#chamfer-rescue-bisection`). Use the loft
   bevel below instead.
+
+### Extruding from a side wall
+
+Use `plane` and `offset` on `k.extrude` or `Shape2D.extrude` to keep a side
+cut as one extrusion in the construction graph. Sketch coordinates follow
+the named axes in order. The omitted coordinate sets the starting plane.
+
+| Plane | Sketch | Start | Direction |
+| --- | --- | --- | --- |
+| XY (default) | [x, y] | z = offset | +Z |
+| XZ | [x, z] | y = offset | −Y |
+| YZ | [y, z] | x = offset | +X |
+
+The offset defaults to 0 mm. For example, this slot runs from y = 3 to y = −2.
+
+```js
+const slot = k.extrude({ profile: slotProfile(20, 3), plane: "XZ", offset: 3, h: 5 });
+```
 
 ### Beveling profile rims: extrude's bevel option
 

@@ -42,3 +42,14 @@ test("OCCT feature boundaries preserve exact build results", async () => {
     expect(solid.toMesh().positions).toEqual(body(k).toMesh().positions);
   } finally { k.cleanup?.(); }
 });
+
+test("OCCT side extrusion keeps the same local profile and exact placement", async () => {
+  const k = await bootOcctKernel();
+  try {
+    const opts = { profile: [[1, 2], [4, 2], [1, 6]], h: 7 };
+    const { graph, solid } = recordConstruction(k, k => k.extrude({ ...opts, plane: "YZ", offset: -5 }));
+    expect(graph.nodes.map(n => n.op)).toEqual(["profile", "extrude"]);
+    const manual = k.extrude(opts).rotateX(90).rotateZ(90).at([-5, 0, 0]);
+    expect(solid.toMesh().positions).toEqual(manual.toMesh().positions);
+  } finally { k.cleanup?.(); }
+});

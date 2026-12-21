@@ -228,3 +228,28 @@ test("precomputed shell controls survive a derived spread without claiming every
     expect(n.parameterKeys).toEqual(["h","floor"]);
   }
 });
+
+test.each([
+  ["XY", [0, 0, -5], [1, 0, 0], [0, 1, 0], [1, 2, -5], [4, 6, 2]],
+  ["XZ", [0, -5, 0], [1, 0, 0], [0, 0, 1], [1, -12, 2], [4, -5, 6]],
+  ["YZ", [-5, 0, 0], [0, 1, 0], [0, 0, 1], [-5, 1, 2], [2, 4, 6]],
+])("%s extrusion places the profile overlay and solid in one step", (plane, origin, x, y, min, max) => {
+  const profile = [[1, 2], [4, 2], [1, 6]];
+  const { nodes, solid, preview } = trace(
+    (k, p) => k.extrude({ profile, h: 7, plane, offset: p.start }), { start: -5 },
+  );
+  expect(nodes.map(n => n.op)).toEqual(["profile", "extrude"]);
+  expect(nodes[1].parameterKeys).toContain("start");
+  expect(solid.boundingBox()).toMatchObject({ min, max });
+  expect(preview().overlays[0]).toMatchObject({ origin, x, y });
+});
+
+test("Shape2D places a beveled extrusion after machining its local rims", () => {
+  const profile = [[0, 0], [8, 0], [8, 6], [0, 6]];
+  const opts = { h: 3, bevel: { top: 1 } };
+  const placed = k.shape2d(profile).extrude({ ...opts, plane: "XZ", offset: 5 });
+  const manual = k.shape2d(profile).extrude(opts).rotateX(90).at([0, 5, 0]);
+  expect(placed.toMesh().positions).toEqual(manual.toMesh().positions);
+  for (const bad of [{ plane: "ZX" }, { offset: NaN }, { offset: "2", bevel: 1 }])
+    expect(() => k.extrude({ profile, h: 3, ...bad })).toThrow(/extrude: (plane|offset)/);
+});

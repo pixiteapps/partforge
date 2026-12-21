@@ -18,7 +18,8 @@ import * as opentypeNamespace from "opentype.js";
 import { normalizeOpentype, parseFont } from "./opentype-interop.js";
 const opentype = normalizeOpentype(opentypeNamespace);
 import { KernelCapabilityError } from "./errors.js";
-import { isPlainOptions, KERNEL_OP_SPECS } from "./op-options.js";
+import { extrusionFrame } from "./extrusion-frame.js";
+import { extrudeArgs, isPlainOptions, KERNEL_OP_SPECS } from "./op-options.js";
 import { isPathContour, contourToPoints } from "./profile.js";
 import { textGlyphs } from "./text2d.js";
 import { unionMany } from "./union-many.js";
@@ -215,9 +216,20 @@ export function finishKernel(k) {
   // and the author's own outline is checked for sampled arcs up front instead.
   const specExtrude = k.extrude;
   k.extrude = (...a) => {
-    if (!(a.length === 1 && isPlainOptions(a[0]) && a[0].bevel !== undefined)) return specExtrude(...a);
-    k._warnProfile?.("extrude: profile", a[0].profile, { sampledArcs: true, crossings: false });
-    return quietArcs(() => beveledExtrude(k, a[0]));
+    if (a.length !== 1 || !isPlainOptions(a[0])) return specExtrude(...a);
+    const { plane = "XY", offset = 0, bevel } = a[0];
+    let solid;
+    if (bevel === undefined) solid = specExtrude(...a);
+    else {
+      extrudeArgs(a[0]);
+      k._warnProfile?.("extrude: profile", a[0].profile, { sampledArcs: true, crossings: false });
+      solid = quietArcs(() => beveledExtrude(k, a[0]));
+    }
+    // Profile coordinates follow the named axes in order. Offset is the
+    // remaining world coordinate, even on XZ where the normal points to -Y.
+    if (plane === "XZ") solid = solid.rotateX(90);
+    if (plane === "YZ") solid = solid.rotateX(90).rotateZ(90);
+    return offset ? solid.at(extrusionFrame(plane, offset).origin) : solid;
   };
 
   // revolve takes a {start, segments} path contour (pathProfile, roundedProfile, the

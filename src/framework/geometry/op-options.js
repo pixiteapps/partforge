@@ -106,10 +106,12 @@ export function prismArgs(o) {
 }
 
 export function extrudeArgs(o) {
-  // `bevel` is accepted here so the validating probe (lint) doesn't flag it, but
-  // it never reaches the positional backend op — kernel-front.js desugars a
-  // bevel call into extrude + loft + intersect before this normalizer runs.
-  checkKeys("extrude", o, ["profile", "h", "twist", "scaleTop", "bevel"]);
+  // Placement and bevel are handled by the shared front, outside the backend op.
+  checkKeys("extrude", o, ["profile", "h", "twist", "scaleTop", "bevel", "plane", "offset"]);
+  if (o.plane !== undefined && !["XY", "XZ", "YZ"].includes(o.plane))
+    throw new Error("extrude: plane must be XY, XZ or YZ");
+  if (o.offset !== undefined && !Number.isFinite(o.offset))
+    throw new Error("extrude: offset must be a finite coordinate");
   return [req("extrude", o, "profile"), req("extrude", o, "h"), ...tail(o, ["twist", "scaleTop"])];
 }
 
