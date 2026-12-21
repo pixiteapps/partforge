@@ -179,7 +179,9 @@ export declare function gooPuddle(points: GooPoint[], options?: { spread?: numbe
  *  17. No point of the belly (the middle 60% of the branch) is closer to A's or B's surface
  *      than the branch's radius there + 1 mm, which would melt the belly back into its host
  *      and hide it. A belly point the unsagged branch already holds that close (its neck,
- *      beside a fat host) is not judged.
+ *      beside a fat host) is not judged. Such a point may sink deeper into its host's
+ *      blend: by up to about 6 mm at `droop` 0.25 and 8 mm at 0.5, measured over seeds 1 to
+ *      40 of the slime stand.
  *  18. A sag that breaks rule 15, 16 or 17 is halved and tried again, up to 3 times; if it
  *      still breaks one, the branch hangs straight. A sag never removes a branch. With
  *      `droop` 0 nothing is drawn and the output is exactly as without it.

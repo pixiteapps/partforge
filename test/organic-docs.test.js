@@ -332,7 +332,7 @@ test("the Goo section names every helper, the reference part, and the code's rul
   expect(box.min[2]).toBeCloseTo(0, 6);
   expect(box.max[2]).toBeCloseTo(55, 0);
   // The slime stand's own rules: its cuts are mesh booleans after meshing, its grids are
-  // its own, and gooeyness runs 2–12 from a default of 6.
+  // its own, and gooeyness runs 3–12 from a default of 6.
   const { default: stand, slimeSpec } = await import("../src/parts/slime-stand.js");
   const spec = slimeSpec(stand.defaults);
   expect([spec.preview, spec.resolution]).toEqual([1.2, 0.6]);
@@ -341,6 +341,18 @@ test("the Goo section names every helper, the reference part, and the code's rul
   expect([gooey.min, gooey.max, stand.defaults.gooeyness]).toEqual([3, 12, 6]);
   expect(organic.goo({ melt: [{ kind: "sphere", r: 1 }] }).k).toBe(6);
   expect(text).toContain("runs from 3 to 12; `goo`'s default\n  is 6");
+  // Droop: the stand's control and gooWeb's range, as the guide states them, and the
+  // droop rules (14 to 18) word for word in the JSDoc, the types and the guide.
+  const droopC = stand.parameters.flatMap((g) => g.controls).find((c) => c.key === "droop");
+  expect([droopC.min, droopC.max, droopC.step, stand.defaults.droop]).toEqual([0, 0.5, 0.05, 0.25]);
+  const flat = (s) => s.replace(/\n\s*\*?\s*/g, " ").replace(/\s+/g, " ");
+  expect(flat(text)).toContain("Droop control (0 to 0.5, default 0.25) passes `droop`");
+  expect(flat(text)).toContain("`droop` (0 to 0.5, default 0) lets");
+  const droopRules = (s) => { const t = flat(s); return t.slice(t.indexOf("14. With `droop`"), t.indexOf("The first `branches`")).trim(); };
+  const guideRules = droopRules(text);
+  expect(guideRules).toMatch(/^14\..*15\..*16\..*17\..*18\./);
+  expect(droopRules(read("../src/framework/domains/organic/goo.js"))).toBe(guideRules);
+  expect(droopRules(read("../types/organic.d.ts"))).toBe(guideRules);
   // gooSkin was withdrawn before release: the guide points at the stand's contactNode.
   expect(organic.gooSkin).toBeUndefined();
   expect(text).not.toMatch(/gooSkin/);

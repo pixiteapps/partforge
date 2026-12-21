@@ -26,7 +26,9 @@
 // - Branches (gooWeb's `branches`) are thin strands that peel off one strand and run into a
 //   neighbour lower down, with a film in each crotch. Any that come within 4 mm of the pad
 //   are dropped; the rest are oval sections joined with their films in `crisp`. Droop
-//   (gooWeb's `droop`) lets about two thirds of them hang a belly below their chord.
+//   (gooWeb's `droop`) lets about two thirds of them hang a belly below their chord. The
+//   pad rule judges the sagged path, so a sag could in principle drop a branch here; none
+//   did at seeds 1 to 40 at droop 0, 0.25 and 0.5.
 // - `buildSlime` cuts the seat (the pad grown by the clearance) and everything below the
 //   desk away with mesh booleans, after the goo is meshed: both cuts are hard and exact.
 import { implicitDistance } from "partforge/geometry";

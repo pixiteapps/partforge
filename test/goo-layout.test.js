@@ -281,8 +281,15 @@ describe("gooWeb: branches", () => {
         const a = gooWeb(bTop, bBottom, { seed, density: 1, branches: 16, droop });
         expect(JSON.stringify(gooWeb(bTop, bBottom, { seed, density: 1, branches: 16, droop }))).toBe(JSON.stringify(a));
         for (const key of ["strands", "sheets", "junctions"]) expect(a[key]).toEqual(off[key]);
-        // A sag never removes a branch: the same branches, by their ends.
-        expect(a.branches.map((b) => [b.tube.points[0], b.tube.points.at(-1)])).toEqual(off.branches.map((b) => [b.tube.points[0], b.tube.points.at(-1)]));
+        // A sag never removes a branch, and droop has its own generator: the same branches,
+        // ends, radii and film inputs (corners on the host, thickness) at every droop.
+        expect(a.branches.length).toBe(off.branches.length);
+        a.branches.forEach((b, k) => {
+          const o = off.branches[k];
+          expect(b.tube.points[0]).toEqual(o.tube.points[0]); expect(b.tube.points.at(-1)).toEqual(o.tube.points.at(-1));
+          expect(b.tube.r).toEqual(o.tube.r);
+          expect(b.sheets.map((f) => [f.a, f.b, f.r])).toEqual(o.sheets.map((f) => [f.a, f.b, f.r]));
+        });
       }
     }
   });
@@ -338,10 +345,15 @@ describe("gooWeb: branches", () => {
               return;
             }
             for (const v of q) expect(surface(v, S)).toBeGreaterThanOrEqual(0);
-            for (const v of q) for (const w of S.points) expect(dist(v, w)).toBeGreaterThan(4);
+            // Rule 16: at least 5 mm from the third strand's centre line (+ rounding).
+            for (const v of q) expect(Math.min(...S.points.slice(1).map((w, n) => segDist(v, S.points[n], w)))).toBeGreaterThanOrEqual(5 - 0.002);
           });
-          // The films follow the sagged path.
-          for (const s of sheets) expect([s.c, s.a, s.b].some((c) => q.some((v) => dist(v, c) === 0))).toBe(true);
+          // The films follow the sagged path: each film's corner on the branch is the sagged
+          // point 0.3 of the way along (index 4 from the start, 10 from the landing), not the
+          // unsagged one.
+          expect(sheets.length).toBe(2);
+          expect(sheets[0].c).toEqual(q[4]); expect(sheets[1].c).toEqual(q[10]);
+          expect(sheets[0].c).not.toEqual(p[4]); expect(sheets[1].c).not.toEqual(p[10]);
         });
       }
       expect(sagged, String(droop)).toBeGreaterThan(10);

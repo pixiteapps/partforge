@@ -1127,7 +1127,9 @@ form as `strands`, so `gooSection` takes it. The rules are fixed, not options:
 17. No point of the belly (the middle 60% of the branch) is closer to A's or B's surface
     than the branch's radius there + 1 mm, which would melt the belly back into its host and
     hide it. A belly point the unsagged branch already holds that close (its neck, beside a
-    fat host) is not judged.
+    fat host) is not judged. Such a point may sink deeper into its host's blend: by up to
+    about 6 mm at `droop` 0.25 and 8 mm at 0.5, measured over seeds 1 to 40 of the slime
+    stand.
 18. A sag that breaks rule 15, 16 or 17 is halved and tried again, up to 3 times; if it
     still breaks one, the branch hangs straight. A sag never removes a branch. With `droop`
     0 nothing is drawn and the output is exactly as without it.
@@ -1140,7 +1142,9 @@ fewer branches than you ask for.
   A film whose corners fall in a line is left out.
 - Branches draw from their own generator (`seed + 11`), after the rest of the web is laid
   out. With `branches` 0 every other field is exactly as before, and asking for branches
-  moves no strand, sheet or junction.
+  moves no strand, sheet or junction. The droop draws from another (`seed + 19`, after 8
+  warm-up draws), so droop moves nothing but the sag: every branch's placement, ends, neck
+  and radii are the same at every `droop`.
 
 ```js
 const gooBranched = gooWeb([[-20, 0, 80], [0, 6, 84], [20, 0, 80]], [[-30, 0, 0], [0, 12, 0], [30, 0, 0]], { seed: 3, density: 0, branches: 2 });

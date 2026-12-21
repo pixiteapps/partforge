@@ -527,14 +527,18 @@ export function gooPuddle(points, { spread = 1, height = 3.6, seed = 1 } = {}) {
  *  17. No point of the belly (the middle 60% of the branch) is closer to A's or B's surface
  *      than the branch's radius there + 1 mm, which would melt the belly back into its host
  *      and hide it. A belly point the unsagged branch already holds that close (its neck,
- *      beside a fat host) is not judged.
+ *      beside a fat host) is not judged. Such a point may sink deeper into its host's
+ *      blend: by up to about 6 mm at `droop` 0.25 and 8 mm at 0.5, measured over seeds 1 to
+ *      40 of the slime stand.
  *  18. A sag that breaks rule 15, 16 or 17 is halved and tried again, up to 3 times; if it
  *      still breaks one, the branch hangs straight. A sag never removes a branch. With
  *      `droop` 0 nothing is drawn and the output is exactly as without it.
  * The first `branches` candidates that pass are kept, so a crowded or sparse web may get
  * fewer than asked. Each acute crotch gets a `gooSheet` film of half thickness `sheet`
  * (none where its corners are in a line). Branches draw
- * from their own generator (`seed + 11`), so asking for them moves nothing else.
+ * from their own generator (`seed + 11`), so asking for them moves nothing else; the
+ * droop draws from another (`seed + 19`, after 8 warm-up draws), so droop moves nothing but
+ * the sag itself.
  * Returns `{ strands, sheets, junctions, branches }`; `junctions` in pair order, and
  * `branches` an array of `{ tube, sheets }` (a round `tube` in the same form as the
  * strands, and its 0 to 2 films), one per branch, so a caller can drop a whole branch.
@@ -631,7 +635,7 @@ export function gooWeb(top, bottom, {
   });
   // Branches draw from their own generator, after everything else is laid out, so asking
   // for them moves no strand, sheet or junction.
-  const branched = branches === 0 ? [] : webBranches(strands, branches, gooRandom(seed + BRANCH_SEED), waist, sheet, droop);
+  const branched = branches === 0 ? [] : webBranches(strands, branches, gooRandom(seed + BRANCH_SEED), waist, sheet, droop, droopRandom(seed));
   return { strands, sheets, junctions, branches: branched };
 }
 
@@ -643,7 +647,19 @@ export function gooWeb(top, bottom, {
 // GAP_MAX and CHORD_MAX are the reach limit: without them a branch can cut a long diagonal
 // across the web. STEEP and SLOPE keep out rungs: a branch that is level anywhere reads
 // as a straight cross-tie, which the owner rejected.
-const BRANCH_SEED = 11;
+// The branches' generator, and the droop's own (so any droop leaves every branch's
+// placement, ends, neck and radii exactly as at droop 0).
+const BRANCH_SEED = 11, DROOP_SEED = 19;
+// xorshift32 from a small seed starts near 0 (its first draw is under 0.01 at every seed
+// from 1 to 200), which would hang every web's first branch straight; the droop's
+// generator throws away this many draws first. After 8 the first draw is under 1/3 at 33%
+// of seeds 1 to 200.
+const DROOP_WARMUP = 8;
+const droopRandom = (seed) => {
+  const rand = gooRandom(seed + DROOP_SEED);
+  for (let n = 0; n < DROOP_WARMUP; n++) rand();
+  return rand;
+};
 const BRANCH_TAIL = 3;
 const BRANCH_GAP_MIN = 9, BRANCH_GAP_MAX = 28;
 const BRANCH_RUN = 1.6, BRANCH_RUN_LO = 0.8, BRANCH_RUN_SPREAD = 0.6;
@@ -724,7 +740,7 @@ const filmOrNone = (a, b, c, r) => {
 };
 
 // Up to `count` branches between the round web strands, each `{ tube, sheets }`.
-function webBranches(strands, count, rand, waist, sheet, droop) {
+function webBranches(strands, count, rand, waist, sheet, droop, droopRand) {
   const arcs = strands.map((s) => arcLengths(s.points));
   // Every candidate, in a fixed order (A, then B, then the point on A), each with its run
   // drawn; then a Fisher–Yates shuffle from the same generator, so the order has no ties.
@@ -784,17 +800,17 @@ function webBranches(strands, count, rand, waist, sheet, droop) {
       const t = n / BRANCH_STEPS, end = t < 0.5 ? ea : eb;
       return end <= w ? rad(w) : rad(w * Math.cosh((t - 0.5) / (0.5 / Math.acosh(end / w))));
     });
-    // Droop: drawn after the neck (and only when asked for, so droop 0 draws nothing and
-    // every later branch is as before). About a third of branches hang straight; the rest
-    // sag by d = droop × chord × (0.4 to 1), as a bump d · sin²(πt) that is zero, with zero
-    // slope, at both ends (the branch still leaves and joins its hosts tangent), along the
-    // downward direction square to the chord in the vertical plane through it: a belly
-    // hanging below the chord. A vertical chord has no such direction and gets no sag.
-    // A sag that breaks a sag rule is halved and tried again, at most BRANCH_DROOP_TRIES
-    // times; one that still breaks a rule leaves the branch unsagged. A sag never drops a
-    // branch.
+    // Droop: drawn from its own generator (droopRand, two draws per kept branch, only when
+    // asked for), so a branch's placement, ends and radii are the same at every droop.
+    // About a third of branches hang straight; the rest sag by d = droop × chord × (0.4 to
+    // 1), as a bump d · sin²(πt) that is zero, with zero slope, at both ends (the branch
+    // still leaves and joins its hosts tangent), along the downward direction square to the
+    // chord in the vertical plane through it: a belly hanging below the chord. A vertical
+    // chord has no such direction and gets no sag. A sag that breaks a sag rule is halved
+    // and tried again, at most BRANCH_DROOP_TRIES times; one that still breaks a rule
+    // leaves the branch unsagged. A sag never drops a branch.
     if (droop > 0) {
-      const none = rand() < BRANCH_DROOP_NONE, u = rand();
+      const none = droopRand() < BRANCH_DROOP_NONE, u = droopRand();
       const c = unit(sub(pb, pa)), down = c && unit([c[0] * c[2], c[1] * c[2], c[2] * c[2] - 1]);
       if (!none && down) {
         let d = droop * chord * (BRANCH_DROOP_LO + (1 - BRANCH_DROOP_LO) * u);

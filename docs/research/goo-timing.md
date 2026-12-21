@@ -93,7 +93,7 @@ is true of the test tree, and only just of the stand.
 
 ### Droop and smooth tubes (2026-12-20)
 
-Droop (default 0.15) does not move the stand's preview time: 3.5 / 3.4 s (default seed /
-seed 7), as before. Smooth tubes (`smooth: true` on every strand lobe and branch) were
-measured and left off: 32.0 / 26.8 s, about nine times slower, with no difference visible
-at 1100 px.
+Droop (the stand's default, 0.25) does not move the stand's preview time: 3.5 / 3.4 s
+(default seed / seed 7), as before; the same held at 0.15, the default when this was first
+measured. Smooth tubes (`smooth: true` on every strand lobe and branch) were measured and
+left off: 32.0 / 26.8 s, about nine times slower, with no difference visible at 1100 px.
