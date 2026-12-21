@@ -476,6 +476,11 @@ are present:
   booleans, poses and `label()`. Planar-path bands (rims of extrusions) shade
   the smooth curve their polyline samples; at a line-to-arc junction in that
   polyline the normal is off by up to half an arc segment, as before.
+  A Manifold `implicit` surface shades with its field's normal at every vertex the
+  engine made (`src/framework/geometry/field-normals.js`, a pass after the crease
+  pass): carried through the run's transform, never at a vertex a later boolean made,
+  a sharp edge point, a vertex the crease pass split, or a surface with `detail`, and
+  kept within 35° of the crease pass's normal. Positions and edges are unchanged.
 - `edges` — flat feature-edge segment pairs (6 floats per segment). An EMPTY
   array means "this solid has no feature edges"; it is not "unknown". OCCT
   ships true B-rep edges with tangent edges (fillet blends, seam lines)

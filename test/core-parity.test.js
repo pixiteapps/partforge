@@ -254,6 +254,9 @@ describe("owner path: every seam fixture", () => {
             expect(on[k]?.constructor, `${k} (${simd ? "SIMD" : "scalar"})`).toBe(off[k].constructor);
             expect(Buffer.compare(bytes(on[k]), bytes(off[k])), `${k} (${simd ? "SIMD" : "scalar"})`).toBe(0);
           }
+          // The sharpen marks: on a mesh without detail, on both paths alike; with detail, on neither.
+          expect(on.sharp === undefined, "sharp present").toBe(off.sharp === undefined);
+          if (off.sharp) expect(Buffer.compare(bytes(on.sharp), bytes(off.sharp)), `sharp (${simd ? "SIMD" : "scalar"})`).toBe(0);
           expect(on.warnings).toEqual(off.warnings);
           expect(on.stats).toEqual(off.stats);
         }
@@ -388,7 +391,9 @@ describe("the sharpen stage runs on the core", () => {
     ["4-faced pyramid at 1.0", () => pyramid(4, 25, 0, 10.17), 1.0, "preview", true],
     ["6-faced pyramid at 0.6", () => pyramid(6, 35, 0.3, 10.17), 0.6, "preview", true],
   ];
-  const FIELDS = ["positions", "indices", "normals"];
+  // `sharp`: the stage's per-vertex marks (result.js sharpMarks), which the backend leaves out of
+  // field-normal shading. Its other tables (sharpPlanes) never leave the engine.
+  const FIELDS = ["positions", "indices", "normals", "sharp"];
   const OWNER_FIELDS = [...FIELDS, "vertOwner", "ownerHeld", "pinned", "crease", "triOwner"];
   for (const [name, make, edge, tier, expectSharp] of CASES) {
     test(`core on == core off: ${name}`, () => {
@@ -398,7 +403,10 @@ describe("the sharpen stage runs on the core", () => {
       const off = meshImplicit(compiled, edge, { tier });
       expect(off.indices.length).toBeGreaterThan(0);
       expect(off.stats.sharpEdges + off.stats.sharpCorners > 0, "sharp points").toBe(expectSharp);
-      expect(off.sharp).toBeUndefined();
+      // The marks count what the stats count, one per vertex.
+      expect(off.sharp.length).toBe(off.positions.length / 3);
+      expect(off.sharp.filter((m) => m === 1).length).toBe(off.stats.sharpEdges);
+      expect(off.sharp.filter((m) => m === 2).length).toBe(off.stats.sharpCorners);
       expect(off.sharpPlanes).toBeUndefined();
       for (const simd of [true, false]) {
         if (simd) delete globalThis.PARTFORGE_CORE_SIMD; else globalThis.PARTFORGE_CORE_SIMD = false;
@@ -418,7 +426,6 @@ describe("the sharpen stage runs on the core", () => {
           expect(on[key]?.constructor, `${key} (${build})`).toBe(off[key].constructor);
           expect(Buffer.compare(bytes(on[key]), bytes(off[key])), `${key} (${build})`).toBe(0);
         }
-        expect(on.sharp).toBeUndefined();
         expect(on.sharpPlanes).toBeUndefined();
         expect(on.warnings).toEqual(off.warnings);
         expect(on.stats).toEqual(off.stats);

@@ -459,6 +459,16 @@ about 0.47 s for a plate and boss join at preview and about 0.85 s at print. On 
 preview kernel, a 2 mm inward offset of a body of 2,950 triangles takes about 0.46 s
 end to end with `k.implicit`. `Solid.offset(-2)` on the same body takes about 9.3 s.
 
+**Shading.** The viewer shades a `k.implicit` surface with the field's own normal at each
+vertex, not with an average of the triangles around it. The average follows every thin
+triangle of the grid mesh, so a tight blend (a strand meeting a puddle) shaded as a row of
+ripples at the preview grid; the field's normal does not. The normal moves with the solid
+through `translate`, `rotate`, `mirror` and `scale`, and through booleans. These keep the
+averaged normal: a cut face, the vertices a boolean makes along its seam, a sharp edge or
+corner of the field, a crease between contact pieces, and a surface with `detail` (the
+detail moves each vertex off the field). Only the shading changes: the mesh, the feature
+lines, the exports and `measure` are the same as before.
+
 **Sharp edges and corners.** The mesh keeps the field's sharp edges and corners: a box
 or cylinder in a tree, a `union` or `intersect` with `k: 0`, a flat cut, and the edges of
 a `solid` leaf. A flat face is still meshed at the grid, and a curved face still follows

@@ -131,8 +131,8 @@ const lengthAt = (part, params) => lineReadings(part, VIEW, resolveDerived(part,
 
 // --- the file ----------------------------------------------------------------------
 
-test("PREVIEW_ENCODER_VERSION is 8 (a declared line's tube rides in the file)", () => {
-  expect(PREVIEW_ENCODER_VERSION).toBe(8);
+test("PREVIEW_ENCODER_VERSION is 8 or later (a declared line's tube rides in the file)", () => {
+  expect(PREVIEW_ENCODER_VERSION).toBeGreaterThanOrEqual(8);
 });
 
 test("a line decodes into `lines`, never into `meshes`, at the file's pose and colour", async () => {

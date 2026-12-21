@@ -28,6 +28,7 @@ import { finishKernel } from "./kernel-front.js";
 import { makeProfileWarner } from "./profile-warnings.js";
 import { meshToStl } from "./mesh-stl.js";
 import { creasedNormals } from "./creased-normals.js";
+import { applyFieldNormals, fieldNormalRecord } from "./field-normals.js";
 import { loftShadingPolicy, BLEND, ORGANIC, CREASED_SKIN } from "./shading-policy.js";
 import { meshFillet, meshChamfer, UnsupportedEdgeError, BLEND_SAG_BY_TIER, blendSegs, rimProfile, TOL as RIM_TOL } from "./mesh-fillet.js";
 import { bandStretches, rimRequest, spineSegmentGrid, stitchRimRound } from "./rim-round.js";
@@ -365,6 +366,11 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
   // cage's topology key and the level built. What toMesh({ ties: true }) ties the
   // delivered vertices to (subdiv/ties.js). Entries live as long as the cache entry.
   const subdivSkins = new Map();
+  // A k.implicit surface's field normals, by each originalID its runs carry (and, after a
+  // label(), the fresh ids they are re-stamped to): fieldNormalRecord's { positions, normals }
+  // in the original's frame. meshOut shades those runs from them (field-normals.js). Entries
+  // live as long as the cache entry, like subdivSkins.
+  const fieldNormals = new Map();
   // k.implicit's automatic preview edge per tree hash (a pure function of the tree, so
   // never stale); cleared whole when it reaches AUTO_PREVIEW_MEMO trees.
   const autoPreviewEdges = new Map();
@@ -591,6 +597,7 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
     const g = readMesh(m);
     const r = asStl ? stlFromMesh(g) : creasedNormals(g, { policies: oidPolicies, featureLabels, surfaces: blendSurfaces });
     if (!asStl) {
+      applyFieldNormals(g, r, fieldNormals);
       const bindings = decodeBindings(g, implicitCalls, bindingRepair(g));
       if (bindings) r.bindings = bindings;
       const ties = opts?.ties ? skinTies(g, r.positions) : null;
@@ -1295,10 +1302,12 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
           if (surf) blendSurfaces.set(newId, surf);
           const skin = subdivSkins.get(oldId);
           if (skin) subdivSkins.set(newId, skin);
+          const fieldRec = fieldNormals.get(oldId);
+          if (fieldRec) fieldNormals.set(newId, fieldRec);
         }
         const newIds = [...idMap.values()];
         return { value: wrap(o, lh, undefined, { runs, idMap }), pin: o, dispose: () => {
-          for (const id2 of newIds) { featureLabels.delete(id2); oidPolicies.delete(id2); blendSurfaces.delete(id2); subdivSkins.delete(id2); }
+          for (const id2 of newIds) { featureLabels.delete(id2); oidPolicies.delete(id2); blendSurfaces.delete(id2); subdivSkins.delete(id2); fieldNormals.delete(id2); }
           o.delete?.();
         } };
       });
@@ -1659,11 +1668,19 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
         const warnings = folded.length > 0 ? [...out.warnings, foldedLeafWarning(folded[0])] : out.warnings;
         const policy = out.triOwner ? Object.freeze({ ...ORGANIC, group: first }) : ORGANIC;
         for (const id of ids) oidPolicies.set(id, policy);
+        // The field's normals, for shading (field-normals.js): one record for every piece's id.
+        // Not with surface detail, which moves each vertex off the field along its normal (the
+        // recorded normal is the undisplaced surface's). Crease and sharp edge points carry a
+        // bisector or one side's normal, not the field's: untrusted.
+        if (!compiled.detail.length && out.normals?.length === out.positions.length) {
+          const rec = fieldNormalRecord(out.positions, out.normals, untrustedNormals(out));
+          for (const id of ids) fieldNormals.set(id, rec);
+        }
         implicitMs.add(m); // a union with this operand may be delivered in two stages
         const value = wrap(m, key);
         implicitWarnings.set(value, warnings);
         implicitIds.set(value, ids);
-        return { value, pin: m, dispose: () => { for (const id of ids) oidPolicies.delete(id); m.delete?.(); } };
+        return { value, pin: m, dispose: () => { for (const id of ids) { oidPolicies.delete(id); fieldNormals.delete(id); } m.delete?.(); } };
       });
       for (const w of implicitWarnings.get(solid) ?? []) recordWarning(w);
       // What meshOut's seam repair needs to re-bind this call's cut vertices; kept for the
@@ -1895,6 +1912,17 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
     cleanup: () => { for (const o of tracked) if (!cache.isPinned(o)) del(o); tracked.length = 0; },
   });
   return kernel;
+}
+
+// A k.implicit result's vertices whose recorded normal is not the field's own: crease points
+// (owner path, a bisector of the two pieces') and the sharpen stage's edge and corner points (a
+// bisector, or one side's). Null when there are none to mark.
+function untrustedNormals(out) {
+  const marks = [out.crease, out.sharp].filter((a) => a && a.length);
+  if (!marks.length) return null;
+  const n = out.positions.length / 3, u = new Uint8Array(n);
+  for (const a of marks) for (let v = 0; v < n && v < a.length; v++) if (a[v]) u[v] = 1;
+  return u;
 }
 
 function stlFromMesh(g) {
