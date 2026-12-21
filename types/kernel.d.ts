@@ -565,6 +565,8 @@ export interface HeightfieldGrid {
  * validates a spec at runtime (`validateImplicit` from `partforge/organic`, and lint's
  * `implicit-spec-invalid`) with messages naming the field, which a union of node types
  * would only partly repeat. A per-kind union may come later as an additive narrowing.
+ * So every kind fits it as is, `{ kind: "triangle", a, b, c, r }` and a blend's
+ * `damped: true` (on `union`, `intersect`, `subtract`) included.
  */
 export interface ImplicitNode { kind: string; frame?: string; at?: [number, number, number]; label?: string; [field: string]: unknown; }
 export interface ImplicitFrame { parent?: string; at?: [number, number, number]; rotate?: { axis: "x" | "y" | "z" | [number, number, number]; deg: number } | Array<{ axis: "x" | "y" | "z" | [number, number, number]; deg: number }>; }

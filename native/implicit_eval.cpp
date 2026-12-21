@@ -13,9 +13,10 @@
 //     component), so a value that is not 1 or 2 is the taper, not 0 or 1 is z
 //     — kept as double comparisons;
 //   - texels are float32, read and promoted to double, all arithmetic double;
-//   - UNION/INTER visit a lane's operands in program order, so arg-min/arg-max
-//     ties go to the first operand, as in unionN/intersectN, and the smooth sum
-//     accumulates from +0 in that order;
+//   - UNION/INTER (and the damped UNION_D/INTER_D) visit a lane's operands in
+//     program order, so arg-min/arg-max ties go to the first operand, as in
+//     unionN/intersectN (unionD/intersectD), and the smooth sum accumulates from
+//     +0 in that order;
 //   - CONTACT runs contactValue per lane in its order: the attachment weights,
 //     then each slot's c_i over the other slots in slot order (the pair's
 //     weight is its FIRST attachment's, either order), then the attachments'
@@ -58,7 +59,7 @@ using jsmath::jsmin;
 namespace {
 
 enum Op { END = 0, XFORM = 1, XDIR = 2, PRIM = 3, UNION = 4, INTER = 5, NEG = 6, MIN2 = 7, MIRRORP = 8, ADDC = 9,
-          ONION = 10, WARP = 11, DISP = 12, SANITIZE = 13, CONTACT = 14, BULGE = 15, GET = 20, CONST = 21, UN = 22, BIN = 23, TER = 24, TEX = 25,
+          ONION = 10, WARP = 11, DISP = 12, SANITIZE = 13, CONTACT = 14, BULGE = 15, UNION_D = 16, INTER_D = 17, GET = 20, CONST = 21, UN = 22, BIN = 23, TER = 24, TEX = 25,
           MESH = 26 };
 
 // FN_CODES (program.js), pinned by test/implicit-program.test.js.
@@ -152,6 +153,7 @@ int prim_params(double code) {
   if (code == 6) return 3;
   if (code == 7) return 2;
   if (code == 8) return 4;
+  if (code == 9) return 10;
   return -1;   // evalPrim throws on an unknown code
 }
 
@@ -301,6 +303,22 @@ std::vector<Session*> g_sessions;   // id = index + 1; null once destroyed
 namespace {
 void decode(Program& p);   // below run's helpers; validate calls it on success
 
+// primitives.js's triangle pieces (Quilez udTriangle). edgeSide: which side of edge e the
+// point p (taken from the edge's start) lies on, about the normal n — (e x n) . p, positive
+// toward the inside. segmentSq: the squared distance from p (from the edge's start) to the
+// segment along e. The JS's association, term for term.
+__attribute__((always_inline)) inline double edge_side(double ex, double ey, double ez, double nx, double ny, double nz,
+                                                       double px, double py, double pz) {
+  const double cx = ey * nz - ez * ny, cy = ez * nx - ex * nz, cz = ex * ny - ey * nx;
+  return cx * px + cy * py + cz * pz;
+}
+__attribute__((always_inline)) inline double segment_sq(double ex, double ey, double ez, double px, double py, double pz) {
+  double t = (ex * px + ey * py + ez * pz) / (ex * ex + ey * ey + ez * ez);
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  const double qx = ex * t - px, qy = ey * t - py, qz = ez * t - pz;
+  return qx * qx + qy * qy + qz * qz;
+}
+
 // eval_prim's body, forced inline so prim_lanes<CODE> folds the switch away.
 __attribute__((always_inline)) inline double prim_at(int code, const double* P, double x, double y, double z) {
   switch (code) {
@@ -339,6 +357,30 @@ __attribute__((always_inline)) inline double prim_at(int code, const double* P, 
     case 7: {
       const double q = std::sqrt(x * x + y * y) - P[0];
       return std::sqrt(q * q + z * z) - P[1];
+    }
+    case 9: {
+      // P = a, b, c, r: the exact unsigned distance to the triangle, less r. The edges and
+      // the normal are recomputed per evaluation, as the JS does; the inside test is three
+      // strict > 0, and the edge minimum two explicit compares (m2 < m, then m3 < m).
+      const double bax = P[3] - P[0], bay = P[4] - P[1], baz = P[5] - P[2];
+      const double cbx = P[6] - P[3], cby = P[7] - P[4], cbz = P[8] - P[5];
+      const double acx = P[0] - P[6], acy = P[1] - P[7], acz = P[2] - P[8];
+      const double pax = x - P[0], pay = y - P[1], paz = z - P[2];
+      const double pbx = x - P[3], pby = y - P[4], pbz = z - P[5];
+      const double pcx = x - P[6], pcy = y - P[7], pcz = z - P[8];
+      const double nx = bay * acz - baz * acy, ny = baz * acx - bax * acz, nz = bax * acy - bay * acx;
+      if (edge_side(bax, bay, baz, nx, ny, nz, pax, pay, paz) > 0
+          && edge_side(cbx, cby, cbz, nx, ny, nz, pbx, pby, pbz) > 0
+          && edge_side(acx, acy, acz, nx, ny, nz, pcx, pcy, pcz) > 0) {
+        const double dn = nx * pax + ny * pay + nz * paz;
+        return std::sqrt((dn * dn) / (nx * nx + ny * ny + nz * nz)) - P[9];
+      }
+      double m = segment_sq(bax, bay, baz, pax, pay, paz);
+      const double m2 = segment_sq(cbx, cby, cbz, pbx, pby, pbz);
+      if (m2 < m) m = m2;
+      const double m3 = segment_sq(acx, acy, acz, pcx, pcy, pcz);
+      if (m3 < m) m = m3;
+      return std::sqrt(m) - P[9];
     }
     default: return P[0] * x + P[1] * y + P[2] * z - P[3];   // 8; validate() refuses others
   }
@@ -417,7 +459,7 @@ void validate(Program& p) {
         if (need < 0 || np < (size_t)need || !has(5 + np)) return;
         pc += 5 + np; break;
       }
-      case UNION: case INTER: {
+      case UNION: case INTER: case UNION_D: case INTER_D: {
         if (!has(4) || !isV(pc + 1) || !is_index(c[pc + 3], 1e9) || c[pc + 3] < 1) return;
         const size_t cnt = (size_t)c[pc + 3];
         if (!has(4 + cnt)) return;
@@ -515,7 +557,7 @@ void decode(Program& p) {
       case PRIM:
         I.sub = (int32_t)c[pc + 1]; I.d = (int32_t)c[pc + 2]; I.a = (int32_t)c[pc + 3]; I.at = (int32_t)(pc + 5);
         pc += 5 + (size_t)c[pc + 4]; break;
-      case UNION: case INTER:
+      case UNION: case INTER: case UNION_D: case INTER_D:
         I.d = (int32_t)c[pc + 1]; I.at = (int32_t)(pc + 2); I.cnt = (int32_t)c[pc + 3]; pc += 4 + (size_t)I.cnt; break;
       case CONTACT:
         I.d = (int32_t)c[pc + 1]; I.a = (int32_t)c[pc + 2]; I.at = (int32_t)(pc + 3);
@@ -578,8 +620,9 @@ void prim_lanes(const double* P, const double* X, const double* Y, const double*
 // unionN / intersectN over n lanes, operand-major: each pass runs one operand
 // across every lane, and a lane's own operations are the same, in the same
 // operand order, as primitives.js's unionN / intersectN (first-wins ties, the sum
-// from +0).
-template <bool UNI>
+// from +0). DAMP is unionD / intersectD (UNION_D / INTER_D): the same walk, summing
+// h2 * h2 (h2 = h * h) and finishing with m -/+ sqrt(q) * k * 0.25.
+template <bool UNI, bool DAMP>
 void blend_lanes(Session& s, const double* const* src, int cnt, double k, int n, double* d) {
   double* m = s.um.data();
   double* sum = s.us.data();
@@ -599,10 +642,18 @@ void blend_lanes(Session& s, const double* const* src, int cnt, double k, int n,
     for (int i = 0; i < n; i++) {
       if (j == am[i]) continue;
       const double g = UNI ? k - (v[i] - m[i]) : k - (m[i] - v[i]);
-      if (g > 0) { const double h = g / k; sum[i] += h * h; }
+      if (g > 0) {
+        const double h = g / k;
+        if (DAMP) { const double h2 = h * h; sum[i] += h2 * h2; }
+        else sum[i] += h * h;
+      }
     }
   }
-  for (int i = 0; i < n; i++) d[i] = UNI ? m[i] - sum[i] * k * 0.25 : m[i] + sum[i] * k * 0.25;
+  if (DAMP) {
+    for (int i = 0; i < n; i++) d[i] = UNI ? m[i] - std::sqrt(sum[i]) * k * 0.25 : m[i] + std::sqrt(sum[i]) * k * 0.25;
+  } else {
+    for (int i = 0; i < n; i++) d[i] = UNI ? m[i] - sum[i] * k * 0.25 : m[i] + sum[i] * k * 0.25;
+  }
 }
 
 }  // namespace
@@ -667,17 +718,20 @@ void run(Session& s, const Program& p, const double* X, const double* Y, const d
           case 5: prim_lanes<5>(P, sx, sy, sz, n, dv); break;
           case 6: prim_lanes<6>(P, sx, sy, sz, n, dv); break;
           case 7: prim_lanes<7>(P, sx, sy, sz, n, dv); break;
+          case 9: prim_lanes<9>(P, sx, sy, sz, n, dv); break;
           default: prim_lanes<8>(P, sx, sy, sz, n, dv); break;
         }
         break;
       }
-      case UNION: case INTER: {
+      case UNION: case INTER: case UNION_D: case INTER_D: {
         const double k = c[I.at];
         if ((int)s.gsrc.size() < I.cnt) s.gsrc.resize(I.cnt);
         const double** src = s.gsrc.data();
         for (int j = 0; j < I.cnt; j++) src[j] = vr((int32_t)c[I.at + 2 + j]);
-        if (I.op == UNION) blend_lanes<true>(s, src, I.cnt, k, n, vr(I.d));
-        else blend_lanes<false>(s, src, I.cnt, k, n, vr(I.d));
+        if (I.op == UNION) blend_lanes<true, false>(s, src, I.cnt, k, n, vr(I.d));
+        else if (I.op == INTER) blend_lanes<false, false>(s, src, I.cnt, k, n, vr(I.d));
+        else if (I.op == UNION_D) blend_lanes<true, true>(s, src, I.cnt, k, n, vr(I.d));
+        else blend_lanes<false, true>(s, src, I.cnt, k, n, vr(I.d));
         break;
       }
       case CONTACT: {
