@@ -26,7 +26,7 @@
 // - Branches (gooWeb's `branches`) are thin strands that peel off one strand and run into a
 //   neighbour lower down, with a film in each crotch. Any that come within 4 mm of the pad
 //   are dropped; the rest are oval sections joined with their films in `crisp`. Droop
-//   (gooWeb's `droop`) lets about two thirds of them hang a belly below their chord. The
+//   (gooWeb's `droop`) lets about four in five of them hang a belly below their chord. The
 //   pad rule judges the sagged path, so a sag could in principle drop a branch here; none
 //   did at seeds 1 to 40 at droop 0, 0.25 and 0.5.
 // - `buildSlime` cuts the seat (the pad grown by the clearance) and everything below the
@@ -275,7 +275,7 @@ export default {
       { key: "web", label: "Webs", min: 0, max: 1, step: 0.05, description: "How often two strands meet and fork part way down." },
       { key: "membranes", label: "Membranes", min: 0, max: 1, step: 0.05, description: "How often a thin sheet of goo stretches across a fork." },
       { key: "branches", label: "Branches", min: 0, max: 16, step: 1, description: "The most thin strands that peel off one strand and run into a neighbour lower down. Crowded strands get fewer." },
-      { key: "droop", label: "Droop", min: 0, max: 0.5, step: 0.05, description: "How far some branches sag below the line between their ends, as goo hanging under its own weight. About a third hang straight." },
+      { key: "droop", label: "Droop", min: 0, max: 0.5, step: 0.05, description: "How far some branches sag below the line between their ends, as goo hanging under its own weight. About one in five hangs straight." },
     ] },
     { id: "fit", title: "Fit", controls: [
       { key: "contact", label: "Contact thickness", unit: "mm", min: 2, max: 6, step: 0.5, description: "How thick the sheet of goo is where it sticks to the controller." },

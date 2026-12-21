@@ -327,11 +327,11 @@ describe("gooWeb: branches", () => {
           });
           // The visible bend: the farthest any point moves off the unsagged path is the bend.
           expect(Math.max(...off.map((o) => Math.hypot(...o)))).toBeCloseTo(bend, 2);
-          // d = droop × chord × 0.4..1, halved at most three times.
+          // d = droop × chord × 0.6..1, halved at most three times.
           const f = bend / (droop * chord);
           expect(f).toBeLessThanOrEqual(1.001);
-          expect([1, 2, 4, 8].some((h) => f * h >= 0.4 - 0.002 && f * h <= 1.001)).toBe(true);
-          if (f >= 0.4 - 0.002) unreduced++;
+          expect([1, 2, 4, 8].some((h) => f * h >= 0.6 - 0.002 && f * h <= 1.001)).toBe(true);
+          if (f >= 0.6 - 0.002) unreduced++;
           // Rule 15: nothing the sag lowers is under the floor.
           q.forEach((v, n) => { if (v[2] < p[n][2]) expect(v[2]).toBeGreaterThanOrEqual(6); });
           // Rules 16 and 17: clear of every third strand; the belly clear of its hosts.

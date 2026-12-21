@@ -512,11 +512,11 @@ export function gooPuddle(points, { spread = 1, height = 3.6, seed = 1 } = {}) {
  *  12. Its middle point is at least 16 mm from every branch already kept.
  *  13. Every point of it is at least 5 mm from the centre line of each strand other than A
  *      and B, and outside that strand (farther from its centre line than its radius).
- *  14. With `droop` above 0, after rules 1 to 13 pass: a third of branches (drawn) hang
+ *  14. With `droop` above 0, after rules 1 to 13 pass: one branch in five (drawn) hangs
  *      straight, and so does a branch whose chord is vertical. Every other branch sags:
  *      each point moves by d · sin²(π t) (t from 0 at its start to 1 at its landing) along
  *      the direction square to the chord in the vertical plane through it, pointing down,
- *      so the sag is a belly hanging below the chord. d = `droop` × chord × a draw from 0.4
+ *      so the sag is a belly hanging below the chord. d = `droop` × chord × a draw from 0.6
  *      to 1. The bump and its slope are zero at both ends, so the branch still leaves and
  *      joins its strands tangent; it may run level or slightly uphill near an end. Rules 1
  *      to 13 judge the path before the sag (rule 12 its unsagged middle); the films follow
@@ -528,8 +528,8 @@ export function gooPuddle(points, { spread = 1, height = 3.6, seed = 1 } = {}) {
  *      than the branch's radius there + 1 mm, which would melt the belly back into its host
  *      and hide it. A belly point the unsagged branch already holds that close (its neck,
  *      beside a fat host) is not judged. Such a point may sink deeper into its host's
- *      blend: by up to about 6 mm at `droop` 0.25 and 8 mm at 0.5, measured over seeds 1 to
- *      40 of the slime stand.
+ *      blend: by up to about 7 mm at `droop` 0.25 and 8.5 mm at 0.5, measured over seeds 1
+ *      to 40 of the slime stand.
  *  18. A sag that breaks rule 15, 16 or 17 is halved and tried again, up to 3 times; if it
  *      still breaks one, the branch hangs straight. A sag never removes a branch. With
  *      `droop` 0 nothing is drawn and the output is exactly as without it.
@@ -652,7 +652,7 @@ export function gooWeb(top, bottom, {
 const BRANCH_SEED = 11, DROOP_SEED = 19;
 // xorshift32 from a small seed starts near 0 (its first draw is under 0.01 at every seed
 // from 1 to 200), which would hang every web's first branch straight; the droop's
-// generator throws away this many draws first. After 8 the first draw is under 1/3 at 33%
+// generator throws away this many draws first. After 8 the first draw is under 1/5 at 19%
 // of seeds 1 to 200.
 const DROOP_WARMUP = 8;
 const droopRandom = (seed) => {
@@ -691,7 +691,7 @@ const BRANCH_MIN_Z = 6, BRANCH_CLEAR = 5, BRANCH_APART = 16, BRANCH_PER_PAIR = 2
 const BRANCH_FILM = 0.3;
 // `droop`'s top, the share of branches drawn to hang with no sag, the low end of a sag's
 // draw (× droop × chord), and how many times a sag that breaks a sag rule is halved.
-const BRANCH_DROOP_MAX = 0.5, BRANCH_DROOP_NONE = 1 / 3, BRANCH_DROOP_LO = 0.4, BRANCH_DROOP_TRIES = 3;
+const BRANCH_DROOP_MAX = 0.5, BRANCH_DROOP_NONE = 1 / 5, BRANCH_DROOP_LO = 0.6, BRANCH_DROOP_TRIES = 3;
 // The sag rules judge the belly (the middle BRANCH_BELLY of the branch, by point index)
 // against its hosts with this much air beyond the two radii.
 const BRANCH_BELLY = 0.6, BRANCH_HOST_AIR = 1;
@@ -802,7 +802,7 @@ function webBranches(strands, count, rand, waist, sheet, droop, droopRand) {
     });
     // Droop: drawn from its own generator (droopRand, two draws per kept branch, only when
     // asked for), so a branch's placement, ends and radii are the same at every droop.
-    // About a third of branches hang straight; the rest sag by d = droop × chord × (0.4 to
+    // About one branch in five hangs straight; the rest sag by d = droop × chord × (0.6 to
     // 1), as a bump d · sin²(πt) that is zero, with zero slope, at both ends (the branch
     // still leaves and joins its hosts tangent), along the downward direction square to the
     // chord in the vertical plane through it: a belly hanging below the chord. A vertical

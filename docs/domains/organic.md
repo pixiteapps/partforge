@@ -1069,7 +1069,7 @@ junction part way down and fork again below it:
   round `tube` that peels off one strand, tangent to it, and merges into a neighbouring
   strand lower down, tangent to that one, with a film in each acute crotch: goo pulled
   between two strands, not a straight cross-tie. See "Branches" below.
-- `droop` (0 to 0.5, default 0) lets about two thirds of the branches sag between their
+- `droop` (0 to 0.5, default 0) lets about four branches in five sag between their
   strands, as a belly below the chord, by up to `droop` × the branch's chord. Rules 14 to
   18 under "Branches" below give the law.
 
@@ -1113,11 +1113,11 @@ form as `strands`, so `gooSection` takes it. The rules are fixed, not options:
 12. Its middle point is at least 16 mm from every branch already kept.
 13. Every point of it is at least 5 mm from the centre line of each strand other than A
     and B, and outside that strand (farther from its centre line than its radius).
-14. With `droop` above 0, after rules 1 to 13 pass: a third of branches (drawn) hang
+14. With `droop` above 0, after rules 1 to 13 pass: one branch in five (drawn) hangs
     straight, and so does a branch whose chord is vertical. Every other branch sags: each
     point moves by d · sin²(π t) (t from 0 at its start to 1 at its landing) along the
     direction square to the chord in the vertical plane through it, pointing down, so the
-    sag is a belly hanging below the chord. d = `droop` × chord × a draw from 0.4 to 1. The
+    sag is a belly hanging below the chord. d = `droop` × chord × a draw from 0.6 to 1. The
     bump and its slope are zero at both ends, so the branch still leaves and joins its
     strands tangent; it may run level or slightly uphill near an end. Rules 1 to 13 judge
     the path before the sag (rule 12 its unsagged middle); the films follow the sagged path.
@@ -1128,7 +1128,7 @@ form as `strands`, so `gooSection` takes it. The rules are fixed, not options:
     than the branch's radius there + 1 mm, which would melt the belly back into its host and
     hide it. A belly point the unsagged branch already holds that close (its neck, beside a
     fat host) is not judged. Such a point may sink deeper into its host's blend: by up to
-    about 6 mm at `droop` 0.25 and 8 mm at 0.5, measured over seeds 1 to 40 of the slime
+    about 7 mm at `droop` 0.25 and 8.5 mm at 0.5, measured over seeds 1 to 40 of the slime
     stand.
 18. A sag that breaks rule 15, 16 or 17 is halved and tried again, up to 3 times; if it
     still breaks one, the branch hangs straight. A sag never removes a branch. With `droop`
