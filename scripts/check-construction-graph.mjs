@@ -40,9 +40,9 @@ try {
   // Observe the public host callback without changing the shipped demo.
   await page.route("**/src/app-demo.js*", async route => {
     const response = await route.fetch();
-    const body = (await response.text()).replace("constructionGraph:", `
+    const body = (await response.text()).replace("constructionGraph: { source }", `
       onParamsCommit(event) { (window.commits ??= []).push(event); },
-      constructionGraph:`);
+      constructionGraph: { source, request: window.testGraphRequest }`);
     await route.fulfill({response, body});
   });
   for (const demo of ["demo","bracket","gearbox"]) {
@@ -56,6 +56,16 @@ try {
     catch (err) { console.error(await panel.innerText()); throw err; }
     const preview = page.locator(".pf-node-preview");
     const aside = panel.locator("aside");
+    async function zoomToSelection() {
+      await panel.getByRole("button", {name:"Zoom to selection", exact:true}).click();
+      await page.waitForFunction(() => {
+        const svg = document.querySelector(".pf-graph .diagram svg");
+        const view = svg.getBoundingClientRect();
+        const card = svg.querySelector('.node[aria-pressed="true"] > rect').getBoundingClientRect();
+        return Math.abs(card.x + card.width/2 - view.x - view.width/2) < 1 &&
+          Math.abs(card.y + card.height/2 - view.y - view.height/2) < 1;
+      });
+    }
     const pin = preview.getByRole("button", {name:"Pin preview", exact:true});
     const unpin = preview.getByRole("button", {name:"Unpin", exact:true});
     const field = label => aside.locator(".slider").filter({hasText:label}).locator(".num");
@@ -114,8 +124,10 @@ try {
       assert.equal(await ghost.getAttribute("aria-pressed"), "false");
       await ghost.click();
       assert.equal(await capture(),image);
-      assert.match(await panel.locator("aside").innerText(), /tool/);
+      assert.match(await aside.innerText(), /tool/);
+      assert.doesNotMatch(await aside.innerText(), /connections|zoom to selection|show code/i);
       assert.ok(await panel.locator(".lit").count());
+      await zoomToSelection();
       await panel.locator(".expand").click();
       const diagram = panel.locator(".diagram svg");
       const transform = () => diagram.locator(":scope > g").getAttribute("transform");
@@ -230,7 +242,9 @@ try {
       await panel.locator('.node[aria-label^="Extrude"]').waitFor();
       await show("Gear outline","profile");
       assert.equal(await aside.locator("input").count(),0);
-      assert.match(await panel.locator("aside").innerText(), /"teeth": 30/);
+      assert.match(await aside.locator(".node-values").innerText(), /Teeth\s*30/);
+      assert.doesNotMatch(await aside.innerText(), /operation arguments/i);
+      assert.equal(await aside.locator("pre").count(), 0);
       await preview.locator(".node-top").click();
       if (process.env.GRAPH_SCREENSHOTS) await page.screenshot({path:process.env.GRAPH_SCREENSHOTS+"/gear-outline.png"});
       await preview.locator(".node-exit").click();
@@ -240,6 +254,7 @@ try {
       await page.setViewportSize({width:390,height:810});
       await page.waitForSelector(".pf-graph.full");
       await show("Extrude","solid");
+      await zoomToSelection();
       await pin.click();
       await panel.locator('.node[aria-label^="Gear outline"]').press("Enter");
       assert.ok(await unpin.isVisible());
@@ -343,6 +358,44 @@ try {
       assert.equal(await panel.count(),0);
     }
     console.log(demo,"passed");
+  }
+  // Exercise the connected graph without sending any requests to a provider.
+  await page.addInitScript(() => {
+    let labels = [];
+    window.namingCalls = 0;
+    window.testGraphRequest = async ({ action, nodes, key, name }) => {
+      if (action === "load") return { labels };
+      if (action === "rename") {
+        const label = {key, name, manual:true};
+        labels = labels.map(l => l.key === key ? label : l);
+        return {labels:[label]};
+      }
+      if (action !== "name") throw new Error("Unexpected graph request");
+      window.namingCalls++;
+      labels = nodes.map(({ key, id }) => ({ key, name: "Operation " + id }));
+      return { labels };
+    };
+  });
+  await page.setViewportSize({width:1280,height:830});
+  await page.goto(origin + "/demo.html");
+  await page.waitForSelector("#download:enabled");
+  const graph = page.locator(".pf-graph");
+  for (const title of ["Operation 1", "Custom name"]) {
+    await page.click('button[aria-label="Construction graph"]');
+    const named = graph.locator(`.node[aria-label^="${title} "]`);
+    await named.waitFor({timeout:5000});
+    assert.equal(await page.evaluate(() => window.namingCalls),1);
+    assert.equal(await graph.locator("header .node-actions").count(),0);
+    await named.click();
+    await graph.getByText("Edit name", {exact:true}).click();
+    // The details toggle event populates the field asynchronously.
+    await page.waitForFunction(value => document.querySelector('.pf-graph [aria-label="Node name"]')?.value === value, title, {timeout:3000});
+    if (title === "Operation 1") {
+      await graph.getByLabel("Node name").fill("Custom name");
+      await graph.getByRole("button",{name:"Save",exact:true}).click();
+      await graph.locator('.node[aria-label^="Custom name "]').waitFor({timeout:3000});
+    }
+    await graph.locator(".close").click();
   }
   assert.deepEqual(errors,[]);
 } finally { await browser.close(); }

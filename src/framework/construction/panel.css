@@ -32,14 +32,11 @@
 .pf-graph .tool { stroke-dasharray:5 3; }
 .pf-graph .lit { stroke:var(--pf-accent); stroke-width:2.5; }
 .pf-graph aside { box-sizing:border-box; width:280px; padding:12px; border-left:1px solid var(--pf-border); overflow:auto; }
-.pf-graph aside pre { white-space:pre-wrap; overflow-wrap:anywhere; font:11px/1.45 var(--pf-mono); color:var(--pf-text-2); }
-.pf-graph aside > button, .pf-graph .node-links button { display:block; margin:5px 0; }
+.pf-graph aside > button { display:block; margin:5px 0; }
 .pf-graph aside > button:first-child { float:right; margin:0; }
 .pf-graph [role=status]:not(:empty) { position:absolute; top:0; left:0; max-width:45%; max-height:90%; overflow:auto; background:var(--pf-bg); padding:8px; }
 .pf-graph aside h4 { margin:12px 0 6px; font:600 11px var(--pf-sans); text-transform:uppercase; letter-spacing:.05em; color:var(--pf-muted-2); }
-.pf-graph aside details { margin-top:12px; padding-block:9px; border-block:1px solid var(--pf-border); }
 .pf-graph aside summary { cursor:pointer; }
-.pf-graph .workspace:has(.diagram[inert]) .node-links { pointer-events:none; opacity:.55; }
 .pf-graph .node-values > div { display:flex; justify-content:space-between; gap:8px; font:12px/1.7 var(--pf-mono); overflow-wrap:anywhere; }
 .pf-graph .inspector-grip { display:none; }
 @container (max-width: 620px) {
@@ -148,7 +145,6 @@
 .pf-graph .node-description { margin: 6px 0 10px; color: var(--pf-text-2); overflow-wrap:anywhere; }
 .pf-graph .node-actions { display:flex; gap:5px; align-items:center; flex-wrap:wrap; }
 .pf-graph .node-actions span { font-size:11px; max-width:240px; color:var(--pf-muted-2); }
-.pf-graph .node-assist details { margin:0; padding:0; border:none; }
 .pf-graph .node-assist details[open] { width:100%; }
 .pf-graph .node-assist summary { color:var(--pf-muted-2); font-size:12px; }
 .pf-graph .node-assist button { margin:2px 3px 2px 0; }
@@ -157,7 +153,6 @@
 .pf-graph .node-chat { margin:8px 0; border-left:2px solid var(--pf-accent); padding-left:10px; overflow-wrap:anywhere; }
 .pf-graph .node-chat p { white-space:pre-wrap; }
 .pf-graph .node-chat > div:last-child { color:var(--pf-muted-2); font-size:12px; }
-.pf-graph.show-source header .node-actions { display:none; }
 .pf-graph aside > strong { overflow-wrap:anywhere; }
 
 .pf-node-preview .section-sheet {
@@ -223,7 +218,6 @@
   .pf-graph .crumbs:not([hidden]) { padding:3px; gap:1px; }
   .pf-graph .feature-actions { order:6; }
   .pf-graph header select { width:auto; max-width:110px; }
-  .pf-graph header .node-actions { order:7; gap:3px; }
   .pf-graph header button:not(.node-controls *) { padding-inline:5px; }
   .pf-graph aside { height:var(--inspector-height,44%); }
   .pf-graph .workspace .diagram { min-height:65px; }
@@ -232,7 +226,6 @@
   .pf-graph header { column-gap:3px; }
   .pf-graph header select { max-width:100px; }
   .pf-graph .workspace .diagram { min-height:88px; }
-  .pf-graph header .node-actions button:not(.node-controls *) { font-size:11px; }
 }
 @media (max-width:520px) {
   .pf-node-preview .node-caption { max-width:calc(100% - 44px); font-size:11px; }

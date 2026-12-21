@@ -99,11 +99,14 @@ module with its comments and defaults. Slider changes affect the running
 model only. To enable this tab, import your source with Vite's
 `import source from "./parts/my-part.js?raw"` and pass
 `constructionGraph: { source }` to `mount`. Only include source you want
-viewers to read.
+viewers to read. For a multi-file part, pass
+`constructionGraph: { sourceFiles: { entrypoint: "part.js", files } }`,
+where `files` maps relative paths to JavaScript source strings. The Code tab
+shows the entry module followed by its local imports with filename comments.
 
 Group related operations with `k.feature({ name, description }, () => solid)`.
-Select a feature for a preview of its returned solid, related controls and
-**Show code** when source is available. Use its chevron to open operations
+Select a feature to preview its returned solid and related controls. Open
+the **Code** tab to see its source when available. Use its chevron to open operations
 in place, or **Expand all** / **Collapse all** to change the whole graph.
 Only the outermost feature groups operations. A group that shares an
 intermediate result stays open so its connections remain visible.
@@ -131,10 +134,11 @@ definition when available. Click any segment of a `pathProfile()` chain to
 select the profile, or click `extrude()` to inspect the resulting solid.
 Click an underlined call or its line to return to the graph. If several operations
 share the same source, choose one by node number. A pinned preview stays
-pinned across both tabs. **Copy code** copies the original module without
+pinned across both tabs. **Copy code** copies the displayed source without
 line numbers. Links are inferred from the current component's build function,
-local helpers and recorded reads. Dynamic dispatch, imported helpers and
-ambiguous branches can leave calls unlinked.
+local helpers, supplied imports and recorded reads. If an operation has no
+unique call site, the tab can jump to its enclosing feature. Dynamic dispatch,
+missing modules and ambiguous branches can leave calls unlinked.
 
 The inspector describes the current operation using its recorded arguments
 and the active display units. These descriptions run locally. A host may
@@ -142,10 +146,12 @@ supply an optional `constructionGraph.request(message, signal)` callback
 to enable names and read-only questions. Without it there are no graph
 network requests or AI controls.
 
-In a connected editor **Name nodes** skips cards with folded labels and
-requests names for remaining unnamed operations in batches of up to 24.
-**Edit name** can override an authored title. **Reset** restores it.
-**Show original names** temporarily hides saved aliases. Aliases are display
+In a connected editor, opening a sub-part's graph loads saved names and
+automatically requests AI names for unnamed operations in batches of up to
+24. **Opening a graph can increase token usage and API costs**, especially
+when many operations are unnamed. Operations with existing titles or saved
+names are skipped. Closing the graph stops pending requests.
+**Edit name** can override an authored title. **Reset** restores it. Aliases are display
 metadata and do not change recorded operations, source or the pinned preview.
 **Explain more** answers questions about the selected operation, even while
 another is pinned. New AI requests can send operation arguments, parameter

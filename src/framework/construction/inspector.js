@@ -10,11 +10,11 @@ function append(parent, tag, text) {
   return el;
 }
 
-// Keep the widgets and disclosure alive across deliveries. Only read-only
+// Keep the widgets alive across deliveries. Only read-only
 // rows belong to the geometry snapshot being replaced.
-export function createInspector(aside, choose, editor, assistant, {toggleFeature, focusFeature, togglePattern, zoomSelection}) {
-  let heading, description, extra, index, buttons;
-  let identity, controls, values, details, current;
+export function createInspector(aside, choose, editor, assistant, {toggleFeature, focusFeature, togglePattern}) {
+  let heading, description, extra, index;
+  let identity, controls, values, current;
   function clear() {
     assistant?.show(null);
     identity = current = null;
@@ -73,12 +73,12 @@ export function createInspector(aside, choose, editor, assistant, {toggleFeature
     }
   }
   const stop = editor.units.onChange(readouts);
-  function show(n, byId, children, title) {
+  function show(n, byId, title) {
     if (!n) return clear();
     index = byId;
     const keys = editor.keys(n, byId);
     const feature = n.op === "feature";
-    const next = JSON.stringify([n.id, n.op, n.focused, keys, n.open, n.inputs, children.get(n.id), n.note, n.members?.length]);
+    const next = JSON.stringify([n.id, n.op, n.focused, keys, n.open, n.note, n.members?.length]);
     if (next !== identity) {
       clear();
       identity = next;
@@ -100,11 +100,8 @@ export function createInspector(aside, choose, editor, assistant, {toggleFeature
       };
       if (feature && !n.focused) action("Focus feature",() => focusFeature(n.id));
       if (n.pattern || n.copy) action(n.open || n.copy ? "Hide instances" : "Show instances",() => togglePattern(n.id));
-      action("Zoom to selection",zoomSelection);
-      if (editor.showCode && n.id && n.op !== "reference") action("Show code",editor.showCode);
       extra = append(aside, "div");
       extra.className = "node-assist";
-      buttons = [];
       if (feature) {
         append(extra, "p", n.members.length + (n.members.length === 1 ? " operation" : " operations"));
         extra.className = "feature-summary";
@@ -125,30 +122,11 @@ export function createInspector(aside, choose, editor, assistant, {toggleFeature
       values.className = "node-values";
       if (n.pattern) extra.after(values);
       if (!keys.length) append(aside, "p", "No exposed parameters for this operation.");
-      details = append(aside, "details");
-      details.open = !keys.length;
-      append(details, "summary", "Operation arguments");
-      append(details, "pre");
-      const connections = append(aside, "div");
-      connections.className = "node-links";
-      append(connections, "h4", "Connections");
-      const link = (id, role) => {
-        const btn = append(connections, "button", role + "  ·  " + (id < 0 || byId.get(id)?.pattern ? "" : "#" + id + " ") + title(byId.get(id)));
-        buttons.push({btn,id,role});
-        btn.type = "button";
-        btn.onclick = () => choose(id, true);
-      };
-      for (const input of n.inputs) link(input.id, input.role);
-      for (const id of children.get(n.id)) link(id, "used by");
     }
     heading.textContent = feature || n.pattern ? n.label : "#" + n.id + "  " + title(n) + (n.displayName || n.foldedLabels ? " · " + n.op : "");
-    for (const {btn,id,role} of buttons) btn.textContent = role + "  ·  " + (id < 0 || byId.get(id)?.pattern ? "" : "#" + id + " ") + title(byId.get(id));
     if (current === n) return;
     current = n;
     readouts();
-    const args = n.args.filter(a => typeof a !== "string" || !/^#\d+$/.test(a));
-    details.hidden = !args.length;
-    details.lastChild.textContent = JSON.stringify(args.length === 1 ? args[0] : args, null, 2);
   }
   return { show, clear, dispose() { stop(); clear(); } };
 }

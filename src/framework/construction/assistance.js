@@ -20,27 +20,15 @@ function input(label, limit) {
   return field;
 }
 
-export function assistance(panel, editor, refresh) {
+export function assistance(editor, refresh) {
   const { request, part, source, parameters } = editor;
-  let records, cards,
+  let records,
     labels = new Map(),
-    original = false,
     selected,
     thread,
     generation = 0;
-  const toolbar = document.createElement("div");
-  toolbar.className = "node-actions";
-  panel.querySelector(".zoom-selection").before(toolbar);
-  const nameAll = button(toolbar, "✦ Name nodes", () => name());
-  nameAll.title = "Use AI to name unnamed operations in this sub-part. Uses your API credits.";
-  const toggle = button(toolbar, "Show original names", () => {
-    original = !original;
-    toggle.textContent = original ? "Show saved names" : "Show original names";
-    refresh();
-  });
-  const info = document.createElement("span");
-  info.setAttribute("aria-live", "polite");
-  toolbar.append(info);
+  // A redraw after a slider change must not retry a billable request.
+  const attempted = new Set();
   const jobs = new Map();
   function cancel(which) {
     jobs.get(which)?.abort();
@@ -49,8 +37,6 @@ export function assistance(panel, editor, refresh) {
   function invalidate() {
     generation++;
     for (const key of jobs.keys()) cancel(key);
-    info.textContent = "";
-    toolbar.inert = true;
     if (thread) thread.root.inert = true;
   }
   async function run(group, payload, accept, fail) {
@@ -59,107 +45,63 @@ export function assistance(panel, editor, refresh) {
     jobs.set(group, controller);
     try {
       const result = await request({ part, ...payload }, controller.signal);
-      if (!controller.signal.aborted) accept(result);
+      if (controller.signal.aborted) return false;
+      accept(result);
+      return true;
     } catch (e) {
       if (!controller.signal.aborted) fail(e.message || "Request failed. Try again.");
+      return false;
     } finally {
       if (jobs.get(group) === controller) jobs.delete(group);
     }
   }
-  function draw(nodes, projection) {
-    cards = projection;
+  function draw(nodes, cards) {
     invalidate();
     records = graphContext(nodes, part, source, parameters());
     const valid = new Set([...records.values()].map((r) => r.key));
     labels = new Map([...labels].filter(([key]) => valid.has(key)));
-    nameAll.textContent = "✦ Name nodes";
-    toolbar.inert = false;
-    nameAll.disabled = false;
     if (thread) thread.root.inert = false;
-    const keys = [...valid];
-    if (!keys.length) return;
-    nameAll.disabled = true;
+    if (!valid.size) return;
     run(
       "load",
-      { action: "load", keys },
+      { action: "load", keys: [...valid] },
       (result) => {
-        nameAll.disabled = false;
         labels = new Map(result.labels.map((l) => [l.key, l]));
         refresh();
+        const missing = [...records.values()].filter(r =>
+          !cards.get(r.id)?.label && !labels.has(r.key) && !attempted.has(r.key));
+        nameMissing(missing);
       },
-      (error) => {
-        nameAll.disabled = false;
-        info.textContent = error;
-      },
+      namingError,
     );
   }
   const lookup = n => labels.get(records?.get(n.id)?.key);
   function label(n) {
-    return original ? undefined : savedName(n, lookup);
+    return savedName(n, lookup);
   }
-  function name(node, manual) {
-    if (jobs.has("name")) {
-      if (node) return;
-      cancel("name");
-      info.textContent = "Cancelled";
-      nameAll.textContent = "✦ Name nodes";
-      return;
+  function namingError(error) {
+    console.warn("Could not load or generate construction names", error);
+  }
+  function nameRequest(nodes, force) {
+    return {
+      action: "name", nodes, force,
+      neighbors: neighbors(nodes).map(({ id, op, label }) => ({ id, op, label })),
+    };
+  }
+  function applyNames(result) {
+    for (const l of result.labels) {
+      if (l.name) labels.set(l.key, l);
+      else labels.delete(l.key);
     }
-    if (jobs.has("load")) return;
-    const list = node ? [records.get(namingTarget(node, lookup).id)] :
-      [...records.values()].filter(r => !cards.get(r.id)?.foldedLabels && !labels.has(r.key));
-    if (!list.length) {
-      info.textContent = "All nodes named";
-      return;
-    }
+    refresh();
+  }
+  async function nameMissing(list) {
     const version = generation;
-    const save = manual !== undefined;
-    nameAll.textContent = "Cancel";
-    const finish = (text) => {
-      info.textContent = text;
-      nameAll.textContent = "✦ Name nodes";
-    };
-    const chunks = [];
-    for (let start = 0; start < list.length; start += 24) chunks.push(list.slice(start, start + 24));
-    let total = 0,
-      processed = 0;
-    const next = () => {
-      const batch = chunks.shift();
-      const start = processed + 1;
-      processed += batch.length;
-      info.textContent = save ? "Saving…" : "Naming " + start + "–" + processed + " of " + list.length;
-      const payload = save
-        ? { action: "rename", key: batch[0].key, name: manual }
-        : {
-            action: "name",
-            nodes: batch,
-            force: !!node,
-            neighbors: neighbors(batch).map(({ id, op, label }) => ({ id, op, label })),
-          };
-      run(
-        "name",
-        payload,
-        (result) => {
-          for (const l of result.labels) {
-            if (l.name) {
-              labels.set(l.key, l);
-              total++;
-            } else labels.delete(l.key);
-          }
-          if (thread && node && selected === records.get(node.id).key) thread.edit.open = false;
-          original = false;
-          toggle.textContent = "Show original names";
-          refresh();
-          if (chunks.length)
-            queueMicrotask(() => {
-              if (version === generation) next();
-            });
-          else finish(save ? "Saved" : total + " named");
-        },
-        finish,
-      );
-    };
-    next();
+    for (let i = 0; i < list.length && version === generation; i += 24) {
+      const batch = list.slice(i, i + 24);
+      for (const r of batch) attempted.add(r.key);
+      if (!await run("name", nameRequest(batch, false), applyNames, namingError)) break;
+    }
   }
   function neighbors(list) {
     const ids = new Set(list.flatMap((r) => [...r.inputs.map((i) => i.id), ...r.usedBy]));
@@ -208,19 +150,41 @@ export function assistance(panel, editor, refresh) {
     edit.ontoggle = () => {
       if (edit.open) field.value = savedName(node, lookup) ?? node.label ?? "";
     };
+    const info = document.createElement("span");
+    info.setAttribute("aria-live", "polite");
+    function name(manual) {
+      if (jobs.has("load") || jobs.has("name")) {
+        info.textContent = "Names are still updating. Try again shortly.";
+        return;
+      }
+      const target = records.get(namingTarget(node, lookup).id);
+      attempted.add(target.key);
+      info.textContent = manual === undefined ? "Naming…" : "Saving…";
+      run(
+        "name",
+        manual === undefined ? nameRequest([target], true) : { action: "rename", key: target.key, name: manual },
+        (result) => {
+          applyNames(result);
+          info.textContent = "";
+          edit.open = false;
+        },
+        (error) => { info.textContent = error; },
+      );
+    }
     const save = () => {
-      if (field.value.trim()) name(node, field.value.trim());
+      if (field.value.trim()) name(field.value.trim());
     };
     button(edit, "Save", save);
     field.onkeydown = (e) => {
       if (e.key === "Enter" && e.isTrusted) save();
     };
-    button(edit, "Reset", () => name(node, ""));
+    button(edit, "Reset", () => name(""));
     if (!node.foldedLabels) button(edit, "✦ Regenerate", () => {
       if (labels.get(r.key)?.manual) {
         info.textContent = "Reset your custom name first.";
-      } else name(node);
+      } else name();
     });
+    edit.append(info);
     const box = document.createElement("div");
     box.className = "node-chat";
     box.hidden = true;
@@ -295,7 +259,6 @@ export function assistance(panel, editor, refresh) {
     }
     const state = (thread = {
       root,
-      edit,
       value,
       generation,
       open: false,
@@ -334,9 +297,6 @@ export function assistance(panel, editor, refresh) {
     show,
     label,
     invalidate,
-    dispose() {
-      invalidate();
-      toolbar.remove();
-    },
+    dispose: invalidate,
   };
 }

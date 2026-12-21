@@ -84,3 +84,77 @@ test("scoped profile names and inline loft sections lead to their own outlines",
     expect(pre.querySelector(".source-line.source-current")?.textContent).toContain(snippet);
   }
 });
+
+test("switching tabs follows imported builds in both directions without mixing module scopes", () => {
+  const entry = `import { make as shell } from "./lib/body.js";
+const blank = k => k.box(1);
+export default {parts:{body:{build:k=>shell(k)},lid:{build:k=>blank(k)}}};`;
+  const files = {
+    "part.js": entry,
+    "lib/body.js": `import blank from "../shape.js";
+export function make(k) {
+  return k.feature("Housing", () => blank(k).translate([1,0,0]));
+}`,
+    "shape.js": "export default function blank(k) { return k.box(2); }",
+    "unused.js": "throw new Error('unrelated');",
+  };
+  const pre = document.createElement("pre");
+  const visited = [];
+  const update = sourceView(pre, entry, id => visited.push(id), {entrypoint:"part.js",files});
+  const nodes = [{id:1,op:"box",inputs:[]},{id:2,op:"translate",inputs:[{id:1,role:"body"}]}];
+  const groups = new Map([[-1,{id:-1,label:"Housing",members:nodes}]]);
+  const current = () => pre.querySelector(".source-line.source-current")?.textContent;
+  update("body",nodes,1,undefined,groups);
+  expect(current()).toContain("k.box(2)");
+  expect(pre.textContent).toContain("// lib/body.js");
+  expect(pre.textContent).not.toContain("unrelated");
+  pre.querySelector(".source-link.source-current").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}));
+  expect(visited).toEqual([1]);
+  update("body",nodes,-1,undefined,groups);
+  expect(pre.querySelector(".source-link.source-current").textContent).toBe("feature");
+  update("body",nodes,2,undefined,groups);
+  expect(pre.querySelector(".source-link.source-current").textContent).toBe("translate");
+  update("lid",nodes.slice(0,1),1);
+  expect(current()).toContain("k.box(1)");
+});
+
+test("repeated features and individual pattern copies navigate to their own source", () => {
+  const entry = `export default {parts:{body:{build:k=>{
+    const a = k.feature("Posts", () => k.cylinder(1));
+    return k.feature("Holes", () => drills.map(d => circularPattern(k.cylinder(d), 4)));
+  }}}};`;
+  const nodes = ["cylinder","cylinder","translate","cylinder","translate"].map((op,i)=>({id:i+1,op,inputs:[]}));
+  const groups = new Map([
+    [-1,{id:-1,label:"Posts",members:nodes.slice(0,1)}],
+    [-2,{id:-2,label:"Holes",members:nodes.slice(1)}],
+  ]);
+  const patterns = [3,5].map(id=>({id:id+.5,kind:"circular",nodeIds:[id]}));
+  const pre = document.createElement("pre");
+  const update = sourceView(pre,entry,()=>{});
+  for (const [id, token] of [[1,"cylinder"],[2,"cylinder"],[3,"circularPattern"],[4,"cylinder"],[5,"circularPattern"]]) {
+    update("body",nodes,id,undefined,groups,patterns);
+    expect(pre.querySelector(".source-line.source-current").textContent).toContain(id===1?"Posts":"Holes");
+    expect(pre.querySelector(".source-link.source-current").textContent).toBe(token);
+  }
+});
+
+test("chained operations distinguish repeated calls from an unused branch", () => {
+  const source = `export default {parts:{body:{build:(k,p)=> k.feature("Slots", () =>
+    p.long ? k.union([
+      k.cylinder(1).at([-1,0,0]),
+      k.cylinder(1).at([1,0,0])
+    ]) : k.cylinder(2)
+  )}}}`;
+  const nodes = [
+    {id:1,op:"cylinder",inputs:[]}, {id:2,op:"at",inputs:[{id:1,role:"body"}]},
+    {id:3,op:"cylinder",inputs:[]}, {id:4,op:"at",inputs:[{id:3,role:"body"}]},
+  ];
+  const pre = document.createElement("pre");
+  const update = sourceView(pre,source,()=>{});
+  const groups = new Map([[-1,{id:-1,label:"Slots",members:nodes}]]);
+  for (const id of [1,2,3,4]) {
+    update("body",nodes,id,undefined,groups);
+    expect(pre.querySelector(".source-line.source-current").textContent).toContain(id<3?"[-1":"[1");
+    expect(pre.querySelector(".source-link.source-current").textContent).toBe(nodes[id-1].op);
+  }
+});

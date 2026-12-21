@@ -1,9 +1,9 @@
 import { highlightSource } from "./highlight.js";
-import { sourceIndex, displayLinks, profileSources } from "./source-map.js";
+import { sourceDocument, displayLinks, profileSources } from "./source-map.js";
 
-export function sourceView(pre, source, navigate) {
+export function sourceView(pre, entry, navigate, sourceFiles) {
+  const { source, index } = sourceDocument(entry, sourceFiles);
   const tokens = highlightSource(pre, source);
-  const index = sourceIndex(source);
   const choices = document.createElement("div");
   choices.className = "source-choices";
   pre.after(choices);
@@ -39,7 +39,7 @@ export function sourceView(pre, source, navigate) {
     const group = links.get(el);
     if (!group.includes(node)) group.push(node);
   }
-  return function update(name, nodes, selected, cards, groups) {
+  return function update(name, nodes, selected, cards, groups, patterns) {
     for (const line of pre.querySelectorAll(".feature-current")) line.classList.remove("feature-current");
     choices.replaceChildren();
     for (const el of links.keys()) {
@@ -54,7 +54,7 @@ export function sourceView(pre, source, navigate) {
     const declarations = [];
     try {
       const calls = index(name);
-      offsets = displayLinks(calls, nodes, cards);
+      offsets = displayLinks(calls, nodes, cards, groups, patterns);
       profiles = profileSources(calls, nodes, offsets);
       for (const group of groups?.values() ?? []) {
         const matches = calls.get("feature")?.filter(s => s.name === group.label);
@@ -62,6 +62,10 @@ export function sourceView(pre, source, navigate) {
         const site = matches[0];
         offsets.set(group.id,site.start);
         declarations.push(group);
+        // Some operations are generated inside helpers without an individual
+        // call site. Show their enclosing feature instead of the previous jump.
+        if (!offsets.has(selected) && !profiles.has(selected) &&
+            group.members.some(n => n.id === selected)) selected = group.id;
         if (group.id === selected) {
           let first = lineOf(site.start);
           const prev = lines[first-1]?.textContent.trim();
@@ -72,7 +76,7 @@ export function sourceView(pre, source, navigate) {
       }
     }
     catch { return; }
-    let scrolled = false;
+    const destinations = [];
     for (const raw of [...declarations,...nodes]) {
       const node = cards?.get(raw.id) ?? raw;
       const profile = profiles.get(raw.id);
@@ -94,11 +98,11 @@ export function sourceView(pre, source, navigate) {
         token.setAttribute("role", "button");
         if (node.id === selected) token.classList.add("source-current");
       }
-      if (node.id === selected && !scrolled) {
-        targets[0].scrollIntoView({ block: "center", inline: "nearest" });
-        scrolled = true;
-      }
+      if (node.id === selected) destinations.push(targets[0]);
     }
+    // A folded label may identify one use of a shared helper precisely.
+    const target = destinations.find(el => links.get(el).length === 1) ?? destinations[0];
+    target?.scrollIntoView({ block: "center", inline: "nearest" });
     for (const [el, group] of links) {
       el.title = "Show in graph · " + (group.length > 6 ? group.length + " operations"
         : group.map(title).join(", "));

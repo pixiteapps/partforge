@@ -289,7 +289,10 @@ export interface MountOptions {
   constructionGraph?: boolean | {
     /** Original module displayed verbatim in the Code tab. */
     source?: string;
-    /** Optional host bridge for construction graph labels and read-only explanations. */
+    /** Local JavaScript modules for navigating imports in the Code tab. */
+    sourceFiles?: { entrypoint: string; files: Record<string, string> };
+    /** Host bridge for labels and read-only explanations. Opening a graph automatically
+     * requests names for unnamed operations after loading saved labels, which may incur charges. */
     request?: (message: { action: "load" | "rename" | "name" | "ask" | "cached"; part: string; [key: string]: unknown }, signal: AbortSignal) =>
       Promise<{ labels?: {key: string; name: string; manual?: boolean}[]; answer?: string; cached?: boolean }>;
   };

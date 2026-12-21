@@ -143,7 +143,7 @@ export function createDiagram(panel, onSelect, editor) {
   canvas.onclick = e => { if (e.target === canvas) choose(null); };
 
   const cardWidth = n => n.op === "reference" ? 158 : n.pattern ? 218 : n.op === "feature" ? 258 : n.foldedLabels ? 260 : editor.request ? 202 : 148;
-  const assistant = editor.request && assistance(panel, editor, () => {
+  const assistant = editor.request && assistance(editor, () => {
     for (const node of projection.nodes) {
       node.displayName = assistant.label(node);
       if (byId.has(node.id)) byId.get(node.id).displayName = node.displayName;
@@ -183,7 +183,7 @@ export function createDiagram(panel, onSelect, editor) {
     fitText(card.querySelector(".name"), label, width-52);
     fitText(card.querySelector(".args"), detail, width-26);
   }
-  const inspector = createInspector(aside, choose, editor, assistant, {toggleFeature, focusFeature, togglePattern, zoomSelection});
+  const inspector = createInspector(aside, choose, editor, assistant, {toggleFeature, focusFeature, togglePattern});
   const zoomButton = panel.querySelector(".zoom-selection");
   const crumbs = panel.querySelector(".crumbs");
   zoomButton.onclick = zoomSelection;
@@ -407,7 +407,7 @@ export function createDiagram(panel, onSelect, editor) {
     for (const [from,to,path] of edges) {
       path.classList.toggle("lit", selected != null && (up.has(to) || down.has(from)));
     }
-    inspector.show(byId.get(visibleId(selected)), byId, children, nodeTitle);
+    inspector.show(byId.get(visibleId(selected)), byId, nodeTitle);
   }
   // The inspector follows selection. Only a change of preview target or a
   // new graph delivery should touch the scene, even for a cached mesh.
@@ -603,7 +603,8 @@ export function createDiagram(panel, onSelect, editor) {
     selection: () => {
       const helper = patternFor(selected);
       const authored = recorded.filter(n => !projection.membership.has(n.id));
-      return { nodes:[...authored,...projection.patterns.values()], cards:projection.cards, groups, selected:helper?.id ?? selected };
+      return { nodes:[...authored,...projection.patterns.values()], cards:projection.cards, groups,
+        patterns: graphData.patterns, selected: selected === 0 ? byId.get(0)?.inputs[0]?.id : helper?.id ?? selected };
     },
     reveal(id) {
       id = projection.cards.get(id)?.id ?? id;
@@ -631,7 +632,7 @@ export function createDiagram(panel, onSelect, editor) {
       pinned = null;
       highlight();
     },
-    refresh: () => inspector.show(byId.get(visibleId(selected)), byId, children, nodeTitle),
+    refresh: () => inspector.show(byId.get(visibleId(selected)), byId, nodeTitle),
     clear: () => choose(null),
     dispose() {
       cancelAnimationFrame(animation);

@@ -2409,7 +2409,8 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
     if (constructionGraph) {
       const tree = buildTree(desugar(part.parameters));
       graphPanel = attachGraph(els.viewer, {
-        source: constructionGraph.source,
+        source: constructionGraph.source ?? constructionGraph.sourceFiles?.files[constructionGraph.sourceFiles.entrypoint],
+        sourceFiles: constructionGraph.sourceFiles,
         request: constructionGraph.request,
         parameters: () => params,
         editor: {

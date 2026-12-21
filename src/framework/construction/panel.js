@@ -3,7 +3,7 @@ import "./panel.css";
 
 let sequence = 0;
 
-export function attachGraph(stage, { list, view, send, source, request, parameters, beginInspection, editor, ready }) {
+export function attachGraph(stage, { list, view, send, source, sourceFiles, request, parameters, beginInspection, editor, ready }) {
   const bar = stage.querySelector("#viewbar");
   const toggle = document.createElement("button");
   toggle.type = "button";
@@ -44,7 +44,6 @@ export function attachGraph(stage, { list, view, send, source, request, paramete
   // The host supplies the original module, including comments and imports.
   // Never reconstruct it from the evaluated part or parse it as markup.
   const workspace = find(".workspace");
-  let showSource;
   let updateSource = () => {};
   if (typeof source === "string") {
     const tabs = document.createElement("div");
@@ -67,7 +66,7 @@ export function attachGraph(stage, { list, view, send, source, request, paramete
     copy.textContent = "Copy code";
     copy.onclick = async () => {
       try {
-        await navigator.clipboard.writeText(source);
+        await navigator.clipboard.writeText(pre.textContent);
         copy.textContent = "Copied";
       } catch {
         const range = document.createRange();
@@ -83,9 +82,8 @@ export function attachGraph(stage, { list, view, send, source, request, paramete
     updateSource = () => {
       if (!update) return;
       const state = !pre.hidden && !status.textContent && renderer?.selection();
-      update(current?.name, state?.nodes, state?.selected, state?.cards, state?.groups);
+      update(current?.name, state?.nodes, state?.selected, state?.cards, state?.groups, state?.patterns);
     };
-    showSource = () => showCode(true);
     const showCode = active => {
       if (active && !requested) {
         requested = true;
@@ -95,7 +93,7 @@ export function attachGraph(stage, { list, view, send, source, request, paramete
             if (updating || status.textContent) return;
             showCode(false);
             renderer?.reveal(id);
-          });
+          }, sourceFiles);
           updateSource();
         }).catch(() => { /* Keep the original text when the source cannot be parsed. */ });
       }
@@ -195,7 +193,7 @@ export function attachGraph(stage, { list, view, send, source, request, paramete
       if (data.jobId !== job || current.view !== view()) return;
       renderer ??= createDiagram(panel, (node, signature) => {
         if (!node || (!updating && !status.textContent)) preview.choose(current, node, signature);
-      }, { ...editor, showCode:showSource, source, request, parameters, part: current.name,
+      }, { ...editor, source, request, parameters, part: current.name,
         setPinned:preview.setPinned, onLabels: () => { preview.refreshTitle(); updateSource(); } });
       find(".diagram").inert = false;
       status.textContent = "";
