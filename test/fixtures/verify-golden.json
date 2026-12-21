@@ -33805,6 +33805,126 @@
     "declared": 0,
     "evaluated": 0
   },
+  "spiral-flexure.js#flexure": {
+    "ok": true,
+    "view": "flexure",
+    "cases": [
+      {
+        "name": "defaults",
+        "params": {
+          "size": 40,
+          "wall": 3,
+          "hubR": 5,
+          "armW": 1.6,
+          "gap": 0.6,
+          "sweep": 720,
+          "t": 3
+        },
+        "checks": [
+          {
+            "scope": "view",
+            "subpart": null,
+            "metric": "bbox",
+            "kind": "gate",
+            "expr": "<=[220,220,250]",
+            "actual": [
+              40,
+              40,
+              3
+            ],
+            "status": "pass",
+            "pass": true,
+            "message": "[40,40,3] <= [220,220,250]"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "flexure",
+            "metric": "minWall",
+            "kind": "warn",
+            "expr": ">=1.2",
+            "actual": 1.5971342,
+            "status": "pass",
+            "pass": true,
+            "message": "1.5971342017448533 >= 1.2"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "flexure",
+            "metric": "overhangArea",
+            "kind": "cost",
+            "expr": "<=1",
+            "accepted": false,
+            "actual": 0,
+            "status": "pass",
+            "pass": true,
+            "message": "0 <= 1"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "flexure",
+            "metric": "bedContactPct",
+            "kind": "gate",
+            "expr": ">=50",
+            "actual": 100,
+            "status": "pass",
+            "pass": true,
+            "message": "100 >= 50"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "flexure",
+            "metric": "footprintPct",
+            "kind": "cost",
+            "expr": ">=10",
+            "accepted": false,
+            "actual": 99.6970401,
+            "status": "pass",
+            "pass": true,
+            "message": "99.69704010850573 >= 10"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "flexure",
+            "metric": "watertight",
+            "kind": "gate",
+            "expr": "true",
+            "actual": true,
+            "status": "pass",
+            "pass": true,
+            "message": "true == true"
+          },
+          {
+            "scope": "probe",
+            "subpart": null,
+            "metric": "armGap.distance",
+            "kind": "gate",
+            "expr": ">=0.3",
+            "actual": 0.6038,
+            "status": "pass",
+            "pass": true,
+            "message": "0.6038 >= 0.3"
+          },
+          {
+            "scope": "probe",
+            "subpart": null,
+            "metric": "armGap.overlap",
+            "kind": "gate",
+            "expr": "false",
+            "actual": false,
+            "status": "pass",
+            "pass": true,
+            "message": "false == false"
+          }
+        ]
+      }
+    ],
+    "failures": [],
+    "warnings": [],
+    "costs": [],
+    "unevaluated": [],
+    "declared": 8,
+    "evaluated": 8
+  },
   "text-smoke.js#text": {
     "ok": null,
     "view": "text",

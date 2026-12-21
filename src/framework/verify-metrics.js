@@ -47,6 +47,18 @@ function legacyBounds(bounds, minHint, maxHint) {
   };
 }
 
+// The declared probe a path names, and the keys after it: the longest declared name the
+// path equals or starts with (followed by a dot), so a probe whose own name has a dot is
+// read by its whole name. A name the part does not declare throws, as an unknown metric does.
+// Here, not in oracle/verify.js, because lint resolves the same paths (verify-unknown-metric).
+export function resolveProbePath(path, probeNames) {
+  const name = probeNames.filter((n) => path === n || path.startsWith(`${n}.`)).sort((a, b) => b.length - a.length)[0];
+  if (name === undefined) {
+    throw new Error(`_probes: "${path}" is not a declared probe${probeNames.length ? ` (part declares: ${probeNames.join(", ")})` : " (the part declares no probes)"}`);
+  }
+  return { name, keys: path === name ? [] : path.slice(name.length + 1).split(".") };
+}
+
 // The metric names a reader should be shown: every registry key but the legacy ones.
 export const teachableMetrics = (registry) => Object.keys(registry).filter((k) => !registry[k].legacy);
 

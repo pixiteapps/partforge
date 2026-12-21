@@ -710,10 +710,29 @@ export interface ViewExpectations {
   held?: true | string;
 }
 
-/** `verify.expect`: sub-part names plus the reserved `_view` key. */
+type NameLower = "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" | "k" | "l" | "m"
+  | "n" | "o" | "p" | "q" | "r" | "s" | "t" | "u" | "v" | "w" | "x" | "y" | "z";
+type NameDigit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9";
+/**
+ * A sub-part name as `verify.expect` keys it: one that starts with a letter, a digit, `$`
+ * or `-`. The index signature is keyed by this pattern, not by `string`, so the reserved
+ * `_view` and `_probes` keys fall outside it and each is held to its own type alone — a
+ * `string` index would hold them to the sub-part type too, which is what kept a whole-value
+ * probe gate (`_probes: { plain: "4" }`) from type-checking. The cost: a literal key for a
+ * sub-part whose name starts with `_` or a non-ASCII letter is refused by the types, though
+ * verify reads it (a map built at run time, typed `Record<string, …>`, still assigns).
+ */
+type SubPartKey = `${NameLower | Uppercase<NameLower> | NameDigit | "$" | "-"}${string}`;
+
+/** `verify.expect`: sub-part names plus the reserved `_view` and `_probes` keys. */
 export interface ExpectMap {
   _view?: ViewExpectations;
-  [subPart: string]: SubPartExpectations | ViewExpectations | undefined;
+  /**
+   * Gates on declared probes' values, keyed by a probe's name then dotted keys into its
+   * value: a comparison for a number, `true`/`false` for a boolean.
+   */
+  _probes?: Record<string, Expectation>;
+  [subPart: SubPartKey]: SubPartExpectations | undefined;
 }
 
 /** What every sweep may carry. */

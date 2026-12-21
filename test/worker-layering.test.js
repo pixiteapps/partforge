@@ -137,6 +137,16 @@ test("the kit is still in the worker's FULL closure — its lazy import resolves
   expect(files.has(`${ROOT}/src/framework/process/laser/export.js`)).toBe(true);
 });
 
+test("the profile drawer loads lazily, and its lazy import resolves", () => {
+  // jobs.js's loadProfileDraw is a literal dynamic import(), taken only by an inspect sent
+  // `profileDrawings: true`. The eager guard above already refuses it at worker boot (it
+  // is under oracle/); this holds the other half, that the full closure — and so the
+  // DOM/Node bans above — still reach it, which a non-literal specifier would lose.
+  const drawer = `${ROOT}/src/framework/oracle/profile-draw/index.js`;
+  expect(graph().files.has(drawer)).toBe(true);
+  expect(walk(ENTRY, "eager worker walk", { eager: true }).files.has(drawer)).toBe(false);
+});
+
 // A domain's entry (src/framework/domains/<id>/index.js, published as partforge/<id>)
 // is worker-safe by contract (the spec's manifest rule, test/domain-layering.test.js
 // rule 4): a part imports it, and a part loads in the worker. Vacuous while DOMAINS

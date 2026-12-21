@@ -40,3 +40,14 @@ test("measure exits 1 when a verify gate fails", () => {
     expect(String(e.stdout)).toMatch(/✗/);
   }
 });
+
+test("measure gates a probe value (verify.expect._probes), labelled _probes, and exits 1 when it fails", () => {
+  try {
+    run(["measure", "test/fixtures/probe-gate-part.js"]);
+    throw new Error("expected non-zero exit");
+  } catch (e) {
+    expect(e.status).toBe(1);
+    expect(String(e.stdout)).toMatch(/✗ _probes armGap\.distance >=0\.3 /);
+    expect(String(e.stdout)).toMatch(/✓ block volume >0 /);
+  }
+});

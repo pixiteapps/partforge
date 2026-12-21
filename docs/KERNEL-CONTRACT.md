@@ -653,7 +653,7 @@ is still a circle after a union, and reaches STEP as a real `CIRCLE` entity.
 against that IR, and both backends instantiate it. Booleans run through **paper.js**
 (pure JS, curve-exact), as do the transforms, corner ops and queries — so
 `union`/`cut`/`intersect`/`cutAll`, `translate`/`rotate`/`scale`/`mirror`,
-`fillet`/`chamfer`/`simplify`, and `area`/`boundingBox`/`corners`/`contains` are
+`fillet`/`chamfer`/`simplify`, and `area`/`boundingBox`/`corners`/`contains`/`distanceTo` are
 **backend-identical**, not merely parity-tolerant. `area()` and `boundingBox()` are
 curve-exact (they integrate the real curves; they do not measure a tessellation).
 `offset` runs on this same shared engine (`geometry/contour-offset.js`) — see below —
@@ -717,6 +717,7 @@ backwards for the holes (see the migration note below).
 | `simplify(tolerance)` | Corner-preserving decimation/refit within `tolerance` mm — dense point rings become fewer segments (and refit arcs/cubics) without moving corners. |
 | `corners()` | The corner list — `{index, position, point, interiorAngleDeg, convex, segTypes}[]`. `position` is the entry's place in this list and is what `fillet`/`chamfer`'s `{indices}` selects by; `index` is the joint's vertex number within its own contour (what smooth joints are skipped from), and the two diverge past any smooth joint. |
 | `contains([x,y])` | Point-in-shape test (inside an outer, not inside a hole). |
+| `distanceTo(other)` | The gap to another shape (`Shape2D` or raw profile): `{distance, a, b, overlap}`, `a` on this shape and `b` on `other`, every number rounded to 4 decimals. Shapes sharing any area report `overlap: true`, `distance: 0` and `a = b`, a point inside both (decided by an `intersect`). Otherwise the shortest distance between the two boundaries on the stored curves — so a shape inside the other's hole reads to the hole's edge: line and arc pairs closed-form, a pair with a cubic subdivided until no piece can beat the result by more than 1e-5 mm. Pure JS on the stored IR, backend-identical. Throws `Shape2D: distanceTo needs two non-empty shapes` if either is empty. |
 | `isEmpty()` | `true` when the shape has no regions at all — a `cut`/`intersect` legitimately removed everything. Pure JS on the stored IR, backend-identical. See "Empty shapes" below. |
 | `extrude({h, twist?, scaleTop?})` | Sugar for `k.extrude({profile: this, …})` → `Solid`. Throws on an empty shape (see "Empty shapes"). |
 | `revolve({degrees?})` | Sugar for `k.revolve({profile: this, …})` → `Solid`. Throws on an empty shape (see "Empty shapes"). |
@@ -724,7 +725,8 @@ backwards for the holes (see the migration note below).
 
 **Empty shapes.** An empty `Shape2D` is a legal 2-D value, and every 2-D op is total
 on it: booleans treat it as the identity/absorbing element, transforms and `offset`
-return it unchanged, `area()` is 0, `toRegions()` is `[]`. What it cannot do is become
+return it unchanged, `area()` is 0, `toRegions()` is `[]` — except `distanceTo`, which
+has no gap to report and throws. What it cannot do is become
 3-D: `extrude` and `revolve` (either calling form, on both backends) throw
 `"<op>: the profile Shape2D is empty — nothing to build (a cut/intersect may have
 removed everything; guard with .isEmpty())"`. The check runs in the shared op-spec
@@ -834,8 +836,16 @@ the helpers come along unmodified. (`test/kernel-contract.test.js` asserts every
 `polygon.js` export is named here.)
 
 - `pathProfile` — fluent builder for a curve-native path contour (`lineTo` /
-  `arcTo` / `cubicTo` / `close`); cubic segments become exact B-rep on OCCT and
-  facet at mesh LOD on Manifold.
+  `arcTo` / `cubicTo` / `smoothTo` / `spiralTo` / `close`); cubic segments become exact
+  B-rep on OCCT and facet at mesh LOD on Manifold. `smoothTo` (a centripetal Catmull-Rom
+  curve through points) and `spiralTo` (an Archimedean spiral, cubics within 0.001 mm)
+  emit only cubic segments. `stroke(width | [[t, width], …], { cap, join })` ends the
+  chain like `close()` and returns the filled band along the open path as ONE region
+  `{ outer, holes }` in this contract's input format: a constant width keeps lines and
+  arcs exact (it runs on the shared offset engine, `contour-offset.js`); a width list's
+  edges are cubics within 0.001 mm. Pure JS, so backend-identical. Its errors start
+  `pathProfile: stroke`, `pathProfile: smoothTo` and `pathProfile: spiralTo`
+  (ERROR-PATTERNS.md `pathprofile-*-refused`).
 - **Sheet parts** — `sheetPart` wraps a laser-cut piece into an ordinary sub-part
   (a generated `build` and `place` plus a plain-data `sheet` declaration), and
   `routedPart` is the same wrapper for a CNC-routed piece (process `cnc-router`); the

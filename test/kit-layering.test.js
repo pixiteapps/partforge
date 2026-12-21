@@ -51,6 +51,11 @@ vi.mock("../src/framework/oracle/mesh.js", () => refuse("mesh.js"));
 vi.mock("../src/framework/oracle/min-wall.js", () => refuse("min-wall.js"));
 vi.mock("../src/framework/oracle/op-graph.js", () => refuse("op-graph.js"));
 vi.mock("../src/framework/oracle/overhang.js", () => refuse("overhang.js"));
+vi.mock("../src/framework/oracle/profile-draw/font.js", () => refuse("profile-draw/font.js"));
+vi.mock("../src/framework/oracle/profile-draw/index.js", () => refuse("profile-draw/index.js"));
+vi.mock("../src/framework/oracle/profile-draw/png.js", () => refuse("profile-draw/png.js"));
+vi.mock("../src/framework/oracle/profile-draw/raster.js", () => refuse("profile-draw/raster.js"));
+vi.mock("../src/framework/oracle/profile-sheets.js", () => refuse("profile-sheets.js"));
 vi.mock("../src/framework/oracle/ranges.js", () => refuse("ranges.js"));
 vi.mock("../src/framework/oracle/shape-probe.js", () => refuse("shape-probe.js"));
 vi.mock("../src/framework/oracle/silhouette.js", () => refuse("silhouette.js"));
@@ -69,11 +74,13 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
 const MOCKED = [
   "annotation-ray.js", "assert-dsl.js", "bed-contact.js", "build.js", "bvh.js", "cases.js", "changes.js", "compare.js", "dfm-profiles.js", "drag.js", "export-edges.js", "flex-members.js", "flex-root.js", "gaps.js",
   "gates.js", "handles.js", "held.js", "limb-sections.js", "line-contacts.js", "lines.js", "match.js", "measure.js", "mesh.js", "min-wall.js", "op-graph.js", "overhang.js",
-  "ranges.js", "shape-probe.js", "silhouette.js", "sweep.js", "verify.js",
+  "profile-draw/font.js", "profile-draw/index.js", "profile-draw/png.js", "profile-draw/raster.js",
+  "profile-sheets.js", "ranges.js", "shape-probe.js", "silhouette.js", "sweep.js", "verify.js",
 ];
 
 test("the mock list names every oracle module", () => {
-  expect(readdirSync(`${ROOT}/src/framework/oracle`).filter((f) => f.endsWith(".js")).sort()).toEqual(MOCKED);
+  const files = readdirSync(`${ROOT}/src/framework/oracle`, { recursive: true }).filter((f) => f.endsWith(".js"));
+  expect(files.sort()).toEqual(MOCKED);
 });
 
 test("an exporter exists for every registered process, in registry order", () => {

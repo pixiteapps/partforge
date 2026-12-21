@@ -222,6 +222,13 @@ export interface Shape2D {
   corners(): Corner2D[];
   /** Is `[x, y]` inside the shape (inside an outer, not inside a hole)? */
   contains(p: Point2): boolean;
+  /**
+   * The gap to another shape, on the real curves: `distance` in mm and the closest points
+   * `a` (on this shape) and `b` (on `other`), all rounded to 4 decimals. Shapes that share
+   * any area report `overlap: true`, `distance: 0` and `a = b`, a point inside both. A shape
+   * sitting in the other's hole reads to that hole's edge. Throws if either shape is empty.
+   */
+  distanceTo(other: Shape2D | ProfileInput): { distance: number; a: Point2; b: Point2; overlap: boolean };
   /** No regions left (a cut/intersect removed everything)? Guard before `extrude`/`revolve`, which throw on an empty shape. */
   isEmpty(): boolean;
   /** Sugar for `k.extrude({ profile: this, ... })`. Throws if the shape is empty — guard with `isEmpty()`. */
