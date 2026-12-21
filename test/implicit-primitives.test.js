@@ -17,6 +17,7 @@ const CASES = [
   ["cylinder", PRIM.CYLINDER, F(3, 2, 0.3)],
   ["torus", PRIM.TORUS, F(4, 1)],
   ["halfspace", PRIM.HALFSPACE, F(0, 0, 1, 2)],
+  ["triangle", PRIM.TRIANGLE, F(-3, 1, 2, 7, -2, 5, 1, 6, -3, 0.75)],
 ];
 
 describe("primitives", () => {
@@ -27,6 +28,7 @@ describe("primitives", () => {
     expect(evalPrim(PRIM.TORUS, F(4, 1), 4, 0, 0)).toBe(-1);
     expect(evalPrim(PRIM.HALFSPACE, F(0, 0, 1, 2), 0, 0, 5)).toBe(3);
     expect(evalPrim(PRIM.CAPSULE, F(0, 0, 0, 0, 10, 0, 1), 0, 5, 3)).toBe(2);
+    expect(evalPrim(PRIM.TRIANGLE, F(0, 0, 0, 10, 0, 0, 0, 10, 0, 1), 2, 2, 5)).toBe(4);
   });
   test("every primitive's gradient magnitude stays within its Lipschitz bound (primLipschitz)", () => {
     const e = 1e-5;

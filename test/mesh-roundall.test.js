@@ -103,7 +103,8 @@ test("consumes sub-radius features: thin rib melts, small hole seals", () => {
   expect(vol).toBeGreaterThan(5700);
   expect(vol).toBeLessThan(6000); // spike reference 5827.3–5847.6
   out.delete();
-});
+  // ~20 s on a CI runner, and over the 30 s default when the runner is busy.
+}, 120_000);
 
 test("rejects non-positive and non-finite radii", () => {
   const box = k.box({ min: [0, 0, 0], max: [1, 1, 1] });

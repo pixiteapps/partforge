@@ -12,7 +12,7 @@ with `k.cage` and smooth it into a solid with `k.subdiv`. See "A controlled surf
 the subdivision cage" near the end of this guide for that, and for when to use which.
 
 ```js
-import { validateImplicit, ImplicitSpecError, ImplicitSizeError, IMPLICIT_NODE_KINDS, IMPLICIT_DETAIL_KINDS, cage } from "partforge/organic";
+import { validateImplicit, ImplicitSpecError, ImplicitSizeError, IMPLICIT_NODE_KINDS, IMPLICIT_DETAIL_KINDS, cage, gooRandom, gooStrand, gooSheet, gooDrip, goo, onSurface, gooPuddle, gooWeb, gooSection } from "partforge/organic";
 ```
 
 The ops themselves stay on the kernel: **`k.implicit(spec)`** builds the solid and
@@ -30,10 +30,12 @@ You need no import for them. `partforge/organic` holds the checks and the vocabu
 
 `partforge/organic` is worker-safe and light: it loads the grammar only, not the mesher.
 
-The domain has two reference parts. `src/parts/organic-hand.js` is a posable hand built
+The domain has reference parts. `src/parts/organic-hand.js` is a posable hand built
 with `k.implicit`: five digits on frame chains, a `contact` root, attachments and crease
 detail (its builders are also the fixture in `test/fixtures/implicit-trees.js`).
-`src/parts/organic-whale.js` is a whale built from one subdivision cage. The worked
+`src/parts/organic-whale.js` is a whale built from one subdivision cage.
+`src/parts/slime-stand.js` is a controller stand made of stretched goo, built with the
+goo helpers (see "Goo"). The worked
 examples in "Worked example: a two-toe paw" and "Worked example: a wall hook" are
 complete and tested, and so is the whale in "Worked example: a whale".
 
@@ -192,18 +194,19 @@ An unknown field is an error. "axis" fields take `"x"`, `"y"`, `"z"` or a non-ze
 | --- | --- | --- | --- |
 | `sphere` | `r` | | A sphere of radius `r`, centred on the node's origin. |
 | `ellipsoid` | `r` | | Radii `[rx, ry, rz]`, each > 0. Its field is a scaled sphere, not an exact distance. |
-| `capsule` | `b`, `r` | `a` | A capsule from `a` (default `[0, 0, 0]`) to `b`. `r` is one radius, or `[r at a, r at b]` for a taper. |
+| `capsule` | `b`, `r` | `a`, `thickness`, `across` | A capsule from `a` (default `[0, 0, 0]`) to `b`. `r` is one radius, or `[r at a, r at b]` for a taper. With `thickness` and `across` it is flat: a fin, a fluke, an ear. See "Smooth tubes and flat capsules". |
+| `triangle` | `a`, `b`, `c`, `r` | | Every point within `r` of the triangle `a` `b` `c`. |
 | `box` | `size` | `round` | A box of full widths `[x, y, z]`, centred. `round` (≥ 0) rounds its edges; at most half the smallest size. |
 | `cylinder` | `h`, `r` | `round`, `axis` | Height `h` (centred) and radius `r`, along `axis` (default `"z"`). `round` is at most `min(r, h/2)`. |
 | `torus` | `R`, `r` | `axis` | A ring of radius `R` about `axis` (default `"z"`), tube radius `r`. |
-| `tube` | `points`, `r` | | Capsules through at least two `[x, y, z]` points. `r` is one radius, or one radius per point. |
+| `tube` | `points`, `r` | `smooth` | Capsules through at least two `[x, y, z]` points. `r` is one radius, or one radius per point. `smooth: true` curves the path through the points. See "Smooth tubes and flat capsules". |
 | `halfspace` | `normal` | `offset` | Everything on the far side of the plane `normal · p = offset` from `normal` (default `offset` 0). With `normal: "z", offset: 1`, everything below z = 1. Unbounded: use it only inside an `intersect` or `subtract`. |
-| `union` | `children` | `k` | All children. `k` is the blend width in mm (default 0, a sharp union). |
-| `intersect` | `children` | `k` | Where all children overlap, blended by `k`. |
-| `subtract` | `children` | `k` | The first child minus the rest, blended by `k`. |
+| `union` | `children` | `k`, `damped` | All children. `k` is the blend width in mm (default 0, a sharp union). `damped: true` (with `k` > 0) blends many overlapping children without swelling: they move the surface by at most `sqrt(n − 1) · k/4`, not `(n − 1) · k/4`. |
+| `intersect` | `children` | `k`, `damped` | Where all children overlap, blended by `k`. `damped` as on `union`. |
+| `subtract` | `children` | `k`, `damped` | The first child minus the rest, blended by `k`. `damped` as on `union`. |
 | `contact` | `children` | `gap`, `bulge`, `attach` | Children that press together instead of blending. Must be the root. See "Blends and contact". |
 | `mirror` | `child` | `plane` | The child plus its reflection across `plane`: `"yz"` (the default, x → −x), `"xz"` or `"xy"`. |
-| `offset` | `child`, `d` | | The child's surface moved by `d` mm: out for `d > 0`, in for `d < 0`. Exact over a `solid`, a sphere, a capsule or a box; a bound over a blend, an ellipsoid or a warp. |
+| `offset` | `child`, `d` | | The child's surface moved by `d` mm: out for `d > 0`, in for `d < 0`. Exact over a `solid`, a sphere, a capsule, a `triangle` or a box; a bound over a blend, an ellipsoid or a warp. |
 | `onion` | `child`, `t` | | A shell `2·t` thick, centred on the child's surface. |
 | `displace` | `child`, `amount`, `by` | | Moves the surface out by `amount × by`, where `by` is `{ expr, uniforms?, textures? }` (see "Formulas") and its value is clamped to −1…1. `amount` is the most it can move, in mm. |
 | `twist` | `child`, `degPerMm` | `axis` | Turns the child about `axis` (default `"z"`) by `degPerMm` degrees per mm along it. |
@@ -217,13 +220,67 @@ An unknown field is an error. "axis" fields take `"x"`, `"y"`, `"z"` or a non-ze
 
 A tree is checked as a whole: every issue is listed, with its path, in one error.
 
+### Smooth tubes and flat capsules
+
+A plain `tube` is straight capsules joined end to end. Where it bends, the inside of the
+bend has a crease, and a blend with a neighbouring shape carries that crease onto the
+surface as a hard line. **`smooth: true`** removes it. The path becomes a curve through
+the points (a tail, a neck, a tentacle, a handle), the radius changes evenly from point
+to point, and the tube keeps the radii you gave. Use it for any tube with three or more
+points that is part of a blended body. Leave it off for a tube that should keep its
+corners.
+
+A smooth tube up to 50 times as long as its radius keeps that radius to within 1%, and up
+to 100 times to within 5%. A longer one is cut into longer pieces and ripples by up to an
+eighth of its radius. Build a very long thin tube as two or three tubes. A path that runs
+back over itself keeps the same radius where it overlaps; it does not swell.
+
+A plain `capsule` is round in section. A fin, a fluke, an ear or a petal is flat. Give
+the capsule **`thickness`** (mm) and **`across`** (an axis) and it is flat:
+
+- `r` is then the radius of the outline's round end, so the blade is `2 × r` wide at that
+  end, measured along `across`. `[r at a, r at b]` tapers the outline, as for a round
+  capsule. When the two ends are close together, the larger end's round reaches past the
+  smaller end and the blade is wider there than `2 × r`.
+- `thickness` is the full thickness, the same from `a` to `b`. The rim is a full round.
+  It is at most twice the smaller radius.
+- `across` is the direction the width runs in. The part of it along the capsule is
+  ignored, so it must not point from `a` to `b`, or within a millionth of that direction. The flat faces look along the third
+  direction, square to both.
+
+The ends must be farther apart than their radii differ. The distance is exact, so a flat
+capsule blends and offsets like a sphere or a box.
+
+```js
+const flipper = k.implicit({ preview: 0.5, root: { kind: "union", k: 3, children: [
+  { kind: "tube", points: [[0, 0, 0], [12, 0, 3], [18, 0, 12], [17, 0, 22]], r: [6, 5, 3.5, 2.5], smooth: true },
+  { kind: "capsule", a: [17, 0, 22], b: [13, 10, 25], r: [5, 2.5], thickness: 3, across: "x" },
+  { kind: "capsule", a: [17, 0, 22], b: [13, -10, 25], r: [5, 2.5], thickness: 3, across: "x" },
+] } });
+```
+
 ### Blends and contact
 
 A **blend** (`k` on `union`, `intersect`, `subtract`) is the quadratic smooth minimum
 (maximum for `intersect`). `k` is the width of the blend in mm. Surfaces closer than `k`
-reach toward each other and fuse, and a blend moves a surface by at most `k/4`. Use a
-blend where one piece grows out of another: a finger out of a palm, a handle out of a mug.
-Keep `k` smaller than the pieces it joins, or the joint turns into a blob.
+reach toward each other and fuse. Between two children a blend moves a surface by at
+most `k/4`. Use a blend where one piece grows out of another: a finger out of a palm, a
+handle out of a mug. Keep `k` smaller than the pieces it joins, or the joint turns into a
+blob.
+
+The `k/4` bound holds for two children only. Where `n` children overlap at one point, a
+plain blend can move the surface by `(n − 1) · k/4`: a wide blend over many pieces swells,
+and its grid grows with it. Set **`damped: true`** on the node to bound the move by
+`sqrt(n − 1) · k/4` instead. With two children the two rules give the same surface.
+
+- Use a plain blend for a joint between two pieces, or a few that do not overlap at one
+  point.
+- Use `damped` where many pieces melt together: strands, drips and lobes in one goo body,
+  a cluster of spheres.
+
+```js
+validateImplicit({ root: { kind: "union", k: 6, damped: true, children: [{ kind: "sphere", r: 5 }, { kind: "sphere", r: 5, at: [8, 0, 0] }] } });   // undefined
+```
 
 A **`contact`** node is for pieces that press together without growing into each other.
 It keeps its children apart until they actually overlap, and then shows the overlap as
@@ -623,7 +680,7 @@ cage, so the build finds a cage that passes through itself (see "Validity").
 | `implicit-spec-invalid` | error | The engine's compiler rejects the spec: a bad node or field, a frame cycle, a formula error, a contact below the root, an attach naming a missing label, an undeclared image. The message is the build's own error. Image names are checked only against a static `images` object. |
 | `implicit-needs-manifold` | error | `k.implicit` or `k.subdiv` (the message names which) in a part that builds on OCCT: `meta.backend: "occt"`, a `shell` that routes the part there, or a `fillet`/`chamfer` with a function selector in any sub-part (whatever the pin). |
 | `implicit-thin-feature` | warning | The thinnest feature is under 2 cells of the preview grid (the spec's `preview`, or the automatic choice) or the print grid. |
-| `implicit-blend-eats-child` | warning | A blend's `k`, or a contact `attach` entry's `k`, is wider than a child it joins: the child melts into a blob. Lint has no geometry for a `solid` leaf, so the rule does not check a solid leaf. It still checks the other children of that blend. |
+| `implicit-blend-eats-child` | warning | A blend's `k`, or a contact `attach` entry's `k`, is wider than a child it joins: the child melts into a blob. Lint has no geometry for a `solid` leaf, so the rule does not check a solid leaf. It still checks the other children of that blend. A `damped` blend with two children warns like a plain one. A `damped` blend with three or more children warns only when a child is thinner than `k / 4`: a heuristic for many pieces melting together, not a bound (the true bound is `sqrt(n − 1) · k / 4`). |
 | `implicit-lipschitz-low` | warning | An `expr` formula, sampled on 512 points of its `box`, changes faster per mm than its `lipschitz`. A spot check, not a proof. Formulas that read a texture are skipped. |
 | `implicit-csg-in-disguise` | note | Only boxes, cylinders, halfspaces and `solid` leaves under sharp booleans: plain CAD that the standard ops build exactly. A blend (`k > 0`) or an `offset` clears it. |
 
@@ -647,6 +704,8 @@ other reference part, `src/parts/organic-whale.js`, also lints clean and passes 
   the same frame), not an `at` on a parent node that its framed children then ignore.
 - **Rotate steps turn about the frame's own axes, in order.** Swap two steps and the
   limb points somewhere else. Report the frames to check.
+- **A bent `tube` in a blend shows a line** on the inside of each bend. Give it
+  `smooth: true`.
 - **A blend wider than the pieces eats them.** Keep `k` below the smallest piece it
   joins. Use `contact` where pieces should press, not fuse.
 - **`offset` with a positive `d` grows the shape** by `d`, and `onion` makes a shell `2·t` thick centred on the
@@ -857,6 +916,568 @@ A node with a `solid` leaf also needs the mesh field builder. Outside a worker j
 from `partforge/oracle`.
 
 The kinematics guide has the defaults, the errors, and a worked hand.
+
+## Goo
+
+Goo is stretched slime: strands that neck as they fall, thin webs between them, drips,
+and a puddle on the ground. `partforge/organic` has helpers that build it. Each one is a
+plain function that returns plain `k.implicit` node data, so you can mix its output with
+nodes you write by hand. They are pure: the same arguments give the same nodes, and the
+only randomness is a `seed`. Every node they return has its points rounded to 0.001 mm
+and its radii to 0.01 mm. `onSurface` is the exception: it returns a point and a normal,
+not a node, and does not round them.
+
+Every helper refuses an input number outside one range, so no finite input can make an
+infinite or NaN node. Every coordinate, and every other signed number (`sag`, `turn`,
+`twist`, `offset`), must be within ±1e6. Every length, radius or other positive size
+(`ends`, `waist`, `r`, `spread`, and so on) must be from 1e-6 to 1e6 mm. A size that may be
+0 (`k`, `fillet`, `minR`) must be at most 1e6. A seed and the fractions from 0 to 1 keep
+their own ranges. A part is millimetres across, so neither bound is near a real part. The reference part is `src/parts/slime-stand.js`: a stand-in gamepad held about
+80 mm above the desk on goo. To make a slime stand for another object, start from
+"Recipe: a slime stand for any object" at the end of this section: a whole part file to
+copy and adapt.
+
+| helper | returns |
+| --- | --- |
+| `gooRandom(seed)` | A seeded generator of numbers in [0, 1) (xorshift32). |
+| `gooStrand(a, b, { ends, waist, sag, steps, neck })` | One `tube` from `a` to `b` that is wide at its ends and necks between them. |
+| `gooSheet(a, b, c, { r, hole })` | A `triangle` sheet, or a `subtract` of a `triangle` and a capsule when `hole` is set. |
+| `gooDrip(at, { length, r, tip, bulb })` | Two nodes: a tapered `capsule` that hangs from `at`, and a `sphere` bulb at its foot. |
+| `gooPuddle(points, { spread, height, seed })` | An array of nodes: flat lobes on the ground, fingers and runners. |
+| `gooWeb(top, bottom, { seed, density, membranes, ends, waist, sag, sheet, neck, curl, branches, droop })` | `{ strands, sheets, junctions, branches }`: strands from the `top` anchors to the ground that fork and join, sheets in some forks, and thin branches, some sagging, between neighbouring strands. |
+| `gooSection(tube, { shape, flat, turn, twist, across, minR, endFlat })` | A `union` of two or three thinner tubes side by side: the strand redrawn with a section that is not round. |
+| `goo({ melt, crisp, k, fillet })` | The composition: `melt` in one `damped` union of width `k` (default 6), `crisp` joined to it with width `fillet` (default 2). |
+| `onSurface(distance, point, offset)` | `{ point, normal }`: `point` moved onto a surface, `offset` mm outside it, and the unit normal there. |
+
+### Strands: `gooStrand`
+
+`gooStrand(a, b)` puts `steps + 1` points (default 24 steps) on a quadratic curve from `a`
+to `b`. The curve's control point is the chord's midpoint moved down by `sag · |b − a|`
+(default `sag` 0.08). The radius at each point follows a catenoid, the shape of a liquid
+film stretched between two rings:
+
+- `r = waist · cosh((t − t0) / λ)`, where `t` is the fraction of the length along the
+  curve from `a`. The radius is `waist` at the neck `t0` and grows smoothly to each end.
+  `λ` is fitted separately on each side of the neck, so that `r` meets each end's radius.
+- The neck sits `neck` of the length from the higher end (goo drains down). `neck` runs
+  from 0.1 to 0.9; the default is 0.38. When the two ends are within 0.5 mm of the same
+  height, the neck sits half way, or, if you pass `neck`, `neck` of the length from `a`.
+- `ends` is one number (default 8) or `[atA, atB]`. An end no wider than `waist` keeps
+  that side of the neck at `waist`.
+- On a strand shorter than 70 mm, the end radii are scaled by length / 70 (never below
+  `waist`), so a short strand does not turn into a cone. This rule applies to every
+  strand the helpers make, `gooWeb`'s included.
+
+```js
+gooStrand([0, 0, 80], [0, 0, 0], { ends: 8, waist: 3, sag: 0, steps: 10 }).r;   // [8, 5.46, 3.95, 3.18, 3, 3.15, 3.52, 4.14, 5.04, 6.3, 8]
+gooStrand([0, 0, 80], [0, 0, 0], { ends: [8, 5], waist: 3, sag: 0, steps: 10 }).r;   // [8, 5.46, 3.95, 3.18, 3, 3.07, 3.23, 3.5, 3.87, 4.37, 5]
+gooStrand([0, 0, 35], [0, 0, 0], { ends: 8, waist: 3, sag: 0, steps: 4 }).r;   // [4, 3.11, 3.04, 3.34, 4]
+gooStrand([0, 0, 80], [0, 0, 0], { ends: 8, waist: 3, sag: 0, steps: 10, neck: 0.7 }).r;   // [8, 6.47, 5.29, 4.41, 3.77, 3.33, 3.08, 3, 3.46, 4.97, 8]
+gooStrand([-40, 0, 30], [40, 0, 30], { ends: 8, waist: 3, steps: 4 });
+// { kind: "tube", points: [[-40, 0, 30], [-20, 0, 27.6], [0, 0, 26.8], [20, 0, 27.6], [40, 0, 30]], r: [8, 4.05, 3, 4.05, 8] }
+```
+
+You control the end radii (`ends`), the neck radius (`waist`), where the neck sits
+(`neck`), the sag (`sag`) and the number of segments (`steps`). The catenoid law and the
+short-strand rule are fixed. For a different profile, or a curve other than one quadratic
+sag, write a `tube` node yourself with your own points and one radius per point:
+
+```js
+const myStrand = { kind: "tube", points: [[0, 0, 60], [0, 0, 45], [0, 0, 20], [0, 0, 0]], r: [7, 3, 2.5, 9] };
+validateImplicit({ root: myStrand });   // undefined
+```
+
+### Sheets, drips and puddles
+
+**`gooSheet(a, b, c, { r, hole })`** is a `triangle` of half thickness `r` (default 1.2).
+With `0 < hole ≤ 1` it cuts an oval hole: a `subtract` with `k: 1.5` of a capsule that lies
+in the sheet's plane on the incentre, along the line from the incentre toward `c`. The
+capsule's radius is `hole · 0.55 · inradius` and its half length is 0.7 of that radius, so
+the hole stays inside the sheet for any triangle. A hole whose radius, rounded to 0.01 mm
+as it is emitted, is no wider than `r` (rounded the same way) is an error.
+
+```js
+gooSheet([0, 0, 0], [30, 0, 0], [0, 0, 30], { r: 1.2, hole: 0.8 });
+// { kind: "subtract", k: 1.5, children: [{ kind: "triangle", a: [0, 0, 0], b: [30, 0, 0], c: [0, 0, 30], r: 1.2 },
+//   { kind: "capsule", a: [9.822, 0, 6.286], b: [7.751, 0, 11.287], r: 3.87 }] }
+```
+
+**`gooDrip(at, { length, r, tip, bulb })`** hangs a tapered capsule from 2 mm above `at`
+down `length` (default 20), radius `r` (3.4) at the top and `tip` (1.5) at the foot, with
+a sphere of radius `bulb` (3) at the foot. The foot stops at z = the larger of `bulb` and
+`tip` as they are emitted (rounded to 0.01 mm), so no part of the drip goes below z = 0.
+
+```js
+gooDrip([0, 0, 40], { length: 20 });
+// [{ kind: "capsule", a: [0, 0, 42], b: [0, 0, 22], r: [3.4, 1.5] }, { kind: "sphere", r: 3, at: [0, 0, 22] }]
+```
+
+**`gooPuddle(points, { spread, height, seed })`** lays a flat rounded lobe on the ground
+at each point, one or two fingers that point away from the points' centroid, a runner
+from each lobe to the centroid, and a central lobe there. Every lobe is centred on z = 0,
+so half of it is below the ground. The fingers and runners are sunk deeper: their tops
+are 0.85 (a finger's root), 0.75 (its tip) and 0.7 (a runner) of `height` above z = 0.
+So a puddle needs a ground cut (see the rules below). Point heights are ignored.
+
+For goo stuck to an object, do what the reference part does in `contactNode`
+(`src/parts/slime-stand.js`): grow the object by a thickness (an `offset` node), and
+intersect it with a blended union of balls at the anchor points. The goo then follows the
+object's surface only near the anchors.
+
+**`onSurface(distance, point, offset)`** moves `point` onto the surface, `offset` mm
+outside it (default 0), and gives the unit normal there.
+
+`onSurface` takes the target's distance function from you: `implicitDistance(target)`
+from `partforge/geometry` (see "Jointed bodies"). The target must not name a `frame`.
+
+```js
+const gooTarget = { kind: "sphere", r: 10 };
+onSurface(implicitDistance(gooTarget), [0, 0, 30]);   // { point: [0, 0, 10], normal: [0, 0, 1] }
+onSurface(implicitDistance(gooTarget), [0, 0, 30], 2);   // { point: [0, 0, 12], normal: [0, 0, 1] }
+```
+
+### The web: `gooWeb`
+
+`gooWeb(top, bottom)` runs strands from each `top` anchor down to the `bottom` points on
+the ground (z = 0). It pairs each top anchor with its nearest other one, and keeps each
+pair with probability `density` (default 0.75). The two strands of a kept pair meet at a
+junction part way down and fork again below it:
+
+- Each strand of the pair runs from its anchor, through the junction, to the bottom point
+  on its side, as one `tube`. It takes one catenoid taper along its whole length, anchor
+  to foot, so it does not swell or pinch at the junction. With `curl` above 0, both
+  strands meet the junction tangent to one direction, so the fork reads as one strand
+  splitting.
+- With one bottom point, the second strand stops at the junction. It ends there at the
+  smaller of its own waist and the through strand's radius at the junction.
+- With probability `membranes` (default 0.8) a `gooSheet` of half thickness `sheet`
+  (default 1.2) fills the triangle of the two anchors and the junction, and with half that
+  probability another fills the two feet and the junction.
+- `curl` (0 to 0.6, default 0.35) is the most the two strands bend into the fork. At 0
+  each strand runs straight from its anchor to the junction and straight on to its foot,
+  and the two meet at an angle, in a sharp V. At 0.6 they sweep into one shared direction
+  well above the junction and out of it well below, a long smooth fork. Where a fork sits
+  low or a foot is far out, the bend is reduced so the strand never dips under the ground
+  or rises over its anchor. Where the bend is reduced a lot, the fork looks more like a V
+  than one strand splitting. The range stops at 0.6 because that is the largest value
+  checked at the print grid on the slime stand.
+- `neck` is passed to every strand and tube, as `gooStrand`'s `neck`.
+- A top anchor in no kept pair gets one `gooStrand` to its nearest bottom point. Only
+  these direct strands take `sag`. The forked strands ignore it.
+- Each end radius is its own random draw from `ends` (× 0.85 to 1.25), and a foot's draw
+  is then × 1.1. The top's and the foot's draws are separate, so a foot can be narrower
+  than its top. `waist` is drawn the same way (× 0.9 to 1.4).
+- `branches` (a whole number, default 0) is the most branches to make. A branch is a thin
+  round `tube` that peels off one strand, tangent to it, and merges into a neighbouring
+  strand lower down, tangent to that one, with a film in each acute crotch: goo pulled
+  between two strands, not a straight cross-tie. See "Branches" below.
+- `droop` (0 to 0.5, default 0) lets about four branches in five sag between their
+  strands, as a belly below the chord, by up to `droop` × the branch's chord. Rules 14 to
+  18 under "Branches" below give the law.
+
+```js
+const gooWebOut = gooWeb([[-20, 0, 60], [20, 0, 60]], [[-30, 0, 0], [30, 0, 0]], { seed: 3, density: 1, membranes: 1 });
+Object.keys(gooWebOut);   // ["strands", "sheets", "junctions", "branches"]
+gooWebOut.junctions;   // [[0, 0, 39.954]]
+```
+
+**Branches.** With `branches` above 0, `gooWeb` adds up to that many branches between its strands. They
+come back in `branches`, one `{ tube, sheets }` per branch, so you can drop a whole branch
+(the reference part drops any that come near the pad). The `tube` is round, in the same
+form as `strands`, so `gooSection` takes it. The rules are fixed, not options:
+
+- A branch is a cubic curve of 15 points, tangent to strand A where it leaves and to
+  strand B where it lands, its control points 0.42 of the chord along each. Its radius is
+  a catenoid that necks half way to `waist` × (0.6 to 0.9) and widens to 0.85 of each
+  host strand's radius there, never below the neck.
+- Candidates are tried in an order shuffled by the branch generator. One is kept only if
+  all of these hold, checked in this order (rules 2 and 7 are the reach limit: no branch
+  cuts a long diagonal across the web; rules 8 and 10 keep out rungs, since a branch that
+  is level anywhere reads as a straight cross-tie):
+
+1. It starts at a point of one strand (A) that is not A's first point nor one of its last
+   three.
+2. The nearest point of the other strand (B) is 9 to 28 mm from the start (the gap).
+3. It lands 1.6 × (0.8 to 1.4) × the gap further along B, measured by length from that
+   nearest point, and never at B's last point; where B ends before 0.7 × that run, there
+   is no branch.
+4. The landing is at least 4 mm lower than the start.
+5. It never lands on a point A also passes through (a fork's junction, shared by both
+   strands).
+6. Two strands share at most two branches.
+7. Its chord (start to landing) is at most 45 mm.
+8. Its drop (start z − landing z) is at least 0.35 × the chord (about 20°).
+9. Where A or B has no direction at the branch's end (two equal neighbouring points),
+   there is no branch.
+10. Every segment of its curve falls at least 0.28 × its length (about 16°), so no part of
+    it is level.
+11. Its middle point is at z ≥ 6.
+12. Its middle point is at least 16 mm from every branch already kept.
+13. Every point of it is at least 5 mm from the centre line of each strand other than A
+    and B, and outside that strand (farther from its centre line than its radius).
+14. With `droop` above 0, after rules 1 to 13 pass: one branch in five (drawn) hangs
+    straight, and so does a branch whose chord is vertical. Every other branch sags: each
+    point moves by d · sin²(π t) (t from 0 at its start to 1 at its landing) along the
+    direction square to the chord in the vertical plane through it, pointing down, so the
+    sag is a belly hanging below the chord. d = `droop` × chord × a draw from 0.6 to 1. The
+    bump and its slope are zero at both ends, so the branch still leaves and joins its
+    strands tangent; it may run level or slightly uphill near an end. Rules 1 to 13 judge
+    the path before the sag (rule 12 its unsagged middle); the films follow the sagged path.
+15. No point the sag lowers is below z = 6 (rule 11's floor).
+16. No sagged point is within 5 mm of a third strand's centre line or inside it (rule 13, on
+    the sagged points).
+17. No point of the belly (the middle 60% of the branch) is closer to A's or B's surface
+    than the branch's radius there + 1 mm, which would melt the belly back into its host and
+    hide it. A belly point the unsagged branch already holds that close (its neck, beside a
+    fat host) is not judged. Such a point may sink deeper into its host's blend: by up to
+    about 7 mm at `droop` 0.25 and 8.5 mm at 0.5, measured over seeds 1 to 40 of the slime
+    stand.
+18. A sag that breaks rule 15, 16 or 17 is halved and tried again, up to 3 times; if it
+    still breaks one, the branch hangs straight. A sag never removes a branch. With `droop`
+    0 nothing is drawn and the output is exactly as without it.
+
+The first `branches` candidates that pass are kept, so a crowded or sparse web can get
+fewer branches than you ask for.
+
+- `sheets` holds a `gooSheet` film (half thickness `sheet`) in each of the two acute
+  crotches, from the branch's end along its host and along the branch, 0.3 of the way.
+  A film whose corners fall in a line is left out.
+- Branches draw from their own generator (`seed + 11`), after the rest of the web is laid
+  out. With `branches` 0 every other field is exactly as before, and asking for branches
+  moves no strand, sheet or junction. The droop draws from another (`seed + 19`, after 8
+  warm-up draws), so droop moves nothing but the sag: every branch's placement, ends, neck
+  and radii are the same at every `droop`.
+
+```js
+const gooBranched = gooWeb([[-20, 0, 80], [0, 6, 84], [20, 0, 80]], [[-30, 0, 0], [0, 12, 0], [30, 0, 0]], { seed: 3, density: 0, branches: 2 });
+gooBranched.branches.length;   // 2
+[gooBranched.branches[0].tube.points[0], gooBranched.branches[0].tube.points.at(-1)];   // [[-22.083, 0, 61.206], [0, 10, 25.006]]
+gooBranched.branches[0].sheets.length;   // 2
+```
+
+### Strands that are not round: `gooSection`
+
+Stretched slime is rarely round across. `gooSection(tube)` takes a `tube` (from
+`gooStrand` or `gooWeb`, in part coordinates: one with `at`, `frame` or `label` is
+refused, since the lobes could not keep them; a `smooth` flag is carried onto every
+lobe) and redraws it as two or three thinner tubes side by side, on the
+same centre line and the same radius law, joined in one plain blended `union`:
+
+- `shape` picks the section: `"oval"` (two lobes, the default), `"ribbon"` (three in a
+  row), `"ridged"` (two unequal lobes, offset) or `"lobed"` (three, staggered). Each
+  lobe's offset from the centre line and its radius are fractions of the tube's radius at
+  each point, so the section necks with the strand.
+- `flat` (0 to 1, default 1) is how far the section moves from round. The lobe offsets
+  are multiplied by `flat`, and a lobe's radius factor `s` becomes `1 + (s − 1) · flat`.
+  At 0 you get the input tube back, the same object.
+- The section's wide direction is `across` made perpendicular to the strand at each
+  point. The default `across` is horizontal, square to the line from the first point to
+  the last (`[1, 0, 0]` for a vertical strand). `turn` turns it about the strand, in
+  radians, and `twist` adds `twist · (t − 0.5)` along it, with `t` the point's index
+  fraction. Where `across` lies along the strand, the world axis least in line with the
+  strand stands in for it. Because `across` is projected at each point, the wide
+  direction can swing round where the strand turns to run along it: pass an `across` the
+  strand never runs along.
+- By default the section keeps its full width to both ends, which suits a strand that
+  melts into a sheet or a puddle. For a strand that ends in a ball, pass `endFlat` below
+  1 (0.5 reads well): the offsets are then `endFlat` of their size at each end and grow
+  to full from 30% to 70% of the length, so the wide section does not stick out as
+  "ears" beside the ball.
+- The union's blend width is the shape's own width for a tube whose smallest radius is
+  3 mm, scaled by the tube's smallest radius / 3 and by `flat`. It stays narrower than every
+  lobe, so it never swallows one.
+- `minR` (mm, default 0) is the smallest lobe radius you accept. Where a lobe would be
+  thinner, `flat` is lowered for that tube until none is, down to the round tube when the
+  tube itself is thinner than `minR`. It holds on the emitted radii: a lobe radius that
+  rounds below `minR` is raised to the next 0.01 mm at or above it. The slime stand passes the larger of its preview
+  cell and an eighth of the gooeyness, so a lobe is never under two preview cells thick
+  and the `goo` blend does not swallow it.
+
+```js
+const gooRound = gooStrand([0, 0, 80], [0, 0, 0], { sag: 0, steps: 4 });
+const gooRibbon = gooSection(gooRound, { shape: "ribbon" });
+gooRibbon.children.length;   // 3
+gooRibbon.k;   // 2.1
+gooRibbon.children[0].r;   // [4.8, 2.09, 1.89, 2.73, 4.8]
+gooSection(gooRound, { flat: 0 }) === gooRound;   // true
+```
+
+The section is plain data, so `goo` melts it like any strand: put it in `melt` in place
+of the round tube.
+
+### Putting it together: `goo` and the rules
+
+`goo({ melt, crisp, k, fillet })` is the composition. The `melt` nodes go in one `damped`
+union of width `k`, so strands, drips and lobes melt into one body without swelling. The
+`crisp` nodes join that union with the narrow width `fillet`, not damped.
+
+```js
+goo({ melt: [{ kind: "sphere", r: 9, at: [0, 0, 46] }] });   // { kind: "union", k: 6, damped: true, children: [{ kind: "sphere", r: 9, at: [0, 0, 46] }] }
+```
+
+Follow these rules:
+
+- **Sheets go in `crisp`, never in `melt`.** A wide blend turns a sheet that lies along two
+  strands into a slab. Balls that should keep their shape go in `crisp` too.
+- **The seat and the base are hard cuts, never blended.** A cut inside a blend gives a
+  ragged rim. For a simple body, make them in the tree: a `subtract` (or `intersect`) with
+  no `k`, at the root, outside `goo`'s unions. When the goo meets the cut surface at a shallow
+  angle, make them as mesh booleans on the solid that `k.implicit` returns: a hard cut in
+  the tree leaves flecks smaller than a grid cell there. The slime stand does this.
+  `gooPuddle` needs a ground cut either way.
+- **A goo part sets its own `preview` and `resolution`.** The slime stand uses 1.2 mm and
+  0.6 mm. Keep the thinnest strand and every sheet at least two preview cells thick
+  (2.4 mm at 1.2 mm), or lint reports `implicit-thin-feature`.
+- **`k` sets the gooeyness.** The slime stand's control runs from 3 to 12; `goo`'s default
+  is 6. Below 3 the blend can leave small bubbles of air where many thin pieces meet.
+
+### Worked example: a goo blob
+
+A ball held up by two strands, with a web between them, a drip and a puddle. The ground
+cut is in the tree.
+
+```js
+// Two strands from the ball to the ground, a web between them, a drip and a puddle.
+const gooBall = { kind: "sphere", r: 9, at: [0, 0, 46] };
+const gooTops = [[-6, 0, 40], [6, 0, 40]];
+const gooFeet = [[-24, 0, 0], [24, 0, 0]];
+const gooStrands = gooTops.map((t, i) => gooStrand(t, gooFeet[i], { ends: [5, 7], waist: 2.5 }));
+const gooBody = goo({
+  melt: [gooBall, ...gooStrands, ...gooPuddle(gooFeet, { spread: 0.5 }), ...gooDrip([0, -6, 40], { length: 15 })],
+  crisp: [gooSheet(gooTops[0], gooTops[1], [0, 0, 20], { r: 1.2 })],
+  k: 6,
+});
+// The ground cut: sharp (no k), at the root, outside the blend.
+const blobSpec = { root: { kind: "subtract", children: [gooBody, { kind: "halfspace", normal: "z" }] }, preview: 1.2, resolution: 0.6 };
+const blob = k.implicit(blobSpec);
+Math.round(blob.boundingBox().min[2] * 100) / 100;   // 0
+```
+
+The strands are about 44 mm long, so their ends are scaled by about 0.63:
+
+```js
+[gooStrands[0].r[0], gooStrands[0].r.at(-1)];   // [3.14, 4.39]
+```
+
+The same ground cut as a mesh boolean, after meshing:
+
+```js
+const blobByMesh = k.implicit({ ...blobSpec, root: gooBody }).cut(k.box({ min: [-100, -100, -50], max: [100, 100, 0] }));
+blobByMesh.boundingBox().min[2];   // 0
+```
+
+### The reference part
+
+`src/parts/slime-stand.js` lays its goo out from nine anchors on the gamepad's underside
+and grips (each moved onto the pad with `onSurface`) and seven bottom points on a jittered
+ellipse, all from `gooRandom(seed)`. Read it beside this section:
+
+- `gooWeb` runs the strands, `gooPuddle` pools them, and `gooDrip`s hang from the contacts,
+  away from the strands.
+- Where a strand meets the pad, the goo spreads into a thin contact (`contactNode`): the pad
+  grown by the contact thickness, intersected (`k: 6`) with a blended union (`k: 12`) of
+  balls sunk into the pad at the anchors.
+- `crotchWeb` cuts each of `gooWeb`'s sheets down to a web in the fork, near the junction.
+- `slimeSpec` puts the strands, the contact, the puddle and the drips in `goo`'s `melt`,
+  and the webs and blobs in `crisp`, with `k` from the Gooeyness control (3 to 12,
+  default 6). Below 3 the damped blend is too narrow to close every gap where a branch,
+  a fork's films and a strand meet, and small bubbles of air were left inside the goo.
+- Its Neck position and Curl controls pass `neck` (0.1 to 0.9) and `curl` (0 to 0.6) to
+  `gooWeb`, its Branches control (0 to 16, default 10) passes `branches`, and its Droop
+  control (0 to 0.5, default 0.25) passes `droop`. It drops any
+  branch with a point within 4 mm of the pad, redraws the rest with `gooSection` (an oval,
+  turned at random from a generator of its own) with no radius below the part's `minR`
+  floor (at the thinnest strands a branch's neck would otherwise be under two preview
+  cells across), and puts them and their films in `crisp`. In `melt`, beside their hosts,
+  the contact and the webs, branches under earlier, looser rules closed off small bubbles
+  of air inside the goo.
+- It does not set `smooth` on its tubes. Measured on the stand, smooth strands and
+  branches made the preview build about nine times slower (32 s against 3.5 s) with no
+  difference visible at 1100 px, and added two thin-feature warnings.
+- `buildSlime(k, p)` cuts the seat (the pad grown by the clearance) and everything below
+  the desk with mesh booleans, after the goo is meshed. Hard cuts in the tree left flecks
+  smaller than a cell at the print grid, where the contact meets the pad at a shallow angle.
+
+### Recipe: a slime stand for any object
+
+A slime stand holds an object above the desk on strands of goo, like the reference part.
+This is a complete part file for one. Copy it, and change only the four blocks marked
+`ADAPT` for your object. It is shorter than `src/parts/slime-stand.js` (78 lines of
+code against 186). Its webs are `gooWeb`'s own films, not cut down to the fork, and its
+drips follow one rule. The repository builds it as `test/fixtures/goo-recipe.js`: it
+lints clean, and its slime is one watertight piece at the print grid.
+
+```javascript
+// A slime stand: an object held above the desk on strands of goo. To make one for another
+// object, change the four ADAPT blocks ("Recipe: a slime stand for any object").
+import { implicitDistance } from "partforge/geometry";
+import { gooRandom, gooWeb, gooPuddle, gooDrip, goo, onSurface, gooSection } from "partforge/organic";
+
+// ADAPT 1. The object: capsules, boxes (`size` and `at`), spheres and triangles in part
+// coordinates (mm, z up, desk at z = 0), no frames. The goo grips it; the seat is cut from it.
+const OBJECT = { kind: "union", k: 12, children: [
+  { kind: "capsule", a: [-34, 0, 96], b: [34, 0, 96], r: 18 },
+  { kind: "capsule", a: [-48, 2, 94], b: [-58, -48, 82], r: [18, 14] },
+  { kind: "capsule", a: [48, 2, 94], b: [58, -48, 82], r: [18, 14] },
+] };
+// ADAPT 2. Where the goo grips: 6 to 10 points a few mm below the underside, 15 to 35 mm
+// apart. Each is moved onto the surface.
+const ANCHORS = [[-58, -42, 64], [58, -42, 64], [-34, -6, 74], [34, -6, 74], [-12, 6, 74],
+  [12, 6, 74], [0, -12, 74], [-26, 14, 74], [26, 14, 74]];
+// ADAPT 3. Where the feet go: an ellipse on the desk about as wide as the object.
+const FEET = { x: 0, y: -10, rx: 62, ry: 42, count: 7 };
+// ADAPT 4. The grip: a ball of radius `r` at each anchor, sunk 7 mm into the object and
+// dropped `drop` mm; the goo spreads over the object where the balls reach. `lid` cuts
+// away the goo up to `lid` mm over the object: 15 if any anchor is under a part thinner
+// than 25 mm, else 0.
+const GRIP = { r: 18, drop: 8, lid: 0 };
+
+const PREVIEW = 1.2, RESOLUTION = 0.6, SHAPES = ["oval", "ribbon", "ridged", "lobed"];
+const DIST = implicitDistance(OBJECT);
+const r3 = (v) => v.map((x) => Math.round(x * 1000) / 1000 + 0);
+
+export function slimeSpec(p) {
+  const rand = gooRandom(p.seed), jit = (a) => (rand() - 0.5) * 2 * a;
+  const top = ANCHORS.map(([x, y, z]) => r3(onSurface(DIST, [x + jit(3), y + jit(3), z], 0).point));
+  const bottom = [];
+  for (let i = 0; i < FEET.count; i++) {
+    const a = (i / FEET.count) * 2 * Math.PI + jit(0.25), s = 0.75 + rand() * 0.35;
+    bottom.push(r3([FEET.x + Math.cos(a) * FEET.rx * s, FEET.y + Math.sin(a) * FEET.ry * s, 0]));
+  }
+  const web = gooWeb(top, bottom, { seed: p.seed, density: p.web, membranes: p.membranes, waist: p.waist,
+    ends: p.ends, sheet: 1.6, branches: p.branches, droop: p.droop });
+  // The contact: the object grown by `contact`, kept near the anchors, so each strand
+  // spreads into a thin sheet stuck to the object.
+  const balls = top.map((q) => {
+    const n = onSurface(DIST, q, 0).normal;
+    return { kind: "sphere", r: GRIP.r, at: r3([q[0] - 7 * n[0], q[1] - 7 * n[1], q[2] - 7 * n[2] - GRIP.drop]) };
+  });
+  const contact = { kind: "intersect", k: 6, children: [{ kind: "offset", d: p.contact, child: OBJECT },
+    { kind: "union", k: 12, children: balls }] };
+  // Drips: 15 mm out from an anchor, away from the feet's centre, where the surface faces
+  // down and no strand is within 12 mm on the ground plan; at most `drips` of them.
+  const pts = web.strands.flatMap((s) => s.points), drips = [];
+  for (const q of top) {
+    const d = Math.hypot(q[0] - FEET.x, q[1] - FEET.y) || 1;
+    const o = onSurface(DIST, [q[0] + (15 * (q[0] - FEET.x)) / d, q[1] + (15 * (q[1] - FEET.y)) / d, q[2] - 3], 1);
+    if (drips.length >= 2 * p.drips || o.normal[2] > -0.5) continue;
+    if (pts.every((t) => Math.hypot(t[0] - o.point[0], t[1] - o.point[1]) >= 12)) {
+      drips.push(...gooDrip(r3(o.point), { length: Math.min(20 + rand() * 30, o.point[2] - 6), r: 4, tip: 2, bulb: 4 }));
+    }
+  }
+  // Strands redrawn with a section that is not round; branches clear of the object, as ovals.
+  const minR = Math.max(PREVIEW, p.gooeyness / 8) + 0.01, floorR = Math.ceil(minR * 100) / 100;
+  const sr = gooRandom(p.seed + 9), br = gooRandom(p.seed + 13);
+  const strands = web.strands.map((s) => gooSection(s, { shape: SHAPES[Math.floor(sr() * 4)], flat: p.flat,
+    turn: sr() * Math.PI, twist: (sr() - 0.5) * 2.4, minR }));
+  const branches = web.branches.filter((b) => b.tube.points.every((q) => DIST(q[0], q[1], q[2]) >= 4))
+    .flatMap((b) => [gooSection({ ...b.tube, r: b.tube.r.map((r) => Math.max(r, floorR)) },
+      { shape: "oval", flat: p.flat, turn: br() * Math.PI, minR }), ...b.sheets]);
+  const puddle = gooPuddle(bottom, { spread: p.puddle, seed: p.seed + 1 });
+  return { root: goo({ melt: [...strands, contact, ...puddle, ...drips], crisp: [...web.sheets, ...branches],
+    k: p.gooeyness, fillet: 2 }), preview: PREVIEW, resolution: RESOLUTION };
+}
+
+// The seat (the object grown by the clearance) and everything below the desk are cut away
+// as mesh booleans, after the goo is meshed. With a lid, the seat is also raised in steps of
+// 2 mm or less up to `lid` mm, in one union, so the steps leave no gap.
+export function buildSlime(k, p) {
+  const at = (d) => ({ kind: "offset", d: p.clearance, child: OBJECT, ...(d ? { at: [0, 0, d] } : {}) });
+  const n = Math.ceil(GRIP.lid / 2);
+  const root = n ? { kind: "union", children: Array.from({ length: n + 1 }, (_, i) => at((GRIP.lid * i) / n)) } : at(0);
+  const seat = k.implicit({ root, preview: PREVIEW, resolution: RESOLUTION });
+  return k.implicit(slimeSpec(p)).cut(seat.union(k.box({ min: [-400, -400, -200], max: [400, 400, 0] })));
+}
+
+const c = (key, label, min, max, step) => ({ key, label, min, max, step });
+export default {
+  meta: { title: "Slime stand", units: "mm", backend: "manifold" },
+  parameters: [{ id: "slime", title: "Slime", controls: [
+    c("seed", "Seed", 1, 999, 1), c("gooeyness", "Gooeyness", 3, 12, 0.5), c("waist", "Strand radius", 1.5, 5, 0.1),
+    c("ends", "End radius", 4, 12, 0.1), c("flat", "Flatness", 0, 1, 0.05), c("web", "Webs", 0, 1, 0.05),
+    c("membranes", "Membranes", 0, 1, 0.05), c("branches", "Branches", 0, 16, 1), c("droop", "Droop", 0, 0.5, 0.05),
+    c("drips", "Drips", 0, 6, 1), c("puddle", "Puddle size", 0.5, 1.6, 0.05),
+  ] }, { id: "fit", title: "Fit", controls: [
+    c("contact", "Contact thickness", 2, 6, 0.5), c("clearance", "Clearance", 0.2, 2, 0.1),
+  ] }],
+  defaults: { seed: 1, gooeyness: 6, waist: 3, ends: 8, flat: 1, web: 0.75, membranes: 0.5, branches: 10, droop: 0.25,
+    drips: 3, puddle: 1.2, contact: 3, clearance: 0.4 },
+  parts: {
+    slime: { label: "Slime", display: { color: 0x7ce000 }, build: (k, p) => buildSlime(k, p), views: ["stand", "held"] },
+    object: { label: "Object (stand-in)", display: { color: 0x4a4e58 }, exportable: false,
+      build: (k) => k.implicit({ root: OBJECT, preview: 2, resolution: 1.5 }), views: ["held"] },
+  },
+  views: { stand: { label: "Stand" }, held: { label: "With the object" } },
+  verify: { expect: { slime: { watertight: true, bounds: { min: "[*,*,-0.05..0.05]" } } } },
+};
+```
+
+**To adapt it to your object:**
+
+1. **`OBJECT`**: build a stand-in of your object from `capsule`, `box`, `sphere` and
+   `triangle` nodes, in part coordinates, in one `union`. A `box` is centred on its `at`
+   (`{ kind: "box", size: [w, d, h], round: 4, at: [x, y, z] }`; without `at` it sits at
+   the origin, under the desk). Use no frames: `implicitDistance` cannot read them, and
+   a `box` cannot turn. To tilt a shape, give the tilted points yourself: a capsule from
+   one tilted point to another, or, for a flat slab such as a phone or a book, two
+   `triangle`s of half thickness `r` that share a diagonal (the edges come out rounded
+   by `r`). To tilt by an angle `a` about the x axis around height `H`, write
+   `const tilt = ([x, y, z]) => [x, y * Math.cos(a) - z * Math.sin(a), H + y * Math.sin(a) + z * Math.cos(a)];`
+   and pass every point of the object and every anchor through it. The union's `k` must be smaller than
+   its thinnest child, or lint reports `implicit-blend-eats-child`; give a union of thin
+   pieces no `k`. The underside must be 60 to 110 mm above the desk (z = 0), so that the
+   strands are long enough to neck. The goo grips this shape and the seat is cut from
+   it, so make it a little larger than the real object, not smaller.
+2. **`ANCHORS`**: 6 to 10 points 2 to 10 mm below the underside, 15 to 35 mm apart,
+   spread over the whole footprint (put some under each part that hangs out, such as a
+   grip or an ear cup). `onSurface` moves each one onto the surface, along the distance
+   field's gradient. Put every anchor under a part of the surface that faces down: an anchor under a
+   side or a top grows a strand that wraps around the object.
+3. **`FEET`**: the centre (`x`, `y`) under the middle of the anchors; `rx` and `ry` about
+   0.45 of the object's width and depth; `count` about one less than the number of
+   anchors, from 5 to 8. Each foot is pulled in or out by 0.75 to 1.1 at random.
+4. **`GRIP`**: keep `r: 18, drop: 8` unless a failure sign below says otherwise. Set
+   `lid: 15` if any anchor is under a part of the object thinner than 25 mm (a phone, a
+   book, a plate, the middle of a console): the strand ends and the grip balls reach
+   through a thin part, and the goo they leave on top is cut loose by the seat. The lid
+   cuts away everything up to `lid` mm over the object, with no gap, so 15 covers any
+   thickness, and a larger value only costs build time (about 0.1 s at 15, 0.4 s at 60).
+   A smaller one can leave goo above it: 5 left a loose piece on a 6 mm slab.
+   Keep `lid` at 0 when every anchor is under a part 25 mm thick or more.
+5. **Check it at 6 seeds** for the failure signs below, then pick a seed you like for
+   `defaults.seed`.
+
+Drips hang only where the underside reaches 15 mm past an anchor, away from the feet's
+centre, and faces down. An object with a narrow underside (an ear cup, a post) gets few
+or none; that is expected.
+
+**Failure signs and their fixes:**
+
+- **Loose goo on top of a thin object**: the goo reached through it. `measure` and
+  `verify` cannot see this: they count no pieces, and a stand in eight pieces still
+  shows `watertight ✓` and passes every gate. Look at a render of the `held` view from
+  above: loose goo shows as green islands on top of the object, not joined to the
+  strands (from under 1 mm³ to a few cm³ each). Set `GRIP.lid` to 15 (step 4).
+- **A strand goes through the object**, or a piece is cut off inside the seat: an anchor
+  is under a side, not the underside, or a foot is far out past the object's edge. Move
+  the anchor 5 mm toward the middle of the underside, or make `rx` and `ry` at most 0.5
+  of the width and depth.
+- **A tiny loose piece** (under 1 mm³) at the edge of the seat: the grip meets the object
+  at a shallow angle there. Raise `GRIP.drop` by 3 (to 11), or lower `GRIP.r` by 2.
+- **Lint reports `implicit-thin-feature`**: keep Strand radius (`waist`) at 1.5 or more,
+  `sheet` at 1.6, and `PREVIEW` at 1.2. The `minR` floor keeps strands and branches two
+  preview cells across; do not remove it.
+- **A slow build** (a preview build over 6 s): use fewer anchors (6), set Branches to 10
+  or fewer, and keep the object under 250 mm across. Do not set `smooth` on the tubes.
+
+**Controls and their safe ranges.** Expose the ones in the code, with these ranges:
+Seed (1 to 999), Gooeyness (3 to 12, default 6; below 3 the blend leaves bubbles of air
+inside), Strand radius (1.5 to 5), End radius (4 to 12), Flatness (0 to 1), Webs and
+Membranes (0 to 1), Branches (0 to 16, default 10), Droop (0 to 0.5, default 0.25),
+Drips (0 to 6), Puddle size (0.5 to 1.6), Contact thickness (2 to 6) and Clearance (0.2 to
+2). Lint warns about a section of more than 12 controls, so the last two are in a section
+of their own. Give each control a `description` (its help text) and `unit: "mm"` where it
+is a length, as `src/parts/slime-stand.js` does.
 
 ## A controlled surface: the subdivision cage
 

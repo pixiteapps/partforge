@@ -296,6 +296,59 @@
     "declared": 4,
     "evaluated": 4
   },
+  "capstan-joint.js#assembly": {
+    "ok": true,
+    "view": "assembly",
+    "cases": [
+      {
+        "name": "defaults",
+        "params": {
+          "motorAngle": 0
+        },
+        "checks": [
+          {
+            "scope": "view",
+            "subpart": null,
+            "metric": "lineDrift",
+            "kind": "gate",
+            "expr": "<=0.2",
+            "actual": 0.0302138975,
+            "status": "pass",
+            "pass": true,
+            "message": "0.03021389745020997 <= 0.2"
+          },
+          {
+            "scope": "view",
+            "subpart": null,
+            "metric": "sweepContacts",
+            "kind": "gate",
+            "expr": "0",
+            "actual": 0,
+            "status": "pass",
+            "pass": true,
+            "message": "0 == 0"
+          },
+          {
+            "scope": "view",
+            "subpart": null,
+            "metric": "lineContacts",
+            "kind": "gate",
+            "expr": "0",
+            "actual": 0,
+            "status": "pass",
+            "pass": true,
+            "message": "0 == 0"
+          }
+        ]
+      }
+    ],
+    "failures": [],
+    "warnings": [],
+    "costs": [],
+    "unevaluated": [],
+    "declared": 3,
+    "evaluated": 3
+  },
   "demo.js#spacer": {
     "ok": true,
     "view": "spacer",
@@ -33708,6 +33761,168 @@
     "unevaluated": [],
     "declared": 0,
     "evaluated": 0
+  },
+  "slime-stand.js#stand": {
+    "ok": true,
+    "view": "stand",
+    "cases": [
+      {
+        "name": "defaults",
+        "params": {
+          "seed": 12,
+          "gooeyness": 6,
+          "waist": 3,
+          "ends": 8,
+          "flat": 1,
+          "neck": 0.38,
+          "curl": 0.35,
+          "web": 0.75,
+          "membranes": 0.8,
+          "branches": 10,
+          "droop": 0.25,
+          "puddle": 1.2,
+          "drips": 4,
+          "balls": 2,
+          "contact": 3,
+          "clearance": 0.4,
+          "membrane": 3.2
+        },
+        "checks": [
+          {
+            "scope": "subpart",
+            "subpart": "slime",
+            "metric": "watertight",
+            "kind": "gate",
+            "expr": "true",
+            "actual": true,
+            "status": "pass",
+            "pass": true,
+            "message": "true == true"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "slime",
+            "metric": "bounds.min",
+            "kind": "gate",
+            "expr": "[*,*,-0.05..0.05]",
+            "actual": [
+              -89.5649567,
+              -49.9107094,
+              0
+            ],
+            "status": "pass",
+            "pass": true,
+            "message": "[-89.56495666503906,-49.910709381103516,0] in [*,*,-0.05..0.05]"
+          }
+        ]
+      }
+    ],
+    "failures": [],
+    "warnings": [],
+    "costs": [],
+    "unevaluated": [],
+    "declared": 2,
+    "evaluated": 2
+  },
+  "slime-stand.js#held": {
+    "ok": true,
+    "view": "held",
+    "cases": [
+      {
+        "name": "defaults",
+        "params": {
+          "seed": 12,
+          "gooeyness": 6,
+          "waist": 3,
+          "ends": 8,
+          "flat": 1,
+          "neck": 0.38,
+          "curl": 0.35,
+          "web": 0.75,
+          "membranes": 0.8,
+          "branches": 10,
+          "droop": 0.25,
+          "puddle": 1.2,
+          "drips": 4,
+          "balls": 2,
+          "contact": 3,
+          "clearance": 0.4,
+          "membrane": 3.2
+        },
+        "checks": [
+          {
+            "scope": "view",
+            "subpart": "slime×pad",
+            "metric": "nearMiss",
+            "kind": "warn",
+            "expr": "intent undeclared",
+            "actual": 0.354274245,
+            "status": "warn",
+            "pass": false,
+            "message": "0.354mm gap",
+            "hint": "sub-parts nearly touch here — if they should meet, declare the pair in verify.expect._view.contacts and close the gap; if a free fit is intended, declare it under clearance",
+            "pattern": "near-miss-gap",
+            "location": [
+              -38.1217117,
+              16.7449335,
+              85.5992539
+            ]
+          },
+          {
+            "scope": "subpart",
+            "subpart": "slime",
+            "metric": "watertight",
+            "kind": "gate",
+            "expr": "true",
+            "actual": true,
+            "status": "pass",
+            "pass": true,
+            "message": "true == true"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "slime",
+            "metric": "bounds.min",
+            "kind": "gate",
+            "expr": "[*,*,-0.05..0.05]",
+            "actual": [
+              -89.5649567,
+              -49.9107094,
+              0
+            ],
+            "status": "pass",
+            "pass": true,
+            "message": "[-89.56495666503906,-49.910709381103516,0] in [*,*,-0.05..0.05]"
+          }
+        ]
+      }
+    ],
+    "failures": [],
+    "warnings": [
+      {
+        "case": "defaults",
+        "scope": "view",
+        "subpart": "slime×pad",
+        "metric": "nearMiss",
+        "kind": "warn",
+        "expr": "intent undeclared",
+        "actual": 0.354274245,
+        "status": "warn",
+        "pass": false,
+        "message": "0.354mm gap",
+        "hint": "sub-parts nearly touch here — if they should meet, declare the pair in verify.expect._view.contacts and close the gap; if a free fit is intended, declare it under clearance",
+        "pattern": "near-miss-gap",
+        "location": [
+          -38.1217117,
+          16.7449335,
+          85.5992539
+        ]
+      }
+    ],
+    "costs": [],
+    "unevaluated": [],
+    "declared": 2,
+    "evaluated": 2
   },
   "solid-leaf-demo.js#main": {
     "ok": null,

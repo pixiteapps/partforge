@@ -8,8 +8,24 @@ import { byteAwareReplacer } from "./geometry/solid-hash.js";
 import { viewSubParts, resolveParamsAttributed, recordedParams } from "./part-model.js";
 import { newReadSink, expandReads } from "./read-recorder.js";
 import { probeSubPartPose } from "./pose-probe-core.js";
+import { linesInView } from "./lines/read.js";
 
 export const RELEVANT_ALL = Symbol("relevant-all");
+
+// The raw params behind the declared lines `view` shows: each line is drawn from its
+// source's key of derive's output (`on`), so that key's derive inputs move the rope even
+// when no sub-part reads them (a rope-only parameter). A one-function derive attributes
+// every input to every key. Never throws; an unreadable derive contributes nothing.
+export function lineReadKeys(part, view, params) {
+  const decls = linesInView(part, view);
+  if (!decls.length) return [];
+  try {
+    const { depsOf, allInputs } = resolveDerivedAttributed(part, params);
+    return [...expandDerivedReads(new Set(), new Set(decls.map((e) => e.on)), { depsOf, allInputs })];
+  } catch {
+    return [];
+  }
+}
 
 export function relevantParamKeys(part, view, params) {
   // The union of every on-screen sub-part's read set (that's exactly what
@@ -26,6 +42,7 @@ export function relevantParamKeys(part, view, params) {
       const sp = part.parts[name];
       if (inView(sp, view) && sp.enabled) sp.enabled(recorder(params, relevant));
     }
+    for (const k of lineReadKeys(part, view, params)) relevant.add(k);
     return relevant;
   } catch {
     return RELEVANT_ALL;
@@ -147,6 +164,7 @@ export function recordedRelevantKeys(part, view, params, readsOf) {
       const sp = part.parts[name];
       if (inView(sp, view) && sp.enabled) sp.enabled(recorder(params, relevant));
     }
+    for (const k of lineReadKeys(part, view, params)) relevant.add(k);
     return relevant;
   } catch {
     return RELEVANT_ALL;

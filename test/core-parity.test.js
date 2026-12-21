@@ -12,6 +12,8 @@ import { bootManifoldKernel, buildView, measure, setCoreEnabled } from "../src/t
 import { core, coreStatus, setCoreForTesting } from "../src/framework/core/core.js";
 import { handSpec, nailSpecs, vaseSpec, ADVERSARIAL } from "./fixtures/implicit-trees.js";
 import { TREES } from "./fixtures/implicit-small-trees.js";
+import { DAMPED } from "./fixtures/implicit-damped-trees.js";
+import { TRIANGLE } from "./fixtures/implicit-triangle-trees.js";
 import { creasedNormals } from "../src/framework/geometry/creased-normals.js";
 import { ORGANIC } from "../src/framework/geometry/shading-policy.js";
 import { compileImplicit, meshImplicit } from "../src/framework/geometry/implicit/index.js";
@@ -80,11 +82,21 @@ const IMPLICIT = {
     { kind: "capsule", a: [0, 0, 0], b: [0, 0, 1], r: [4, 1] },
     { kind: "tube", points: [[10, 0, 0], [10, 0, 0], [10, 0, 8]], r: [3, 1, 1] },
   ] }, preview: 0.8 }]),
+  // A smooth tube (a chain of narrow blends) and a flat capsule (an expr), blended.
+  "implicit smooth tube and flat capsule": implicitPart([{ root: { kind: "union", k: 3, children: [
+    { kind: "tube", points: [[0, 0, 0], [14, 0, 2], [20, 0, 12], [18, 0, 22]], r: [6, 5, 3.5, 2.5], smooth: true },
+    { kind: "capsule", a: [18, 0, 22], b: [14, 10, 25], r: [5, 2.5], thickness: 3, across: "x" },
+  ] }, preview: 0.8 }]),
   "implicit flush pocket":implicitPart([{ root: { kind: "subtract", children: [{ kind: "box", size: [10, 10, 10] }, { kind: "box", size: [4, 4, 10], at: [0, 0, 5] }] }, preview: 0.5 }]),
   // The MESH op (solid leaves): the plate and boss join at both tiers, the blob shrink.
   "implicit solid join": solidPart((k) => solidJoin(k, { preview: 0.6 })),
   "implicit solid join, print tier": solidPart((k) => solidJoin(k, { resolution: 0.6 }), "print"),
   "implicit solid shrink": solidPart((k) => solidShrink(k, { preview: 0.6 })),
+  // The damped blend's UNION_D and INTER_D: a 12-child union and a 5-child subtract.
+  "implicit damped union": implicitPart([{ ...DAMPED.union12, preview: 0.8 }]),
+  "implicit damped subtract": implicitPart([{ ...DAMPED.subtract5, preview: 0.8 }]),
+  // The triangle primitive (PRIM 9): alone, in a damped union, with a capsule cut, through a frame.
+  ...Object.fromEntries(Object.entries(TRIANGLE).map(([k, spec]) => [`implicit triangle ${k}`, implicitPart([{ ...spec, preview: 0.8 }])])),
   // The contact node's CONTACT and BULGE ops: every contact tree.
   ...Object.fromEntries(Object.keys(TREES).filter((k) => k.startsWith("contact"))
     .map((k) => [`implicit ${k}`, implicitPart([{ ...TREES[k], preview: 0.8 }])])),

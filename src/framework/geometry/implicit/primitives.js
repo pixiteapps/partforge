@@ -3,7 +3,7 @@
 // Native-portable arithmetic only (see the plan's Global Constraints).
 import { hypot3, pfSin, pfCos, pfAtan2 } from "../js-math.js";
 
-export const PRIM = Object.freeze({ SPHERE: 1, ELLIPSOID: 2, CAPSULE: 3, ROUNDCONE: 4, BOX: 5, CYLINDER: 6, TORUS: 7, HALFSPACE: 8 });
+export const PRIM = Object.freeze({ SPHERE: 1, ELLIPSOID: 2, CAPSULE: 3, ROUNDCONE: 4, BOX: 5, CYLINDER: 6, TORUS: 7, HALFSPACE: 8, TRIANGLE: 9 });
 export const BIG = 1e6;
 // Every primitive here is exactly 1-Lipschitz (the ellipsoid since it became the scaled-sphere
 // field); the (code, P) signature is kept so a future primitive can return a parameter-dependent bound.
@@ -17,6 +17,20 @@ export function roundConeParams(a, b, r1, r2) {
 }
 
 const sgn = (v) => (v > 0 ? 1 : v < 0 ? -1 : 0);
+
+// The triangle's pieces (Quilez udTriangle). Which side of edge e the point p (taken from
+// the edge's start) lies on, about the normal n: (e × n) · p, positive toward the inside.
+function edgeSide(ex, ey, ez, nx, ny, nz, px, py, pz) {
+  const cx = ey * nz - ez * ny, cy = ez * nx - ex * nz, cz = ex * ny - ey * nx;
+  return cx * px + cy * py + cz * pz;
+}
+// The squared distance from p (taken from the edge's start) to the segment along e.
+function segmentSq(ex, ey, ez, px, py, pz) {
+  let t = (ex * px + ey * py + ez * pz) / (ex * ex + ey * ey + ez * ez);
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  const qx = ex * t - px, qy = ey * t - py, qz = ez * t - pz;
+  return qx * qx + qy * qy + qz * qz;
+}
 
 export function evalPrim(code, P, x, y, z) {
   switch (code) {
@@ -59,6 +73,30 @@ export function evalPrim(code, P, x, y, z) {
       return Math.sqrt(q * q + z * z) - P[1];
     }
     case 8: return P[0] * x + P[1] * y + P[2] * z - P[3];
+    case 9: {
+      // P = a, b, c, r. The exact unsigned distance to the triangle, less r: the distance to
+      // its plane when the point's projection falls inside all three edges, else the
+      // nearest of the three edge segments. The grammar refuses a zero-area triangle.
+      const bax = P[3] - P[0], bay = P[4] - P[1], baz = P[5] - P[2];
+      const cbx = P[6] - P[3], cby = P[7] - P[4], cbz = P[8] - P[5];
+      const acx = P[0] - P[6], acy = P[1] - P[7], acz = P[2] - P[8];
+      const pax = x - P[0], pay = y - P[1], paz = z - P[2];
+      const pbx = x - P[3], pby = y - P[4], pbz = z - P[5];
+      const pcx = x - P[6], pcy = y - P[7], pcz = z - P[8];
+      const nx = bay * acz - baz * acy, ny = baz * acx - bax * acz, nz = bax * acy - bay * acx;
+      if (edgeSide(bax, bay, baz, nx, ny, nz, pax, pay, paz) > 0
+        && edgeSide(cbx, cby, cbz, nx, ny, nz, pbx, pby, pbz) > 0
+        && edgeSide(acx, acy, acz, nx, ny, nz, pcx, pcy, pcz) > 0) {
+        const dn = nx * pax + ny * pay + nz * paz;
+        return Math.sqrt((dn * dn) / (nx * nx + ny * ny + nz * nz)) - P[9];
+      }
+      let m = segmentSq(bax, bay, baz, pax, pay, paz);
+      const m2 = segmentSq(cbx, cby, cbz, pbx, pby, pbz);
+      if (m2 < m) m = m2;
+      const m3 = segmentSq(acx, acy, acz, pcx, pcy, pcz);
+      if (m3 < m) m = m3;
+      return Math.sqrt(m) - P[9];
+    }
     default: throw new Error(`implicit: unknown primitive code ${code}`);
   }
 }
@@ -90,6 +128,36 @@ export function intersectN(v, n, k) {
     if (g > 0) { const h = g / k; s += h * h; }
   }
   return M + s * k * 0.25;
+}
+
+// The damped n-ary blend (`damped: true`): m − k/4 · sqrt(Σ h⁴) instead of m − k/4 · Σ h²,
+// so n overlapping children move the surface by k/4 · sqrt(n − 1), not k/4 · (n − 1).
+// Two children: sqrt(h2 · h2) returns h2 exactly (barring underflow), so it is the plain
+// blend bit for bit. A child ≥ k above the minimum still adds exactly 0.
+export function unionD(v, n, k) {
+  let m = v[0], am = 0;
+  for (let i = 1; i < n; i++) if (v[i] < m) { m = v[i]; am = i; }
+  if (!(k > 0)) return m;
+  let q = 0;
+  for (let i = 0; i < n; i++) {
+    if (i === am) continue;
+    const g = k - (v[i] - m);
+    if (g > 0) { const h = g / k, h2 = h * h; q += h2 * h2; }
+  }
+  return m - Math.sqrt(q) * k * 0.25;
+}
+
+export function intersectD(v, n, k) {
+  let M = v[0], aM = 0;
+  for (let i = 1; i < n; i++) if (v[i] > M) { M = v[i]; aM = i; }
+  if (!(k > 0)) return M;
+  let q = 0;
+  for (let i = 0; i < n; i++) {
+    if (i === aM) continue;
+    const g = k - (M - v[i]);
+    if (g > 0) { const h = g / k, h2 = h * h; q += h2 * h2; }
+  }
+  return M + Math.sqrt(q) * k * 0.25;
 }
 
 export const WARP = Object.freeze({ TWIST: 1, BEND: 2, TAPER: 3 });

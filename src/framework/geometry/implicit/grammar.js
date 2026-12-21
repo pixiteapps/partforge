@@ -2,7 +2,8 @@
 // one ImplicitSpecError listing every issue with its exact path. Expr SOURCE is
 // checked later, when it is lowered (ir.js); everything structural is here.
 import { ImplicitSpecError } from "./errors.js";
-import { resolveFrames } from "./frames.js";
+import { resolveFrames, axisVector } from "./frames.js";
+import { flatAcross } from "./limbs.js";
 
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);
 const isVec3 = (v) => Array.isArray(v) && v.length === 3 && v.every(isNum);
@@ -15,6 +16,7 @@ const TYPES = {
   nonzero: (v) => (isNum(v) && v !== 0 ? null : "must be a finite number other than 0"),
   nonneg: (v) => (isNum(v) && v >= 0 ? null : "must be a number ≥ 0"),
   num: (v) => (isNum(v) ? null : "must be a finite number"),
+  bool: (v) => (typeof v === "boolean" ? null : "must be true or false"),
   vec3: (v) => (isVec3(v) ? null : "must be [x, y, z]"),
   pos3: (v) => (isVec3(v) && v.every((c) => c > 0) ? null : "must be [x, y, z] with every value > 0"),
   axis: (v) => (v === "x" || v === "y" || v === "z" || (isVec3(v) && v.some((c) => c !== 0))
@@ -89,15 +91,16 @@ export const LEGACY_NODE_KINDS = { round: { req: { child: "child", r: "pos" } } 
 export const NODE_KINDS = {
   sphere: { req: { r: "pos" } },
   ellipsoid: { req: { r: "pos3" } },
-  capsule: { req: { b: "vec3", r: "radius" }, opt: { a: "vec3" } },
+  capsule: { req: { b: "vec3", r: "radius" }, opt: { a: "vec3", thickness: "pos", across: "axis" } },
+  triangle: { req: { a: "vec3", b: "vec3", c: "vec3", r: "pos" } },
   box: { req: { size: "pos3" }, opt: { round: "nonneg" } },
   cylinder: { req: { h: "pos", r: "pos" }, opt: { round: "nonneg", axis: "axis" } },
   torus: { req: { R: "pos", r: "pos" }, opt: { axis: "axis" } },
-  tube: { req: { points: "points", r: "tubeRadius" } },
+  tube: { req: { points: "points", r: "tubeRadius" }, opt: { smooth: "bool" } },
   halfspace: { req: { normal: "axis" }, opt: { offset: "num" } },
-  union: { req: { children: "children" }, opt: { k: "nonneg" } },
-  intersect: { req: { children: "children" }, opt: { k: "nonneg" } },
-  subtract: { req: { children: "children" }, opt: { k: "nonneg" } },
+  union: { req: { children: "children" }, opt: { k: "nonneg", damped: "bool" } },
+  intersect: { req: { children: "children" }, opt: { k: "nonneg", damped: "bool" } },
+  subtract: { req: { children: "children" }, opt: { k: "nonneg", damped: "bool" } },
   contact: { req: { children: "children" }, opt: { gap: "nonneg", bulge: "nonneg", attach: "attach" } },
   mirror: { req: { child: "child" }, opt: { plane: "plane" } },
   offset: { req: { child: "child", d: "nonzero" } },
@@ -163,6 +166,31 @@ function checkContact(node, path, ctx) {
   });
 }
 
+// A flat capsule: `thickness` and `across` come together, and the outline must be one a
+// rounded rim fits (no thicker than it is wide, neither end circle inside the other).
+function checkFlatCapsule(node, path, ctx) {
+  if ((node.thickness == null) !== (node.across == null)) {
+    ctx.issues.push(`${path}: a flat capsule needs both \`thickness\` and \`across\``);
+    return;
+  }
+  if (node.thickness == null || TYPES.pos(node.thickness) || TYPES.axis(node.across) || TYPES.radius(node.r) || !isVec3(node.b) || (node.a != null && !isVec3(node.a))) return;
+  const a = node.a ?? [0, 0, 0], [r1, r2] = Array.isArray(node.r) ? node.r : [node.r, node.r];
+  if (node.thickness > 2 * Math.min(r1, r2)) ctx.issues.push(`${path}.thickness: must be at most twice the smaller radius (${2 * Math.min(r1, r2)})`);
+  const len = Math.hypot(node.b[0] - a[0], node.b[1] - a[1], node.b[2] - a[2]);
+  if (len <= Math.abs(r1 - r2)) ctx.issues.push(`${path}: a flat capsule's ends must be farther apart than their radii differ (${Math.abs(r1 - r2)}), or one end holds the other`);
+  else if (!flatAcross(a, node.b, axisVector(node.across))) ctx.issues.push(`${path}.across: must not point along the capsule (a to b)`);
+}
+
+// Zero area, relative to the triangle's size: |(b − a) × (c − a)|² ≤ 1e-18 × (longest edge)⁴.
+function triangleIsLine(a, b, c) {
+  const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+  const w = [c[0] - b[0], c[1] - b[1], c[2] - b[2]];
+  const nx = u[1] * v[2] - u[2] * v[1], ny = u[2] * v[0] - u[0] * v[2], nz = u[0] * v[1] - u[1] * v[0];
+  const sq = (e) => e[0] * e[0] + e[1] * e[1] + e[2] * e[2];
+  const L2 = Math.max(sq(u), sq(v), sq(w));
+  return nx * nx + ny * ny + nz * nz <= 1e-18 * L2 * L2;
+}
+
 function walkNode(node, path, ctx) {
   const schema = Object.hasOwn(NODE_KINDS, node.kind) ? NODE_KINDS[node.kind]
     : Object.hasOwn(LEGACY_NODE_KINDS, node.kind) ? LEGACY_NODE_KINDS[node.kind] : null;
@@ -176,6 +204,10 @@ function walkNode(node, path, ctx) {
   if (node.kind === "contact") checkContact(node, path, ctx);
   if (node.kind === "tube" && Array.isArray(node.r) && Array.isArray(node.points) && node.r.length !== node.points.length) {
     ctx.issues.push(`${path}.r: needs one radius per point (${node.points.length})`);
+  }
+  if (node.kind === "capsule") checkFlatCapsule(node, path, ctx);
+  if (node.kind === "triangle" && isVec3(node.a) && isVec3(node.b) && isVec3(node.c) && triangleIsLine(node.a, node.b, node.c)) {
+    ctx.issues.push(`${path}: a triangle needs three corners that are not in a line`);
   }
   if (node.kind === "box" && isNum(node.round) && isVec3(node.size) && node.round > Math.min(...node.size) / 2) {
     ctx.issues.push(`${path}.round: must be at most half the smallest size (${Math.min(...node.size) / 2})`);
