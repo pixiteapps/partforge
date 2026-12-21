@@ -56,8 +56,8 @@ function facts(params) {
 }
 
 const cases = [
-  { seed: 12 }, { seed: 1 },
-  ...(SLOW ? [
+  ...[{ seed: 12 }, { seed: 1 }].map((c) => [c, false]),
+  ...[
     ...[3, 17, 26, 30, 33, 36, 40].map((seed) => ({ seed })),
     ...[3, 12, 17, 26, 30, 33, 36, 40].map((seed) => ({ seed, flat: 0 })),
     { seed: 26, clearance: 0 }, { seed: 26, clearance: 2 },
@@ -70,11 +70,15 @@ const cases = [
     ...[3, 12, 40].map((seed) => ({ seed, droop: 0 })),
     ...[3, 12, 26, 40].map((seed) => ({ seed, droop: 0.5 })),
     ...[3, 12, 40].map((seed) => ({ seed, gooeyness: 3 })), { seed: 12, gooeyness: 3, droop: 0.5 },
-  ] : []),
+  ].map((c) => [c, true]),
 ];
 
-for (const c of cases) {
-  it(`is one watertight piece with a flat base at ${JSON.stringify(c)}`, () => {
+// A slow case is registered on every run and skipped unless PARTFORGE_SLOW_TESTS=1, so the
+// summary counts it as skipped and its name says how to run it.
+const slowIt = (slow) => it.skipIf(slow && !SLOW);
+const slowName = (name, slow) => (slow ? `${name} (slow: PARTFORGE_SLOW_TESTS=1)` : name);
+for (const [c, slow] of cases) {
+  slowIt(slow)(slowName(`is one watertight piece with a flat base at ${JSON.stringify(c)}`, slow), () => {
     const f = facts(c);
     expect(f.pieces).toBe(1);
     expect(f.watertight).toBe(true);

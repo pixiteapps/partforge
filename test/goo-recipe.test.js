@@ -74,15 +74,19 @@ function expectOnePiece(f, label) {
   expect(Math.abs(f.minZ), label).toBeLessThanOrEqual(0.05);
 }
 
-const builds = [["print", 1], ["preview", 2], ["preview", 3], ...(SLOW ? [["print", 2], ["print", 3]] : [])];
-for (const [quality, seed] of builds) {
-  it(`is one watertight piece on the desk at the ${quality} grid, seed ${seed}`, () => {
+// A slow case is registered on every run and skipped unless PARTFORGE_SLOW_TESTS=1, so the
+// summary counts it as skipped and its name says how to run it.
+const slowIt = (slow) => it.skipIf(slow && !SLOW);
+const slowName = (name, slow) => (slow ? `${name} (slow: PARTFORGE_SLOW_TESTS=1)` : name);
+const builds = [["print", 1], ["preview", 2], ["preview", 3], ["print", 2, true], ["print", 3, true]];
+for (const [quality, seed, slow = false] of builds) {
+  slowIt(slow)(slowName(`is one watertight piece on the desk at the ${quality} grid, seed ${seed}`, slow), () => {
     expectOnePiece(facts(quality, seed));
   }, quality === "print" ? 120_000 : 30_000);
 }
 
-for (const quality of ["preview", ...(SLOW ? ["print"] : [])]) {
-  it(`verifies at the defaults at the ${quality} grid, and its slime is watertight with its base on the desk`, () => {
+for (const [quality, slow] of [["preview", false], ["print", true]]) {
+  slowIt(slow)(slowName(`verifies at the defaults at the ${quality} grid, and its slime is watertight with its base on the desk`, slow), () => {
     const k = kernels[quality];
     expect(verify(k, part).ok).toBe(true);
     const slime = measure(k, part, "stand", part.defaults).subparts.find((s) => s.name === "slime");
@@ -123,9 +127,9 @@ it("a thin slab with no lid leaves loose goo on top (the failure the lid is for)
 }, 30_000);
 
 const lids = [[15, "print", 1], [15, "preview", 2], [60, "preview", 1], [60, "preview", 2],
-  ...(SLOW ? [[15, "print", 2], [60, "print", 1], [60, "print", 2]] : [])];
-for (const [lid, quality, seed] of lids) {
-  it(`a 14 mm slab with lid ${lid} is one watertight piece on the desk at the ${quality} grid, seed ${seed}`, async () => {
+  [15, "print", 2, true], [60, "print", 1, true], [60, "print", 2, true]];
+for (const [lid, quality, seed, slow = false] of lids) {
+  slowIt(slow)(slowName(`a 14 mm slab with lid ${lid} is one watertight piece on the desk at the ${quality} grid, seed ${seed}`, slow), async () => {
     const mod = await slab(14, lid);
     expectOnePiece(facts(quality, seed, mod.buildSlime, mod.default.defaults));
   }, quality === "print" ? 120_000 : 30_000);

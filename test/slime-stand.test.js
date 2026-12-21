@@ -158,9 +158,13 @@ it("has one control for every default", () => {
   expect(controls.length).toBe(Object.keys(part.defaults).length);
 });
 
-const cases = [...ENDS, ...(SLOW ? controls.flatMap((c) => [{ [c.key]: c.min }, { [c.key]: c.max }]) : [])];
-for (const c of cases) {
-  it(`is one watertight piece with a flat base at ${JSON.stringify(c)}`, () => {
+// A slow case is registered on every run and skipped unless PARTFORGE_SLOW_TESTS=1, so the
+// summary counts it as skipped and its name says how to run it.
+const slowIt = (slow) => it.skipIf(slow && !SLOW);
+const slowName = (name, slow) => (slow ? `${name} (slow: PARTFORGE_SLOW_TESTS=1)` : name);
+const cases = [...ENDS.map((c) => [c, false]), ...controls.flatMap((c) => [{ [c.key]: c.min }, { [c.key]: c.max }]).map((c) => [c, true])];
+for (const [c, slow] of cases) {
+  slowIt(slow)(slowName(`is one watertight piece with a flat base at ${JSON.stringify(c)}`, slow), () => {
     const f = facts(c);
     expect(f.volume).toBeGreaterThan(0);
     expect(f.pieces).toBe(1);
