@@ -3,22 +3,23 @@
 import { implicitDistance } from "partforge/geometry";
 import { gooRandom, gooWeb, gooPuddle, gooDrip, goo, onSurface, gooSection } from "partforge/organic";
 
-// ADAPT 1. The object: capsules and boxes in part coordinates (mm, z up, desk at z = 0),
-// no frames. Display only; the goo grips it and the seat is cut from it.
+// ADAPT 1. The object: capsules, boxes (`size` and `at`), spheres and triangles in part
+// coordinates (mm, z up, desk at z = 0), no frames. The goo grips it; the seat is cut from it.
 const OBJECT = { kind: "union", k: 12, children: [
   { kind: "capsule", a: [-34, 0, 96], b: [34, 0, 96], r: 18 },
   { kind: "capsule", a: [-48, 2, 94], b: [-58, -48, 82], r: [18, 14] },
   { kind: "capsule", a: [48, 2, 94], b: [58, -48, 82], r: [18, 14] },
 ] };
-// ADAPT 2. Where the goo grips: 6 to 10 points a few mm below the underside, 15 to 30 mm
-// apart. Each is moved straight onto the surface.
+// ADAPT 2. Where the goo grips: 6 to 10 points a few mm below the underside, 15 to 35 mm
+// apart. Each is moved onto the surface.
 const ANCHORS = [[-58, -42, 64], [58, -42, 64], [-34, -6, 74], [34, -6, 74], [-12, 6, 74],
   [12, 6, 74], [0, -12, 74], [-26, 14, 74], [26, 14, 74]];
 // ADAPT 3. Where the feet go: an ellipse on the desk about as wide as the object.
 const FEET = { x: 0, y: -10, rx: 62, ry: 42, count: 7 };
 // ADAPT 4. The grip: a ball of radius `r` at each anchor, sunk 7 mm into the object and
-// dropped `drop` mm; the goo spreads over the object where the balls reach. `lid` > 0
-// also cuts the goo up to `lid` mm over the object (for a thin object, its thickness).
+// dropped `drop` mm; the goo spreads over the object where the balls reach. `lid` cuts
+// away the goo up to `lid` mm over the object: 15 if any anchor is under a part thinner
+// than 25 mm, else 0.
 const GRIP = { r: 18, drop: 8, lid: 0 };
 
 const PREVIEW = 1.2, RESOLUTION = 0.6, SHAPES = ["oval", "ribbon", "ridged", "lobed"];
@@ -67,13 +68,15 @@ export function slimeSpec(p) {
     k: p.gooeyness, fillet: 2 }), preview: PREVIEW, resolution: RESOLUTION };
 }
 
-// The seat (the object grown by the clearance), the lid over it and everything below the
-// desk are cut away as mesh booleans, after the goo is meshed.
+// The seat (the object grown by the clearance) and everything below the desk are cut away
+// as mesh booleans, after the goo is meshed. With a lid, the seat is also raised in steps of
+// 2 mm or less up to `lid` mm, in one union, so the steps leave no gap.
 export function buildSlime(k, p) {
-  const seat = k.implicit({ root: { kind: "offset", d: p.clearance, child: OBJECT }, preview: PREVIEW, resolution: RESOLUTION });
-  const up = (d) => seat.translate([0, 0, d]);
-  const lid = GRIP.lid > 0 ? seat.union(up(GRIP.lid / 2)).union(up(GRIP.lid)) : seat;
-  return k.implicit(slimeSpec(p)).cut(lid.union(k.box({ min: [-400, -400, -200], max: [400, 400, 0] })));
+  const at = (d) => ({ kind: "offset", d: p.clearance, child: OBJECT, ...(d ? { at: [0, 0, d] } : {}) });
+  const n = Math.ceil(GRIP.lid / 2);
+  const root = n ? { kind: "union", children: Array.from({ length: n + 1 }, (_, i) => at((GRIP.lid * i) / n)) } : at(0);
+  const seat = k.implicit({ root, preview: PREVIEW, resolution: RESOLUTION });
+  return k.implicit(slimeSpec(p)).cut(seat.union(k.box({ min: [-400, -400, -200], max: [400, 400, 0] })));
 }
 
 const c = (key, label, min, max, step) => ({ key, label, min, max, step });

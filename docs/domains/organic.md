@@ -1302,7 +1302,7 @@ ellipse, all from `gooRandom(seed)`. Read it beside this section:
 
 A slime stand holds an object above the desk on strands of goo, like the reference part.
 This is a complete part file for one. Copy it, and change only the four blocks marked
-`ADAPT` for your object. It is shorter than `src/parts/slime-stand.js` (77 lines of
+`ADAPT` for your object. It is shorter than `src/parts/slime-stand.js` (78 lines of
 code against 186). Its webs are `gooWeb`'s own films, not cut down to the fork, and its
 drips follow one rule. The repository builds it as `test/fixtures/goo-recipe.js`: it
 lints clean, and its slime is one watertight piece at the print grid.
@@ -1313,22 +1313,23 @@ lints clean, and its slime is one watertight piece at the print grid.
 import { implicitDistance } from "partforge/geometry";
 import { gooRandom, gooWeb, gooPuddle, gooDrip, goo, onSurface, gooSection } from "partforge/organic";
 
-// ADAPT 1. The object: capsules and boxes in part coordinates (mm, z up, desk at z = 0),
-// no frames. Display only; the goo grips it and the seat is cut from it.
+// ADAPT 1. The object: capsules, boxes (`size` and `at`), spheres and triangles in part
+// coordinates (mm, z up, desk at z = 0), no frames. The goo grips it; the seat is cut from it.
 const OBJECT = { kind: "union", k: 12, children: [
   { kind: "capsule", a: [-34, 0, 96], b: [34, 0, 96], r: 18 },
   { kind: "capsule", a: [-48, 2, 94], b: [-58, -48, 82], r: [18, 14] },
   { kind: "capsule", a: [48, 2, 94], b: [58, -48, 82], r: [18, 14] },
 ] };
-// ADAPT 2. Where the goo grips: 6 to 10 points a few mm below the underside, 15 to 30 mm
-// apart. Each is moved straight onto the surface.
+// ADAPT 2. Where the goo grips: 6 to 10 points a few mm below the underside, 15 to 35 mm
+// apart. Each is moved onto the surface.
 const ANCHORS = [[-58, -42, 64], [58, -42, 64], [-34, -6, 74], [34, -6, 74], [-12, 6, 74],
   [12, 6, 74], [0, -12, 74], [-26, 14, 74], [26, 14, 74]];
 // ADAPT 3. Where the feet go: an ellipse on the desk about as wide as the object.
 const FEET = { x: 0, y: -10, rx: 62, ry: 42, count: 7 };
 // ADAPT 4. The grip: a ball of radius `r` at each anchor, sunk 7 mm into the object and
-// dropped `drop` mm; the goo spreads over the object where the balls reach. `lid` > 0
-// also cuts the goo up to `lid` mm over the object (for a thin object, its thickness).
+// dropped `drop` mm; the goo spreads over the object where the balls reach. `lid` cuts
+// away the goo up to `lid` mm over the object: 15 if any anchor is under a part thinner
+// than 25 mm, else 0.
 const GRIP = { r: 18, drop: 8, lid: 0 };
 
 const PREVIEW = 1.2, RESOLUTION = 0.6, SHAPES = ["oval", "ribbon", "ridged", "lobed"];
@@ -1377,13 +1378,15 @@ export function slimeSpec(p) {
     k: p.gooeyness, fillet: 2 }), preview: PREVIEW, resolution: RESOLUTION };
 }
 
-// The seat (the object grown by the clearance), the lid over it and everything below the
-// desk are cut away as mesh booleans, after the goo is meshed.
+// The seat (the object grown by the clearance) and everything below the desk are cut away
+// as mesh booleans, after the goo is meshed. With a lid, the seat is also raised in steps of
+// 2 mm or less up to `lid` mm, in one union, so the steps leave no gap.
 export function buildSlime(k, p) {
-  const seat = k.implicit({ root: { kind: "offset", d: p.clearance, child: OBJECT }, preview: PREVIEW, resolution: RESOLUTION });
-  const up = (d) => seat.translate([0, 0, d]);
-  const lid = GRIP.lid > 0 ? seat.union(up(GRIP.lid / 2)).union(up(GRIP.lid)) : seat;
-  return k.implicit(slimeSpec(p)).cut(lid.union(k.box({ min: [-400, -400, -200], max: [400, 400, 0] })));
+  const at = (d) => ({ kind: "offset", d: p.clearance, child: OBJECT, ...(d ? { at: [0, 0, d] } : {}) });
+  const n = Math.ceil(GRIP.lid / 2);
+  const root = n ? { kind: "union", children: Array.from({ length: n + 1 }, (_, i) => at((GRIP.lid * i) / n)) } : at(0);
+  const seat = k.implicit({ root, preview: PREVIEW, resolution: RESOLUTION });
+  return k.implicit(slimeSpec(p)).cut(seat.union(k.box({ min: [-400, -400, -200], max: [400, 400, 0] })));
 }
 
 const c = (key, label, min, max, step) => ({ key, label, min, max, step });
@@ -1412,27 +1415,35 @@ export default {
 **To adapt it to your object:**
 
 1. **`OBJECT`**: build a stand-in of your object from `capsule`, `box`, `sphere` and
-   `triangle` nodes, in part coordinates, in one `union`. Use no frames:
-   `implicitDistance` cannot read them, and a `box` cannot turn. To tilt a shape, give
-   the tilted points yourself: a capsule from one tilted point to another, or, for a
-   flat slab such as a phone or a book, two `triangle`s of half thickness `r` that share
-   a diagonal (the edges come out rounded by `r`). The union's `k` must be smaller than
+   `triangle` nodes, in part coordinates, in one `union`. A `box` is centred on its `at`
+   (`{ kind: "box", size: [w, d, h], round: 4, at: [x, y, z] }`; without `at` it sits at
+   the origin, under the desk). Use no frames: `implicitDistance` cannot read them, and
+   a `box` cannot turn. To tilt a shape, give the tilted points yourself: a capsule from
+   one tilted point to another, or, for a flat slab such as a phone or a book, two
+   `triangle`s of half thickness `r` that share a diagonal (the edges come out rounded
+   by `r`). To tilt by an angle `a` about the x axis around height `H`, write
+   `const tilt = ([x, y, z]) => [x, y * Math.cos(a) - z * Math.sin(a), H + y * Math.sin(a) + z * Math.cos(a)];`
+   and pass every point of the object and every anchor through it. The union's `k` must be smaller than
    its thinnest child, or lint reports `implicit-blend-eats-child`; give a union of thin
    pieces no `k`. The underside must be 60 to 110 mm above the desk (z = 0), so that the
    strands are long enough to neck. The goo grips this shape and the seat is cut from
    it, so make it a little larger than the real object, not smaller.
 2. **`ANCHORS`**: 6 to 10 points 2 to 10 mm below the underside, 15 to 35 mm apart,
    spread over the whole footprint (put some under each part that hangs out, such as a
-   grip or an ear cup). `onSurface` moves each one onto the surface along the shortest
-   way. Put every anchor under a part of the surface that faces down: an anchor under a
+   grip or an ear cup). `onSurface` moves each one onto the surface, along the distance
+   field's gradient. Put every anchor under a part of the surface that faces down: an anchor under a
    side or a top grows a strand that wraps around the object.
 3. **`FEET`**: the centre (`x`, `y`) under the middle of the anchors; `rx` and `ry` about
    0.45 of the object's width and depth; `count` about one less than the number of
    anchors, from 5 to 8. Each foot is pulled in or out by 0.75 to 1.1 at random.
-4. **`GRIP`**: keep `r: 18, drop: 8`. If the object is thinner than 25 mm where the
-   anchors are (a phone, a book, a plate), set `lid` to its thickness there: the strand
-   ends and the grip balls reach through a thin object, and the goo they leave on top is
-   cut loose by the seat. The lid cuts it away. Keep `lid` at 0 for a thicker object.
+4. **`GRIP`**: keep `r: 18, drop: 8` unless a failure sign below says otherwise. Set
+   `lid: 15` if any anchor is under a part of the object thinner than 25 mm (a phone, a
+   book, a plate, the middle of a console): the strand ends and the grip balls reach
+   through a thin part, and the goo they leave on top is cut loose by the seat. The lid
+   cuts away everything up to `lid` mm over the object, with no gap, so 15 covers any
+   thickness, and a larger value only costs build time (about 0.1 s at 15, 0.4 s at 60).
+   A smaller one can leave goo above it: 5 left a loose piece on a 6 mm slab.
+   Keep `lid` at 0 when every anchor is under a part 25 mm thick or more.
 5. **Check it at 6 seeds** for the failure signs below, then pick a seed you like for
    `defaults.seed`.
 
@@ -1442,8 +1453,11 @@ or none; that is expected.
 
 **Failure signs and their fixes:**
 
-- **Two pieces, the second on top of the object or tens of mm³**: the goo reached
-  through a thin object. Set `GRIP.lid` to the object's thickness (step 4).
+- **Loose goo on top of a thin object**: the goo reached through it. `measure` and
+  `verify` cannot see this: they count no pieces, and a stand in eight pieces still
+  shows `watertight ✓` and passes every gate. Look at a render of the `held` view from
+  above: loose goo shows as green islands on top of the object, not joined to the
+  strands (from under 1 mm³ to a few cm³ each). Set `GRIP.lid` to 15 (step 4).
 - **A strand goes through the object**, or a piece is cut off inside the seat: an anchor
   is under a side, not the underside, or a foot is far out past the object's edge. Move
   the anchor 5 mm toward the middle of the underside, or make `rx` and `ry` at most 0.5
@@ -1461,7 +1475,9 @@ Seed (1 to 999), Gooeyness (3 to 12, default 6; below 3 the blend leaves bubbles
 inside), Strand radius (1.5 to 5), End radius (4 to 12), Flatness (0 to 1), Webs and
 Membranes (0 to 1), Branches (0 to 16, default 10), Droop (0 to 0.5, default 0.25),
 Drips (0 to 6), Puddle size (0.5 to 1.6), Contact thickness (2 to 6) and Clearance (0.2 to
-2). A section holds at most 12 controls, so the last two are in a section of their own.
+2). Lint warns about a section of more than 12 controls, so the last two are in a section
+of their own. Give each control a `description` (its help text) and `unit: "mm"` where it
+is a length, as `src/parts/slime-stand.js` does.
 
 ## A controlled surface: the subdivision cage
 
