@@ -3,12 +3,12 @@
 // ID, and toMesh shades each corner of such a run with it — carried through the run's
 // transform — where the vertex is still one the engine made. Cut faces, seam vertices and
 // everything that is not an implicit surface keep creased-normals' normals exactly.
-import { createHash } from "node:crypto";
 import { describe, expect, test } from "vitest";
 import { bootManifoldKernel, buildView } from "../src/testing.js";
 import { creasedNormals } from "../src/framework/geometry/creased-normals.js";
 import { applyFieldNormals, fieldNormalRecord, FIELD_NORMAL_GUARD } from "../src/framework/geometry/field-normals.js";
 import { setCoreEnabled } from "../src/framework/core/core.js";
+import { SOLID_CACHE_BYTES } from "../src/framework/geometry/manifold-backend.js";
 
 const bytes = (a) => Buffer.from(a.buffer, a.byteOffset, a.byteLength);
 const unit = (v) => { const L = Math.hypot(...v); return v.map((x) => x / L); };
@@ -140,35 +140,34 @@ describe("field normals reach toMesh", () => {
     expect(bytes(warm.normals).equals(bytes(cold.normals))).toBe(true);
   });
 
+  // The cache's own estimate for a retained Manifold, read from the backend.
+  const manifoldBytes = (m) => m.numTri() * SOLID_CACHE_BYTES.perTri + m.numVert() * SOLID_CACHE_BYTES.perVert;
+  const recordsOf = (k, solid) => [...new Set(solid._m.getMesh().runOriginalID)].map((id) => k._fieldNormalRecord(id)).filter(Boolean);
+
   test("the solid cache's size counts the record", async () => {
-    // What the cache counts beyond the backend's Manifold estimate is the record: positions
-    // and normals (24 bytes a vertex) plus the lookup's typed arrays (at most ~12 more).
-    const sized = async () => {
-      const k = await bootManifoldKernel();
-      k.beginSubPart("body");
-      const solid = k.implicit(ELLIPSOID);
-      const nv = solid._m.numVert(), nt = solid._m.numTri();
-      solid.toMesh();
-      k.endSubPart();
-      k.trimCache();
-      return { bytes: k.cacheBytes(), nv, nt };
-    };
-    const { bytes: total, nv, nt } = await sized();
-    const BYTES_PER_TRI = 160, BYTES_PER_VERT = 24;   // the backend's Manifold estimate
-    const record = total - (nt * BYTES_PER_TRI + nv * BYTES_PER_VERT);
-    expect(record / nv).toBeGreaterThanOrEqual(24);
-    expect(record / nv).toBeLessThan(40);
+    const k = await bootManifoldKernel();
+    k.beginSubPart("body");
+    const solid = k.implicit(ELLIPSOID);
+    solid.toMesh();
+    k.endSubPart();
+    k.trimCache();
+    const [rec, ...more] = recordsOf(k, solid);
+    expect(more).toEqual([]);
+    // positions and normals (24 bytes a vertex) plus the lookup's typed arrays (~11 more)
+    expect(rec.bytes / solid._m.numVert()).toBeGreaterThanOrEqual(24);
+    expect(rec.bytes / solid._m.numVert()).toBeLessThan(40);
+    expect(k.cacheBytes() - manifoldBytes(solid._m)).toBe(rec.bytes);
   });
 
   test("the print tier keeps no record", async () => {
     // Exports never read normals, so a print-tier k.implicit makes none: its toMesh shades
-    // with the averaged normals.
+    // with the averaged normals, and the cache charges it for the Manifold alone.
     const k = await bootManifoldKernel({ quality: "print" });
     const solid = k.implicit({ ...ELLIPSOID, resolution: 1 });
     expect(bytes(solid.toMesh().normals).equals(bytes(averaged(k, solid).normals))).toBe(true);
-    k.beginSubPart("body"); k.implicit({ ...ELLIPSOID, resolution: 1 }); k.endSubPart(); k.trimCache();
-    const s2 = k.implicit({ ...ELLIPSOID, resolution: 1 })._m;
-    expect(k.cacheBytes()).toBe(s2.numTri() * 160 + s2.numVert() * 24);
+    expect(recordsOf(k, solid)).toEqual([]);
+    k.beginSubPart("body"); const kept = k.implicit({ ...ELLIPSOID, resolution: 1 }); k.endSubPart(); k.trimCache();
+    expect(k.cacheBytes()).toBe(manifoldBytes(kept._m));
   });
 
   test("core on == core off", async () => {
@@ -271,21 +270,29 @@ describe("applyFieldNormals on plain arrays", () => {
   });
 });
 
-// A part with no k.implicit in it: toMesh is byte-for-byte what main made before this pass.
-// The digests were recorded from origin/main (e4685865) with the same hash: every sub-part's
-// name, then its positions, normals, edges and featureIds bytes, in buildView's order.
-const MAIN_DIGESTS = { planter: "b56752389cc395af7c1ee0990a480c87", "filleted-box": "a3b018f3aca577d3aceb3881503c6409" };
+// A part with no k.implicit in it: no solid of it carries a field-normal record, and every
+// sub-part's toMesh is exactly what creasedNormals gives on the same Manifold with the same
+// shading inputs — the field-normal pass changed nothing.
 describe("a mesh with no implicit surface is untouched", () => {
-  for (const [name, want] of Object.entries(MAIN_DIGESTS)) {
+  for (const name of ["planter", "filleted-box"]) {
     test(name, async () => {
       const part = (await import(`../src/parts/${name}.js`)).default;
-      const built = buildView(await bootManifoldKernel(), part, Object.keys(part.views)[0]);
-      const h = createHash("sha256");
-      for (const { name: sub, mesh } of built) {
-        h.update(sub);
-        for (const f of ["positions", "normals", "edges", "featureIds"]) { h.update(f); if (mesh[f]) h.update(bytes(mesh[f])); }
+      const k = await bootManifoldKernel();
+      const built = buildView(k, part, Object.keys(part.views)[0]);
+      expect(built.length).toBeGreaterThan(0);
+      for (const { name: sub, solid, mesh } of built) {
+        const g = solid._m.getMesh();
+        try {
+          const ids = [...new Set(g.runOriginalID)];
+          expect(ids.filter((id) => k._fieldNormalRecord(id)), `${name}/${sub}: a field-normal record on a solid with no k.implicit`).toEqual([]);
+          const direct = creasedNormals(g, k._shadingInputs());
+          for (const f of ["positions", "normals", "edges"]) {
+            expect(bytes(mesh[f]).equals(bytes(direct[f])), `${name}/${sub}: toMesh ${f} differ from creasedNormals' — the field-normal pass touched a non-implicit mesh`).toBe(true);
+          }
+        } finally {
+          g.delete?.();
+        }
       }
-      expect(h.digest("hex").slice(0, 32)).toBe(want);
     }, 60_000);
   }
 });

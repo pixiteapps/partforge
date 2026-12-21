@@ -87,6 +87,9 @@ function axisAngleMat4(axis, deg) {
 }
 
 const BYTES_PER_TRI = 160, BYTES_PER_VERT = 24;
+// The solid cache's per-triangle and per-vertex estimate for a retained Manifold, for tests that
+// check what else an entry is charged for.
+export const SOLID_CACHE_BYTES = Object.freeze({ perTri: BYTES_PER_TRI, perVert: BYTES_PER_VERT });
 
 // `meshFieldBudget` (bytes) bounds the mesh field memo; tests set a small one.
 // `rimStitch: false` turns off the stitched rim round (rimRoundFast below) for the
@@ -1868,6 +1871,9 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
     _subdivSource: (solid) => subdivSources.get(solid),   // provenance.js: a k.subdiv solid's limit mesh and cage faces
     _shadingPolicy: (oid) => oidPolicies.get(oid),   // tests: the policy an original ID shades with
     _blendSurface: (oid) => blendSurfaces.get(oid),   // tests: the analytic descriptor an original ID shades with
+    _fieldNormalRecord: (oid) => fieldNormals.get(oid),   // tests: an original ID's field-normal record, if any
+    // tests: the inputs toMesh hands creasedNormals, so a test can call it on the same Manifold
+    _shadingInputs: () => ({ policies: oidPolicies, featureLabels, surfaces: blendSurfaces }),
     _rimStitched: (solid) => rimStitched.has(solid._m), // tests: was this solid built by the stitched rim round?
     // Drop every registered name NOT in `keep` (a Set) — the images-map twin of
     // fonts' kernel._fonts prune in jobs.js. `images` is keyed on the part's
