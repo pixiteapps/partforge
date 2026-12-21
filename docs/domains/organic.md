@@ -933,7 +933,9 @@ infinite or NaN node. Every coordinate, and every other signed number (`sag`, `t
 (`ends`, `waist`, `r`, `spread`, and so on) must be from 1e-6 to 1e6 mm. A size that may be
 0 (`k`, `fillet`, `minR`) must be at most 1e6. A seed and the fractions from 0 to 1 keep
 their own ranges. A part is millimetres across, so neither bound is near a real part. The reference part is `src/parts/slime-stand.js`: a stand-in gamepad held about
-80 mm above the desk on goo.
+80 mm above the desk on goo. To make a slime stand for another object, start from
+"Recipe: a slime stand for any object" at the end of this section: a whole part file to
+copy and adapt.
 
 | helper | returns |
 | --- | --- |
@@ -1295,6 +1297,171 @@ ellipse, all from `gooRandom(seed)`. Read it beside this section:
 - `buildSlime(k, p)` cuts the seat (the pad grown by the clearance) and everything below
   the desk with mesh booleans, after the goo is meshed. Hard cuts in the tree left flecks
   smaller than a cell at the print grid, where the contact meets the pad at a shallow angle.
+
+### Recipe: a slime stand for any object
+
+A slime stand holds an object above the desk on strands of goo, like the reference part.
+This is a complete part file for one. Copy it, and change only the four blocks marked
+`ADAPT` for your object. It is shorter than `src/parts/slime-stand.js` (77 lines of
+code against 186). Its webs are `gooWeb`'s own films, not cut down to the fork, and its
+drips follow one rule. The repository builds it as `test/fixtures/goo-recipe.js`: it
+lints clean, and its slime is one watertight piece at the print grid.
+
+```javascript
+// A slime stand: an object held above the desk on strands of goo. To make one for another
+// object, change the four ADAPT blocks ("Recipe: a slime stand for any object").
+import { implicitDistance } from "partforge/geometry";
+import { gooRandom, gooWeb, gooPuddle, gooDrip, goo, onSurface, gooSection } from "partforge/organic";
+
+// ADAPT 1. The object: capsules and boxes in part coordinates (mm, z up, desk at z = 0),
+// no frames. Display only; the goo grips it and the seat is cut from it.
+const OBJECT = { kind: "union", k: 12, children: [
+  { kind: "capsule", a: [-34, 0, 96], b: [34, 0, 96], r: 18 },
+  { kind: "capsule", a: [-48, 2, 94], b: [-58, -48, 82], r: [18, 14] },
+  { kind: "capsule", a: [48, 2, 94], b: [58, -48, 82], r: [18, 14] },
+] };
+// ADAPT 2. Where the goo grips: 6 to 10 points a few mm below the underside, 15 to 30 mm
+// apart. Each is moved straight onto the surface.
+const ANCHORS = [[-58, -42, 64], [58, -42, 64], [-34, -6, 74], [34, -6, 74], [-12, 6, 74],
+  [12, 6, 74], [0, -12, 74], [-26, 14, 74], [26, 14, 74]];
+// ADAPT 3. Where the feet go: an ellipse on the desk about as wide as the object.
+const FEET = { x: 0, y: -10, rx: 62, ry: 42, count: 7 };
+// ADAPT 4. The grip: a ball of radius `r` at each anchor, sunk 7 mm into the object and
+// dropped `drop` mm; the goo spreads over the object where the balls reach. `lid` > 0
+// also cuts the goo up to `lid` mm over the object (for a thin object, its thickness).
+const GRIP = { r: 18, drop: 8, lid: 0 };
+
+const PREVIEW = 1.2, RESOLUTION = 0.6, SHAPES = ["oval", "ribbon", "ridged", "lobed"];
+const DIST = implicitDistance(OBJECT);
+const r3 = (v) => v.map((x) => Math.round(x * 1000) / 1000 + 0);
+
+export function slimeSpec(p) {
+  const rand = gooRandom(p.seed), jit = (a) => (rand() - 0.5) * 2 * a;
+  const top = ANCHORS.map(([x, y, z]) => r3(onSurface(DIST, [x + jit(3), y + jit(3), z], 0).point));
+  const bottom = [];
+  for (let i = 0; i < FEET.count; i++) {
+    const a = (i / FEET.count) * 2 * Math.PI + jit(0.25), s = 0.75 + rand() * 0.35;
+    bottom.push(r3([FEET.x + Math.cos(a) * FEET.rx * s, FEET.y + Math.sin(a) * FEET.ry * s, 0]));
+  }
+  const web = gooWeb(top, bottom, { seed: p.seed, density: p.web, membranes: p.membranes, waist: p.waist,
+    ends: p.ends, sheet: 1.6, branches: p.branches, droop: p.droop });
+  // The contact: the object grown by `contact`, kept near the anchors, so each strand
+  // spreads into a thin sheet stuck to the object.
+  const balls = top.map((q) => {
+    const n = onSurface(DIST, q, 0).normal;
+    return { kind: "sphere", r: GRIP.r, at: r3([q[0] - 7 * n[0], q[1] - 7 * n[1], q[2] - 7 * n[2] - GRIP.drop]) };
+  });
+  const contact = { kind: "intersect", k: 6, children: [{ kind: "offset", d: p.contact, child: OBJECT },
+    { kind: "union", k: 12, children: balls }] };
+  // Drips: 15 mm out from an anchor, away from the feet's centre, where the surface faces
+  // down and no strand is within 12 mm on the ground plan; at most `drips` of them.
+  const pts = web.strands.flatMap((s) => s.points), drips = [];
+  for (const q of top) {
+    const d = Math.hypot(q[0] - FEET.x, q[1] - FEET.y) || 1;
+    const o = onSurface(DIST, [q[0] + (15 * (q[0] - FEET.x)) / d, q[1] + (15 * (q[1] - FEET.y)) / d, q[2] - 3], 1);
+    if (drips.length >= 2 * p.drips || o.normal[2] > -0.5) continue;
+    if (pts.every((t) => Math.hypot(t[0] - o.point[0], t[1] - o.point[1]) >= 12)) {
+      drips.push(...gooDrip(r3(o.point), { length: Math.min(20 + rand() * 30, o.point[2] - 6), r: 4, tip: 2, bulb: 4 }));
+    }
+  }
+  // Strands redrawn with a section that is not round; branches clear of the object, as ovals.
+  const minR = Math.max(PREVIEW, p.gooeyness / 8) + 0.01, floorR = Math.ceil(minR * 100) / 100;
+  const sr = gooRandom(p.seed + 9), br = gooRandom(p.seed + 13);
+  const strands = web.strands.map((s) => gooSection(s, { shape: SHAPES[Math.floor(sr() * 4)], flat: p.flat,
+    turn: sr() * Math.PI, twist: (sr() - 0.5) * 2.4, minR }));
+  const branches = web.branches.filter((b) => b.tube.points.every((q) => DIST(q[0], q[1], q[2]) >= 4))
+    .flatMap((b) => [gooSection({ ...b.tube, r: b.tube.r.map((r) => Math.max(r, floorR)) },
+      { shape: "oval", flat: p.flat, turn: br() * Math.PI, minR }), ...b.sheets]);
+  const puddle = gooPuddle(bottom, { spread: p.puddle, seed: p.seed + 1 });
+  return { root: goo({ melt: [...strands, contact, ...puddle, ...drips], crisp: [...web.sheets, ...branches],
+    k: p.gooeyness, fillet: 2 }), preview: PREVIEW, resolution: RESOLUTION };
+}
+
+// The seat (the object grown by the clearance), the lid over it and everything below the
+// desk are cut away as mesh booleans, after the goo is meshed.
+export function buildSlime(k, p) {
+  const seat = k.implicit({ root: { kind: "offset", d: p.clearance, child: OBJECT }, preview: PREVIEW, resolution: RESOLUTION });
+  const up = (d) => seat.translate([0, 0, d]);
+  const lid = GRIP.lid > 0 ? seat.union(up(GRIP.lid / 2)).union(up(GRIP.lid)) : seat;
+  return k.implicit(slimeSpec(p)).cut(lid.union(k.box({ min: [-400, -400, -200], max: [400, 400, 0] })));
+}
+
+const c = (key, label, min, max, step) => ({ key, label, min, max, step });
+export default {
+  meta: { title: "Slime stand", units: "mm", backend: "manifold" },
+  parameters: [{ id: "slime", title: "Slime", controls: [
+    c("seed", "Seed", 1, 999, 1), c("gooeyness", "Gooeyness", 3, 12, 0.5), c("waist", "Strand radius", 1.5, 5, 0.1),
+    c("ends", "End radius", 4, 12, 0.1), c("flat", "Flatness", 0, 1, 0.05), c("web", "Webs", 0, 1, 0.05),
+    c("membranes", "Membranes", 0, 1, 0.05), c("branches", "Branches", 0, 16, 1), c("droop", "Droop", 0, 0.5, 0.05),
+    c("drips", "Drips", 0, 6, 1), c("puddle", "Puddle size", 0.5, 1.6, 0.05),
+  ] }, { id: "fit", title: "Fit", controls: [
+    c("contact", "Contact thickness", 2, 6, 0.5), c("clearance", "Clearance", 0.2, 2, 0.1),
+  ] }],
+  defaults: { seed: 1, gooeyness: 6, waist: 3, ends: 8, flat: 1, web: 0.75, membranes: 0.5, branches: 10, droop: 0.25,
+    drips: 3, puddle: 1.2, contact: 3, clearance: 0.4 },
+  parts: {
+    slime: { label: "Slime", display: { color: 0x7ce000 }, build: (k, p) => buildSlime(k, p), views: ["stand", "held"] },
+    object: { label: "Object (stand-in)", display: { color: 0x4a4e58 }, exportable: false,
+      build: (k) => k.implicit({ root: OBJECT, preview: 2, resolution: 1.5 }), views: ["held"] },
+  },
+  views: { stand: { label: "Stand" }, held: { label: "With the object" } },
+  verify: { expect: { slime: { watertight: true, bounds: { min: "[*,*,-0.05..0.05]" } } } },
+};
+```
+
+**To adapt it to your object:**
+
+1. **`OBJECT`**: build a stand-in of your object from `capsule`, `box`, `sphere` and
+   `triangle` nodes, in part coordinates, in one `union`. Use no frames:
+   `implicitDistance` cannot read them, and a `box` cannot turn. To tilt a shape, give
+   the tilted points yourself: a capsule from one tilted point to another, or, for a
+   flat slab such as a phone or a book, two `triangle`s of half thickness `r` that share
+   a diagonal (the edges come out rounded by `r`). The union's `k` must be smaller than
+   its thinnest child, or lint reports `implicit-blend-eats-child`; give a union of thin
+   pieces no `k`. The underside must be 60 to 110 mm above the desk (z = 0), so that the
+   strands are long enough to neck. The goo grips this shape and the seat is cut from
+   it, so make it a little larger than the real object, not smaller.
+2. **`ANCHORS`**: 6 to 10 points 2 to 10 mm below the underside, 15 to 35 mm apart,
+   spread over the whole footprint (put some under each part that hangs out, such as a
+   grip or an ear cup). `onSurface` moves each one onto the surface along the shortest
+   way. Put every anchor under a part of the surface that faces down: an anchor under a
+   side or a top grows a strand that wraps around the object.
+3. **`FEET`**: the centre (`x`, `y`) under the middle of the anchors; `rx` and `ry` about
+   0.45 of the object's width and depth; `count` about one less than the number of
+   anchors, from 5 to 8. Each foot is pulled in or out by 0.75 to 1.1 at random.
+4. **`GRIP`**: keep `r: 18, drop: 8`. If the object is thinner than 25 mm where the
+   anchors are (a phone, a book, a plate), set `lid` to its thickness there: the strand
+   ends and the grip balls reach through a thin object, and the goo they leave on top is
+   cut loose by the seat. The lid cuts it away. Keep `lid` at 0 for a thicker object.
+5. **Check it at 6 seeds** for the failure signs below, then pick a seed you like for
+   `defaults.seed`.
+
+Drips hang only where the underside reaches 15 mm past an anchor, away from the feet's
+centre, and faces down. An object with a narrow underside (an ear cup, a post) gets few
+or none; that is expected.
+
+**Failure signs and their fixes:**
+
+- **Two pieces, the second on top of the object or tens of mm³**: the goo reached
+  through a thin object. Set `GRIP.lid` to the object's thickness (step 4).
+- **A strand goes through the object**, or a piece is cut off inside the seat: an anchor
+  is under a side, not the underside, or a foot is far out past the object's edge. Move
+  the anchor 5 mm toward the middle of the underside, or make `rx` and `ry` at most 0.5
+  of the width and depth.
+- **A tiny loose piece** (under 1 mm³) at the edge of the seat: the grip meets the object
+  at a shallow angle there. Raise `GRIP.drop` by 3 (to 11), or lower `GRIP.r` by 2.
+- **Lint reports `implicit-thin-feature`**: keep Strand radius (`waist`) at 1.5 or more,
+  `sheet` at 1.6, and `PREVIEW` at 1.2. The `minR` floor keeps strands and branches two
+  preview cells across; do not remove it.
+- **A slow build** (a preview build over 6 s): use fewer anchors (6), set Branches to 10
+  or fewer, and keep the object under 250 mm across. Do not set `smooth` on the tubes.
+
+**Controls and their safe ranges.** Expose the ones in the code, with these ranges:
+Seed (1 to 999), Gooeyness (3 to 12, default 6; below 3 the blend leaves bubbles of air
+inside), Strand radius (1.5 to 5), End radius (4 to 12), Flatness (0 to 1), Webs and
+Membranes (0 to 1), Branches (0 to 16, default 10), Droop (0 to 0.5, default 0.25),
+Drips (0 to 6), Puddle size (0.5 to 1.6), Contact thickness (2 to 6) and Clearance (0.2 to
+2). A section holds at most 12 controls, so the last two are in a section of their own.
 
 ## A controlled surface: the subdivision cage
 

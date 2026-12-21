@@ -360,6 +360,33 @@ test("the Goo section names every helper, the reference part, and the code's rul
   expect(read("../src/parts/slime-stand.js")).toMatch(/function contactNode\(/);
 });
 
+// The recipe's part file is fenced `javascript`, not `js`: it is a whole module (imports,
+// exports), so it is not one of the blocks run as one script above, and the count of 96
+// shown values does not include it. It is checked here instead: byte for byte against
+// test/fixtures/goo-recipe.js, which test/goo-recipe.test.js lints and builds.
+test("the slime-stand recipe's part file is test/fixtures/goo-recipe.js, byte for byte", async () => {
+  const text = section("Recipe: a slime stand for any object", "###");
+  const blocks = fences("javascript", text);
+  expect(blocks).toHaveLength(1);
+  expect(fences("javascript")).toHaveLength(1);
+  const fixture = read("./fixtures/goo-recipe.js");
+  expect(blocks[0]).toBe(fixture);
+  // Its line count, as the guide states it: lines that are not blank and not comments.
+  const codeLines = fixture.split("\n").filter((l) => l.trim() && !/^\s*\/\//.test(l)).length;
+  expect(text).toContain(`(${codeLines} lines of\ncode against`);
+  // The part imports only the two subpaths an agent's part may use.
+  const imports = [...fixture.matchAll(/from "([^"]+)"/g)].map((m) => m[1]);
+  expect(imports).toEqual(["partforge/geometry", "partforge/organic"]);
+  // The controls and ranges the guide lists are the part's, in its order.
+  const { default: recipe } = await import("./fixtures/goo-recipe.js");
+  const listed = [...text.replace(/\s+/g, " ").matchAll(/(?:, |: |and )([A-Z][a-z]+(?: [a-z]+)?) \((\d+(?:\.\d+)?) to (\d+(?:\.\d+)?)/g)]
+    .map((m) => [m[1], Number(m[2]), Number(m[3])]);
+  const own = recipe.parameters.flatMap((g) => g.controls).map((c) => [c.label, c.min, c.max]);
+  // "Webs and Membranes (0 to 1)" names two controls with one range.
+  const expanded = listed.flatMap(([label, min, max]) => (label === "Membranes" ? [["Webs", min, max], [label, min, max]] : [[label, min, max]]));
+  expect(expanded).toEqual(own);
+});
+
 // The subdivision cage section.
 const cageSection = () => section("A controlled surface: the subdivision cage");
 
