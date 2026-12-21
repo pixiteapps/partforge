@@ -2,7 +2,7 @@ import { sourceIndex, sourceLinks } from "./source-map.js";
 
 // Display cache key only. Never use names, dimensions or the delivery job ID
 // as graph identity. Two independent accumulators keep long chains bounded.
-function fingerprint(data) {
+export function fingerprint(data) {
   const text = JSON.stringify(data);
   let a = 2166136261,
     b = 5381;

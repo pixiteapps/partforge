@@ -140,6 +140,17 @@ local helpers, supplied imports and recorded reads. If an operation has no
 unique call site, the tab can jump to its enclosing feature. Dynamic dispatch,
 missing modules and ambiguous branches can leave calls unlinked.
 
+Pass `constructionGraph.onAddToChat(reference)` to show **Add to chat** for
+operations and feature groups in the inspector. The callback receives a
+serializable snapshot with the sub-part, structural identity, a short description
+and, when available, a source file and character offset. The host owns chat
+and decides when to send the draft. This action works without a naming service.
+Save the snapshot with its originating design. To follow it later, call
+`await runtime.constructionGraph.reveal(reference)` on that design. If the
+sub-part is absent from the current view, the viewer tries the original view.
+A result of `false` means the target could not be verified. Display the
+original snapshot in that case. Node numbers alone are local to a build.
+
 The inspector describes the current operation using its recorded arguments
 and the active display units. These descriptions run locally. A host may
 supply an optional `constructionGraph.request(message, signal)` callback

@@ -68,7 +68,7 @@ export function sourceIndex(source) {
 // Keep the entry-only sourceIndex used for saved names independent of the UI.
 export function sourceDocument(entry, tree) {
   if (!tree?.files || !tree.entrypoint) return { source: entry, index: sourceIndex(entry) };
-  const modules = new Map(), owners = new WeakMap();
+  const modules = new Map(), owners = new WeakMap(), files = [];
   let source = "";
   function load(path, text) {
     if (modules.has(path)) return modules.get(path);
@@ -76,6 +76,7 @@ export function sourceDocument(entry, tree) {
     modules.set(path, mod);
     if (source) source += "\n\n// " + path.replace(/[\r\n]/g, "") + "\n";
     const offset = source.length;
+    files.push({ path, offset });
     source += text;
     // Acorn positions are relative to the file, the highlighted tokens to the document.
     function shift(node) {
@@ -110,7 +111,7 @@ export function sourceDocument(entry, tree) {
     return mod;
   }
   const main = load(tree.entrypoint, entry);
-  return { source, index: indexFor(main, owners) };
+  return { source, files, index: indexFor(main, owners) };
 }
 
 function indexFor(main, owners) {
@@ -159,13 +160,12 @@ function indexFor(main, owners) {
         if (token) {
           const op = token === callee ? (helpers.get(token.name) === "namedOutline" ? "outline" : helpers.get(token.name)) : key(token);
           if (!calls.has(op)) calls.set(op, []);
-          const site = { start: token.start, inputs };
+          const site = { start: token.start, end: node.end, inputs };
           const profiles = profileExpressions(op, node.arguments[0], scope);
           if (profiles) site.profiles = profiles;
           if (op === "feature") {
             const options = mod.resolve(node.arguments[0]);
             site.name = (prop(options,"name") ?? options)?.value;
-            site.end = node.end;
           }
           if (op === "label") site.name = node.arguments[0]?.value;
           const receiver = callee.object;

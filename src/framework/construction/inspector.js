@@ -1,3 +1,4 @@
+import { referenceable } from "./references.js";
 import { svg } from "./drawing.js";
 import { patternDrawing, patternRows } from "./pattern-drawing.js";
 import { describe } from "./describe.js";
@@ -12,7 +13,7 @@ function append(parent, tag, text) {
 
 // Keep the widgets alive across deliveries. Only read-only
 // rows belong to the geometry snapshot being replaced.
-export function createInspector(aside, choose, editor, assistant, {toggleFeature, focusFeature, togglePattern}) {
+export function createInspector(aside, choose, editor, assistant, {toggleFeature, focusFeature, togglePattern, addToChat}) {
   let heading, description, extra, index;
   let identity, controls, values, current;
   function clear() {
@@ -98,6 +99,12 @@ export function createInspector(aside, choose, editor, assistant, {toggleFeature
         button.type = "button";
         button.onclick = fn;
       };
+      if (editor.onAddToChat && referenceable(n)) {
+        action("Add to chat", e => { if (e.isTrusted) addToChat(current); });
+        const icon = svg(actions.lastChild, "svg", {width:15,height:15,viewBox:"0 0 24 24",fill:"none",stroke:"currentColor","stroke-width":2,"aria-hidden":"true"});
+        svg(icon, "path", {d:"M21 15a3 3 0 0 1-3 3H9l-6 4V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3zM8 10.5h8M12 6.5v8"});
+        actions.lastChild.prepend(icon);
+      }
       if (feature && !n.focused) action("Focus feature",() => focusFeature(n.id));
       if (n.pattern || n.copy) action(n.open || n.copy ? "Hide instances" : "Show instances",() => togglePattern(n.id));
       extra = append(aside, "div");

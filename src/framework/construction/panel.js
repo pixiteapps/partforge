@@ -44,7 +44,7 @@ export function attachGraph(stage, { list, view, send, source, sourceFiles, requ
   // The host supplies the original module, including comments and imports.
   // Never reconstruct it from the evaluated part or parse it as markup.
   const workspace = find(".workspace");
-  let updateSource = () => {};
+  let updateSource = () => {}, showGraph = () => {};
   if (typeof source === "string") {
     const tabs = document.createElement("div");
     tabs.className = "source-tabs";
@@ -105,7 +105,7 @@ export function attachGraph(stage, { list, view, send, source, sourceFiles, requ
       updateSource();
       if (!active) sync();
     };
-    graph.onclick = () => showCode(false);
+    graph.onclick = showGraph = () => showCode(false);
     code.onclick = () => showCode(true);
   }
   const narrow = matchMedia("(max-width: 720px)");
@@ -125,7 +125,34 @@ export function attachGraph(stage, { list, view, send, source, sourceFiles, requ
     find(".expand").textContent = full ? "Restore" : "Expand";
   }
   const observer = new ResizeObserver(size);
+  let pending;
+  function finishReveal(success = false) {
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    pending.resolve(success);
+    pending = null;
+  }
+  function revealReady() {
+    if (!pending || updating || status.textContent || !renderer) return;
+    const ref = pending.ref;
+    finishReveal(current?.name === ref.part && renderer.revealReference(ref));
+  }
+  function reveal(ref) {
+    finishReveal();
+    if (!toggle.isConnected || !ready() || !list().some(p => p.name === ref?.part && p.delivery?.at))
+      return Promise.resolve(false);
+    choices = null;
+    // Populate the selector with the requested part before dispatching work.
+    return new Promise(resolve => {
+      pending = {ref, resolve, timer: setTimeout(finishReveal, 10000)};
+      if (panel.hidden) toggle.click();
+      if (workspace.hidden) showGraph();
+      else sync();
+      revealReady();
+    });
+  }
   function close() {
+    finishReveal();
     panel.hidden = true;
     preview.invalidate(false);
     current = job = null;
@@ -141,6 +168,7 @@ export function attachGraph(stage, { list, view, send, source, sourceFiles, requ
   let updating = false;
   function changing(message) {
     if (panel.hidden) return;
+    finishReveal();
     job = null;
     updating = true;
     renderer?.invalidate();
@@ -156,7 +184,7 @@ export function attachGraph(stage, { list, view, send, source, sourceFiles, requ
     const names = JSON.stringify(parts.map(p => p.name));
     if (choices !== names) {
       choices = names;
-      const old = select.value;
+      const old = pending?.ref.part ?? select.value;
       select.replaceChildren(...parts.map(p => new Option(p.label, p.name, false, p.name === old)));
       select.hidden = parts.length < 2;
     }
@@ -177,6 +205,7 @@ export function attachGraph(stage, { list, view, send, source, sourceFiles, requ
     catch (error) { fail(error.message); }
   }
   function fail(message) {
+    finishReveal();
     if (renderer) {
       changing(message || "Construction unavailable for this part");
       return;
@@ -198,6 +227,7 @@ export function attachGraph(stage, { list, view, send, source, sourceFiles, requ
       find(".diagram").inert = false;
       status.textContent = "";
       renderer.draw(data.graph);
+      revealReady();
       updateSource();
     } catch (error) {
       if (data.jobId === job) fail(error.message);
@@ -214,7 +244,7 @@ export function attachGraph(stage, { list, view, send, source, sourceFiles, requ
     find(".close").focus();
   };
   find(".close").onclick = () => { close(); toggle.focus(); };
-  select.onchange = sync;
+  select.onchange = () => { finishReveal(); sync(); };
   find(".fit").onclick = () => renderer?.fit();
   find(".expand").onclick = () => {
     expanded = preview.active() || !expanded;
@@ -262,7 +292,7 @@ export function attachGraph(stage, { list, view, send, source, sourceFiles, requ
   }
   document.addEventListener("keydown", onKey, true);
   narrow.addEventListener("change", size);
-  return { sync, receive, changing, failed: changing, refresh: () => renderer?.refresh(), dispose() {
+  return { reveal, sync, receive, changing, failed: changing, refresh: () => renderer?.refresh(), dispose() {
     close();
     preview.dispose();
     document.removeEventListener("keydown", onKey, true);

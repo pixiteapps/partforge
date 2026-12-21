@@ -1,3 +1,4 @@
+import { referenceIndex } from "./references.js";
 import { foldPatterns } from "./patterns.js";
 import { patternCaption, patternDrawing } from "./pattern-drawing.js";
 import { svg, miniature, dimensions } from "./drawing.js";
@@ -183,7 +184,14 @@ export function createDiagram(panel, onSelect, editor) {
     fitText(card.querySelector(".name"), label, width-52);
     fitText(card.querySelector(".args"), detail, width-26);
   }
-  const inspector = createInspector(aside, choose, editor, assistant, {toggleFeature, focusFeature, togglePattern});
+  let references;
+  const index = () => references ??= referenceIndex(graphData, labels, groups, editor);
+  function addToChat(node) {
+    if (!node || canvas.parentElement.inert) return;
+    const ref = index().reference(node, nodeTitle(node));
+    if (ref) editor.onAddToChat(ref);
+  }
+  const inspector = createInspector(aside, choose, editor, assistant, {toggleFeature, focusFeature, togglePattern, addToChat});
   const zoomButton = panel.querySelector(".zoom-selection");
   const crumbs = panel.querySelector(".crumbs");
   zoomButton.onclick = zoomSelection;
@@ -570,6 +578,7 @@ export function createDiagram(panel, onSelect, editor) {
     const changed = signature !== next;
     const hadFocus = canvas.contains(document.activeElement);
     const previous = graphData;
+    references = null;
     graphData = graph;
     recorded = graph.nodes;
     labels = foldLabels(graph);
@@ -605,6 +614,20 @@ export function createDiagram(panel, onSelect, editor) {
       const authored = recorded.filter(n => !projection.membership.has(n.id));
       return { nodes:[...authored,...projection.patterns.values()], cards:projection.cards, groups,
         patterns: graphData.patterns, selected: selected === 0 ? byId.get(0)?.inputs[0]?.id : helper?.id ?? selected };
+    },
+    revealReference(ref) {
+      const id = index().resolve(ref);
+      if (id == null) return false;
+      pinned = null;
+      if (focused) {
+        history.push(frame());
+        focused = null;
+        rebuild();
+        render(true);
+      }
+      this.reveal(id);
+      zoomSelection();
+      return selected === id;
     },
     reveal(id) {
       id = projection.cards.get(id)?.id ?? id;

@@ -231,3 +231,4 @@
   .pf-node-preview .node-caption { max-width:calc(100% - 44px); font-size:11px; }
   .pf-node-preview .node-caption [role=status] { overflow:hidden; text-overflow:ellipsis; }
 }
+.pf-graph .feature-summary button svg { vertical-align: middle; margin-right: 5px; }

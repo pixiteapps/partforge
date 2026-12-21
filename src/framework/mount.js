@@ -104,7 +104,7 @@ const IMPORT_MESH_BROKEN_MESSAGE = "STEP import tessellation failed to satisfy t
 // carries the worker's own error text. See the correlated "error" case below.
 const importTessellateFailedMessage = (workerMessage) => `STEP import tessellation failed — ${workerMessage}`;
 
-export function makeHandle({ ready, dispose, viewer, setParams, whenSettled, listExportableParts, listExportFormats, exportParts, describeKit, exportKit, warmExportKernel, setHostPane, setRailLayout, animation, getView, setView, captureView, attachTooltips, measure, picking, annotate, pose, poseState, projection, pickMarker, getPanelState, getPanelErrors, controlsFor, renderMode, environment, declaresMaterials, renderViews, isPreviewActive, exportPreview, pendingCutaway, listSubParts, openAppearance, setDisplaySaveState, selection, selectionState, beforeCapture, units }) {
+export function makeHandle({ ready, dispose, viewer, setParams, whenSettled, listExportableParts, listExportFormats, exportParts, describeKit, exportKit, warmExportKernel, setHostPane, setRailLayout, animation, getView, setView, captureView, attachTooltips, measure, picking, annotate, pose, poseState, projection, pickMarker, getPanelState, getPanelErrors, controlsFor, renderMode, environment, declaresMaterials, renderViews, isPreviewActive, exportPreview, pendingCutaway, listSubParts, openAppearance, setDisplaySaveState, selection, selectionState, beforeCapture, constructionGraph, units }) {
   // Run before every capture of the live scene: mount puts a pose drag's deformed
   // meshes back to their exact bases (skin/skin-drag.js), so no capture reads them.
   // beforeCapture may return a release function: the hold it took lasts until the
@@ -246,6 +246,7 @@ export function makeHandle({ ready, dispose, viewer, setParams, whenSettled, lis
     // The selection popover (mount's `selectionPopover` option), or null:
     // { setSlotHeight(px), onSlotChange(cb) → off, onClose(cb) → off, close(), isOpen() }.
     selection: selection ?? null,
+    constructionGraph: constructionGraph ?? null,
     // --- per-sub-part display overrides (spec 2026-10-13 part appearance controls) ---
     // Live, no rebuild: appearance keys (material, colour, finish) merge over
     // the authored `display` for every render; `hidden` and `opacity` are how
@@ -2415,6 +2416,9 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
         parameters: () => params,
         editor: {
           design: part.meta?.title, units,
+          sourceFiles: constructionGraph.sourceFiles,
+          onAddToChat: constructionGraph.onAddToChat &&
+            (ref => constructionGraph.onAddToChat({ ...ref, view: view() })),
           keys: (node, byId) => relatedControls(node, byId, tree, params, lastRelevant),
           mount(root, keys) {
             const snapshot = () => keys.map(k => params[k]);
@@ -2953,6 +2957,19 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       listSubParts: (opts) => subPartRows(part, { view: opts?.view ?? view(), params, overrides: viewer.getDisplayOverrides?.() ?? {} }),
       openAppearance: (name) => viewStyle.openCard?.(name) ?? false,
       setDisplaySaveState: (state) => { viewStyle.setSaveState?.(state); selPopover?.refreshSaveState(); },
+      constructionGraph: graphPanel ? {
+        async reveal(ref) {
+          if (cleanup.isDisposed() || !ref?.part) return false;
+          // Keep the current view when it contains the piece. A chip from
+          // the assembly can also lead back there from a lid-only view.
+          if (!viewSubParts(part, view(), params).includes(ref.part)) {
+            if (!ref.view || !Object.hasOwn(part.views, ref.view) ||
+                !viewSubParts(part, ref.view, params).includes(ref.part) ||
+                !tabsCtl.select(ref.view) || !await whenSettled() || view() !== ref.view) return false;
+          }
+          return graphPanel.reveal(ref);
+        },
+      } : null,
       selection: selPopover ? {
         setSlotHeight: (px) => selPopover.setSlotHeight(px),
         onSlotChange: (cb) => selPopover.onSlotChange(cb),

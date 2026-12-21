@@ -284,9 +284,27 @@ export interface ImageCatalog {
   describe?: (source: string) => { label: string; width: number; height: number } | null;
 }
 
+/** A snapshot of an authored construction card. IDs alone are build-local. */
+export interface ConstructionReference {
+  kind: "operation" | "feature";
+  view: string;
+  part: string;
+  id: number;
+  op: string;
+  label: string;
+  feature?: string;
+  site?: { file: string; offset: number };
+  key: string;
+  revision: string;
+  unique: boolean;
+  details: string;
+}
+
 export interface MountOptions {
   /** Add a construction graph with related parameter controls to the viewer toolbar. Off by default. */
   constructionGraph?: boolean | {
+    /** Opt in to the inspector's Add to chat action, independent of AI naming. */
+    onAddToChat?: (reference: ConstructionReference) => void;
     /** Original module displayed verbatim in the Code tab. */
     source?: string;
     /** Local JavaScript modules for navigating imports in the Code tab. */
@@ -1132,6 +1150,8 @@ export interface PartRuntime {
   picking: PickingRuntime;
   /** The pick marker's lifetime — hold it on screen and follow it across the canvas. Always present (a no-op stand-in outside `makeHandle` tests). */
   pickMarker: PickMarkerRuntime;
+  /** Reveal a verified construction reference. Null unless the graph is enabled. */
+  constructionGraph: { reveal(reference: ConstructionReference): Promise<boolean> } | null;
   /** The selection popover, or `null` without the `selectionPopover` option. */
   selection: SelectionRuntime | null;
   /**

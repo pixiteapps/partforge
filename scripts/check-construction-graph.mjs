@@ -42,7 +42,7 @@ try {
     const response = await route.fetch();
     const body = (await response.text()).replace("constructionGraph: { source }", `
       onParamsCommit(event) { (window.commits ??= []).push(event); },
-      constructionGraph: { source, request: window.testGraphRequest }`);
+      constructionGraph: { source, request: window.testGraphRequest, onAddToChat: ref => window.chatRef = ref }`);
     await route.fulfill({response, body});
   });
   for (const demo of ["demo","bracket","gearbox"]) {
@@ -93,6 +93,11 @@ try {
       const image = await capture();
       const finished = await stl();
       await show("Union","solid");
+      await aside.getByRole("button", {name:"Add to chat"}).click();
+      const reference = await page.evaluate(() => window.chatRef);
+      assert.equal(reference.op, "union");
+      assert.equal(reference.part, "spacer");
+      assert.ok(reference.site);
       assert.ok(image);
       assert.equal(await capture(),image);
       assert.deepEqual(await stl(),finished);
