@@ -480,7 +480,10 @@ are present:
   engine made (`src/framework/geometry/field-normals.js`, a pass after the crease
   pass): carried through the run's transform, never at a vertex a later boolean made,
   a sharp edge point, a vertex the crease pass split, or a surface with `detail`, and
-  kept within 35° of the crease pass's normal. Positions and edges are unchanged.
+  kept within 35° of the crease pass's normal and within 80° (the ORGANIC crease angle)
+  of its own triangle. Preview tier only. An op that gives the solid new original IDs
+  (`fillet`/`roundAll` on an implicit) drops the field normals: the averaged normals
+  shade it. Positions and edges are unchanged.
 - `edges` — flat feature-edge segment pairs (6 floats per segment). An EMPTY
   array means "this solid has no feature edges"; it is not "unknown". OCCT
   ships true B-rep edges with tangent edges (fillet blends, seam lines)

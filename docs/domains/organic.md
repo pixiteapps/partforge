@@ -466,8 +466,10 @@ ripples at the preview grid; the field's normal does not. The normal moves with 
 through `translate`, `rotate`, `mirror` and `scale`, and through booleans. These keep the
 averaged normal: a cut face, the vertices a boolean makes along its seam, a sharp edge or
 corner of the field, a crease between contact pieces, and a surface with `detail` (the
-detail moves each vertex off the field). Only the shading changes: the mesh, the feature
-lines, the exports and `measure` are the same as before.
+detail moves each vertex off the field). An operation that gives the solid new surface ids
+— `fillet` or `roundAll` on a `k.implicit` result — also falls back to the averaged normals
+for the whole surface. Only the shading changes: the mesh, the feature lines, the exports
+and `measure` are the same as before.
 
 **Sharp edges and corners.** The mesh keeps the field's sharp edges and corners: a box
 or cylinder in a tree, a `union` or `intersect` with `k: 0`, a flat cut, and the edges of

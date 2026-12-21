@@ -47,8 +47,14 @@ const hash = (x, y, z) => (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Mat
 
 /**
  * The record a k.implicit solid keeps per original ID: its welded mesh's positions (as Manifold
- * received them, float32) and each vertex's unit field normal (float32; zero where untrusted).
- * `untrusted` (optional) marks vertices whose recorded normal is not the field's own.
+ * received them, float32), each vertex's unit field normal (float32; zero where untrusted), and
+ * the lookup grid over those positions. `untrusted` (optional) marks vertices whose recorded
+ * normal is not the field's own. `bytes` is what the record holds, for the solid cache's budget.
+ *
+ * The grid is typed arrays, built here once: a bucket per hashed CELL (a power-of-two table of
+ * at least one bucket per vertex) and the vertex indices counting-sorted by bucket — about 8–12
+ * bytes a vertex, where a Map of per-cell JS arrays held over 140. A hash collision only puts
+ * another cell's vertices in the bucket: the lookup re-checks the distance.
  */
 export function fieldNormalRecord(positions, normals, untrusted = null) {
   const n = (positions.length / 3) | 0;
@@ -60,31 +66,34 @@ export function fieldNormalRecord(positions, normals, untrusted = null) {
     if (!(L > 0.5) || !Number.isFinite(L)) continue;   // the engine writes unit normals or none
     N[3 * v] = x / L; N[3 * v + 1] = y / L; N[3 * v + 2] = z / L;
   }
-  return { positions: P, normals: N, grid: null };
-}
-
-function gridOf(rec) {
-  if (rec.grid) return rec.grid;
-  const P = rec.positions, n = P.length / 3, cells = new Map(), inv = 1 / CELL;
+  let size = 1;
+  while (size < n) size *= 2;
+  const mask = size - 1, inv = 1 / CELL, bucket = new Uint32Array(n), start = new Uint32Array(size + 1);
   for (let v = 0; v < n; v++) {
-    const key = hash(Math.floor(P[3 * v] * inv), Math.floor(P[3 * v + 1] * inv), Math.floor(P[3 * v + 2] * inv));
-    const list = cells.get(key);
-    if (list) list.push(v); else cells.set(key, [v]);
+    const b = hash(Math.floor(P[3 * v] * inv), Math.floor(P[3 * v + 1] * inv), Math.floor(P[3 * v + 2] * inv)) & mask;
+    bucket[v] = b;
+    start[b + 1]++;
   }
-  return (rec.grid = cells);
+  for (let b = 0; b < size; b++) start[b + 1] += start[b];
+  const fill = start.slice(0, size), order = new Uint32Array(n);
+  for (let v = 0; v < n; v++) order[fill[bucket[v]]++] = v;
+  const bytes = P.byteLength + N.byteLength + start.byteLength + order.byteLength;
+  return { positions: P, normals: N, mask, start, order, bytes };
 }
 
 // The original vertex within `tol` of (x, y, z), the nearest one; -1 when none.
 function lookup(rec, x, y, z, tol) {
-  const cells = gridOf(rec), P = rec.positions, inv = 1 / CELL, edge = tol * inv;
+  const { positions: P, mask, start, order } = rec, inv = 1 / CELL, edge = tol * inv;
   const fx = x * inv, fy = y * inv, fz = z * inv;
   const cx = Math.floor(fx), cy = Math.floor(fy), cz = Math.floor(fz);
-  const offs = (f) => (f < edge ? [0, -1] : f > 1 - edge ? [0, 1] : [0]);
+  const lx = fx - cx < edge ? -1 : 0, hx = fx - cx > 1 - edge ? 1 : 0;
+  const ly = fy - cy < edge ? -1 : 0, hy = fy - cy > 1 - edge ? 1 : 0;
+  const lz = fz - cz < edge ? -1 : 0, hz = fz - cz > 1 - edge ? 1 : 0;
   let best = -1, best2 = tol * tol;
-  for (const dx of offs(fx - cx)) for (const dy of offs(fy - cy)) for (const dz of offs(fz - cz)) {
-    const list = cells.get(hash(cx + dx, cy + dy, cz + dz));
-    if (!list) continue;
-    for (const v of list) {
+  for (let dx = lx; dx <= hx; dx++) for (let dy = ly; dy <= hy; dy++) for (let dz = lz; dz <= hz; dz++) {
+    const b = hash(cx + dx, cy + dy, cz + dz) & mask;
+    for (let k = start[b], e = start[b + 1]; k < e; k++) {
+      const v = order[k];
       const d2 = (P[3 * v] - x) ** 2 + (P[3 * v + 1] - y) ** 2 + (P[3 * v + 2] - z) ** 2;
       if (d2 <= best2) { best2 = d2; best = v; }
     }

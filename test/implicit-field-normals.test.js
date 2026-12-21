@@ -3,7 +3,8 @@
 // ID, and toMesh shades each corner of such a run with it — carried through the run's
 // transform — where the vertex is still one the engine made. Cut faces, seam vertices and
 // everything that is not an implicit surface keep creased-normals' normals exactly.
-import { describe, expect, test, vi } from "vitest";
+import { createHash } from "node:crypto";
+import { describe, expect, test } from "vitest";
 import { bootManifoldKernel, buildView } from "../src/testing.js";
 import { creasedNormals } from "../src/framework/geometry/creased-normals.js";
 import { applyFieldNormals, fieldNormalRecord, FIELD_NORMAL_GUARD } from "../src/framework/geometry/field-normals.js";
@@ -108,15 +109,66 @@ describe("field normals reach toMesh", () => {
     expect(bytes(solid.toMesh().normals).equals(bytes(averaged(k, solid).normals))).toBe(true);
   });
 
-  test("a cache hit shades as a miss does, and so does a warm sample cache", async () => {
+  test("a solid-cache hit shades as a miss does", async () => {
+    const cold = (await bootManifoldKernel()).implicit(ELLIPSOID).toMesh();
+    const k = await bootManifoldKernel();
+    // The worker's bracket: only inside one does the solid cache keep (and hit) an entry.
+    const round = () => {
+      k.beginSubPart("body");
+      try { const s = k.implicit(ELLIPSOID).translate([1, 0, 0]); return { ...s.toMesh(), avg: averaged(k, s).normals }; } finally { k.endSubPart(); }
+    };
+    const miss = round();
+    k.resetCacheStats();
+    const hit = round();
+    expect(k.cacheStats().hits).toBeGreaterThan(0);
+    expect(k.cacheStats().misses).toBe(0);
+    const coldMoved = (await bootManifoldKernel()).implicit(ELLIPSOID).translate([1, 0, 0]).toMesh();
+    for (const m of [miss, hit]) {
+      expect(bytes(m.positions).equals(bytes(coldMoved.positions))).toBe(true);
+      expect(bytes(m.normals).equals(bytes(coldMoved.normals))).toBe(true);
+    }
+    expect(bytes(hit.normals).equals(bytes(hit.avg))).toBe(false);   // the pass ran on the hit
+    expect(cold.positions.length).toBe(hit.positions.length);
+  });
+
+  test("a warm sample cache shades as a cold one does", async () => {
     const cold = (await bootManifoldKernel()).implicit(ELLIPSOID).toMesh();
     const k = await bootManifoldKernel();
     k.implicit({ root: { kind: "ellipsoid", r: [10, 6, 4.5] }, preview: 0.8 }).toMesh();   // warms the sample cache
-    const warm = k.implicit(ELLIPSOID).toMesh(), hit = k.implicit(ELLIPSOID).toMesh();
-    for (const m of [warm, hit]) {
-      expect(bytes(m.positions).equals(bytes(cold.positions))).toBe(true);
-      expect(bytes(m.normals).equals(bytes(cold.normals))).toBe(true);
-    }
+    const warm = k.implicit(ELLIPSOID).toMesh();
+    expect(bytes(warm.positions).equals(bytes(cold.positions))).toBe(true);
+    expect(bytes(warm.normals).equals(bytes(cold.normals))).toBe(true);
+  });
+
+  test("the solid cache's size counts the record", async () => {
+    // What the cache counts beyond the backend's Manifold estimate is the record: positions
+    // and normals (24 bytes a vertex) plus the lookup's typed arrays (at most ~12 more).
+    const sized = async () => {
+      const k = await bootManifoldKernel();
+      k.beginSubPart("body");
+      const solid = k.implicit(ELLIPSOID);
+      const nv = solid._m.numVert(), nt = solid._m.numTri();
+      solid.toMesh();
+      k.endSubPart();
+      k.trimCache();
+      return { bytes: k.cacheBytes(), nv, nt };
+    };
+    const { bytes: total, nv, nt } = await sized();
+    const BYTES_PER_TRI = 160, BYTES_PER_VERT = 24;   // the backend's Manifold estimate
+    const record = total - (nt * BYTES_PER_TRI + nv * BYTES_PER_VERT);
+    expect(record / nv).toBeGreaterThanOrEqual(24);
+    expect(record / nv).toBeLessThan(40);
+  });
+
+  test("the print tier keeps no record", async () => {
+    // Exports never read normals, so a print-tier k.implicit makes none: its toMesh shades
+    // with the averaged normals.
+    const k = await bootManifoldKernel({ quality: "print" });
+    const solid = k.implicit({ ...ELLIPSOID, resolution: 1 });
+    expect(bytes(solid.toMesh().normals).equals(bytes(averaged(k, solid).normals))).toBe(true);
+    k.beginSubPart("body"); k.implicit({ ...ELLIPSOID, resolution: 1 }); k.endSubPart(); k.trimCache();
+    const s2 = k.implicit({ ...ELLIPSOID, resolution: 1 })._m;
+    expect(k.cacheBytes()).toBe(s2.numTri() * 160 + s2.numVert() * 24);
   });
 
   test("core on == core off", async () => {
@@ -219,26 +271,21 @@ describe("applyFieldNormals on plain arrays", () => {
   });
 });
 
-// A part with no k.implicit in it: toMesh is byte-for-byte what it was without the pass.
+// A part with no k.implicit in it: toMesh is byte-for-byte what main made before this pass.
+// The digests were recorded from origin/main (e4685865) with the same hash: every sub-part's
+// name, then its positions, normals, edges and featureIds bytes, in buildView's order.
+const MAIN_DIGESTS = { planter: "b56752389cc395af7c1ee0990a480c87", "filleted-box": "a3b018f3aca577d3aceb3881503c6409" };
 describe("a mesh with no implicit surface is untouched", () => {
-  for (const name of ["planter", "filleted-box"]) {
+  for (const [name, want] of Object.entries(MAIN_DIGESTS)) {
     test(name, async () => {
       const part = (await import(`../src/parts/${name}.js`)).default;
-      const digest = async (mod) => {
-        const { bootManifoldKernel: boot, buildView: view } = await mod();
-        const built = view(await boot(), part, Object.keys(part.views)[0]);
-        return built.map(({ mesh }) => ["positions", "normals", "edges", "featureIds"].map((f) => (mesh[f] ? bytes(mesh[f]).toString("base64") : null)));
-      };
-      const withPass = await digest(async () => ({ bootManifoldKernel, buildView }));
-      vi.resetModules();
-      vi.doMock("../src/framework/geometry/field-normals.js", () => ({ applyFieldNormals: () => 0, fieldNormalRecord: () => null }));
-      try {
-        const without = await digest(() => import("../src/testing.js"));
-        expect(without).toEqual(withPass);
-      } finally {
-        vi.doUnmock("../src/framework/geometry/field-normals.js");
-        vi.resetModules();
+      const built = buildView(await bootManifoldKernel(), part, Object.keys(part.views)[0]);
+      const h = createHash("sha256");
+      for (const { name: sub, mesh } of built) {
+        h.update(sub);
+        for (const f of ["positions", "normals", "edges", "featureIds"]) { h.update(f); if (mesh[f]) h.update(bytes(mesh[f])); }
       }
+      expect(h.digest("hex").slice(0, 32)).toBe(want);
     }, 60_000);
   }
 });

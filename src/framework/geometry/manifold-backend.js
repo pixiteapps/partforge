@@ -323,7 +323,8 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
   // Measured against the heap a 105-plate forge's cache held (feedback #212).
   const cache = createSolidCache({
     sizeOf: (pin) => {
-      if (typeof pin?.numTri === "function") return pin.numTri() * BYTES_PER_TRI + pin.numVert() * BYTES_PER_VERT;
+      // plus the field-normal records the entry keeps alive (fieldNormalBytes, below)
+      if (typeof pin?.numTri === "function") return pin.numTri() * BYTES_PER_TRI + pin.numVert() * BYTES_PER_VERT + (fieldNormalBytes.get(pin) ?? 0);
       if (typeof pin?.numVert === "function") return pin.numVert() * 32;
       return 0;
     },
@@ -371,6 +372,11 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
   // in the original's frame. meshOut shades those runs from them (field-normals.js). Entries
   // live as long as the cache entry, like subdivSkins.
   const fieldNormals = new Map();
+  // The bytes of the field-normal records each cached solid keeps alive, by its pin, for the
+  // cache's sizeOf: a record is ~35 bytes a vertex (fieldNormalRecord's `bytes`). A label()
+  // copy counts the records it carries too, so while both entries live a record is counted
+  // twice — the safe side of a budget.
+  const fieldNormalBytes = new WeakMap();
   // k.implicit's automatic preview edge per tree hash (a pure function of the tree, so
   // never stale); cleared whole when it reaches AUTO_PREVIEW_MEMO trees.
   const autoPreviewEdges = new Map();
@@ -1294,6 +1300,7 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
         } finally {
           g0.delete?.();
         }
+        const fieldRecs = new Set();
         for (const [oldId, newId] of idMap) {
           featureLabels.set(newId, name);
           const pol = oidPolicies.get(oldId);
@@ -1303,8 +1310,9 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
           const skin = subdivSkins.get(oldId);
           if (skin) subdivSkins.set(newId, skin);
           const fieldRec = fieldNormals.get(oldId);
-          if (fieldRec) fieldNormals.set(newId, fieldRec);
+          if (fieldRec) { fieldNormals.set(newId, fieldRec); fieldRecs.add(fieldRec); }
         }
+        if (fieldRecs.size) fieldNormalBytes.set(o, [...fieldRecs].reduce((sum, r) => sum + r.bytes, 0));
         const newIds = [...idMap.values()];
         return { value: wrap(o, lh, undefined, { runs, idMap }), pin: o, dispose: () => {
           for (const id2 of newIds) { featureLabels.delete(id2); oidPolicies.delete(id2); blendSurfaces.delete(id2); subdivSkins.delete(id2); fieldNormals.delete(id2); }
@@ -1671,10 +1679,12 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
         // The field's normals, for shading (field-normals.js): one record for every piece's id.
         // Not with surface detail, which moves each vertex off the field along its normal (the
         // recorded normal is the undisplaced surface's). Crease and sharp edge points carry a
-        // bisector or one side's normal, not the field's: untrusted.
-        if (!compiled.detail.length && out.normals?.length === out.positions.length) {
+        // bisector or one side's normal, not the field's: untrusted. Preview tier only: the print
+        // tier's meshes go to exports, which never read normals.
+        if (quality === "preview" && !compiled.detail.length && out.normals?.length === out.positions.length) {
           const rec = fieldNormalRecord(out.positions, out.normals, untrustedNormals(out));
           for (const id of ids) fieldNormals.set(id, rec);
+          fieldNormalBytes.set(m, rec.bytes);
         }
         implicitMs.add(m); // a union with this operand may be delivered in two stages
         const value = wrap(m, key);
