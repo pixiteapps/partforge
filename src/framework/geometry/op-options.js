@@ -305,6 +305,10 @@ export const KERNEL_OP_SPECS = {
   boredCylinder:  { toArgs: passThrough("boredCylinder", ["od", "h", "bore"], ["od", "h", "bore"]) },
   helixSweptTube: { toArgs: passThrough("helixSweptTube",
     ["pathR", "profileR", "pitch", "turns", "z0", "lefthand"], ["pathR", "profileR", "pitch", "turns"]) },
+  screwHole: {
+    toArgs: passThrough("screwHole", ["size", "type", "fit", "seat", "through", "depth", "diameter",
+      "boreDiameter", "headDiameter", "headHeight", "angle", "clearance", "offset", "recessDepth", "length"], ["depth"]),
+  },
   tappedBore: {
     toArgs: passThrough("tappedBore",
       ["d", "pitch", "turns", "depth", "crest", "lefthand", "rootSink", "overshoot"], ["d", "pitch", "turns"]),

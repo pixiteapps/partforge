@@ -16,6 +16,7 @@
 // same source text at every value of `p.z`, so hashing it would hold baseHash
 // stable while the real geometry changed — precisely the false-positive the fast
 // path must never make. Untrusted subparts simply take the normal regen path.
+import { runFeature } from "./geometry/feature.js";
 import { placeOf } from "./sub-part-views.js";
 import { h } from "./geometry/solid-hash.js";
 import { stripFrames } from "./geometry/implicit/call-id.js";
@@ -165,6 +166,7 @@ function makeProbeSession() {
   const kernel = new Proxy({}, {
     get(_t, key) {
       if (ignore(key)) return undefined;
+      if (key === "feature") return (options, build) => runFeature(options, build, s => s?.__poseToken);
       if (key in kernelQueries) return kernelQueries[key];
       return (...args) => {
         tick();

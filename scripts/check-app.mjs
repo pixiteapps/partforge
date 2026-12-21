@@ -1056,6 +1056,10 @@ try {
   // narrower-but-still-side-by-side range where the tabs and a corner overlay
   // are most likely to collide (see the debug-overlay-fix report).
   await checkDebugOverlay([390, 850]);
+  if (entry === "screw-hole.html") {
+    const { checkScrewHole } = await import("./check-screw-hole.mjs");
+    await checkScrewHole(browser, url);
+  }
   if (viteState) throw new Error(viteStoppedMessage("dev server stopped during smoke check"));
 } catch (error) {
   errors.push("check: " + errorMessage(error));

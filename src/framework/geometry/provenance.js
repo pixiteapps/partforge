@@ -24,8 +24,9 @@
 // fin's params even after a boolean has re-cut the skin. The face's own keys come first,
 // then the run's (what every face shares: reads before k.subdiv, later moves and cuts).
 //
-// Pure leaf: imports only run-lineage.js.
 
+
+import { patternHook } from "./pattern-hook.js";
 import { IDENTITY12, runKey } from "./run-lineage.js";
 
 export const TRANSFORM_OPS = new Set([
@@ -285,7 +286,17 @@ export function createProvenance({ log, expand }) {
     return any ? { originIds, origins } : null;
   }
 
-  return { boundary, cageChanged, subdivField, originsFor, table, origins: allOrigins };
+  // The layout is read once before the helper clones its seed. A clone
+  // preserves its runs, so the normal boundary would discard those reads.
+  function beginPattern() {
+    const keys = expand(log.slice(mark));
+    if (!keys?.length) return;
+    return copies => {
+      for (const copy of copies) for (const {id,mat} of copy._runs())
+        set(id,mat,dedupe([...keys,...recordOf(id,mat)]));
+    };
+  }
+  return { beginPattern, boundary, cageChanged, subdivField, originsFor, table, origins: allOrigins };
 }
 
 // A Proxy over `kernel` whose author-facing ops (function-valued, not `_`-prefixed)
@@ -342,6 +353,7 @@ export function provenanceKernel(kernel, prov) {
     if (p) return p;
     p = new Proxy(s, {
       get(t, name) {
+        if (name === patternHook) return prov.beginPattern;
         const v = Reflect.get(t, name);
         if (typeof v !== "function") return v;
         if (typeof name !== "string" || name.startsWith("_")) return v.bind(t);
@@ -359,6 +371,7 @@ export function provenanceKernel(kernel, prov) {
   return new Proxy(kernel, {
     get(t, name) {
       const v = Reflect.get(t, name);
+      if (name === "feature") return v;
       if (typeof v !== "function" || typeof name !== "string" || name.startsWith("_")) return v;
       return (...args) => {
         const raw = args.map((a) => unwrapArg(a));

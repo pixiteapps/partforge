@@ -4,6 +4,7 @@
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import demoPart from "./parts/demo.js";
+import source from "./parts/demo.js?raw";
 import { mount } from "./framework/index.js";
 
 // Dev-only example app for the demo part (a parametric spacer). Identical wiring to
@@ -12,6 +13,7 @@ import { mount } from "./framework/index.js";
 // Dev-only: the handle is stashed on window so scripts/check-app.mjs can drive
 // the embedding contract (runtime.captureCurrent) the way an embedder would.
 window.__pfRuntime = mount(demoPart, {
+  constructionGraph: { source },
   createWorker: (name) =>
     new Worker(new URL("./demo-worker.js", import.meta.url), { type: "module", name }),
   onAnnotationSend: (payload) => {

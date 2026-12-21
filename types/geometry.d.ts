@@ -3,6 +3,23 @@
 // DOM-free and kernel-free: this is the entry a part's build functions import
 // (importing "partforge" inside a worker throws `document is not defined`).
 
+import type { ScrewHoleOptions } from "./kernel.js";
+import type { Defaults, NodeSection } from "./part.js";
+
+export function screwHoleParameters(prefix?: string): {
+  sections: NodeSection[];
+  defaults: Defaults;
+  options(p: Defaults, thickness: number): ScrewHoleOptions;
+};
+export function screwHoleDimensions(options: ScrewHoleOptions): {
+  title: string; type: "clearance" | "pilot"; seat: "none" | "countersink" | "counterbore";
+  through: boolean; depth: number; diameter: number; bore: number; seatDiameter: number;
+  recessDepth: number; headDiameter: number; headHeight: number; headTop: number; angle: number; length: number;
+};
+
+/** Label a generated polygon for inspection. Returns the same points unchanged. */
+export function namedOutline<T extends number[][]>(label: string, points: T, parameters?: Record<string, number | string>): T;
+
 import type {
   ArcContour,
   Contour,
@@ -180,6 +197,9 @@ export function offsetPolygon(
 /** `count` copies of `solid` translated by `i * step`. Feed to `k.union` / `s.cutAll`. */
 export function linearPattern(solid: Solid, count: number, step: Point3): Solid[];
 
+/** Translate a clone by each relative offset in order. */
+export function placementPattern(solid: Solid, offsets: Point3[]): Solid[];
+
 /**
  * `count` copies spaced `angle / count` degrees apart around `axis` through
  * `center`. `rotateCopies: false` keeps each copy's original orientation.
@@ -192,6 +212,10 @@ export function circularPattern(
     axis?: "X" | "Y" | "Z" | Point3;
     angle?: number;
     rotateCopies?: boolean;
+    /** Place the local origin on this circle instead of orbiting the seed. */
+    radius?: number;
+    /** First placement in degrees, for the radius form. */
+    startAngle?: number;
   },
 ): Solid[];
 

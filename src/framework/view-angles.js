@@ -161,7 +161,7 @@ function orbitAngle({ azimuth, elevation }) {
   return { dir, up };
 }
 
-const framingDistance = (radius) => radius * 2.6 + 6; // matches viewer.frameTo's framing distance
+export const framingDistance = (radius) => radius * 2.6 + 6; // matches viewer.frameTo's framing distance
 
 export function cameraPoseForView(view, { center, radius }) {
   // DIRS first so the seven canonical names keep their exact existing poses;

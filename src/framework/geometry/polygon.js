@@ -1,4 +1,7 @@
+export { screwHoleDimensions, screwHoleParameters } from "./screw-hole.js";
+import { patternHook } from "./pattern-hook.js";
 // 2-D polygon helpers shared by parts that call kernel.prism().
+export { namedOutline } from "../construction/outline.js";
 import { isPathContour, contourToPoints } from "./profile.js";
 
 // CCW polygon points for a circular-sector "pie" from the origin, radius tipR.
@@ -371,29 +374,66 @@ export function roundedRectProfile(w, h, r) {
 
 const PATTERN_AXIS = { X: [1, 0, 0], Y: [0, 1, 0], Z: [0, 0, 1] };
 
-// `count` copies of `solid` translated by i*step ([dx,dy,dz]) for i in 0..count-1.
-// Returns a Solid[] — feed to k.union(...) (features) or s.cutAll(...) (holes).
 export function linearPattern(solid, count, step) {
+  const finish = solid?.[patternHook]?.();
   const out = [];
   for (let i = 0; i < count; i++)
     out.push(solid.clone().translate([step[0] * i, step[1] * i, step[2] * i]));
+  if (out.length) finish?.(out, { kind: "linear", step: [...step] });
   return out;
 }
 
-// `count` copies spaced angle/count degrees apart around `axis` through `center`.
-// rotateCopies:true re-orients each copy to face along the circle; false places it
-// at the orbital position with its original orientation (for radially symmetric tools).
-export function circularPattern(solid, count, { center = [0, 0, 0], axis = "Z", angle = 360, rotateCopies = true } = {}) {
+const point = p => Array.isArray(p) && p.length === 3 && [0,1,2].every(i => Number.isFinite(p[i]));
+
+export function placementPattern(solid, offsets) {
+  if (!Array.isArray(offsets) || !Array.from(offsets).every(point))
+    throw new Error("placementPattern: expected an array of finite [x, y, z] translations");
+  const finish = solid[patternHook]?.();
+  const out = offsets.map(offset => solid.clone().translate(offset));
+  if (out.length) finish?.(out, { kind: "placement" });
+  return out;
+}
+
+// Right-handed plane. Project +X onto it unless parallel, then use +Y.
+function patternPlane(axis) {
+  const length = Math.hypot(...axis);
+  const [x,y,z] = axis.map(v => v / length);
+  const l = Math.hypot(y,z);
+  if (!l) return [[0,1,0],[0,0,x]];
+  return [[l,-x*y/l,-x*z/l],[0,z/l,-y/l]];
+}
+
+export function circularPattern(solid, count, {
+  center = [0, 0, 0], axis = "Z", angle = 360, rotateCopies = true, radius, startAngle = 0,
+} = {}) {
   const ax = Array.isArray(axis) ? axis : PATTERN_AXIS[axis];
+  if (!Number.isFinite(startAngle) || (radius === undefined && startAngle !== 0))
+    throw new Error("circularPattern: startAngle must be finite and requires radius");
+  let plane;
+  if (radius !== undefined) {
+    if (!Number.isFinite(radius) || radius < 0 || !point(center) || !point(ax) || !Math.hypot(...ax)
+        || !Number.isFinite(angle) || typeof rotateCopies !== "boolean" || !Number.isInteger(count) || count < 0)
+      throw new Error("circularPattern: expected a nonnegative radius and integer count, finite center and angles, nonzero axis and boolean rotateCopies");
+    plane = patternPlane(ax);
+  }
+  const finish = solid?.[patternHook]?.();
   const out = [];
   for (let i = 0; i < count; i++) {
-    const deg = (angle / count) * i;
-    const placed = solid.clone().rotate(deg, center, ax);
-    if (rotateCopies) { out.push(placed); continue; }
-    // cancel the orientation change by counter-rotating about the copy's own centre
-    const c = placed.boundingBox().center;
-    out.push(placed.rotate(-deg, c, ax));
+    const deg = plane ? startAngle + (angle / count) * i : (angle / count) * i;
+    if (plane) {
+      const [u,v] = plane;
+      const a = deg * Math.PI / 180;
+      const offset = center.map((c,j) => c + radius * (u[j]*Math.cos(a) + v[j]*Math.sin(a)));
+      const copy = solid.clone();
+      out.push((rotateCopies && deg ? copy.rotate(deg, [0,0,0], ax) : copy).translate(offset));
+    } else {
+      // Preserve the original orbit, including the bounding-box pivot.
+      const placed = solid.clone().rotate(deg, center, ax);
+      out.push(rotateCopies ? placed : placed.rotate(-deg, placed.boundingBox().center, ax));
+    }
   }
+  if (out.length) finish?.(out, { kind: "circular", axis: Array.isArray(axis) ? [...axis] : axis,
+    center: [...center], angle, radius, startAngle, rotateCopies });
   return out;
 }
 

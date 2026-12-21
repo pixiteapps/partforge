@@ -124,6 +124,7 @@ jobs:
               robot-arm.html
               hand.html
               gearbox.html
+              screw-hole.html
               slime-stand.html
     name: smoke (${{ matrix.shard }})
     steps:

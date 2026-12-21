@@ -20,6 +20,7 @@ export const CONTRACT_VERSION = 4;
 
 // Ops every backend kernel must implement.
 export const KERNEL_OPS = [
+  "feature",
   "cylinder", "boredCylinder", "sphere", "box", "prism", "extrude", "revolve",
   "loft", "sweep", "helixSweptTube", "screwSweep", "union", "shape2d", "text2d", "vector2d", "hull", "hullChain", "toSTEP",
   "roundedCylinder", "torus", "roundedBox", "import",
@@ -28,7 +29,7 @@ export const KERNEL_OPS = [
   // Additive in 0.92 (same precedent): both backends implement it.
   "heightfield",
   // Additive (same precedent): a compound default, so neither backend implements it.
-  "tappedBore",
+  "tappedBore", "screwHole",
   // Additive in 0.179 (same precedent). Signed-distance tree → solid (implicit/).
   // Mesh-native: required of the core (mesh) class only — a B-rep class may throw
   // (KERNEL-CONTRACT.md "Mesh-native ops"). STEP export meshes it on Manifold and
@@ -189,6 +190,7 @@ export function meshNativeOpsText(ops, ...more) {
  * @property {(o?:{degrees?:number}) => Solid} revolve   sugar for k.revolve({profile:this,…})
  *
  * @typedef {Object} GeometryKernel
+ * @property {(feature:string|{name:string,description?:string},build:()=>Solid)=>Solid} feature   execute build once, grouping the operations in the construction graph
  * @property {(o:{r?:number,d?:number,r1?:number,r2?:number,d1?:number,d2?:number,h:number,center?:boolean}) => Solid} cylinder   canonical: {r|d,h} straight, {r1,r2,h}|{d1,d2,h} cone; legacy (rBottom,rTop,h,opts) accepted for now (see file header)
  * @property {(o:{od:number,h:number,bore:number}) => Solid} boredCylinder   compound: bored-through cylinder (one cache node)
  * @property {(o:{r?:number,d?:number}) => Solid} sphere   sphere centred at the origin; {r|d}; bare sphere(r) stays valid
@@ -203,6 +205,7 @@ export function meshNativeOpsText(ops, ...more) {
  * @property {(o:{profile:number[][]|{start:number[],segments:object[]}|{outer:number[][],holes?:number[][][]}|Shape2D,degrees?:number}) => Solid} revolve   revolve a lathe profile in [r,z] around Z (a path contour or region is lifted to a Shape2D); legacy (points,opts) accepted for now (see file header)
  * @property {(o:{pathR:number,profileR:number,pitch:number,turns:number,z0:number,lefthand:boolean}) => Solid} helixSweptTube
  * @property {(o:{profile:number[][],pitch:number,turns:number,lefthand?:boolean}) => Solid} screwSweep   screw-motion sweep of an axial [[r,z]] profile — threads; options-only
+ * @property {(o:import("../../../types/kernel.js").ScrewHoleOptions) => Solid} screwHole   entry at z=0, cuts toward -Z
  * @property {(o:{d:number,pitch:number,turns:number,depth?:number,crest?:number,lefthand?:boolean,rootSink?:number,overshoot?:number}) => Solid} tappedBore   compound: a tapped hole as ONE cut tool — bore plus thread, root sunk inside the bore so the two never share a face
  * @property {(o:{sections:object[],stations?:number,samples?:number,shading?:string,closed?:boolean}) => Solid} loftSmooth   Catmull-Rom-densified loft of sparse control sections; options-only
  * @property {(nameOrGrid: string|{width:number,height:number,data:Uint16Array}, opts: {w:number,d:number,base?:number,maxZ?:number,pitch?:number,invert?:boolean,range?:number[],origin?:"center"|"corner"}) => Solid} heightfield   depth-map relief solid; nameOrGrid is a name declared in the part's `images` field or an inline grid

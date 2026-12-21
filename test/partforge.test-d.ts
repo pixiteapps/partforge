@@ -31,7 +31,7 @@ import type {
   SubPartDefinition,
   SelectionRuntime,
 } from "partforge";
-import { circleProfile, circlePolygon, ringSectorProfile, offsetPolygon, pathProfile, roundedProfile, roundedRectPolygon, circularPattern, fingerBox, sheetHole, sheetPart, worldToSheet } from "partforge/geometry";
+import { circleProfile, circlePolygon, ringSectorProfile, offsetPolygon, pathProfile, roundedProfile, roundedRectPolygon, circularPattern, placementPattern, fingerBox, sheetHole, sheetPart, worldToSheet } from "partforge/geometry";
 import type { ArcContour, Region2D, SheetPose } from "partforge/geometry";
 import { resolveDerived } from "partforge/derive";
 import { lintPart, RULES } from "partforge/lint";
@@ -489,6 +489,8 @@ expectType<ArcContour>(roundedProfile([[0, 0], [10, 0], [10, 10]], [2, 0, 2]));
 expectType<ArcContour>(pathProfile([0, 0]).lineTo([20, 0]).arcTo([20, 8], [22, 4]).cubicTo([0, 8], [14, 16], [6, 16]).close());
 expectType<number[][]>(offsetPolygon(roundedRectPolygon(20, 10, 2), -1, { corners: "sharp" }));
 expectType<Region2D>(offsetPolygon({ outer: roundedRectPolygon(20, 10, 2), holes: [circleProfile(2)] }, 0.2));
+expectType<Solid[]>(placementPattern(k.sphere({ r: 1 }), [[1,2,3], [3,2,1]]));
+expectType<Solid[]>(circularPattern(k.sphere({ r: 1 }), 4, { radius: 45, startAngle: 225, rotateCopies: false }));
 expectType<Solid[]>(circularPattern(k.sphere({ r: 1 }), 8, { axis: "Z", angle: 180 }));
 
 // @ts-expect-error - `close()` needs at least one segment, and the builder is not itself a contour

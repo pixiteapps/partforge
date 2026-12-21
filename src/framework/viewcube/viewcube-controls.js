@@ -18,6 +18,7 @@
 // the stack's published size is still the canvas's. History of the toggle's
 // earlier homes (a `.pf-viewcube-pill` card below the cube, then a circle
 // beside it) is in chrome.css/app.css's viewcube sections.
+import { attachButtonTooltips } from "../tooltip.js";
 import { runCleanupSteps } from "../teardown.js";
 import { createViewcubeMode } from "./viewcube-mode.js";
 
@@ -33,12 +34,35 @@ const KEY_VIEWS = [
   ["bottom", "View from the bottom"],
 ];
 
-export function attachViewcubeControls(viewer, { stage } = {}) {
+export function attachViewcubeControls(viewer, { stage, tooltip } = {}) {
   const stack = document.createElement("div");
   stack.className = "pf-viewcube-stack";
   stage.appendChild(stack);
 
   const mode = createViewcubeMode(viewer, { host: stack });
+
+  const home = document.createElement("button");
+  home.className = "pf-viewcube-home";
+  home.type = "button";
+  home.setAttribute("aria-label", "Home view (H)");
+  home.setAttribute("aria-keyshortcuts", "H");
+  home.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-8H9v8H4a1 1 0 0 1-1-1Z"/></svg>`;
+  stack.appendChild(home);
+  const tip = tooltip && attachButtonTooltips(tooltip, [{ element: home }]);
+  if (!tip) home.title = home.getAttribute("aria-label");
+  const doc = stage.ownerDocument;
+  const goHome = () => viewer.homeView(doc.defaultView.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 0 : 0.6);
+  const onKey = (event) => {
+    if (event.key?.toLowerCase() !== "h" || event.defaultPrevented || event.repeat || event.isComposing ||
+        event.ctrlKey || event.metaKey || event.altKey || stack.hidden) return;
+    const target = event.composedPath()[0];
+    if (target.isContentEditable || target.closest?.('input, textarea, select, [role="textbox"], [contenteditable]')) return;
+    // A page may embed several previews. Only the focused stage owns H then.
+    if (!stage.contains(target) && doc.querySelectorAll(".pf-viewcube-stack").length !== 1) return;
+    goHome();
+  };
+  home.addEventListener("click", goHome);
+  doc.addEventListener("keydown", onKey);
 
   const keys = document.createElement("div");
   keys.className = "pf-viewcube-key";
@@ -106,6 +130,9 @@ export function attachViewcubeControls(viewer, { stage } = {}) {
       if (detached) return;
       detached = true;
       runCleanupSteps([
+        () => doc.removeEventListener("keydown", onKey),
+        () => home.removeEventListener("click", goHome),
+        () => tip?.detach(),
         () => sizeObserver?.disconnect(),
         ...keyButtons.map((b, i) => () => b.removeEventListener("click", keyHandlers[i])),
         () => mode.detach(),

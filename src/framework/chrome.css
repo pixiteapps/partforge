@@ -316,6 +316,9 @@
 }
 @media (prefers-reduced-motion: reduce) { .pf-viewcube-stack { transition: none; } }
 .pf-viewcube-stack[hidden] { display: none; }
+.pf-viewcube-home { position: absolute; top: 0; left: 0; padding: 0; pointer-events: auto; }
+/* Leave the narrow cube's axis labels clear as they rotate. */
+@media (max-width: 720px) { .pf-viewcube-home { top: -12px; } }
 .pf-viewcube-canvas, .pf-viewcube-stack > .pf-view-style-button { pointer-events: auto; }
 /* The fallback only (no #viewbar): over the cube's bottom-right corner.
    Absolute against the stack, which is itself absolute and so already the

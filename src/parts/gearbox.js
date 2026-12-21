@@ -15,7 +15,7 @@
 // - Every handle writes driveAngle, a `wrap: true` parameter: a drag through two turns
 //   stores 720, and the slider shows it reduced into 0..360.
 import { gearTrain } from "partforge/mechanisms";
-import { circleProfile } from "partforge/geometry";
+import { circleProfile, namedOutline } from "partforge/geometry";
 
 const MODULE = 2;
 const T = 8;             // gear thickness
@@ -67,7 +67,7 @@ function gearOutline(teeth, phase) {
     pts.push(polar([0, 0], rr, c - 0.32 * p), polar([0, 0], ra, c - 0.13 * p), polar([0, 0], ra, c),
       polar([0, 0], ra, c + 0.13 * p), polar([0, 0], rr, c + 0.32 * p), polar([0, 0], rr, c + 0.5 * p));
   }
-  return pts;
+  return namedOutline("Gear outline", pts, { teeth, module: MODULE, phase, pitchRadius: r, tipRadius: ra, rootRadius: rr });
 }
 
 /** A gear about +Z, centred on z = 0: the toothed rim, a bore, and lightening holes on the larger gears. */

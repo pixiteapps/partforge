@@ -1,0 +1,234 @@
+.pf-graph-docked { margin-bottom: var(--pf-graph-height); }
+.pf-graph-toggle { position: absolute; right: 12px; top: 12px; z-index: 20; }
+.pf-graph {
+  position: absolute; z-index: 36; inset: 100% 0 auto; height: var(--pf-graph-height);
+  background: var(--pf-surface); color: var(--pf-text); border-top: 1px solid var(--pf-border);
+  font: 13px/1.4 var(--pf-sans); display: flex; flex-direction: column; container-type: inline-size;
+}
+.pf-graph.full { inset: 0; height: 100%; }
+.pf-graph[hidden], .pf-graph .workspace[hidden], .pf-graph [hidden], .pf-graph.full .grip { display: none; }
+.pf-graph .grip { position: absolute; top: -4px; width: 100%; height: 12px; cursor: ns-resize; touch-action: none; }
+.pf-graph .grip::after { content: ""; display: block; margin: 4px auto; width: 44px; height: 3px; background: var(--pf-border); border-radius: 5px; }
+.pf-graph header { padding: 10px 12px; display:flex; flex-wrap:wrap; align-items:center; gap:6px; border-bottom:1px solid var(--pf-border); }
+.pf-graph header strong { margin-right: 6px; }
+.pf-graph .count { font-size: 11px; color: var(--pf-muted-2); }
+.pf-graph button:not(.node-controls *), .pf-graph header select {
+  border-radius: 7px; background: var(--pf-surface-2); color: var(--pf-text); padding: 4px 9px;
+  font: inherit; font-size: 12px; border: 1px solid var(--pf-border); cursor: pointer; max-width: 100%;
+}
+.pf-graph button:not(.node-controls *):hover { background: var(--pf-accent-soft); }
+
+.pf-graph .close { font-size: 18px; line-height: 17px; }
+.pf-graph .workspace { display: flex; flex: 1; min-height: 0; position:relative; }
+.pf-graph .diagram { flex:1; min-width:0; position:relative; background: radial-gradient(var(--pf-border) 1px,transparent 1px) 0 0 / 16px 16px var(--pf-bg); }
+.pf-graph .diagram svg { position:absolute; width:100%; height:100%; touch-action:none; cursor:grab; user-select:none; }
+.pf-graph .node { cursor:pointer; }
+.pf-graph .node rect { fill:var(--pf-surface); stroke:var(--pf-border); }
+.pf-graph .node:hover rect, .pf-graph .node:focus-visible rect, .pf-graph .node[aria-pressed=true] rect { stroke:var(--pf-accent); stroke-width:2; fill:var(--pf-accent-soft); }
+.pf-graph .dim { opacity:.46; }
+.pf-graph .name { font-weight:600; fill:var(--pf-text); }
+.pf-graph .args { font:11px var(--pf-mono); fill:var(--pf-muted-2); }
+.pf-graph .wire { fill:none; stroke:var(--pf-muted); stroke-width:1.5; }
+.pf-graph .tool { stroke-dasharray:5 3; }
+.pf-graph .lit { stroke:var(--pf-accent); stroke-width:2.5; }
+.pf-graph aside { box-sizing:border-box; width:280px; padding:12px; border-left:1px solid var(--pf-border); overflow:auto; }
+.pf-graph aside > button { display:block; margin:5px 0; }
+.pf-graph aside > button:first-child { float:right; margin:0; }
+.pf-graph [role=status]:not(:empty) { position:absolute; top:0; left:0; max-width:45%; max-height:90%; overflow:auto; background:var(--pf-bg); padding:8px; }
+.pf-graph aside h4 { margin:12px 0 6px; font:600 11px var(--pf-sans); text-transform:uppercase; letter-spacing:.05em; color:var(--pf-muted-2); }
+.pf-graph aside summary { cursor:pointer; }
+.pf-graph .node-values > div { display:flex; justify-content:space-between; gap:8px; font:12px/1.7 var(--pf-mono); overflow-wrap:anywhere; }
+.pf-graph .inspector-grip { display:none; }
+@container (max-width: 620px) {
+  .pf-graph .inspector-grip:has(+ aside:not([hidden])) { display:grid; place-items:center; flex:none; height:16px; cursor:ns-resize; touch-action:none; }
+  .pf-graph .inspector-grip::after { content:""; width:44px; height:3px; background:var(--pf-border); border-radius:5px; }
+  .pf-graph .workspace { flex-direction:column; }
+  .pf-graph aside { width:100%; height:var(--inspector-height,58%); border-top:1px solid var(--pf-border); }
+  .pf-graph header select { order: 4; width: 55%; }
+  .pf-graph .count { order: 5; }
+}
+@media (max-width:720px) { .pf-graph .expand { display:none; } }
+.pf-graph .source-tabs { display:flex; gap:2px; background:var(--pf-surface-2); border-radius:9px; padding:3px; }
+.pf-graph .source-tabs button { border:0; color:var(--pf-muted-2); font-weight:600; }
+.pf-graph .source-tabs button[aria-pressed=true] { background:var(--pf-accent); color:var(--pf-on-accent); }
+.pf-graph.show-source :is(select,.count,.fit) { display:none; }
+.pf-graph.show-source .source-tabs { margin-right:auto; }
+.pf-graph .part-source {
+  flex:1; min-height:0; margin:0; padding:16px 20px; overflow:auto;
+  background:var(--pf-bg); color:var(--pf-text); user-select:text;
+  font:12px/1.65 var(--pf-mono); tab-size:2; white-space:pre-wrap; overflow-wrap:anywhere;
+}
+.pf-graph .part-source::selection { background:var(--pf-accent); color:var(--pf-on-accent); }
+
+/* The canvas stays mounted. Its normal tools cannot pick the hidden assembly. */
+.pf-inspecting > :not(canvas, .pf-node-preview, .pf-graph) { visibility: hidden !important; }
+.pf-node-preview { position:absolute; inset:0; z-index:35; color:var(--pf-text); font:12px var(--pf-sans); }
+.pf-node-preview[hidden], .pf-node-preview [hidden] { display:none; }
+.pf-node-preview .node-orbit { position:absolute; inset:0; touch-action:none; cursor:grab; outline:none; }
+.pf-node-preview .node-orbit:active { cursor:grabbing; }
+.pf-node-preview :is(.node-caption,.node-actions,.node-export) {
+  position:absolute; left:50%; transform:translateX(-50%); white-space:nowrap;
+}
+.pf-node-preview .node-caption, .pf-node-preview .node-actions {
+  display:flex; align-items:center; gap:4px; background:var(--pf-surface);
+  border:1px solid var(--pf-border); border-radius:12px; box-shadow:var(--pf-shadow-float);
+}
+.pf-node-preview .node-caption { top:10px; font:12px var(--pf-mono); padding:7px 12px; pointer-events:none; }
+.pf-node-preview .node-caption::before { content:""; width:7px; height:7px; background:var(--pf-accent); border-radius:50%; margin-right:4px; }
+.pf-node-preview .node-actions { bottom:29px; padding:4px; }
+.pf-node-preview button { padding:7px 9px; background:var(--pf-surface-2); color:inherit; border:0; border-radius:8px; cursor:pointer; font:inherit; }
+.pf-node-preview button:hover { background:var(--pf-accent-soft); }
+.pf-node-preview .node-exit { background:var(--pf-accent); color:var(--pf-on-accent); }
+.pf-node-preview .node-exit:hover { background:var(--pf-accent); filter:brightness(1.1); }
+.pf-node-preview .node-export { bottom:8px; font-size:11px; color:var(--pf-muted-2); pointer-events:none; }
+.pf-graph .node-error:not(:empty) { color:var(--pf-err); padding:6px 12px; max-height:25%; overflow:auto; }
+@media (max-width:720px) {
+  .pf-inspecting .pf-graph .expand { display:block; }
+
+  .pf-inspecting .pf-graph .count { display:none; }
+  .pf-node-preview button { font-size:11px; padding:7px 6px; }
+}
+.pf-node-preview .node-ghost { pointer-events:auto; margin-left:5px; font:12px var(--pf-sans); padding:4px 8px; }
+.pf-node-preview .node-ghost[aria-pressed=true] { background:color-mix(in srgb, #f59e36 18%, var(--pf-surface)); }
+.pf-node-preview .node-ghost::before { content:""; display:inline-block; width:8px; height:8px; border:1px solid #e98942; border-radius:50%; margin-right:5px; }
+.pf-node-preview .node-ghost[aria-pressed=true]::before { background:#e98942; }
+
+/* Leave room for the extra toolbar button beside Cutaway's actions. */
+@media (max-width: 390px) {
+  #viewbar:has(.pf-graph-button) { gap: 1px; }
+}
+
+.pf-graph .pin-badge { display:none; pointer-events:none; }
+.pf-graph .pinned .pin-badge { display:block; }
+.pf-graph .pin-badge circle { fill:var(--pf-accent); stroke:var(--pf-surface); stroke-width:2; }
+.pf-graph .pin-badge path, .pf-node-preview .node-pin path {
+  fill:none; stroke:currentColor; stroke-linejoin:round; stroke-linecap:round; stroke-width:1.7;
+}
+.pf-graph .pin-badge path { color:var(--pf-on-accent); }
+.pf-node-preview .node-caption { width:max-content; max-width:calc(100% - 16px); box-sizing:border-box; }
+.pf-node-preview .node-caption > span { white-space:normal; overflow-wrap:anywhere; }
+.pf-node-preview .node-pin {
+  display:flex; align-items:center; gap:4px; pointer-events:auto;
+  font:12px var(--pf-sans); padding:5px 8px; margin-left:3px;
+}
+.pf-node-preview .node-pin[aria-pressed=true] { background:var(--pf-accent); color:var(--pf-on-accent); }
+
+.pf-graph .part-source .js-comment { color:var(--pf-muted); font-style:italic; }
+.pf-graph .part-source .js-keyword { color:light-dark(#8234a4, #d7a5ff); }
+.pf-graph .part-source .js-string { color:light-dark(#12663e, #99d9a0); }
+.pf-graph .part-source .js-literal { color:light-dark(#9e4715, #ffb780); }
+.pf-graph .part-source .js-property { color:light-dark(#1557a4, #93c5ff); }
+.pf-graph .part-source .js-call { color:light-dark(#006771, #63d6cf); }
+.pf-graph .part-source span::selection { background:var(--pf-accent); color:var(--pf-on-accent); }
+
+.pf-graph:not(.show-source) .source-copy, .pf-graph .source-choices:empty { display:none; }
+.pf-graph .source-choices { display:flex; gap:6px; padding:8px; overflow:auto; border-top:1px solid var(--pf-border); }
+.pf-graph .source-choices button { flex:none; }
+.pf-graph .part-source:has(.source-line) { padding:12px 0; white-space:normal; }
+.pf-graph .source-line {
+  display:block; position:relative; min-height:1lh; padding:0 14px 0 6ch;
+  white-space:pre-wrap;
+}
+.pf-graph .source-line::before {
+  content:attr(data-line); position:absolute; left:0; width:4.5ch; text-align:right;
+  color:var(--pf-muted); user-select:none;
+}
+.pf-graph .linked-line { cursor:pointer; }
+.pf-graph .linked-line::before { color:var(--pf-accent); font-weight:600; }
+.pf-graph .linked-line:hover, .pf-graph .source-line.source-current { background:var(--pf-accent-soft); }
+.pf-graph .source-line.source-current { box-shadow:inset 3px 0 var(--pf-accent); }
+.pf-graph .source-link { text-decoration:underline dotted; text-underline-offset:3px; border-radius:3px; }
+.pf-graph .part-source .source-link:is(.source-current,:hover,:focus-visible) {
+  background:var(--pf-accent); color:var(--pf-on-accent); text-decoration:none;
+}
+
+.pf-graph .node-description { margin: 6px 0 10px; color: var(--pf-text-2); overflow-wrap:anywhere; }
+.pf-graph .node-actions { display:flex; gap:5px; align-items:center; flex-wrap:wrap; }
+.pf-graph .node-actions span { font-size:11px; max-width:240px; color:var(--pf-muted-2); }
+.pf-graph .node-assist details[open] { width:100%; }
+.pf-graph .node-assist summary { color:var(--pf-muted-2); font-size:12px; }
+.pf-graph .node-assist button { margin:2px 3px 2px 0; }
+.pf-graph .node-actions > button:first-child { color:var(--pf-accent); }
+.pf-graph .node-assist input { display:block; box-sizing:border-box; width:100%; padding:7px; margin:6px 0; font:inherit; color:inherit; background:var(--pf-bg); border:1px solid var(--pf-border); border-radius:6px; }
+.pf-graph .node-chat { margin:8px 0; border-left:2px solid var(--pf-accent); padding-left:10px; overflow-wrap:anywhere; }
+.pf-graph .node-chat p { white-space:pre-wrap; }
+.pf-graph .node-chat > div:last-child { color:var(--pf-muted-2); font-size:12px; }
+.pf-graph aside > strong { overflow-wrap:anywhere; }
+
+.pf-node-preview .section-sheet {
+  position:absolute; inset:0; width:100%; height:100%; background:var(--pf-bg);
+  touch-action:none; cursor:grab; user-select:none;
+}
+.pf-node-preview .section-sheet:active { cursor:grabbing; }
+.pf-node-preview .section-grid { fill:none; stroke:var(--pf-border); opacity:.55; }
+.pf-node-preview .section-marks { font:11px var(--pf-mono); fill:var(--pf-text); text-anchor:middle; }
+.pf-node-preview .section-dims { stroke:var(--pf-muted); fill:none; }
+.pf-node-preview .section-tools path {
+  stroke:#e98942; fill:#e98942; fill-opacity:.3; fill-rule:evenodd; vector-effect:non-scaling-stroke;
+}
+.pf-graph .profile-fill, .pf-node-preview .profile-fill {
+  stroke:#9464e1; fill:#a180eb; fill-opacity:.27; fill-rule:evenodd; stroke-width:1.6;
+}
+.pf-node-preview .profile-fill { vector-effect:non-scaling-stroke; stroke-width:2; }
+.pf-graph .profile-axis, .pf-node-preview .profile-axis {
+  stroke:var(--pf-text); stroke-dasharray:4 3; fill:none;
+}
+.pf-node-preview .node-ghost.section-toggle::before { border-color:#a180eb; }
+.pf-node-preview .node-ghost.section-toggle[aria-pressed=true] {
+  background:color-mix(in srgb, #a180eb 20%, var(--pf-surface));
+}
+.pf-node-preview .node-ghost.section-toggle[aria-pressed=true]::before { background:#a180eb; }
+
+.pf-graph .feature-actions:not([hidden]) { display:flex; gap:5px; }
+.pf-graph.show-source .feature-actions:not([hidden]) { display:none; }
+.pf-graph .feature-frame { fill:color-mix(in srgb,var(--pf-accent) 4%,transparent); stroke:var(--pf-border); }
+.pf-graph .feature > rect { stroke:color-mix(in srgb,var(--pf-accent) 60%,var(--pf-border)); }
+.pf-graph .feature .feature-toggle rect { stroke:none; fill:transparent; }
+.pf-graph .feature-toggle:hover path, .pf-graph .feature-toggle:focus path { stroke:var(--pf-accent); }
+.pf-graph .feature-pin { display:none; fill:var(--pf-accent); }
+.pf-graph .pinned .feature-pin { display:block; }
+.pf-graph aside .feature-summary { overflow-wrap:anywhere; }
+.pf-graph .source-line.feature-current { background:var(--pf-accent-soft); box-shadow:inset 3px 0 var(--pf-accent); }
+.pf-graph .feature-summary button { margin:0 6px 6px 0; }
+.pf-graph .feature-summary p { color:var(--pf-muted); }
+.pf-graph aside > strong { overflow-wrap:anywhere; }
+.pf-graph header:has(.feature-actions:not([hidden])) select { max-width:142px; }
+
+.pf-graph { --pattern:light-dark(#087f78,#55d9c8); }
+.pf-graph .pattern-diagram .marker { stroke:var(--pattern); fill:var(--pattern); fill-opacity:.2; stroke-width:1.6; }
+.pf-graph .pattern-diagram .first { fill-opacity:1; }
+.pf-graph .pattern-guide { fill:none; stroke:var(--pattern); stroke-opacity:.65; stroke-dasharray:3 2; }
+.pf-graph .pattern > rect, .pf-graph .pattern-frame { stroke:var(--pattern); }
+.pf-graph .pattern-frame { fill:color-mix(in srgb,var(--pattern) 5%,transparent); stroke-dasharray:6 3; }
+.pf-graph .reference > rect { stroke-dasharray:4 3; }
+.pf-graph .feature-focus { color:var(--pf-muted-2); }
+.pf-graph .feature-focus:hover, .pf-graph .feature-focus:focus { color:var(--pf-accent); }
+.pf-graph .zoom-selection { display:grid; place-items:center; margin-left:auto; }
+.pf-graph .zoom-selection:disabled { opacity:.45; cursor:default; }
+
+.pf-graph .crumbs:not([hidden]) { display:flex; align-items:center; gap:4px; padding:5px 10px; border-bottom:1px solid var(--pf-border); color:var(--pf-muted); }
+.pf-graph .crumbs button { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; background:none; border-color:transparent; padding:3px 5px; }
+.pf-graph .crumbs button:first-child { flex:none; font-size:16px; }
+.pf-graph .crumbs button:last-child { color:var(--pf-accent); font-weight:600; }
+.pf-graph.show-source :is(.crumbs:not([hidden]),.zoom-selection) { display:none; }
+.pf-graph .diagram svg:focus { outline:none; }
+@container (max-width:620px) {
+  .pf-graph header { gap:4px; padding:6px; }
+  .pf-graph .count { display:none; }
+  .pf-graph .crumbs:not([hidden]) { padding:3px; gap:1px; }
+  .pf-graph .feature-actions { order:6; }
+  .pf-graph header select { width:auto; max-width:110px; }
+  .pf-graph header button:not(.node-controls *) { padding-inline:5px; }
+  .pf-graph aside { height:var(--inspector-height,44%); }
+  .pf-graph .workspace .diagram { min-height:65px; }
+}
+@container (max-width: 470px) {
+  .pf-graph header { column-gap:3px; }
+  .pf-graph header select { max-width:100px; }
+  .pf-graph .workspace .diagram { min-height:88px; }
+}
+@media (max-width:520px) {
+  .pf-node-preview .node-caption { max-width:calc(100% - 44px); font-size:11px; }
+  .pf-node-preview .node-caption [role=status] { overflow:hidden; text-overflow:ellipsis; }
+}
+.pf-graph .feature-summary button svg { vertical-align: middle; margin-right: 5px; }

@@ -20,6 +20,7 @@ function stubViewer() {
       return mode;
     }),
     tweenCameraTo: vi.fn(),
+    homeView: vi.fn(),
     orbitBy: vi.fn(),
     counts: () => ({ frame: frame.size, theme: theme.size, projection: projection.size }),
   };
@@ -56,6 +57,32 @@ describe("structure", () => {
 });
 
 describe("keyboard access", () => {
+  it("returns home by button or H and releases the shortcut on detach", () => {
+    const home = stage.querySelector('[aria-label="Home view (H)"]');
+    const press = () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "h", bubbles: true }));
+    home.click();
+    press();
+    expect(viewer.homeView.mock.calls).toEqual([[0.6], [0.6]]);
+    handle.setHidden(true);
+    press();
+    handle.setHidden(false);
+    handle.detach();
+    press();
+    home.click();
+    expect(viewer.homeView).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves typing, composition and modified shortcuts alone", () => {
+    stage.insertAdjacentHTML("beforeend", '<input><textarea></textarea><div contenteditable="true"><span></span></div><div role="textbox"></div>');
+    for (const field of stage.querySelectorAll('input, textarea, span, [role="textbox"]')) {
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "h", bubbles: true }));
+    }
+    for (const flag of ["metaKey", "ctrlKey", "altKey", "isComposing", "repeat"]) {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "h", bubbles: true, [flag]: true }));
+    }
+    expect(viewer.homeView).not.toHaveBeenCalled();
+  });
+
   it("offers one hidden button per canonical view", () => {
     const buttons = [...stage.querySelectorAll(".pf-viewcube-key button")];
     expect(buttons.map((b) => b.dataset.view).sort())

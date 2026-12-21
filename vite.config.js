@@ -27,6 +27,7 @@ export default defineConfig(({ command }) => ({
         hullSweep: "hull-sweep.html",
         hingedBox: "hinged-box.html",
         screw: "screw.html",
+        screwHole: "screw-hole.html",
         emblem: "emblem.html",
         relief: "relief.html",
         robotArm: "robot-arm.html",

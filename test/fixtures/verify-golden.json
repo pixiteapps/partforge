@@ -33544,6 +33544,162 @@
     "declared": 15,
     "evaluated": 15
   },
+  "screw-hole.js#assembly": {
+    "ok": true,
+    "view": "assembly",
+    "cases": [
+      {
+        "name": "defaults",
+        "params": {
+          "holeSize": "M3",
+          "holeDiameter": 3,
+          "holeType": "clearance",
+          "holeSeat": "countersink",
+          "holeFit": "normal",
+          "holeThrough": 1,
+          "holeDepth": 5,
+          "holePosition": "flush",
+          "holeAmount": 0.2,
+          "holePilotDiameter": 2.5,
+          "holeBoreDiameter": 0,
+          "holeHeadDiameter": 0,
+          "holeHeadHeight": 0,
+          "holeRecessDepth": 0,
+          "holeAngle": 90,
+          "holeClearance": 0,
+          "holeLength": 12,
+          "spanX": 56,
+          "spanY": 32,
+          "lid": 7,
+          "pilotDepth": 9,
+          "undersize": 0.5
+        },
+        "checks": [
+          {
+            "scope": "view",
+            "subpart": null,
+            "metric": "overlaps",
+            "kind": "gate",
+            "expr": "0",
+            "actual": 0,
+            "status": "pass",
+            "pass": true,
+            "message": "0 == 0"
+          }
+        ]
+      }
+    ],
+    "failures": [],
+    "warnings": [],
+    "costs": [],
+    "unevaluated": [],
+    "declared": 1,
+    "evaluated": 1
+  },
+  "screw-hole.js#lid": {
+    "ok": true,
+    "view": "lid",
+    "cases": [
+      {
+        "name": "defaults",
+        "params": {
+          "holeSize": "M3",
+          "holeDiameter": 3,
+          "holeType": "clearance",
+          "holeSeat": "countersink",
+          "holeFit": "normal",
+          "holeThrough": 1,
+          "holeDepth": 5,
+          "holePosition": "flush",
+          "holeAmount": 0.2,
+          "holePilotDiameter": 2.5,
+          "holeBoreDiameter": 0,
+          "holeHeadDiameter": 0,
+          "holeHeadHeight": 0,
+          "holeRecessDepth": 0,
+          "holeAngle": 90,
+          "holeClearance": 0,
+          "holeLength": 12,
+          "spanX": 56,
+          "spanY": 32,
+          "lid": 7,
+          "pilotDepth": 9,
+          "undersize": 0.5
+        },
+        "checks": [
+          {
+            "scope": "view",
+            "subpart": null,
+            "metric": "overlaps",
+            "kind": "gate",
+            "expr": "0",
+            "actual": 0,
+            "status": "pass",
+            "pass": true,
+            "message": "0 == 0"
+          }
+        ]
+      }
+    ],
+    "failures": [],
+    "warnings": [],
+    "costs": [],
+    "unevaluated": [],
+    "declared": 1,
+    "evaluated": 1
+  },
+  "screw-hole.js#base": {
+    "ok": true,
+    "view": "base",
+    "cases": [
+      {
+        "name": "defaults",
+        "params": {
+          "holeSize": "M3",
+          "holeDiameter": 3,
+          "holeType": "clearance",
+          "holeSeat": "countersink",
+          "holeFit": "normal",
+          "holeThrough": 1,
+          "holeDepth": 5,
+          "holePosition": "flush",
+          "holeAmount": 0.2,
+          "holePilotDiameter": 2.5,
+          "holeBoreDiameter": 0,
+          "holeHeadDiameter": 0,
+          "holeHeadHeight": 0,
+          "holeRecessDepth": 0,
+          "holeAngle": 90,
+          "holeClearance": 0,
+          "holeLength": 12,
+          "spanX": 56,
+          "spanY": 32,
+          "lid": 7,
+          "pilotDepth": 9,
+          "undersize": 0.5
+        },
+        "checks": [
+          {
+            "scope": "view",
+            "subpart": null,
+            "metric": "overlaps",
+            "kind": "gate",
+            "expr": "0",
+            "actual": 0,
+            "status": "pass",
+            "pass": true,
+            "message": "0 == 0"
+          }
+        ]
+      }
+    ],
+    "failures": [],
+    "warnings": [],
+    "costs": [],
+    "unevaluated": [],
+    "declared": 1,
+    "evaluated": 1
+  },
   "screw.js#screw": {
     "ok": null,
     "view": "screw",
