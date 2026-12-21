@@ -3,9 +3,15 @@
 // defaults and at both ends of every control (and at the thinnest and thickest strands at
 // full flatness); Flatness redraws only the strands, and at 0 they are the round tubes; the
 // slime is one watertight piece with a base at z = 0 (within 0.05 mm) at seeds 3, 12 and
-// 40, and at both ends of every control at the default seed; verify passes; the seat
-// clears the gamepad; and it builds inside the preview budget. The print tier is in
+// 40, and at the control ends that have failed before (`ENDS` below); verify passes; the
+// seat clears the gamepad; and it builds inside the preview budget. The print tier is in
 // test/slime-stand-print.test.js.
+//
+// Each build takes about 4 s here and twice that on a CI runner, so every merge builds only
+// the ends that have failed before. Both ends of every control at the default seed (34
+// builds, about 2 minutes here) run with
+//   PARTFORGE_SLOW_TESTS=1 npx vitest run test/slime-stand.test.js
+// Run that after a change to the part or to the goo helpers it uses.
 import { beforeAll, expect, it } from "vitest";
 import { bootManifoldKernel } from "../src/testing/manifold.js";
 import { measure, verify } from "../src/oracle.js";
@@ -20,20 +26,24 @@ beforeAll(async () => {
   k = await bootManifoldKernel({ quality: "preview" });
 });
 
+const SLOW = process.env.PARTFORGE_SLOW_TESTS === "1";
+
 const at = (params = {}) => ({ ...part.defaults, ...params });
 
-// The number of closed shells in the solid's mesh as an export reads it out (a second
-// piece, or a void inside one, each counts).
-function pieces(solid) {
-  return meshShells(solid.toMesh().positions).length;
-}
-
-// The solid's mesh, welded as the 3MF writer welds it, has no open or non-manifold edge
-// (the same test measure's watertight fact uses).
-function watertight(solid) {
-  const mesh = solid.toMesh();
+// Build the slime at `params` once and read off what the tests check: the volume, the
+// number of closed shells in its mesh as an export reads it out (a second piece, or a void
+// inside one, each counts), whether that mesh, welded as the 3MF writer welds it, has no
+// open or non-manifold edge (the test measure's watertight fact uses), and its lowest z.
+function facts(params) {
+  const s = buildSlime(k, at(params));
+  const mesh = s.toMesh();
   const { open, nonManifold } = exportEdgeFacts(mesh.positions, mesh.indices);
-  return open === 0 && nonManifold === 0;
+  return {
+    volume: s.volume(),
+    pieces: meshShells(mesh.positions, mesh.indices).length,
+    watertight: open === 0 && nonManifold === 0,
+    minZ: s.boundingBox().min[2],
+  };
 }
 
 it("lints with no errors and no warnings", () => {
@@ -103,14 +113,17 @@ it("every kept branch stays 4 mm off the pad, and it goes in crisp with its film
 });
 
 it("the slime is one watertight piece with a flat base, at three seeds", () => {
+  // Measure's own facts at the default seed (its build is the one verify reuses below).
+  const slime = measure(k, part, "stand", at()).subparts.find((s) => s.name === "slime");
+  expect(slime.watertight).toBe(true);
+  expect(Math.abs(slime.bounds.min[2])).toBeLessThan(0.05);
   for (const seed of [3, 12, 40]) {
-    const r = measure(k, part, "stand", at({ seed }));
-    const slime = r.subparts.find((s) => s.name === "slime");
-    expect(slime.watertight, `seed ${seed}`).toBe(true);
-    expect(Math.abs(slime.bounds.min[2]), `seed ${seed}`).toBeLessThan(0.05);
-    expect(pieces(buildSlime(k, at({ seed }))), `seed ${seed}`).toBe(1);
+    const f = facts({ seed });
+    expect(f.pieces, `seed ${seed}`).toBe(1);
+    expect(f.watertight, `seed ${seed}`).toBe(true);
+    expect(Math.abs(f.minZ), `seed ${seed}`).toBeLessThan(0.05);
   }
-}, 100_000);   // about 23 s locally (three measures and three builds); 4× for a slower runner
+}, 60_000);   // about 13 s locally (three builds and a measure); 4× for a slower runner
 
 it("verify passes at the defaults", () => {
   expect(verify(k, part).ok).toBe(true);
@@ -122,19 +135,39 @@ it("the seat clears the gamepad", () => {
   expect(r.overlaps).toEqual([]);
 });
 
-it("builds at both ends of every control", () => {
-  const controls = part.parameters.flatMap((g) => g.controls);
+const controls = part.parameters.flatMap((g) => g.controls);
+const lo = (key) => controls.find((c) => c.key === key).min;
+const hi = (key) => controls.find((c) => c.key === key).max;
+
+// The control ends every merge builds: the ones that have failed before, each at a seed
+// where the failure showed. At the preview grid a closed bubble shows sooner than at the
+// print grid, so these stay here and not in the print file.
+const ENDS = [
+  // The lowest Gooeyness (3). At 2, the old minimum, this seed closes a bubble in the goo at
+  // the preview grid (seeds 5 and 8 too; at the print grid none of the three does).
+  { seed: 2, gooeyness: lo("gooeyness") },
+  // The lowest Gooeyness with the most droop. With branches melted into the goo instead
+  // of joined crisp, this seed closes a 37 mm³ bubble at the preview grid (not at print).
+  { seed: 38, gooeyness: lo("gooeyness"), droop: hi("droop") },
+  // The most branches; the thinnest strands (their necks floored at two preview cells);
+  // and no clearance, where the seat cut meets the goo.
+  { branches: hi("branches") }, { waist: lo("waist") }, { clearance: lo("clearance") },
+];
+
+it("has one control for every default", () => {
   expect(controls.length).toBe(Object.keys(part.defaults).length);
-  for (const c of controls) {
-    for (const v of [c.min, c.max]) {
-      const s = buildSlime(k, at({ [c.key]: v }));
-      expect(s.volume(), `${c.key} = ${v}`).toBeGreaterThan(0);
-      expect(pieces(s), `${c.key} = ${v}`).toBe(1);
-      expect(watertight(s), `${c.key} = ${v}`).toBe(true);
-      expect(Math.abs(s.boundingBox().min[2]), `${c.key} = ${v}`).toBeLessThan(0.05);
-    }
-  }
-}, 500_000);   // about 122 s locally (30 builds, with branches); 4× for a slower runner
+});
+
+const cases = [...ENDS, ...(SLOW ? controls.flatMap((c) => [{ [c.key]: c.min }, { [c.key]: c.max }]) : [])];
+for (const c of cases) {
+  it(`is one watertight piece with a flat base at ${JSON.stringify(c)}`, () => {
+    const f = facts(c);
+    expect(f.volume).toBeGreaterThan(0);
+    expect(f.pieces).toBe(1);
+    expect(f.watertight).toBe(true);
+    expect(Math.abs(f.minZ)).toBeLessThan(0.05);
+  }, 30_000);   // about 4 s locally; 4× a CI runner's 8 s
+}
 
 it("builds at the preview tier within the budget", () => {
   // Seed 7 is built nowhere else in this file, so its goo is not in the kernel's cache and

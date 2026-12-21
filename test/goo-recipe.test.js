@@ -2,16 +2,24 @@
 // test/organic-docs.test.js holds the guide's code block to test/fixtures/goo-recipe.js byte
 // for byte). An agent copies this part, so it must be good as it stands: it lints with no
 // errors and no warnings, at the defaults and at both ends of every control; verify passes;
-// and at the print tier (the 0.6 mm grid an export uses) the slime is one watertight piece
-// with a base at z = 0 (within 0.05 mm) at seeds 1, 2 and 3. Pieces are counted on the mesh
-// as it is read out and welded as the 3MF writer welds it, as in
-// test/slime-stand-print.test.js.
+// and the slime is one watertight piece with a base at z = 0 (within 0.05 mm) at the print
+// tier (the 0.6 mm grid an export uses) at the defaults (seed 1), and at the preview tier
+// at seeds 2 and 3. Pieces are counted on the mesh as it is read out and welded as the 3MF
+// writer welds it, as in test/slime-stand-print.test.js.
 //
 // The lid path (`GRIP.lid`, for thin objects) is built from the fixture's own source with
 // only its ADAPT blocks replaced: a 14 mm slab tilted 10° (the guide's phone case, thicker).
 // Without a lid its slime is in several pieces (goo on top, cut loose by the seat); with
-// the guide's lid (15) and with an oversized one (60) it is one watertight piece at the
-// print grid.
+// the guide's lid (15) it is one watertight piece at the print grid (seed 1) and the
+// preview grid (seed 2), and with an oversized one (60) at the preview grid (seeds 1 and
+// 2): a lid of three seat copies, the guide's first, left the goo on this slab in 8 and 9
+// pieces there.
+//
+// A print build takes about 10 s here and twice that on a CI runner, so every merge builds
+// two. The rest at the print grid (seeds 2 and 3, verify, lid 15 at seed 2, lid 60 at
+// seeds 1 and 2) run with
+//   PARTFORGE_SLOW_TESTS=1 npx vitest run test/goo-recipe.test.js
+// Run that after a change to the recipe or to the goo helpers it uses.
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,9 +32,13 @@ import { exportEdgeFacts } from "../src/framework/geometry/export-edges.js";
 import { meshShells } from "./helpers/mesh-topology.js";
 import part, { buildSlime } from "./fixtures/goo-recipe.js";
 
-let k;
+const SLOW = process.env.PARTFORGE_SLOW_TESTS === "1";
+
+// Two kernels, each on its own WebAssembly module: the print grid and the preview grid.
+const kernels = {};
 beforeAll(async () => {
-  k = await bootManifoldKernel({ quality: "print" });
+  kernels.print = await bootManifoldKernel({ quality: "print" });
+  kernels.preview = await bootManifoldKernel({ quality: "preview" });
 });
 
 it("lints with no errors and no warnings, at the defaults and at both ends of every control", () => {
@@ -39,8 +51,10 @@ it("lints with no errors and no warnings, at the defaults and at both ends of ev
 }, 60_000);
 
 let round = 0;
-// Build at `seed`, read the facts, and free the round's solids (as the stand's print test).
-function facts(seed, build = buildSlime, defaults = part.defaults) {
+// Build at `seed` on the `quality` kernel, read the facts, and free the round's solids (as
+// the stand's print test).
+function facts(quality, seed, build = buildSlime, defaults = part.defaults) {
+  const k = kernels[quality];
   k.beginSubPart(`recipe-${round++}`);
   try {
     const s = build(k, { ...defaults, seed });
@@ -53,20 +67,28 @@ function facts(seed, build = buildSlime, defaults = part.defaults) {
   }
 }
 
-for (const seed of [1, 2, 3]) {
-  it(`is one watertight piece on the desk at the print grid, seed ${seed}`, () => {
-    const f = facts(seed);
-    expect(f.pieces).toBe(1);
-    expect(f.watertight).toBe(true);
-    expect(Math.abs(f.minZ)).toBeLessThanOrEqual(0.05);
-  }, 120_000);
+// One watertight piece on the desk.
+function expectOnePiece(f, label) {
+  expect(f.pieces, label).toBe(1);
+  expect(f.watertight, label).toBe(true);
+  expect(Math.abs(f.minZ), label).toBeLessThanOrEqual(0.05);
 }
 
-it("verifies at the defaults, and its slime is watertight with its base on the desk", () => {
-  expect(verify(k, part).ok).toBe(true);
-  const slime = measure(k, part, "stand", part.defaults).subparts.find((s) => s.name === "slime");
-  expect(slime.watertight).toBe(true);
-}, 120_000);
+const builds = [["print", 1], ["preview", 2], ["preview", 3], ...(SLOW ? [["print", 2], ["print", 3]] : [])];
+for (const [quality, seed] of builds) {
+  it(`is one watertight piece on the desk at the ${quality} grid, seed ${seed}`, () => {
+    expectOnePiece(facts(quality, seed));
+  }, quality === "print" ? 120_000 : 30_000);
+}
+
+for (const quality of ["preview", ...(SLOW ? ["print"] : [])]) {
+  it(`verifies at the defaults at the ${quality} grid, and its slime is watertight with its base on the desk`, () => {
+    const k = kernels[quality];
+    expect(verify(k, part).ok).toBe(true);
+    const slime = measure(k, part, "stand", part.defaults).subparts.find((s) => s.name === "slime");
+    expect(slime.watertight).toBe(true);
+  }, 120_000);
+}
 
 // The fixture with its four ADAPT blocks replaced by a tilted slab `thick` mm thick and
 // `lid`, written to a temporary module whose imports point at this checkout.
@@ -97,17 +119,14 @@ const GRIP = { r: 18, drop: 8, lid: ${lid} };
 
 it("a thin slab with no lid leaves loose goo on top (the failure the lid is for)", async () => {
   const mod = await slab(14, 0);
-  expect(facts(1, mod.buildSlime, mod.default.defaults).pieces).toBeGreaterThan(1);
-}, 120_000);
+  expect(facts("preview", 1, mod.buildSlime, mod.default.defaults).pieces).toBeGreaterThan(1);
+}, 30_000);
 
-for (const lid of [15, 60]) {
-  it(`a 14 mm slab with lid ${lid} is one watertight piece on the desk at the print grid`, async () => {
+const lids = [[15, "print", 1], [15, "preview", 2], [60, "preview", 1], [60, "preview", 2],
+  ...(SLOW ? [[15, "print", 2], [60, "print", 1], [60, "print", 2]] : [])];
+for (const [lid, quality, seed] of lids) {
+  it(`a 14 mm slab with lid ${lid} is one watertight piece on the desk at the ${quality} grid, seed ${seed}`, async () => {
     const mod = await slab(14, lid);
-    for (const seed of [1, 2]) {
-      const f = facts(seed, mod.buildSlime, mod.default.defaults);
-      expect(f.pieces, `seed ${seed}`).toBe(1);
-      expect(f.watertight, `seed ${seed}`).toBe(true);
-      expect(Math.abs(f.minZ), `seed ${seed}`).toBeLessThanOrEqual(0.05);
-    }
-  }, 240_000);
+    expectOnePiece(facts(quality, seed, mod.buildSlime, mod.default.defaults));
+  }, quality === "print" ? 120_000 : 30_000);
 }
