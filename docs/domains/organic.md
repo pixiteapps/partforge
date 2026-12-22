@@ -1502,8 +1502,8 @@ or none; that is expected.
   or fewer, and keep the object under 250 mm across. Do not set `smooth` on the tubes.
 
 **Controls and their safe ranges.** Expose the ones in the code, with these ranges:
-Seed (1 to 999), Gooeyness (3 to 12, default 6; below 3 the blend leaves bubbles of air
-inside), Strand radius (1.5 to 5), End radius (4 to 12), Flatness (0 to 1), Webs and
+Seed (1 to 999), Gooeyness (3 to 12, default 6; at 2 and 2.5 the blend still leaves
+small closed bubbles of air inside some seeds, which a slicer prints as hidden voids), Strand radius (1.5 to 5), End radius (4 to 12), Flatness (0 to 1), Webs and
 Membranes (0 to 1), Branches (0 to 16, default 10), Droop (0 to 0.5, default 0.25),
 Drips (0 to 6), Puddle size (0.5 to 1.6), Contact thickness (2 to 6) and Clearance (0.2 to
 2). Lint warns about a section of more than 12 controls, so the last two are in a section
