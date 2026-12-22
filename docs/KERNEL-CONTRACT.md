@@ -1078,7 +1078,8 @@ the partition blend: with `k > 0`, a union is the `f` that solves
 `Σ max(0, 1 − (vᵢ − f)/c)² = 1` with `c = (2 + √2)/4 · k` (0.854k), and an intersect or
 subtract is its mirror. Where the 0.227 rule's gradient jumped at a tie of two children
 with a third within `k` (a crease, a normal turn of 28° for three planes), this one is C¹;
-`|∇f| ≤ 1`; and it gives the same value in any child order. `n` tied children sink
+its gradient is a convex combination of the active children's, so `|∇f| ≤ maxᵢ |∇vᵢ|`
+(≤ 1 where they are 1-Lipschitz); and it gives the same value in any child order. `n` tied children sink
 `c · (1 − 1/√n)`: `k/4` at two, as before, 0.361k at three (0.354k before), never more
 than `c`. A child `c` or more above the minimum adds exactly 0, so the interval pass prunes
 at `c` and the union's box grows by `c · (1 − 1/√n)`. With two children it is no longer the
