@@ -118,11 +118,14 @@ test("implicit-blend-eats-child: a contact attach k wider than a piece warns", (
 
 // A damped blend of n children moves a surface by up to 0.854k · (1 − 1/√n) (k/4 for two),
 // and with two children it is within 0.011k of the plain blend. So a damped node with two
-// children warns like a plain one,
-// and only one with three or more uses the relaxed k/4 threshold (a heuristic, not a bound).
-const THICK = { kind: "sphere", r: 10, at: [-30, 0, 0] };
+// children warns like a plain one. One with three or more uses the relaxed k/4 threshold (a
+// heuristic, not a bound) for a child only where two other children come within k of it:
+// THICK touches the capsule's far end, so the capsule meets two pieces; FAR does not.
+const THICK = { kind: "sphere", r: 10, at: [31, 0, 0] };
+const FAR = { kind: "sphere", r: 10, at: [-40, 0, 0] };
 const dampedBlend = (kind, k, extra = {}, more = []) => ({ root: { kind, k, damped: true, ...extra, children: [{ kind: "sphere", r: 10 }, { kind: "capsule", a: [11, 0, 0], b: [20, 0, 0], r: 1.5 }, ...more] } });
 const damped3 = (kind, k, extra = {}) => dampedBlend(kind, k, extra, [THICK]);
+const dampedFar = (kind, k, extra = {}) => dampedBlend(kind, k, extra, [FAR]);
 const eats = (spec) => of(lintPart(implicitPart(spec)), "implicit-blend-eats-child");
 
 test("implicit-blend-eats-child: a plain blend wider than a thin child still warns, with no 'damped' in it", () => {
@@ -166,6 +169,31 @@ test("implicit-blend-eats-child: a damped subtract and a damped intersect of thr
     expect(eats(damped3(kind, 12))).toEqual([]);
     expect(eats(damped3(kind, 13))).toHaveLength(1);
   }
+});
+
+test("implicit-blend-eats-child: a thin child meeting only one other piece of a damped three-way blend keeps the plain threshold", () => {
+  // goo's crisp union is damped since 0.230, but a sheet in it meets only the body: a two-way
+  // joint, which warns as it did while that union was plain.
+  for (const kind of ["union", "subtract", "intersect"]) {
+    expect(eats(dampedFar(kind, 2.5))).toEqual([]);
+    const [f, ...rest] = eats(dampedFar(kind, 9));
+    expect(rest).toEqual([]);
+    expect(f.message).not.toContain("damped");
+    expect(f.message).toContain("wider than root.children[1] (3.00 mm thick)");
+  }
+  // The same node with a third piece at the capsule's other end melts in a crowd: relaxed.
+  expect(eats(damped3("union", 9))).toEqual([]);
+});
+
+test("implicit-blend-eats-child: goo's crisp union warns for a sheet thinner than the fillet, and not for one thicker", async () => {
+  const { goo, gooSheet } = await import("../src/framework/domains/organic/goo.js");
+  const body = [{ kind: "sphere", r: 12, at: [0, 0, 20] }, { kind: "sphere", r: 10, at: [15, 0, 20] }];
+  const sheet = (r) => gooSheet([0, 0, 25], [30, 0, 25], [10, 20, 30], { r });
+  const lint = (r) => eats({ preview: 1, root: goo({ melt: body, crisp: [sheet(r), { kind: "sphere", r: 3, at: [-30, 0, 0] }], fillet: 2 }) });
+  expect(lint(1.2)).toEqual([]);             // 2.4 mm thick, the fillet 2: no warning
+  const [f, ...rest] = lint(0.6);            // 1.2 mm thick: swallowed, as before 0.230
+  expect(rest).toEqual([]);
+  expect(f.message).toContain("blends with k = 2.00 mm, wider than");
 });
 
 test("implicit-blend-eats-child: damped: false behaves as a plain blend", () => {
