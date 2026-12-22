@@ -223,9 +223,10 @@ export const ORGANIC_LINT_RULES = [
       const { nodes } = compiled.ir, out = [];
       for (const n of nodes) {
         if (!["union", "intersect", "subtract"].includes(n.kind) || !(n.k > 0) || !n.path) continue;
-        // A damped blend of n children moves a surface by up to sqrt(n − 1) · k/4, and with two
-        // children it is the plain blend. The relaxed k/4 threshold is a heuristic for three or
-        // more pieces melting together, where a thin strand is meant to merge. It is not a bound.
+        // A damped blend of n children moves a surface by up to 0.854k · (1 − 1/√n) (k/4 for
+        // two), and with two children it is within 0.011k of the plain blend, so two warn alike.
+        // The relaxed k/4 threshold is a heuristic for three or more pieces melting together,
+        // where a thin strand is meant to merge. It is not a bound.
         const damped = n.damped === true && n.children.length >= 3;
         for (const c of n.children) if (nodes[c].thin < (damped ? n.k / 4 : n.k)) {
           out.push(warn("implicit-blend-eats-child",

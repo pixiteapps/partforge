@@ -116,8 +116,9 @@ test("implicit-blend-eats-child: a contact attach k wider than a piece warns", (
   expect(of(lintPart(implicitPart(spec(1))), "implicit-blend-eats-child")).toEqual([]);
 });
 
-// A damped blend of n children moves a surface by up to sqrt(n − 1) · k/4, and with two
-// children it is the plain blend. So a damped node with two children warns like a plain one,
+// A damped blend of n children moves a surface by up to 0.854k · (1 − 1/√n) (k/4 for two),
+// and with two children it is within 0.011k of the plain blend. So a damped node with two
+// children warns like a plain one,
 // and only one with three or more uses the relaxed k/4 threshold (a heuristic, not a bound).
 const THICK = { kind: "sphere", r: 10, at: [-30, 0, 0] };
 const dampedBlend = (kind, k, extra = {}, more = []) => ({ root: { kind, k, damped: true, ...extra, children: [{ kind: "sphere", r: 10 }, { kind: "capsule", a: [11, 0, 0], b: [20, 0, 0], r: 1.5 }, ...more] } });

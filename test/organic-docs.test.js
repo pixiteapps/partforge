@@ -324,7 +324,8 @@ test("the Goo section names every helper, the reference part, and the code's rul
   // The blend bounds the guide states.
   const blends = section("Blends and contact", "###").replace(/\s+/g, " ");
   expect(blends).toContain("`(n − 1) · k/4`");
-  expect(blends).toContain("`sqrt(n − 1) · k/4`");
+  expect(blends).toContain("`c = (2 + √2)/4 · k`");
+  expect(blends).toContain("`c · (1 − 1/√n)`");
   // The examples run inside the Goo section (each its own fenced block).
   expect(fences("js", text).length).toBeGreaterThanOrEqual(8);
   // The worked example's cut and its mesh-boolean twin leave the same flat base.
