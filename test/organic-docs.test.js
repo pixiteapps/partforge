@@ -621,3 +621,20 @@ test("the guide joins a cage and a tree with a blend, not only a sharp seam", ()
   // The cage-on-a-post example is in that section, and it blends a k.subdiv body.
   expect(fences("js", when).join("")).toMatch(/k\.subdiv\([\s\S]*kind: "union", k: 4/);
 });
+
+test("types/organic.d.ts says the goo helpers damp every blend, as they do", () => {
+  const dts = readFileSync(fileURLToPath(new URL("../types/organic.d.ts", import.meta.url)), "utf8");
+  // The doc comment just above a helper's declaration, unwrapped.
+  const comment = (name) => {
+    const end = dts.indexOf(`export declare function ${name}(`);
+    expect(end, name).toBeGreaterThan(-1);
+    return dts.slice(dts.lastIndexOf("/**", end), end).replace(/\n \* ?/g, " ");
+  };
+  expect(comment("gooSection")).toContain("in one damped union");
+  expect(comment("goo")).toContain("in a second damped union of width `fillet`");
+  expect(dts.replace(/\n \* ?/g, " ")).not.toMatch(/not damped|plain blended/);
+  const tube = { kind: "tube", points: [[0, 0, 0], [0, 0, 10], [0, 0, 20]], r: [3, 3, 3] }, ball = { kind: "sphere", r: 2 };
+  expect(organic.gooSection(tube, { shape: "ribbon" }).damped).toBe(true);
+  const g = organic.goo({ melt: [ball], crisp: [ball] });
+  expect([g.damped, g.children[0].damped]).toEqual([true, true]);
+});
