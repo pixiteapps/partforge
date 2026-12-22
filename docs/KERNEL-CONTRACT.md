@@ -1086,7 +1086,9 @@ plain blend: they differ by up to 0.011k. The opcodes and their operands are unc
 what `UNION_D` and `INTER_D` compute changes, in JS and in the native core alike. Every
 damped spec changes shape (the slime stand's surface moves 0.02 mm on average), and every
 spec without `damped` keeps its program bytes, its cache key and its shape. The goo
-helpers (`partforge/organic`) now write `damped: true` on every blend they make. No
+helpers (`partforge/organic`) now write `damped: true` on every blend they make. A host
+that caches meshes by spec and contract version serves pre-0.230 shapes for damped specs
+until it rebuilds; key such caches on the partforge version. No
 contract bump, though the versioning rules call a changed meaning breaking: the field is
 three releases old, no published part uses it, and the goo helpers were its only writer
 (the owner's decision, 2026-12-21).

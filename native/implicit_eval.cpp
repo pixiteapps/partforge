@@ -38,8 +38,9 @@
 // flat vectors of BATCH-lane blocks; a validated program is decoded once into
 // Insts (integer registers and sub-codes); each op dispatches its primitive or
 // fn once and loops over the lanes inside; UNION/INTER run operand-major with
-// per-lane running extremes (blend_lanes), the damped ones lane-major (damped_lanes); the ellipsoid's lane-invariant
-// min(P0, P1, P2) is computed once per op; and CONTACT's pair -> attachment
+// per-lane running extremes (blend_lanes), the damped ones lane-major
+// (damped_lanes); the ellipsoid's lane-invariant min(P0, P1, P2) is computed
+// once per op; and CONTACT's pair -> attachment
 // lookup (lane-invariant: it reads only the program) is tabled once per op.
 #include "implicit_eval.h"
 

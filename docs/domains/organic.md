@@ -201,7 +201,7 @@ An unknown field is an error. "axis" fields take `"x"`, `"y"`, `"z"` or a non-ze
 | `torus` | `R`, `r` | `axis` | A ring of radius `R` about `axis` (default `"z"`), tube radius `r`. |
 | `tube` | `points`, `r` | `smooth` | Capsules through at least two `[x, y, z]` points. `r` is one radius, or one radius per point. `smooth: true` curves the path through the points. See "Smooth tubes and flat capsules". |
 | `halfspace` | `normal` | `offset` | Everything on the far side of the plane `normal · p = offset` from `normal` (default `offset` 0). With `normal: "z", offset: 1`, everything below z = 1. Unbounded: use it only inside an `intersect` or `subtract`. |
-| `union` | `children` | `k`, `damped` | All children. `k` is the blend width in mm (default 0, a sharp union). `damped: true` (with `k` > 0) uses the smooth many-way blend: many overlapping children melt without swelling (they move the surface by at most `0.854 · k`, `k/4` for two) and no crease forms where three meet. |
+| `union` | `children` | `k`, `damped` | All children. `k` is the blend width in mm (default 0, a sharp union). `damped: true` (with `k` > 0) uses the smooth many-way blend: many overlapping children melt without swelling (`n` of them move the surface by at most `c · (1 − 1/√n)`, `c = (2 + √2)/4 · k`: `k/4` for two, never more than `c`) and no crease forms where three meet. |
 | `intersect` | `children` | `k`, `damped` | Where all children overlap, blended by `k`. `damped` as on `union`. |
 | `subtract` | `children` | `k`, `damped` | The first child minus the rest, blended by `k`. `damped` as on `union`. |
 | `contact` | `children` | `gap`, `bulge`, `attach` | Children that press together instead of blending. Must be the root. See "Blends and contact". |
