@@ -171,6 +171,7 @@ describe("gooSheet, gooDrip, goo: structure", () => {
     const n = gooSheet([0, 0, 0], [60, 0, 0], [30, 50, 0], { hole: 0.8 });
     expect(n.kind).toBe("subtract");
     expect(n.k).toBe(1.5);
+    expect(n.damped).toBe(true);
     expect(n.children[0].kind).toBe("triangle");
     const cap = n.children[1];
     expect(cap.kind).toBe("capsule");
@@ -225,12 +226,11 @@ describe("gooSheet, gooDrip, goo: structure", () => {
     expect(cap.b).toEqual([1, 2, 22]);
     expect(ball.at).toEqual([1, 2, 22]);
   });
-  it("goo: melt is damped, crisp is not in the melt", () => {
+  it("goo: melt is damped, crisp is not in the melt, and the crisp union is damped too", () => {
     const m = [{ kind: "sphere", r: 5 }, { kind: "sphere", r: 5, at: [6, 0, 0] }];
     const c = [{ kind: "triangle", a: [0, 0, 0], b: [10, 0, 0], c: [0, 10, 0], r: 1 }];
     const g = goo({ melt: m, crisp: c });
-    expect(g).toEqual({ kind: "union", k: 2, children: [{ kind: "union", k: 6, damped: true, children: m }, ...c] });
-    expect(g.damped).toBeUndefined();
+    expect(g).toEqual({ kind: "union", k: 2, damped: true, children: [{ kind: "union", k: 6, damped: true, children: m }, ...c] });
     expect(g.children[0].children).not.toBe(m);   // a copy, so a later push into `m` does not reach the spec
     expect(goo({ melt: m, k: 4 })).toEqual({ kind: "union", k: 4, damped: true, children: m });
     expect(goo({ melt: m, crisp: c, fillet: 0.5 }).k).toBe(0.5);
@@ -244,12 +244,12 @@ describe("gooSheet, gooDrip, goo: structure", () => {
   it("keeps key order stable, so a spec's hash is stable", () => {
     expect(Object.keys(gooStrand([0, 0, 0], [10, 0, 0]))).toEqual(["kind", "points", "r"]);
     expect(Object.keys(gooSheet([0, 0, 0], [10, 0, 0], [0, 10, 0]))).toEqual(["kind", "a", "b", "c", "r"]);
-    expect(Object.keys(gooSheet([0, 0, 0], [60, 0, 0], [30, 50, 0], { hole: 0.5 }))).toEqual(["kind", "k", "children"]);
+    expect(Object.keys(gooSheet([0, 0, 0], [60, 0, 0], [30, 50, 0], { hole: 0.5 }))).toEqual(["kind", "k", "damped", "children"]);
     const [cap, ball] = gooDrip([0, 0, 40]);
     expect(Object.keys(cap)).toEqual(["kind", "a", "b", "r"]);
     expect(Object.keys(ball)).toEqual(["kind", "r", "at"]);
     const g = goo({ melt: [{ kind: "sphere", r: 1 }], crisp: [{ kind: "sphere", r: 1 }] });
-    expect(Object.keys(g)).toEqual(["kind", "k", "children"]);
+    expect(Object.keys(g)).toEqual(["kind", "k", "damped", "children"]);
     expect(Object.keys(g.children[0])).toEqual(["kind", "k", "damped", "children"]);
     expect(JSON.stringify(gooStrand([1, 2, 3], [9, 8, 7]))).toBe(JSON.stringify(gooStrand([1, 2, 3], [9, 8, 7])));
   });
@@ -414,13 +414,13 @@ describe("gooSection", () => {
     expect(gooSection(strand, { shape: "ribbon", flat: 0, turn: 1, twist: 1 })).toBe(strand);
   });
 
-  it("a plain union of one tube per lobe, on the tube's points, with the scaled radii and k", () => {
+  it("a damped union of one tube per lobe, on the tube's points, with the scaled radii and k", () => {
     const rmin = Math.min(...strand.r);
     for (const [shape, { k, lobes }] of Object.entries(TABLE)) {
       for (const flat of [1, 0.5]) {
         const out = gooSection(strand, { shape, flat });
         expect(out.kind).toBe("union");
-        expect(out.damped).toBeUndefined();
+        expect(out.damped).toBe(true);
         expect(out.children.length, shape).toBe(lobes.length);
         expect(out.k).toBe(Math.round(k * flat * (rmin / 3) * 100) / 100);
         out.children.forEach((c, j) => {

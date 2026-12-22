@@ -13,10 +13,11 @@
 //     component), so a value that is not 1 or 2 is the taper, not 0 or 1 is z
 //     — kept as double comparisons;
 //   - texels are float32, read and promoted to double, all arithmetic double;
-//   - UNION/INTER (and the damped UNION_D/INTER_D) visit a lane's operands in
-//     program order, so arg-min/arg-max ties go to the first operand, as in
-//     unionN/intersectN (unionD/intersectD), and the smooth sum accumulates from
-//     +0 in that order;
+//   - UNION/INTER visit a lane's operands in program order, so arg-min/arg-max
+//     ties go to the first operand, as in unionN/intersectN, and the smooth sum
+//     accumulates from +0 in that order; the damped UNION_D/INTER_D take the
+//     extreme by jsmin/jsmax and sum over the gaps SORTED ascending, as
+//     unionD/intersectD (damped_lanes);
 //   - CONTACT runs contactValue per lane in its order: the attachment weights,
 //     then each slot's c_i over the other slots in slot order (the pair's
 //     weight is its FIRST attachment's, either order), then the attachments'
@@ -37,8 +38,9 @@
 // flat vectors of BATCH-lane blocks; a validated program is decoded once into
 // Insts (integer registers and sub-codes); each op dispatches its primitive or
 // fn once and loops over the lanes inside; UNION/INTER run operand-major with
-// per-lane running extremes (blend_lanes); the ellipsoid's lane-invariant
-// min(P0, P1, P2) is computed once per op; and CONTACT's pair -> attachment
+// per-lane running extremes (blend_lanes), the damped ones lane-major
+// (damped_lanes); the ellipsoid's lane-invariant min(P0, P1, P2) is computed
+// once per op; and CONTACT's pair -> attachment
 // lookup (lane-invariant: it reads only the program) is tabled once per op.
 #include "implicit_eval.h"
 
@@ -620,9 +622,8 @@ void prim_lanes(const double* P, const double* X, const double* Y, const double*
 // unionN / intersectN over n lanes, operand-major: each pass runs one operand
 // across every lane, and a lane's own operations are the same, in the same
 // operand order, as primitives.js's unionN / intersectN (first-wins ties, the sum
-// from +0). DAMP is unionD / intersectD (UNION_D / INTER_D): the same walk, summing
-// h2 * h2 (h2 = h * h) and finishing with m -/+ sqrt(q) * k * 0.25.
-template <bool UNI, bool DAMP>
+// from +0).
+template <bool UNI>
 void blend_lanes(Session& s, const double* const* src, int cnt, double k, int n, double* d) {
   double* m = s.um.data();
   double* sum = s.us.data();
@@ -642,17 +643,52 @@ void blend_lanes(Session& s, const double* const* src, int cnt, double k, int n,
     for (int i = 0; i < n; i++) {
       if (j == am[i]) continue;
       const double g = UNI ? k - (v[i] - m[i]) : k - (m[i] - v[i]);
-      if (g > 0) {
-        const double h = g / k;
-        if (DAMP) { const double h2 = h * h; sum[i] += h2 * h2; }
-        else sum[i] += h * h;
-      }
+      if (g > 0) { const double h = g / k; sum[i] += h * h; }
     }
   }
-  if (DAMP) {
-    for (int i = 0; i < n; i++) d[i] = UNI ? m[i] - std::sqrt(sum[i]) * k * 0.25 : m[i] + std::sqrt(sum[i]) * k * 0.25;
-  } else {
-    for (int i = 0; i < n; i++) d[i] = UNI ? m[i] - sum[i] * k * 0.25 : m[i] + sum[i] * k * 0.25;
+  for (int i = 0; i < n; i++) d[i] = UNI ? m[i] - sum[i] * k * 0.25 : m[i] + sum[i] * k * 0.25;
+}
+
+// primitives.js's DAMPED_WIDTH: the double nearest (2 + sqrt 2)/4.
+constexpr double DAMPED_WIDTH = 0.8535533905932737;
+
+// unionD / intersectD (UNION_D / INTER_D), the partition blend: per lane, the
+// extreme by jsmin / jsmax over the operands in order (Math.min / Math.max), then
+// primitives.js's dampedSink — the gaps under c gathered in operand order and
+// insertion-sorted ascending (`>` shifts, as the JS), the prefix solve with the
+// same operations in the same order (A += g; B += g * g; disc = A * A - q * (B - cc),
+// clamped at 0; y = (A + sqrt(disc)) / q), and only a positive sink applied. The
+// sorted gaps depend only on the multiset of operands, so any operand order gives
+// the same bits, as in the JS.
+template <bool UNI>
+void damped_lanes(Session& s, const double* const* src, int cnt, double k, int n, double* d) {
+  if (s.dbuf.size() < (size_t)cnt) s.dbuf.resize(cnt);
+  double* buf = s.dbuf.data();
+  const double c = k * DAMPED_WIDTH, cc = c * c;
+  for (int i = 0; i < n; i++) {
+    double m = src[0][i];
+    for (int j = 1; j < cnt; j++) m = UNI ? jsmin(m, src[j][i]) : jsmax(m, src[j][i]);
+    if (!(k > 0) || !(m > -INFINITY && m < INFINITY)) { d[i] = m; continue; }
+    int p = 0;
+    for (int j = 0; j < cnt; j++) {
+      const double g = UNI ? src[j][i] - m : m - src[j][i];
+      if (!(g < c)) continue;
+      int q = p++;
+      while (q > 0 && buf[q - 1] > g) { buf[q] = buf[q - 1]; q--; }
+      buf[q] = g;
+    }
+    double A = 0, B = 0, y = c;
+    for (int j = 1; j < p; j++) {
+      const double g = buf[j];
+      if (!(g < y)) break;
+      A += g; B += g * g;
+      const double q = (double)(j + 1);
+      double disc = A * A - q * (B - cc);
+      if (disc < 0) disc = 0;
+      y = (A + std::sqrt(disc)) / q;
+    }
+    const double sk = c - y;
+    d[i] = sk > 0 ? (UNI ? m - sk : m + sk) : m;
   }
 }
 
@@ -728,10 +764,10 @@ void run(Session& s, const Program& p, const double* X, const double* Y, const d
         if ((int)s.gsrc.size() < I.cnt) s.gsrc.resize(I.cnt);
         const double** src = s.gsrc.data();
         for (int j = 0; j < I.cnt; j++) src[j] = vr((int32_t)c[I.at + 2 + j]);
-        if (I.op == UNION) blend_lanes<true, false>(s, src, I.cnt, k, n, vr(I.d));
-        else if (I.op == INTER) blend_lanes<false, false>(s, src, I.cnt, k, n, vr(I.d));
-        else if (I.op == UNION_D) blend_lanes<true, true>(s, src, I.cnt, k, n, vr(I.d));
-        else blend_lanes<false, true>(s, src, I.cnt, k, n, vr(I.d));
+        if (I.op == UNION) blend_lanes<true>(s, src, I.cnt, k, n, vr(I.d));
+        else if (I.op == INTER) blend_lanes<false>(s, src, I.cnt, k, n, vr(I.d));
+        else if (I.op == UNION_D) damped_lanes<true>(s, src, I.cnt, k, n, vr(I.d));
+        else damped_lanes<false>(s, src, I.cnt, k, n, vr(I.d));
         break;
       }
       case CONTACT: {

@@ -132,7 +132,7 @@ function curvePoints(a, b, c, steps) {
 
 /**
  * A `triangle` sheet `a b c` of half thickness `r`. With `0 < hole ≤ 1`, an oval hole
- * through it: a `subtract` (`k: 1.5`) of a capsule on the incentre, in the plane, along
+ * through it: a damped `subtract` (`k: 1.5`) of a capsule on the incentre, in the plane, along
  * incentre → `c`, of radius `hole · 0.55 · inradius` and half-length 0.7 of that radius.
  * It reaches at most 0.935 · hole · inradius from the incentre, which is one inradius
  * from every edge, so the hole never breaks an edge, for any triangle. A hole whose radius,
@@ -164,7 +164,7 @@ export function gooSheet(a, b, c, { r = 1.2, hole = 0 } = {}) {
   const toC = sub(c, g), dist = len(toC), half = 0.7 * hr;
   const dir = toC.map((v) => v / dist);
   return {
-    kind: "subtract", k: 1.5,
+    kind: "subtract", k: 1.5, damped: true,
     children: [sheet, {
       kind: "capsule",
       a: pt(g.map((v, d) => v - dir[d] * half)),
@@ -197,8 +197,9 @@ export function gooDrip(at, { length = 20, r = 3.4, tip = 1.5, bulb = 3 } = {}) 
 
 /**
  * The composition: the `melt` nodes in one damped union of width `k`, and the `crisp`
- * nodes (sheets, balls) joined to it with the narrow width `fillet`, not damped. With no
- * `crisp`, the damped union alone.
+ * nodes (sheets, balls) joined to it in a second damped union of the narrow width `fillet`.
+ * With no `crisp`, the damped union alone. Every blend the goo helpers write is damped
+ * (the partition blend, smooth where three pieces meet; docs/domains/organic.md).
  */
 export function goo({ melt, crisp = [], k = 6, fillet = 2 } = {}) {
   const H = "goo";
@@ -207,7 +208,7 @@ export function goo({ melt, crisp = [], k = 6, fillet = 2 } = {}) {
   if (!Array.isArray(crisp) || !crisp.every(isNode)) fail(H, "crisp must be an array of nodes");
   nonneg(H, "k", k); nonneg(H, "fillet", fillet);
   const inner = { kind: "union", k, damped: true, children: [...melt] };
-  return crisp.length ? { kind: "union", k: fillet, children: [inner, ...crisp] } : inner;
+  return crisp.length ? { kind: "union", k: fillet, damped: true, children: [inner, ...crisp] } : inner;
 }
 
 /**
@@ -300,9 +301,9 @@ const perpendicular = (across, tan) => {
  * thinner anywhere, `flat` is lowered for this tube until
  * none is, down to 0 (the round tube) when the tube itself is thinner than `minR`. It
  * holds on the emitted radii: one that rounds below `minR` is raised to the next 0.01 mm
- * step at or above it. The
- * union's blend width is the shape's width for a tube whose smallest radius is 3 mm,
- * × the tube's smallest radius / 3, × `flat`, so it never swallows a lobe. The tube must
+ * step at or above it. The lobes join in a damped union, whose blend width is the shape's
+ * width for a tube whose smallest radius is 3 mm, × the tube's smallest radius / 3,
+ * × `flat`, so it never swallows a lobe. The tube must
  * carry only `kind`, `points`, `r` and optionally `smooth` (carried onto every lobe), in
  * part coordinates: one with `at`, `frame` or `label` is refused, since the lobes could
  * not keep them.
@@ -367,7 +368,7 @@ export function gooSection(tube, { shape = "oval", flat = 1, turn = 0, twist = 0
     });
   }
   const k = Math.round(S.k * f * (rmin / SECTION_K_RADIUS) * 100) / 100;
-  return { kind: "union", k, children: lobes };
+  return { kind: "union", k, damped: true, children: lobes };
 }
 
 // --- layouts: whole goo bodies laid out from a few points -----------------------

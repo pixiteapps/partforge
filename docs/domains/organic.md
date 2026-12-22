@@ -201,7 +201,7 @@ An unknown field is an error. "axis" fields take `"x"`, `"y"`, `"z"` or a non-ze
 | `torus` | `R`, `r` | `axis` | A ring of radius `R` about `axis` (default `"z"`), tube radius `r`. |
 | `tube` | `points`, `r` | `smooth` | Capsules through at least two `[x, y, z]` points. `r` is one radius, or one radius per point. `smooth: true` curves the path through the points. See "Smooth tubes and flat capsules". |
 | `halfspace` | `normal` | `offset` | Everything on the far side of the plane `normal · p = offset` from `normal` (default `offset` 0). With `normal: "z", offset: 1`, everything below z = 1. Unbounded: use it only inside an `intersect` or `subtract`. |
-| `union` | `children` | `k`, `damped` | All children. `k` is the blend width in mm (default 0, a sharp union). `damped: true` (with `k` > 0) blends many overlapping children without swelling: they move the surface by at most `sqrt(n − 1) · k/4`, not `(n − 1) · k/4`. |
+| `union` | `children` | `k`, `damped` | All children. `k` is the blend width in mm (default 0, a sharp union). `damped: true` (with `k` > 0) uses the smooth many-way blend: many overlapping children melt without swelling (`n` of them move the surface by at most `c · (1 − 1/√n)`, `c = (2 + √2)/4 · k`: `k/4` for two, never more than `c`) and no crease forms where three meet. |
 | `intersect` | `children` | `k`, `damped` | Where all children overlap, blended by `k`. `damped` as on `union`. |
 | `subtract` | `children` | `k`, `damped` | The first child minus the rest, blended by `k`. `damped` as on `union`. |
 | `contact` | `children` | `gap`, `bulge`, `attach` | Children that press together instead of blending. Must be the root. See "Blends and contact". |
@@ -270,13 +270,30 @@ blob.
 
 The `k/4` bound holds for two children only. Where `n` children overlap at one point, a
 plain blend can move the surface by `(n − 1) · k/4`: a wide blend over many pieces swells,
-and its grid grows with it. Set **`damped: true`** on the node to bound the move by
-`sqrt(n − 1) · k/4` instead. With two children the two rules give the same surface.
+and its grid grows with it. A plain blend also leaves a crease where two children tie and a
+third is within `k`: the surface is continuous there, but its normal jumps.
+
+Set **`damped: true`** on the node for the smooth many-way blend (the partition blend,
+since 0.230). The union is the value `f` that solves `Σ max(0, 1 − (vᵢ − f)/c)² = 1`, with
+`c = (2 + √2)/4 · k` (0.854k); an intersect or subtract is its mirror. It has these
+properties:
+
+- No crease: its normal turns smoothly where two or three children tie.
+- `n` tied children move the surface by `c · (1 − 1/√n)`: `k/4` for two, 0.361k for three,
+  0.472k for five, and never more than `c`.
+- A child `c` or more beyond the nearest one has no effect, so a damped blend reaches a
+  little less far than a plain one (0.854k, not `k`).
+- With two children it is close to the plain blend, not the same: the surfaces differ by
+  up to 0.011k (0.07 mm at `k` 6).
+- Before 0.230, `damped` was a different rule (`m − k/4 · sqrt(Σ hᵢ⁴)`, which moved `n`
+  children by `sqrt(n − 1) · k/4` and creased like the plain blend). A damped spec built
+  before 0.230 changes shape slightly when rebuilt.
 
 - Use a plain blend for a joint between two pieces, or a few that do not overlap at one
   point.
 - Use `damped` where many pieces melt together: strands, drips and lobes in one goo body,
-  a cluster of spheres.
+  a cluster of spheres; and wherever three or more pieces meet in one blend and the joint
+  must shade smoothly.
 
 ```js
 validateImplicit({ root: { kind: "union", k: 6, damped: true, children: [{ kind: "sphere", r: 5 }, { kind: "sphere", r: 5, at: [8, 0, 0] }] } });   // undefined
@@ -692,7 +709,7 @@ cage, so the build finds a cage that passes through itself (see "Validity").
 | `implicit-spec-invalid` | error | The engine's compiler rejects the spec: a bad node or field, a frame cycle, a formula error, a contact below the root, an attach naming a missing label, an undeclared image. The message is the build's own error. Image names are checked only against a static `images` object. |
 | `implicit-needs-manifold` | error | `k.implicit` or `k.subdiv` (the message names which) in a part that builds on OCCT: `meta.backend: "occt"`, a `shell` that routes the part there, or a `fillet`/`chamfer` with a function selector in any sub-part (whatever the pin). |
 | `implicit-thin-feature` | warning | The thinnest feature is under 2 cells of the preview grid (the spec's `preview`, or the automatic choice) or the print grid. |
-| `implicit-blend-eats-child` | warning | A blend's `k`, or a contact `attach` entry's `k`, is wider than a child it joins: the child melts into a blob. Lint has no geometry for a `solid` leaf, so the rule does not check a solid leaf. It still checks the other children of that blend. A `damped` blend with two children warns like a plain one. A `damped` blend with three or more children warns only when a child is thinner than `k / 4`: a heuristic for many pieces melting together, not a bound (the true bound is `sqrt(n − 1) · k / 4`). |
+| `implicit-blend-eats-child` | warning | A blend's `k`, or a contact `attach` entry's `k`, is wider than a child it joins: the child melts into a blob. Lint has no geometry for a `solid` leaf, so the rule does not check a solid leaf. It still checks the other children of that blend. A `damped` blend with two children warns like a plain one. A `damped` blend with three or more children warns only when a child is thinner than `k / 4`, and only for a child that two other children come within `k` of (by bounding box): a heuristic for many pieces melting together, not a bound (the true bound is `c · (1 − 1/√n)`, `c = 0.854 · k`). A thin child that meets only one other piece is a two-way joint and warns at `k`. |
 | `implicit-lipschitz-low` | warning | An `expr` formula, sampled on 512 points of its `box`, changes faster per mm than its `lipschitz`. A spot check, not a proof. Formulas that read a texture are skipped. |
 | `implicit-csg-in-disguise` | note | Only boxes, cylinders, halfspaces and `solid` leaves under sharp booleans: plain CAD that the standard ops build exactly. A blend (`k > 0`) or an `offset` clears it. |
 
@@ -953,12 +970,12 @@ copy and adapt.
 | --- | --- |
 | `gooRandom(seed)` | A seeded generator of numbers in [0, 1) (xorshift32). |
 | `gooStrand(a, b, { ends, waist, sag, steps, neck })` | One `tube` from `a` to `b` that is wide at its ends and necks between them. |
-| `gooSheet(a, b, c, { r, hole })` | A `triangle` sheet, or a `subtract` of a `triangle` and a capsule when `hole` is set. |
+| `gooSheet(a, b, c, { r, hole })` | A `triangle` sheet, or a damped `subtract` of a `triangle` and a capsule when `hole` is set. |
 | `gooDrip(at, { length, r, tip, bulb })` | Two nodes: a tapered `capsule` that hangs from `at`, and a `sphere` bulb at its foot. |
 | `gooPuddle(points, { spread, height, seed })` | An array of nodes: flat lobes on the ground, fingers and runners. |
 | `gooWeb(top, bottom, { seed, density, membranes, ends, waist, sag, sheet, neck, curl, branches, droop })` | `{ strands, sheets, junctions, branches }`: strands from the `top` anchors to the ground that fork and join, sheets in some forks, and thin branches, some sagging, between neighbouring strands. |
-| `gooSection(tube, { shape, flat, turn, twist, across, minR, endFlat })` | A `union` of two or three thinner tubes side by side: the strand redrawn with a section that is not round. |
-| `goo({ melt, crisp, k, fillet })` | The composition: `melt` in one `damped` union of width `k` (default 6), `crisp` joined to it with width `fillet` (default 2). |
+| `gooSection(tube, { shape, flat, turn, twist, across, minR, endFlat })` | A damped `union` of two or three thinner tubes side by side: the strand redrawn with a section that is not round. |
+| `goo({ melt, crisp, k, fillet })` | The composition: `melt` in one `damped` union of width `k` (default 6), `crisp` joined to it in a `damped` union of width `fillet` (default 2). |
 | `onSurface(distance, point, offset)` | `{ point, normal }`: `point` moved onto a surface, `offset` mm outside it, and the unit normal there. |
 
 ### Strands: `gooStrand`
@@ -1002,7 +1019,7 @@ validateImplicit({ root: myStrand });   // undefined
 ### Sheets, drips and puddles
 
 **`gooSheet(a, b, c, { r, hole })`** is a `triangle` of half thickness `r` (default 1.2).
-With `0 < hole ≤ 1` it cuts an oval hole: a `subtract` with `k: 1.5` of a capsule that lies
+With `0 < hole ≤ 1` it cuts an oval hole: a damped `subtract` with `k: 1.5` of a capsule that lies
 in the sheet's plane on the incentre, along the line from the incentre toward `c`. The
 capsule's radius is `hole · 0.55 · inradius` and its half length is 0.7 of that radius, so
 the hole stays inside the sheet for any triangle. A hole whose radius, rounded to 0.01 mm
@@ -1010,7 +1027,7 @@ as it is emitted, is no wider than `r` (rounded the same way) is an error.
 
 ```js
 gooSheet([0, 0, 0], [30, 0, 0], [0, 0, 30], { r: 1.2, hole: 0.8 });
-// { kind: "subtract", k: 1.5, children: [{ kind: "triangle", a: [0, 0, 0], b: [30, 0, 0], c: [0, 0, 30], r: 1.2 },
+// { kind: "subtract", k: 1.5, damped: true, children: [{ kind: "triangle", a: [0, 0, 0], b: [30, 0, 0], c: [0, 0, 30], r: 1.2 },
 //   { kind: "capsule", a: [9.822, 0, 6.286], b: [7.751, 0, 11.287], r: 3.87 }] }
 ```
 
@@ -1173,7 +1190,7 @@ Stretched slime is rarely round across. `gooSection(tube)` takes a `tube` (from
 `gooStrand` or `gooWeb`, in part coordinates: one with `at`, `frame` or `label` is
 refused, since the lobes could not keep them; a `smooth` flag is carried onto every
 lobe) and redraws it as two or three thinner tubes side by side, on the
-same centre line and the same radius law, joined in one plain blended `union`:
+same centre line and the same radius law, joined in one damped `union`:
 
 - `shape` picks the section: `"oval"` (two lobes, the default), `"ribbon"` (three in a
   row), `"ridged"` (two unequal lobes, offset) or `"lobed"` (three, staggered). Each
@@ -1221,7 +1238,9 @@ of the round tube.
 
 `goo({ melt, crisp, k, fillet })` is the composition. The `melt` nodes go in one `damped`
 union of width `k`, so strands, drips and lobes melt into one body without swelling. The
-`crisp` nodes join that union with the narrow width `fillet`, not damped.
+`crisp` nodes join that union in a second `damped` union of the narrow width `fillet`.
+Every blend the goo helpers write is damped (the sheet's hole and the section's lobes too),
+so no crease forms where three pieces meet.
 
 ```js
 goo({ melt: [{ kind: "sphere", r: 9, at: [0, 0, 46] }] });   // { kind: "union", k: 6, damped: true, children: [{ kind: "sphere", r: 9, at: [0, 0, 46] }] }
@@ -1483,8 +1502,8 @@ or none; that is expected.
   or fewer, and keep the object under 250 mm across. Do not set `smooth` on the tubes.
 
 **Controls and their safe ranges.** Expose the ones in the code, with these ranges:
-Seed (1 to 999), Gooeyness (3 to 12, default 6; below 3 the blend leaves bubbles of air
-inside), Strand radius (1.5 to 5), End radius (4 to 12), Flatness (0 to 1), Webs and
+Seed (1 to 999), Gooeyness (3 to 12, default 6; at 2 and 2.5 the blend still leaves
+small closed bubbles of air inside some seeds, which a slicer prints as hidden voids), Strand radius (1.5 to 5), End radius (4 to 12), Flatness (0 to 1), Webs and
 Membranes (0 to 1), Branches (0 to 16, default 10), Droop (0 to 0.5, default 0.25),
 Drips (0 to 6), Puddle size (0.5 to 1.6), Contact thickness (2 to 6) and Clearance (0.2 to
 2). Lint warns about a section of more than 12 controls, so the last two are in a section

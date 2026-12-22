@@ -324,7 +324,8 @@ test("the Goo section names every helper, the reference part, and the code's rul
   // The blend bounds the guide states.
   const blends = section("Blends and contact", "###").replace(/\s+/g, " ");
   expect(blends).toContain("`(n − 1) · k/4`");
-  expect(blends).toContain("`sqrt(n − 1) · k/4`");
+  expect(blends).toContain("`c = (2 + √2)/4 · k`");
+  expect(blends).toContain("`c · (1 − 1/√n)`");
   // The examples run inside the Goo section (each its own fenced block).
   expect(fences("js", text).length).toBeGreaterThanOrEqual(8);
   // The worked example's cut and its mesh-boolean twin leave the same flat base.
@@ -619,4 +620,21 @@ test("the guide joins a cage and a tree with a blend, not only a sharp seam", ()
   expect(when.replace(/\s+/g, " ")).toContain("put both in one tree as `solid` leaves under a `union` with `k`");
   // The cage-on-a-post example is in that section, and it blends a k.subdiv body.
   expect(fences("js", when).join("")).toMatch(/k\.subdiv\([\s\S]*kind: "union", k: 4/);
+});
+
+test("types/organic.d.ts says the goo helpers damp every blend, as they do", () => {
+  const dts = readFileSync(fileURLToPath(new URL("../types/organic.d.ts", import.meta.url)), "utf8");
+  // The doc comment just above a helper's declaration, unwrapped.
+  const comment = (name) => {
+    const end = dts.indexOf(`export declare function ${name}(`);
+    expect(end, name).toBeGreaterThan(-1);
+    return dts.slice(dts.lastIndexOf("/**", end), end).replace(/\n \* ?/g, " ");
+  };
+  expect(comment("gooSection")).toContain("in one damped union");
+  expect(comment("goo")).toContain("in a second damped union of width `fillet`");
+  expect(dts.replace(/\n \* ?/g, " ")).not.toMatch(/not damped|plain blended/);
+  const tube = { kind: "tube", points: [[0, 0, 0], [0, 0, 10], [0, 0, 20]], r: [3, 3, 3] }, ball = { kind: "sphere", r: 2 };
+  expect(organic.gooSection(tube, { shape: "ribbon" }).damped).toBe(true);
+  const g = organic.goo({ melt: [ball], crisp: [ball] });
+  expect([g.damped, g.children[0].damped]).toEqual([true, true]);
 });

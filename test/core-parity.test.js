@@ -92,7 +92,10 @@ const IMPLICIT = {
   "implicit solid join": solidPart((k) => solidJoin(k, { preview: 0.6 })),
   "implicit solid join, print tier": solidPart((k) => solidJoin(k, { resolution: 0.6 }), "print"),
   "implicit solid shrink": solidPart((k) => solidShrink(k, { preview: 0.6 })),
-  // The damped blend's UNION_D and INTER_D: a 12-child union and a 5-child subtract.
+  // The damped blend's UNION_D and INTER_D: 2-, 3- and 12-child unions (each with exact ties)
+  // and a 5-child subtract.
+  "implicit damped union of 2": implicitPart([{ ...DAMPED.union2, preview: 0.8 }]),
+  "implicit damped union of 3": implicitPart([{ ...DAMPED.union3, preview: 0.8 }]),
   "implicit damped union": implicitPart([{ ...DAMPED.union12, preview: 0.8 }]),
   "implicit damped subtract": implicitPart([{ ...DAMPED.subtract5, preview: 0.8 }]),
   // The triangle primitive (PRIM 9): alone, in a damped union, with a capsule cut, through a frame.

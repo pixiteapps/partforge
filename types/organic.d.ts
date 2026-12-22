@@ -77,8 +77,8 @@ export declare function gooDrip(at: GooPoint, options?: { length?: number; r?: n
 
 /**
  * A strand that is not round: `tube` (as gooStrand or gooWeb return it) redrawn as two or
- * three thinner tubes side by side along the same centre line and radius law, in one plain
- * blended union. `shape` (default "oval"): "oval", "ribbon", "ridged" or "lobed". `flat`
+ * three thinner tubes side by side along the same centre line and radius law, in one damped
+ * union. `shape` (default "oval"): "oval", "ribbon", "ridged" or "lobed". `flat`
  * (0 to 1, default 1) is how far the section moves from round: lobe offsets × `flat`, lobe
  * radius factor `1 + (s − 1) · flat`; at 0 the input tube itself is returned. The wide
  * direction is `across` (default chord × +z, [1, 0, 0] for a vertical chord) made
@@ -100,7 +100,7 @@ export declare function gooSection(tube: ImplicitNode, options?: {
   across?: GooPoint; minR?: number; endFlat?: number;
 }): ImplicitNode;
 
-/** `melt` in one damped union of width `k` (default 6); `crisp` joined to it with width `fillet` (default 2), not damped. */
+/** `melt` in one damped union of width `k` (default 6); `crisp` joined to it in a second damped union of width `fillet` (default 2). */
 export declare function goo(options: { melt: ImplicitNode[]; crisp?: ImplicitNode[]; k?: number; fillet?: number }): ImplicitNode;
 
 /**

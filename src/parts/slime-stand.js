@@ -259,8 +259,10 @@ export default {
   parameters: [
     { id: "slime", title: "Slime", controls: [
       { key: "seed", label: "Seed", min: 1, max: 999, step: 1, description: "A different seed lays the strands, drips and puddle out differently." },
-      // Not below 3: at 2 and 2.5 the damped blend left small bubbles of air inside the goo
-      // where a branch, a fork's films and a strand meet (seeds 2, 4, 5, 8 and 12).
+      // Not below 3: at 2 and 2.5 the blend still leaves small closed bubbles of air inside
+      // the goo where a branch, a fork's films and a strand meet (0.230, seeds 1-5, 8, 12, 17,
+      // 23, 26, 30, 33, 36, 38, 40: at 2, seeds 2, 5, 8, 36 and 38; at 2.5, seeds 4 and 8,
+      // up to 11 mm³ at the print grid). At 3 none of them leaves one at either grid.
       { key: "gooeyness", label: "Gooeyness", min: 3, max: 12, step: 0.5, description: "How far the goo melts together where strands, drips and puddle meet." },
       { key: "waist", label: "Strand radius", unit: "mm", min: 1.5, max: 5, step: 0.1, description: "The radius of a strand at its thinnest point (see Neck position). A strand set to 3 is about 6 mm across there." },
       { key: "ends", label: "End radius", unit: "mm", min: 4, max: 12, step: 0.1, description: "The radius of a strand where it meets the controller or the puddle." },

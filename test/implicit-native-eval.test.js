@@ -608,8 +608,8 @@ describe.each([["SIMD", true], ["scalar", false]])("native MESH op (%s build)", 
   });
 });
 
-// The damped blend's UNION_D / INTER_D (a 12-child union, a 4-child intersect and a 5-child
-// subtract, which is INTER_D over negated cutters) in both builds. A core without the opcodes
+// The damped blend's UNION_D / INTER_D (2-, 3- and 12-child unions with exact ties, a 4-child
+// intersect and a 5-child subtract, which is INTER_D over negated cutters) in both builds. A core without the opcodes
 // refuses the program and the JS answers, so each case asserts the core ran it.
 describe.each([["SIMD", true], ["scalar", false]])("native damped blend (%s build)", (_, simd) => {
   beforeAll(() => {
@@ -618,7 +618,7 @@ describe.each([["SIMD", true], ["scalar", false]])("native damped blend (%s buil
   });
   afterAll(() => { delete globalThis.PARTFORGE_CORE_SIMD; setCoreForTesting(undefined); });
 
-  for (const [name, op] of [["union12", OP.UNION_D], ["intersect4", OP.INTER_D], ["subtract5", OP.INTER_D]]) {
+  for (const [name, op] of [["union2", OP.UNION_D], ["union3", OP.UNION_D], ["union12", OP.UNION_D], ["intersect4", OP.INTER_D], ["subtract5", OP.INTER_D]]) {
     test(`${name}: the core runs it and agrees with evalBatch to the bit on the lattice`, () => {
       expect(core().simd).toBe(simd);
       const c = lowerSpec(DAMPED[name], { images: new Map() });
