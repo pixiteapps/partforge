@@ -8,7 +8,7 @@
 // their bytes.
 import { beforeAll, describe, it, expect } from "vitest";
 import Module from "manifold-3d";
-import { unionN, intersectN, unionD, intersectD, dampedMaxSink, DAMPED_WIDTH } from "../src/framework/geometry/implicit/primitives.js";
+import { unionN, unionD, intersectD, dampedMaxSink, DAMPED_WIDTH } from "../src/framework/geometry/implicit/primitives.js";
 import { validateImplicit } from "../src/framework/domains/organic/index.js";
 import { implicitDistance } from "../src/framework/geometry/polygon.js";
 import { createManifoldKernel } from "../src/framework/geometry/manifold-backend.js";
