@@ -77,6 +77,39 @@ describe("damped blend: the scalar rule", () => {
     }
     expect(U([0, 7], 6)).toBe(unionN(Float64Array.of(0, 7), 2, 6));
   });
+  it("solves its defining equation: matches a bisection over every child, 3 to 12 untied children", () => {
+    // An independent solver: Σ max(0, 1 − (vᵢ − f)/c)² − 1 rises with f, is ≥ 0 at f = min v
+    // and −1 at f = min v − c, so bisection on [m − c, m] finds the root, reading every child.
+    const bisect = (v, c) => {
+      const m = Math.min(...v);
+      const g = (f) => v.reduce((s, x) => { const h = 1 - (x - f) / c; return h > 0 ? s + h * h : s; }, -1);
+      let lo = m - c, hi = m;
+      for (let i = 0; i < 200; i++) { const mid = (lo + hi) / 2; if (g(mid) > 0) hi = mid; else lo = mid; }
+      return (lo + hi) / 2;
+    };
+    let seed = 11;
+    const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+    let checked = 0, nearC = 0;
+    for (let t = 0; t < 20000; t++) {
+      const n = 3 + Math.floor(rnd() * 10), k = 0.25 + rnd() * 10, c = k * DAMPED_WIDTH, m = (rnd() - 0.5) * 50;
+      // Gaps spread over [0, 1.2c], some pinned just around c (in and out of reach) and around
+      // the other children's root, never two equal: an untied set.
+      const v = [m];
+      for (let i = 1; i < n; i++) {
+        const r = rnd();
+        const gap = r < 0.15 ? c * (1 - 1e-9 * rnd()) : r < 0.25 ? c * (1 + 1e-9 * rnd()) : r < 0.35 ? c * (0.95 + 0.05 * rnd()) : 1.2 * c * rnd();
+        if (gap > 0.9 * c && gap < 1.1 * c) nearC++;
+        v.push(m + gap);
+      }
+      if (new Set(v).size !== n) continue;
+      const f = U(v, k), b = bisect(v, c);
+      expect(Math.abs(f - b), JSON.stringify({ v, k })).toBeLessThanOrEqual(1e-12 * (c + Math.abs(m)));
+      expect(Math.abs(intersectD(Float64Array.from(v.map((x) => -x)), n, k) + b)).toBeLessThanOrEqual(1e-12 * (c + Math.abs(m)));
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(19000);
+    expect(nearC).toBeGreaterThan(10000);
+  });
   it("n tied children sink c · (1 − 1/√n), never more than c", () => {
     const k = 8, c = k * DAMPED_WIDTH;
     for (const n of [2, 3, 5, 10, 64]) {
@@ -238,6 +271,24 @@ describe("damped blend: the program against the reference evaluator", () => {
         evalBatch(prog, c.textures, X.subarray(0, M), Y.subarray(0, M), Z.subarray(0, M), out);
         for (let i = 0; i < M; i++) expect(out[i]).toBe(evalReference(c, X[i], Y[i], Z[i]));
       }
+    });
+  }
+});
+
+describe("damped blend: k = 0", () => {
+  // With k = 0 a damped node emits the plain opcode (program.js), and the reference evaluator
+  // takes the same route, so the two agree to the sign of zero. At the origin the sphere reads
+  // +0 and the subtract −0 (its negated cutter): the plain first-wins minimum keeps whichever
+  // comes first, where Math.min would always give −0.
+  const A = { kind: "sphere", r: 1, at: [-1, 0, 0] };
+  const I = { kind: "subtract", children: [{ kind: "box", size: [10, 10, 10] }, { kind: "sphere", r: 1, at: [1, 0, 0] }] };
+  for (const [name, children, want] of [["+0 first", [A, I], 0], ["−0 first", [I, A], -0]]) {
+    it(`program and reference agree bit for bit (${name})`, () => {
+      const c = lowerSpec({ root: { kind: "union", damped: true, children } }, { images: new Map() });
+      const out = new Float64Array(1);
+      evalBatch(emitProgram(c, fullDecision(c)), c.textures, Float64Array.of(0), Float64Array.of(0), Float64Array.of(0), out);
+      expect(Object.is(out[0], want)).toBe(true);
+      expect(Object.is(evalReference(c, 0, 0, 0), want)).toBe(true);
     });
   }
 });
