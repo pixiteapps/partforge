@@ -1,14 +1,14 @@
 // The damped many-way blend (`damped: true` on union / intersect / subtract): the partition
 // blend (0.230). The union is the f solving Σ max(0, 1 − (vᵢ − f)/c)² = 1 with
 // c = DAMPED_WIDTH · k = (2 + √2)/4 · k, solved in closed form over the sorted gaps. It is
-// C¹ where children tie (the plain blend's gradient jumps there), |∇f| ≤ 1, the same bits in
+// C¹ where children tie (the plain blend's gradient jumps there), |∇f| ≤ maxᵢ |∇vᵢ|, the same bits in
 // any child order, and a child c or more above the minimum adds exactly 0, so the interval
 // pass prunes at c. n tied children sink c · (1 − 1/√n); two sink k/4 as the plain blend's
 // do, and two children differ from the plain blend by up to 0.011k. The plain opcodes keep
 // their bytes.
 import { beforeAll, describe, it, expect } from "vitest";
 import Module from "manifold-3d";
-import { unionN, intersectN, unionD, intersectD, DAMPED_WIDTH } from "../src/framework/geometry/implicit/primitives.js";
+import { unionN, intersectN, unionD, intersectD, dampedMaxSink, DAMPED_WIDTH } from "../src/framework/geometry/implicit/primitives.js";
 import { validateImplicit } from "../src/framework/domains/organic/index.js";
 import { implicitDistance } from "../src/framework/geometry/polygon.js";
 import { createManifoldKernel } from "../src/framework/geometry/manifold-backend.js";
@@ -109,6 +109,20 @@ describe("damped blend: the scalar rule", () => {
     }
     expect(checked).toBeGreaterThan(19000);
     expect(nearC).toBeGreaterThan(10000);
+  });
+  it("a gap admitted a rounding below the last y leaves the value within a few ulps of c", () => {
+    // Each 8.535533905932736 is an ulp or so under c = 8.535533905932738. The last one is
+    // admitted (under the previous y) and the new y lands below it. The exact blend is
+    // −5.5e-31; the solve gives −3.6e-15, two ulps of c: inside dampedMaxSink's guard,
+    // the same in any order, and with no jump where the gap stops being admitted.
+    const k = 10, c = k * DAMPED_WIDTH, g = 8.535533905932736, ulp = 2 ** -49, guard = 16 * 2 ** -50 * c;
+    const f = U([0, g, g, g], k);
+    expect(f).toBeLessThanOrEqual(0);
+    expect(f).toBeGreaterThan(-4 * ulp);
+    expect(4 * ulp).toBeLessThan(guard);
+    for (const v of [[g, 0, g, g], [g, g, 0, g], [g, g, g, 0]]) expect(U(v, k)).toBe(f);
+    expect(intersectD(Float64Array.of(0, -g, -g, -g), 4, k)).toBe(-f);
+    for (let i = -20; i <= 20; i++) expect(Math.abs(U([0, g, g, c + i * ulp], k) - U([0, g, g], k))).toBeLessThan(guard);
   });
   it("n tied children sink c · (1 − 1/√n), never more than c", () => {
     const k = 8, c = k * DAMPED_WIDTH;
@@ -294,13 +308,62 @@ describe("damped blend: k = 0", () => {
 });
 
 describe("damped blend: bounds", () => {
-  const sink = (n, k) => k * DAMPED_WIDTH * (1 - 1 / Math.sqrt(n));
-  it("interval pass: a damped node's lo is lowered by c · (1 − 1/√kept)", () => {
+  // The sink the evaluator itself takes with n tied children: what every bound must cover.
+  const evaluated = (n, k) => Math.max(-unionD(new Float64Array(n), n, k), intersectD(new Float64Array(n), n, k));
+  let seed = 41;
+  const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+  // Two bounds that must hold bit for bit yet stay tight: over the evaluated sink, by under 1e-9 k.
+  const covers = (bound, sink, k) => { expect(bound).toBeGreaterThanOrEqual(sink); expect(bound - sink).toBeLessThan(1e-9 * k); };
+
+  it("three tied children at k = 1.367: the bound is not below the evaluated sink", () => {
+    // c · (1 − 1/√n) alone is 0.4931508694178456 here, two ulps under the evaluated sink, so
+    // the interval pass could give lo > 0 (and cull the block) where the field is below 0.
+    const k = 1.367, t = 0.49315086941784564;
+    expect(k * DAMPED_WIDTH * (1 - 1 / Math.sqrt(3))).toBeLessThan(evaluated(3, k));
+    covers(dampedMaxSink(3, k), evaluated(3, k), k);
+    expect(unionD(Float64Array.of(t, t, t), 3, k)).toBeLessThan(0);
+    expect(t - dampedMaxSink(3, k)).toBeLessThanOrEqual(unionD(Float64Array.of(t, t, t), 3, k));
+  });
+  it("dampedMaxSink covers every evaluated sink: tied, nearly tied, spread and near-c gaps, 1 to 100 children", () => {
+    const bad = [];
+    for (let t = 0; t < 40000; t++) {
+      const n = t % 40 === 0 ? 100 : 1 + Math.floor(rnd() * 16), k = 10 ** (rnd() * 6 - 3), c = k * DAMPED_WIDTH;
+      const tied = 1 + Math.floor(rnd() * n), mode = t % 4;
+      const gaps = Float64Array.from({ length: n }, (_, i) => (i < tied ? 0 : mode === 0 ? c * rnd() * 1e-15 : mode === 1 ? c * rnd() * 1.1 : mode === 2 ? c * (1 - 1e-15 * Math.floor(rnd() * 5)) : c * 2));
+      const bound = dampedMaxSink(n, k), su = -unionD(gaps, n, k), si = intersectD(gaps.map((g) => -g), n, k);
+      if (!(bound >= su && bound >= si)) bad.push({ n, k, tied, mode, bound, su, si });
+    }
+    expect(bad).toEqual([]);
+  });
+  it("dampedMaxSink at the ends of k: overflow and underflow of c²", () => {
+    for (const k of [1e-300, 1e-170, 1e-162, 1e-150, 1e-141, 1e-139, 1e150, 1e155, 1e300]) for (const n of [1, 2, 3, 9]) expect(dampedMaxSink(n, k)).toBeGreaterThanOrEqual(evaluated(n, k));
+    expect(dampedMaxSink(1, 4)).toBe(0);
+    expect(dampedMaxSink(5, 0)).toBe(0);
+  });
+  it("interval pass: lo ≤ the evaluated field ≤ hi, bit for bit, for random n, k and tied values", () => {
+    // Tied children on a zero-radius ball: the children's own intervals are their values, so
+    // only the blend's bound stands between lo and the field.
+    const bad = [];
+    for (let t = 0; t < 3000; t++) {
+      const n = 2 + Math.floor(rnd() * 9), k = 0.1 + rnd() * 10, kind = ["union", "intersect", "subtract"][t % 3];
+      const at = t % 2 ? [0, 0, 0] : [rnd() * 1e-3, 0, 0], r = 0.5 + rnd() * 3;
+      const ball = { kind: "sphere", r }, kids = Array.from({ length: n }, (_, i) => (i % 2 ? { ...ball, at } : ball));
+      const spec = kind !== "subtract" ? { kind, k, damped: true, children: kids }
+        : { kind, k, damped: true, children: [ball, ...kids.slice(1).map((s) => ({ ...s, at: [2 * r, 0, 0] }))] };
+      const c = lowerSpec({ root: spec }, { images: new Map() });
+      // The point where a tied set sits at its own sink is where a loose lo would cull.
+      const x = kind === "subtract" ? r : r + dampedMaxSink(n, k) * (kind === "union" ? 1 : -1);
+      const { lo, hi } = blockDecision(c, x, 0, 0, 0), f = evalReference(c, x, 0, 0);
+      if (!(lo <= f && f <= hi)) bad.push({ kind, n, k, r, lo, f, hi });
+    }
+    expect(bad).toEqual([]);
+  });
+  it("interval pass: a damped node's lo is lowered by the evaluated sink of its kept children, tied", () => {
     const c = lowerSpec({ root: { kind: "union", k: 4, damped: true, children: spheres(5) } }, { images: new Map() });
     const r = 0.5, { lo, dec } = blockDecision(c, 0, 0, 0, r);
     expect(dec.kids.every((d) => d !== null)).toBe(true);
     // Every child is the unit sphere at the origin: its lo over the ball is −1 − r.
-    expect(lo).toBe(-1 - r - sink(5, 4));
+    covers(-1 - r - lo, evaluated(5, 4), 4);
   });
   it("interval pass: a plain node's lo is still lowered by (kept − 1) · k/4", () => {
     const c = lowerSpec({ root: { kind: "union", k: 4, children: spheres(5) } }, { images: new Map() });
@@ -315,9 +378,12 @@ describe("damped blend: bounds", () => {
     expect(at(true)[1]).toBeNull();
     expect(at(false)[1]).not.toBeNull();
   });
-  it("box pad: a damped union pads by c · (1 − 1/√n) / G0", () => {
-    const c = lowerSpec({ root: { kind: "union", k: 4, damped: true, children: spheres(5) } }, { images: new Map() });
-    expect(c.bounds.max[0]).toBe(1 + sink(5, 4));
+  it("box pad: a damped union pads by at least the evaluated sink with n tied", () => {
+    for (let t = 0; t < 500; t++) {
+      const n = 2 + Math.floor(rnd() * 11), k = 0.1 + rnd() * 10;
+      const c = lowerSpec({ root: { kind: "union", k, damped: true, children: spheres(n) } }, { images: new Map() });
+      covers(c.bounds.max[0], 1 + evaluated(n, k), k);
+    }
     expect(lowerSpec({ root: { kind: "union", k: 4, children: spheres(5) } }, { images: new Map() }).bounds.max[0]).toBe(1 + 4);
   });
 });

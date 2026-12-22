@@ -134,7 +134,8 @@ export function intersectN(v, n, k) {
 // that solves Σ max(0, 1 − (vᵢ − f)/c)² = 1, with c = DAMPED_WIDTH · k. Its gradient is
 // ∂f/∂vᵢ = wᵢ / Σ wⱼ (wᵢ = max(0, 1 − (vᵢ − f)/c)), a convex combination, so the blend is
 // C¹ where children tie (two or three ways — the plain blend's gradient jumps there),
-// |∇f| ≤ 1, and it never rises above the minimum m. n tied children sink c · (1 − 1/√n):
+// |∇f| ≤ maxᵢ |∇vᵢ| over the active children (so ≤ 1 where they are 1-Lipschitz; an `expr`
+// may declare more), and it never rises above the minimum m. n tied children sink c · (1 − 1/√n):
 // k/4 at two (as the plain blend), 0.361k at three, never more than c. A child at least c
 // above m adds exactly 0 — the solve never reads it — so the interval pass prunes at c.
 // Two children differ from the plain blend by up to 0.011k.
@@ -179,6 +180,31 @@ function dampedSink(v, n, c, m, s) {
     y = (A + Math.sqrt(disc)) / q;
   }
   return c - y;
+}
+
+/** An upper bound on every sink unionD / intersectD can return for up to `n` children, in
+ * floating point: the interval pass culls on it and the box pad uses it, so it must hold
+ * for the evaluated bits, not only in algebra.
+ *
+ * In exact arithmetic the sink is at most c · (1 − 1/√n), with all n tied: Σ (y − dᵢ)² = c²
+ * with every dᵢ ≥ 0 gives y ≥ c/√p ≥ c/√n for p ≤ n active children, whatever the gaps.
+ * Rounded (u = 2⁻⁵³), a prefix of q terms has A ≤ (q − 1)c, B ≤ (q − 1)c² and sums of q − 1
+ * terms, so `disc` is off by at most about (3q³ + 2q² + 4q) · u · c². It is at least c²
+ * (its root is Σ (y − dᵢ) ≥ sqrt(Σ (y − dᵢ)²) = c), so y is off by at most that over 2qc, and
+ * by the last operations' 3uc: under (1.5q² + q + 5) · u · c. A gap admitted by a rounded
+ * test (it is at or just past the exact y) moves the exact root only by the square of that
+ * miss over c. The guard 8n² · u · c (n² · 2⁻⁵⁰ · c) exceeds that for every n ≥ 2 with 15uc to
+ * spare (c − y and this function round by 4uc more); it is about 1e-11 c at 100 children. The
+ * same bound is the solve's error, so a prefix whose rounded y lands below its last gap is
+ * harmless (test/implicit-damped.test.js holds both).
+ *
+ * The evaluated y is never negative, so c itself always bounds the sink: it caps the guard,
+ * and stands alone where c² nears underflow and the relative errors above do not hold. */
+export function dampedMaxSink(n, k) {
+  if (!(n > 1) || !(k > 0)) return 0;
+  const c = k * DAMPED_WIDTH;
+  if (!(c * c > 1e-280)) return c;
+  return Math.min(c, c * (1 - 1 / Math.sqrt(n)) + c * (n * n * 2 ** -50));
 }
 
 export function unionD(v, n, k) {

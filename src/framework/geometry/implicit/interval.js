@@ -3,7 +3,7 @@
 // A pruned slot provably contributes exactly nothing anywhere in the ball, so the
 // program emitted from a decision equals the full tree there, bit for bit.
 import { xformPoint, xformDir } from "./frames.js";
-import { evalPrim, warpPoint, mirrorPoint, sanitize, DAMPED_WIDTH } from "./primitives.js";
+import { evalPrim, warpPoint, mirrorPoint, sanitize, DAMPED_WIDTH, dampedMaxSink } from "./primitives.js";
 import { evalExprScalar } from "./expr-lower.js";
 import { sampleTexture } from "./textures.js";
 import { meshDistance } from "./mesh-field.js";
@@ -104,8 +104,8 @@ function visit(c, id, x, y, z, r, pd) {
       }
       if (n.k > 0) {
         // The plain blend moves by (kept − 1) · k/4; the damped one by at most
-        // c · (1 − 1/√kept), its sink with every kept child tied.
-        const sink = damped ? w * (1 - 1 / Math.sqrt(Math.max(1, kept))) : ((kept - 1) * n.k) / 4;
+        // c · (1 − 1/√kept), its sink with every kept child tied, plus a rounding guard.
+        const sink = damped ? dampedMaxSink(kept, n.k) : ((kept - 1) * n.k) / 4;
         if (isU) out -= sink; else out += sink;
       }
       return isU ? { lo: out, hi: E, dec: { id, kids, firm } } : { lo: E, hi: out, dec: { id, kids, firm } };
