@@ -15,7 +15,7 @@
 import { resolveFrames, compose, invert, translation, rotation, axisVector, xformPoint, IDENTITY } from "./frames.js";
 import { compileExprSource } from "./expr-lower.js";
 import { makeTexture, checkTextureBudget } from "./textures.js";
-import { PRIM, WARP, roundConeParams, primLipschitz } from "./primitives.js";
+import { PRIM, WARP, roundConeParams, primLipschitz, DAMPED_WIDTH } from "./primitives.js";
 import { smoothTube, flatCapsule } from "./limbs.js";
 import { BULGE_DEFAULT, ATTACH_STRIDE, MAX_OWNER_K } from "./contact.js";
 import { contactRegions, regionDigest } from "./regions.js";
@@ -222,9 +222,10 @@ export function lowerSpec(spec, { images = new Map(), meshFieldOf = defaultMeshF
       case "union": case "intersect": case "subtract": {
         const ids = kids(node.children);
         const k = node.k ?? 0, damped = node.damped === true, bs = ids.map((i) => nodes[i].box), G0 = minG(ids);
-        // n overlapping children move the surface by at most (n − 1) · k/4, sqrt(n − 1) · k/4 damped.
-        const spread = damped ? Math.sqrt(ids.length - 1) : ids.length - 1;
-        const lb = node.kind === "union" ? boxPad(bs.reduce(boxUnion), (spread * k) / 4 / G0)
+        // n overlapping children move the surface by at most (n − 1) · k/4, and damped by at
+        // most c · (1 − 1/√n) (c = DAMPED_WIDTH · k, the partition blend's sink with n tied).
+        const sink = damped && k > 0 ? k * DAMPED_WIDTH * (1 - 1 / Math.sqrt(ids.length)) : ((ids.length - 1) * k) / 4;
+        const lb = node.kind === "union" ? boxPad(bs.reduce(boxUnion), sink / G0)
           : node.kind === "intersect" ? bs.reduce(boxInter) : bs[0];
         // The child bounds are per-axis (L-infinity), so min-of-children growth holds
         // only per axis: a rotation above an intersect/subtract can turn the box so the

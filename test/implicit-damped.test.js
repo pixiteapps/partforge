@@ -1,10 +1,14 @@
-// The damped many-way blend (`damped: true` on union / intersect / subtract): the
-// value m − k/4 · sqrt(Σ hᵢ⁴) instead of m − k/4 · Σ hᵢ², so n overlapping children
-// move the surface by k/4 · sqrt(n − 1), not k/4 · (n − 1). Two children are the
-// plain blend bit for bit; the plain opcodes keep their bytes.
+// The damped many-way blend (`damped: true` on union / intersect / subtract): the partition
+// blend (0.230). The union is the f solving Σ max(0, 1 − (vᵢ − f)/c)² = 1 with
+// c = DAMPED_WIDTH · k = (2 + √2)/4 · k, solved in closed form over the sorted gaps. It is
+// C¹ where children tie (the plain blend's gradient jumps there), |∇f| ≤ 1, the same bits in
+// any child order, and a child c or more above the minimum adds exactly 0, so the interval
+// pass prunes at c. n tied children sink c · (1 − 1/√n); two sink k/4 as the plain blend's
+// do, and two children differ from the plain blend by up to 0.011k. The plain opcodes keep
+// their bytes.
 import { beforeAll, describe, it, expect } from "vitest";
 import Module from "manifold-3d";
-import { unionN, intersectN, unionD, intersectD } from "../src/framework/geometry/implicit/primitives.js";
+import { unionN, intersectN, unionD, intersectD, DAMPED_WIDTH } from "../src/framework/geometry/implicit/primitives.js";
 import { validateImplicit } from "../src/framework/domains/organic/index.js";
 import { implicitDistance } from "../src/framework/geometry/polygon.js";
 import { createManifoldKernel } from "../src/framework/geometry/manifold-backend.js";
@@ -35,32 +39,133 @@ function opcodes(prog) {
 const spheres = (n, step = 0) => Array.from({ length: n }, (_, i) => ({ kind: "sphere", r: 1, at: [i * step, 0, 0] }));
 
 describe("damped blend: the scalar rule", () => {
-  it("unionD equals unionN for two children", () => {
-    for (const [a, b, k] of [[0.3, 1.1, 2], [-4, -3.5, 8], [5, 5, 3], [0, 9, 3]])
-      expect(unionD(Float64Array.of(a, b), 2, k)).toBe(unionN(Float64Array.of(a, b), 2, k));
+  const U = (vals, k) => unionD(Float64Array.from(vals), vals.length, k);
+  it("DAMPED_WIDTH is the double nearest (2 + √2)/4, so two tied children sink exactly k/4", () => {
+    expect(DAMPED_WIDTH).toBe((2 + Math.SQRT2) / 4);
+    for (const k of [1, 3, 6, 8]) expect(U([0, 0], k)).toBe(-k / 4);
+    expect(U([2, 2], 6)).toBe(2 - 1.5);
   });
-  it("intersectD equals intersectN for two children", () => {
-    for (const [a, b, k] of [[0.3, 1.1, 2], [-4, -3.5, 8], [5, 5, 3], [0, 9, 3]])
-      expect(intersectD(Float64Array.of(a, b), 2, k)).toBe(intersectN(Float64Array.of(a, b), 2, k));
-  });
-  it("unionD with k = 0 or one child is the minimum", () => {
+  it("with k = 0, or one child, it is the minimum; one child within c returns it exactly", () => {
     expect(unionD(Float64Array.of(2, 1, 3), 3, 0)).toBe(1);
     expect(unionD(Float64Array.of(2), 1, 4)).toBe(2);
+    expect(Object.is(unionD(Float64Array.of(-0), 1, 4), -0)).toBe(true);
+    // Every other child at least c above the minimum: the minimum itself.
+    const k = 4, c = k * DAMPED_WIDTH;
+    expect(U([0.7, 0.7 + c, 9, 0.7 + 2 * c], k)).toBe(0.7);
+    expect(intersectD(Float64Array.of(0.7, 0.7 - c, -9), 3, k)).toBe(0.7);
   });
-  it("n equal children move by k/4 · sqrt(n − 1)", () => {
-    const n = 10, k = 8;
-    expect(unionD(new Float64Array(n).fill(1), n, k)).toBeCloseTo(1 - (k / 4) * Math.sqrt(n - 1), 12);
+  it("a child at least c above the minimum adds exactly 0; just under c it lowers the value", () => {
+    const k = 5, c = k * DAMPED_WIDTH;
+    for (const base of [[0, 0.4], [1, 1, 1.3], [-2, -1.5, -1, -0.2]]) {
+      const m = Math.min(...base), without = U(base, k);
+      for (const extra of [m + c, m + c * (1 + 1e-15), m + c + 1, 1e300, Infinity]) expect(U([...base, extra], k)).toBe(without);
+      // One more child at the minimum does lower it.
+      expect(U([...base, m], k)).toBeLessThan(without);
+    }
+    expect(U([0, c * 0.99], k)).toBeLessThan(0);
+    expect(U([0, c], k)).toBe(0);
+  });
+  it("n = 2: within 0.011k of the plain blend, the same at the tie and past the reach", () => {
+    for (const k of [2, 6]) {
+      let worst = 0;
+      for (let i = 0; i <= 4000; i++) {
+        const d = (i / 2000) * k;
+        worst = Math.max(worst, Math.abs(U([0, d], k) - unionN(Float64Array.of(0, d), 2, k)));
+      }
+      expect(worst / k).toBeLessThan(0.011);
+      expect(worst / k).toBeGreaterThan(0.01);   // it does differ: not the plain blend
+    }
+    expect(U([0, 7], 6)).toBe(unionN(Float64Array.of(0, 7), 2, 6));
+  });
+  it("n tied children sink c · (1 − 1/√n), never more than c", () => {
+    const k = 8, c = k * DAMPED_WIDTH;
+    for (const n of [2, 3, 5, 10, 64]) {
+      expect(unionD(new Float64Array(n).fill(1), n, k)).toBeCloseTo(1 - c * (1 - 1 / Math.sqrt(n)), 12);
+      expect(unionD(new Float64Array(n).fill(1), n, k)).toBeGreaterThan(1 - c);
+    }
+    // Three tied children sink 0.361k (the old damped rule: 0.354k; the plain one: 0.5k).
+    expect(-U([0, 0, 0], 1)).toBeCloseTo(0.3608, 4);
+  });
+  it("the same bits in any child order, ties and signed zeros included", () => {
+    const sets = [[0.3, 1.1, -0.2, 0.9, 2.5], [1, 1, 1, 1.0000001], [-0, 0, 0.5], [0, -0, 0.5], [3, -1, 2, -1, 0.25, 7, -0.75], [5, 5]];
+    const perms = (a) => (a.length <= 1 ? [a] : a.flatMap((x, i) => perms([...a.slice(0, i), ...a.slice(i + 1)]).map((p) => [x, ...p])));
+    for (const set of sets) for (const k of [0.5, 3, 9]) {
+      const u0 = U(set, k), i0 = intersectD(Float64Array.from(set), set.length, k);
+      for (const p of perms(set)) {
+        expect(Object.is(U(p, k), u0)).toBe(true);
+        expect(Object.is(intersectD(Float64Array.from(p), p.length, k), i0)).toBe(true);
+      }
+    }
   });
   it("intersectD mirrors unionD", () => {
     const v = [0.4, 1.2, 2.0, 0.9];
     expect(intersectD(Float64Array.from(v), 4, 3)).toBe(-unionD(Float64Array.from(v.map((x) => -x)), 4, 3));
   });
-  it("a two-child damped union equals the plain one on a sampled grid", () => {
-    const kids = [{ kind: "sphere", r: 4 }, { kind: "capsule", a: [2, 0, 0], b: [9, 3, -1], r: 2 }];
-    const plain = implicitDistance({ kind: "union", k: 3, children: kids });
-    const damped = implicitDistance({ kind: "union", k: 3, damped: true, children: kids });
-    for (let x = -8; x <= 12; x += 1.25) for (let y = -6; y <= 6; y += 1.5) for (let z = -6; z <= 6; z += 1.5)
-      expect(damped(x, y, z)).toBe(plain(x, y, z));
+  it("never rises above the minimum, and is monotone in every child", () => {
+    let seed = 5;
+    const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+    for (let t = 0; t < 20000; t++) {
+      const n = 1 + Math.floor(rnd() * 9), k = 0.5 + rnd() * 8, v = Array.from({ length: n }, () => rnd() * k * 1.5 - k);
+      const f = U(v, k);
+      expect(f).toBeLessThanOrEqual(Math.min(...v));
+      const j = Math.floor(rnd() * n), up = v.slice();
+      up[j] += rnd() * k * 0.2;
+      expect(U(up, k)).toBeGreaterThanOrEqual(f);
+    }
+  });
+  it("|∇f| ≤ 1 (sampled: up to 9 unit-gradient children within 0.6k)", () => {
+    let seed = 7;
+    const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+    const unit = () => { const a = [rnd() - 0.5, rnd() - 0.5, rnd() - 0.5], l = Math.hypot(...a); return a.map((x) => x / l); };
+    const k = 6, h = 1e-6;
+    let worst = 0;
+    for (let t = 0; t < 20000; t++) {
+      const n = 2 + Math.floor(rnd() * 8), G = [], c = [];
+      for (let i = 0; i < n; i++) { G.push(unit()); c.push(rnd() * k * 0.6); }
+      const f = (p) => U(G.map((g, i) => g[0] * p[0] + g[1] * p[1] + g[2] * p[2] + c[i]), k);
+      const gr = [0, 1, 2].map((a) => { const p = [0, 0, 0], q = [0, 0, 0]; p[a] = h; q[a] = -h; return (f(p) - f(q)) / (2 * h); });
+      worst = Math.max(worst, Math.hypot(...gr));
+    }
+    expect(worst).toBeLessThan(1 + 1e-6);
+    expect(worst).toBeGreaterThan(0.99);   // not vacuous
+  });
+});
+
+describe("damped blend: smooth where children tie", () => {
+  // The angle between the field's normals 0.005 mm either side of a tie plane (central
+  // differences, e = 1e-5). The plain blend's gradient jumps there whenever a third child is
+  // within k; the damped blend's is continuous, so the normal turns by almost nothing.
+  const turn = (f, p, axis) => {
+    const grad = (q) => [0, 1, 2].map((a) => {
+      const e = 1e-5, hi = q.slice(), lo = q.slice();
+      hi[a] += e; lo[a] -= e;
+      return (f(...hi) - f(...lo)) / (2 * e);
+    });
+    const a = p.slice(), b = p.slice();
+    a[axis] -= 0.005; b[axis] += 0.005;
+    const ga = grad(a), gb = grad(b);
+    const dot = ga.reduce((s, x, i) => s + x * gb[i], 0) / (Math.hypot(...ga) * Math.hypot(...gb));
+    return (Math.acos(Math.min(1, dot)) * 180) / Math.PI;
+  };
+  it("three planes (x, −x, y + 1, k = 6): under 1°, where the plain blend turns 90°", () => {
+    const f = (fn) => (x, y) => fn(Float64Array.of(x, -x, y + 1), 3, 6);
+    const at = (fn) => turn((x, y) => f(fn)(x, y), [0, 0, 0], 0);
+    expect(at(unionD)).toBeLessThan(1);
+    expect(at(unionN)).toBeGreaterThan(80);
+  });
+  it("three spheres, on the tie plane of two (implicitDistance): under 1°, where the plain blend kinks", () => {
+    const kids = [{ kind: "sphere", r: 5, at: [-4, 0, 0] }, { kind: "sphere", r: 5, at: [4, 0, 0] }, { kind: "sphere", r: 5, at: [0, 6, 0] }];
+    const damped = implicitDistance({ kind: "union", k: 6, damped: true, children: kids });
+    const plain = implicitDistance({ kind: "union", k: 6, children: kids });
+    // Points on x = 0 where the two tied spheres are the minimum and the third is within k.
+    for (const p of [[0, 1, 3], [0, -1, 4], [0, 0.5, -2]]) {
+      expect(turn(damped, p, 0)).toBeLessThan(1);
+      expect(turn(plain, p, 0)).toBeGreaterThan(10);
+    }
+    // And on the tie plane of all three (a corner of the triangle's symmetry): still smooth.
+    const tri = [0, 1, 2].map((i) => ({ kind: "sphere", r: 5, at: [6 * Math.cos((2 * Math.PI * i) / 3), 6 * Math.sin((2 * Math.PI * i) / 3), 0] }));
+    const d3 = implicitDistance({ kind: "union", k: 6, damped: true, children: tri });
+    expect(turn(d3, [0, 0, 2], 1)).toBeLessThan(1);
   });
 });
 
@@ -111,7 +216,7 @@ describe("damped blend: the program against the reference evaluator", () => {
   // (where a pruned program is exact), as test/implicit-program.test.js holds every tree.
   let seed = 23;
   const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296) * 2 - 1;
-  for (const [name, op] of [["union5", OP.UNION_D], ["intersect4", OP.INTER_D], ["subtract5", OP.INTER_D]]) {
+  for (const [name, op] of [["union2", OP.UNION_D], ["union3", OP.UNION_D], ["union5", OP.UNION_D], ["union12", OP.UNION_D], ["intersect4", OP.INTER_D], ["subtract5", OP.INTER_D]]) {
     it(`${name}: evalBatch matches evalReference`, () => {
       const c = lowerSpec(DAMPED[name], { images: new Map() });
       const full = emitProgram(c, fullDecision(c));
@@ -138,20 +243,30 @@ describe("damped blend: the program against the reference evaluator", () => {
 });
 
 describe("damped blend: bounds", () => {
-  it("interval pass: a damped node's lo is lowered by sqrt(kept − 1) · k/4", () => {
+  const sink = (n, k) => k * DAMPED_WIDTH * (1 - 1 / Math.sqrt(n));
+  it("interval pass: a damped node's lo is lowered by c · (1 − 1/√kept)", () => {
     const c = lowerSpec({ root: { kind: "union", k: 4, damped: true, children: spheres(5) } }, { images: new Map() });
     const r = 0.5, { lo, dec } = blockDecision(c, 0, 0, 0, r);
     expect(dec.kids.every((d) => d !== null)).toBe(true);
     // Every child is the unit sphere at the origin: its lo over the ball is −1 − r.
-    expect(lo).toBe(-1 - r - 2);
+    expect(lo).toBe(-1 - r - sink(5, 4));
   });
   it("interval pass: a plain node's lo is still lowered by (kept − 1) · k/4", () => {
     const c = lowerSpec({ root: { kind: "union", k: 4, children: spheres(5) } }, { images: new Map() });
     expect(blockDecision(c, 0, 0, 0, 0.5).lo).toBe(-1 - 0.5 - 4);
   });
-  it("box pad: a damped union pads by sqrt(n − 1) · k/4 / G0", () => {
+  it("interval pass: a damped node prunes a child c past the others, a plain one only k past", () => {
+    // Unit spheres at the origin and at x = 2.9, k = 3 (c = 2.56), over the ball at the origin
+    // with r = 0.05: the far child's lo (2.9 − 1 − 0.05 = 1.85) is 2.8 above the near one's hi
+    // (−0.95), past c and inside k.
+    const kids = [{ kind: "sphere", r: 1 }, { kind: "sphere", r: 1, at: [2.9, 0, 0] }];
+    const at = (damped) => blockDecision(lowerSpec({ root: { kind: "union", k: 3, damped, children: kids } }, { images: new Map() }), 0, 0, 0, 0.05).dec.kids;
+    expect(at(true)[1]).toBeNull();
+    expect(at(false)[1]).not.toBeNull();
+  });
+  it("box pad: a damped union pads by c · (1 − 1/√n) / G0", () => {
     const c = lowerSpec({ root: { kind: "union", k: 4, damped: true, children: spheres(5) } }, { images: new Map() });
-    expect(c.bounds.max[0]).toBe(1 + 2);
+    expect(c.bounds.max[0]).toBe(1 + sink(5, 4));
     expect(lowerSpec({ root: { kind: "union", k: 4, children: spheres(5) } }, { images: new Map() }).bounds.max[0]).toBe(1 + 4);
   });
 });
