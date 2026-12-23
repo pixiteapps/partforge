@@ -44,6 +44,7 @@ import { writeStep } from "./occt-step.js";
 import { implicitFrames } from "./implicit/frame-report.js";
 import { createCage, isCage } from "./subdiv/index.js";
 import { subdivSolid, solidProblem } from "./occt-subdiv.js";
+import { loftSolid } from "./occt-loft.js";
 // One literal on one line: test/organic-docs.test.js holds the guide's copy to it.
 const IMPLICIT_ON_OCCT = "implicit: OCCT cannot build k.implicit (it is mesh-native) — this part reached OCCT because meta.backend pins it there, because a fillet or chamfer in the part needs OCCT (a function selector, or an edge the mesh backend cannot blend — the CLI, STL and 3MF build the whole part on one backend), or because the geometry-free probe did not see the k.implicit call (one made only after reading a geometry query); set `meta.backend: \"manifold\"`, give that fillet or chamfer an object selector or a shape the mesh backend can blend, and make the k.implicit call unconditional";
 // k.subdiv is mesh-native for the same reasons, and reaches OCCT the same ways: the same
@@ -709,6 +710,13 @@ export function createOcctKernel(replicad) {
     });
   };
 
+  // loftSmooth's steered stations as an exact solid (occt-loft.js).
+  const loftAligned = (rings) => {
+    const key = h("loftAligned", rings);
+    return cached(key, () => wrap(new replicad.Solid(loftSolid(replicad.getOC(), rings,
+      (contour, z) => contourDrawing(contour).sketchOnPlane("XY", z).face().wrapped)), [], key));
+  };
+
   // Sweep a 2-D profile along a 3-D polyline path. DEFAULT (§3A recipe): loft the SAME
   // 3-D stations resolveSweepStations() hands the Manifold backend, as ruled polygon wires
   // — so the two backends produce identical elbow geometry by construction (the loft-parity
@@ -894,6 +902,8 @@ export function createOcctKernel(replicad) {
         );
       });
     },
+    // Internal: kernel-front's steered loftSmooth (see loftAligned).
+    _loftAligned: loftAligned,
     // Union WITHOUT the coincidence guard — for kernel-front compositions that
     // are audited fixes for the guarded failure (k.tappedBore's bore ∪ thread,
     // whose flank chord-bands deliberately hug the bore wall they overlap;
