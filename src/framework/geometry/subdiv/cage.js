@@ -1,5 +1,6 @@
-// The Cage: a coarse, closed quad mesh an author box-models from a box start, or hands
-// over whole as points and faces ("The mesh start" below), changes with
+// The Cage: a coarse, closed quad mesh an author models from a box start, from a
+// spine of stations ("The spine start" below), or hands over whole as points and faces
+// ("The mesh start" below), changes with
 // extrude / move / scale / rotate, reads back by face id, and hands to k.subdiv as snapshot().
 // Plain JavaScript, no kernel: every method changes the cage in place or throws a
 // `cage: ` error naming the problem, and every change leaves the mesh closed.
@@ -129,13 +130,162 @@ const SIDES = [
   ["+z", 2, 1, [0, 1]], ["-z", 2, -1, [0, 1]],
 ];
 
+// ---- The spine start -------------------------------------------------------------------
+// A body described by stations along a path: { at: [x, y, z], size: [width, height] }.
+// Each station is a ring of eight points on an oval, turned to face along the path; each
+// span between two stations is eight faces, and each end is closed by four.
+//
+// The frame at a station: `t` along the path (toward the next station), `h` the height
+// direction and `w` the width direction, both square to `t`. At the first station `h` is
+// the direction square to the path nearest world +Z, and `w` is to the left looking along
+// the path with `h` up (+Y for a path along +X). A path that starts straight up or down
+// has no "nearest +Z": its width runs along +Y. Later stations carry the frame along the
+// path without twisting it. Under a mirror the frame is fixed by the plane instead: the
+// path lies in it, "yz" and "xz" put `w` along the reflected axis with +w on the positive
+// side, and "xy" puts `h` along +Z.
+//
+// Ring point j sits at angle j × 45° from +w toward +h. The ring is drawn RING_GAIN
+// larger than the stated size, so the smooth surface of an even body is the stated width
+// and height (a closed ring of eight control points pulls in by exactly this factor).
+//
+// Face ids: a span's faces are `seg${k}:${side}${n}` for the span from station k to
+// k + 1, where side is +w, +h, -w or -h and n is 0 or 1: two faces a side, eight around.
+// `+w0` is the +w face next to +h, `+w1` the one next to -h; `+h0` is the +h face next to
+// +w, `+h1` next to -w; the -w and -h pairs follow the same rule. The ends are
+// `start:0` … `start:3` and `end:0` … `end:3`, one per quarter, counted from the +w/+h
+// quarter toward -w. Under a mirror the far half takes its twin's id plus `~`.
+const RING_GAIN = 6 / (4 + 2 * Math.SQRT1_2);
+const RING = [[1, 0], [Math.SQRT1_2, Math.SQRT1_2], [0, 1], [-Math.SQRT1_2, Math.SQRT1_2],
+  [-1, 0], [-Math.SQRT1_2, -Math.SQRT1_2], [0, -1], [Math.SQRT1_2, -Math.SQRT1_2]];
+// Face j spans ring points j and j + 1.
+const RING_FACE = ["+w0", "+h0", "+h1", "-w0", "-w1", "-h1", "-h0", "+w1"];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const AXES = ["x", "y", "z"];
+// How far (mm) a station may sit off the mirror plane and still be taken as on it.
+const PLANE_EPS = 1e-6;
+// Two directions closer than this to exactly opposite count as a turn straight back.
+const TURN_EPS = 1e-6;
+
+function spineState(spine, mirror) {
+  if (!Array.isArray(spine) || spine.length < 2)
+    fail("spine needs at least two stations, each { at: [x, y, z], size: [width, height] }");
+  spine.forEach((s, k) => {
+    if (!s || typeof s !== "object" || !isVec3(s.at)) fail(`spine[${k}].at must be [x, y, z] finite numbers`);
+    if (!Array.isArray(s.size) || s.size.length !== 2 || !s.size.every((x) => isNum(x) && x > 0))
+      fail(`spine[${k}].size must be [width, height], two positive finite numbers (mm), not ${JSON.stringify(s.size)}`);
+  });
+  const n = spine.length;
+  const total = 8 * (n - 1) + 8;
+  if (total > MAX_CAGE_FACES) fail(`a spine of ${n} stations makes ${total} faces, more than MAX_CAGE_FACES (${MAX_CAGE_FACES})`);
+  for (let k = 1; k < n; k++)
+    if (len(sub(spine[k].at, spine[k - 1].at)) < MIN_EDGE) fail(`spine[${k}] is at the same point as spine[${k - 1}]`);
+  const ax = mirror === undefined ? -1 : MIRRORS.indexOf(mirror);
+  const plane = ax >= 0 ? spine[0].at[ax] : 0;
+  if (ax >= 0) spine.forEach((s, k) => {
+    if (Math.abs(s.at[ax] - plane) > PLANE_EPS)
+      fail(`mirror "${mirror}" needs every spine station on one plane of constant ${AXES[ax]}; spine[${k}].at[${ax}] is ${s.at[ax]}, spine[0].at[${ax}] is ${plane}`);
+  });
+  // Station centres, put exactly on the mirror plane.
+  const at = spine.map((s) => { const p = s.at.slice(); if (ax >= 0) p[ax] = plane; return p; });
+
+  // Tangents: along the path at the two ends, and halfway between the directions of the
+  // two spans that meet in between (so the ring sits on the mitre of a bend).
+  const along = at.slice(1).map((p, k) => unit(sub(p, at[k])));
+  const tangents = at.map((_, k) => {
+    if (k === 0) return along[0];
+    if (k === n - 1) return along[n - 2];
+    const d = [0, 1, 2].map((i) => along[k - 1][i] + along[k][i]);
+    if (len(d) < TURN_EPS) fail(`the spine turns straight back on itself at spine[${k}]`);
+    return unit(d);
+  });
+  // Frames. `hand` is -1 when w × h points against the path (a mirrored frame may), which
+  // turns every face the other way round.
+  const frames = [];
+  let hand = 1;
+  if (ax === 2) {
+    for (const t of tangents) { const h = [0, 0, 1]; frames.push({ w: unit(cross(h, t)), h }); }
+  } else if (ax >= 0) {
+    const w = [0, 0, 0]; w[ax] = 1;
+    if (cross(tangents[0], w)[2] < -1e-9) hand = -1;
+    for (const t of tangents) frames.push({ w, h: unit(cross(t, w)).map((x) => x * hand) });
+  } else {
+    let w = cross([0, 0, 1], tangents[0]);
+    if (len(w) < 1e-6) w = [0, 1, 0];
+    for (const [k, t] of tangents.entries()) {
+      if (k > 0) {
+        // Turn the last frame by the smallest rotation that takes its tangent onto this
+        // one. (Dropping the old width onto the new ring's plane is not that: past a
+        // quarter turn it lands on the far side and the body folds.)
+        const a = tangents[k - 1], c = dot(a, t), v = cross(a, t);
+        if (1 + c < TURN_EPS) fail(`the spine turns straight back on itself at spine[${k}]`);
+        const vw = cross(v, w), g = dot(v, w) / (1 + c);
+        w = [0, 1, 2].map((i) => w[i] * c + vw[i] + v[i] * g);
+      }
+      // Square to the tangent again, so rounding does not build up along a long path.
+      w = unit(sub(w, t.map((x) => x * dot(w, t))));
+      frames.push({ w, h: unit(cross(t, w)) });
+    }
+  }
+
+  const state = { points: [], faces: new Map(), removed: new Map(), ax, plane, twin: [], half: [], creases: new Set() };
+  // Which frame axis the mirror reflects: 0 = w, 1 = h. Its ring coordinate decides a
+  // point's half, and flipping it gives the twin.
+  const across = ax === 2 ? 1 : 0;
+  const twinOf = (j) => RING.findIndex((r) => r[across] === -RING[j][across] && r[1 - across] === RING[j][1 - across]);
+  const ring = spine.map((s, k) => RING.map(([cw, ch], j) => {
+    const { w, h } = frames[k];
+    const a = (s.size[0] / 2) * RING_GAIN * cw, b = (s.size[1] / 2) * RING_GAIN * ch;
+    const p = at[k].map((c, i) => c + w[i] * a + h[i] * b);
+    if (ax >= 0) {
+      state.half.push(Math.sign(RING[j][across]));
+      if (RING[j][across] === 0) p[ax] = plane;
+    }
+    state.points.push(p);
+    return state.points.length - 1;
+  }));
+  if (ax >= 0) for (const r of ring) r.forEach((p, j) => {
+    state.twin[p] = r[twinOf(j)];
+    if (state.half[p] < 0) state.points[p] = reflectPoint(state.points[state.twin[p]], ax, plane);
+  });
+  const centre = [0, n - 1].map((k) => {
+    state.points.push(at[k].slice());
+    if (ax >= 0) { state.half.push(0); state.twin.push(state.points.length - 1); }
+    return state.points.length - 1;
+  });
+
+  // A face is on the far half when none of its points is on the positive one; it is then
+  // named after the face its points' twins make.
+  const named = [];
+  const put = (id, quad) => named.push([id, hand > 0 ? quad : quad.slice().reverse()]);
+  for (let k = 0; k < n - 1; k++) for (let j = 0; j < 8; j++)
+    put(`seg${k}:${RING_FACE[j]}`, [ring[k][j], ring[k][(j + 1) % 8], ring[k + 1][(j + 1) % 8], ring[k + 1][j]]);
+  for (let q = 0; q < 4; q++) {
+    const at = (k, d) => ring[k][(2 * q + d) % 8];
+    put(`start:${q}`, [centre[0], at(0, 2), at(0, 1), at(0, 0)]);
+    put(`end:${q}`, [centre[1], at(n - 1, 0), at(n - 1, 1), at(n - 1, 2)]);
+  }
+  if (ax < 0) {
+    for (const [id, quad] of named) state.faces.set(id, quad);
+  } else {
+    const key = (quad) => quad.slice().sort((p, q) => p - q).join(",");
+    const near = new Map();
+    for (const [id, quad] of named) if (quad.some((p) => state.half[p] > 0)) near.set(key(quad), id);
+    for (const [id, quad] of named)
+      state.faces.set(quad.some((p) => state.half[p] > 0) ? id : `${near.get(key(quad.map((p) => state.twin[p])))}~`, quad);
+  }
+  return state;
+}
+
 export function createCage(spec) {
-  const { box, mesh, mirror } = spec ?? {};
+  const { box, spine, mesh, mirror } = spec ?? {};
   if (mirror !== undefined && !MIRRORS.includes(mirror))
     fail(`mirror must be "yz", "xz" or "xy", not ${JSON.stringify(mirror)}`);
-  if (mesh !== undefined) return makeCage(meshState(mesh, { box, mirror }));
+  if (box !== undefined && spine !== undefined) fail("give box or spine, not both");
+  if (mesh !== undefined) return makeCage(meshState(mesh, { box, spine, mirror }));
+  if (spine !== undefined) return makeCage(spineState(spine, mirror));
   if (!box || typeof box !== "object")
-    fail("createCage needs { box: { size, center?, segs? } } or { mesh: { points, faces, ids?, creases? } }");
+    fail("createCage needs { box: { size, center?, segs? } }, { spine: [{ at, size }, …] } or { mesh: { points, faces, ids?, creases? } }");
   if (!isVec3(box.size) || !box.size.every((x) => x > 0)) fail("box.size must be three positive finite numbers");
   const center = box.center ?? [0, 0, 0];
   if (!isVec3(center)) fail("box.center must be three finite numbers");
@@ -256,8 +406,9 @@ function reflectPoint(p, ax, plane) {
 // There is no mirror: both halves are in the data.
 const MESH_FIELDS = ["points", "faces", "ids", "creases"];
 
-function meshState(mesh, { box, mirror }) {
+function meshState(mesh, { box, spine, mirror }) {
   if (box !== undefined) fail("give box or mesh, not both");
+  if (spine !== undefined) fail("give spine or mesh, not both");
   if (mirror !== undefined) fail("mirror is not available with a mesh start; give the whole mesh");
   if (mesh === null || typeof mesh !== "object" || Array.isArray(mesh)) fail("mesh must be { points, faces, ids?, creases? }");
   for (const key of Object.keys(mesh))

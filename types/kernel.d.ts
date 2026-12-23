@@ -582,6 +582,8 @@ export interface ImplicitOptions {
 
 /** One axis of a cage box's split: a count of even segments, or a list of widths (mm) that add up to the box's size on that axis. */
 export type CageSegs = number | number[];
+/** One station of a cage spine: its centre, and the body's [width, height] there (mm). */
+export interface CageStation { at: [number, number, number]; size: [number, number] }
 /**
  * A cage as data, the shape Cage.snapshot() returns: points in mm, faces of four point
  * indices each (counter-clockwise seen from outside), the faces' ids in order (default
@@ -594,12 +596,15 @@ export interface CageMesh {
   creases?: number[][];
 }
 /**
- * k.cage's start, one of: a box, optionally split into segments and mirrored across a plane
- * through its center; or a finished quad mesh (no mirror: give both halves).
+ * k.cage's start, one of three: a box, optionally split into segments; a spine of two or
+ * more stations along a path (one oval ring a station, eight faces a span); or a finished
+ * quad mesh. `mirror` reflects across a plane through the box's center, or the plane the
+ * spine's stations lie on. A mesh takes no mirror: give both halves.
  */
 export type CageOptions =
-  | { box: { size: [number, number, number]; center?: [number, number, number]; segs?: [CageSegs, CageSegs, CageSegs] }; mirror?: "yz" | "xz" | "xy"; mesh?: never }
-  | { mesh: CageMesh; box?: never; mirror?: never };
+  | { box: { size: [number, number, number]; center?: [number, number, number]; segs?: [CageSegs, CageSegs, CageSegs] }; mirror?: "yz" | "xz" | "xy"; spine?: never; mesh?: never }
+  | { spine: [CageStation, CageStation, ...CageStation[]]; mirror?: "yz" | "xz" | "xy"; box?: never; mesh?: never }
+  | { mesh: CageMesh; box?: never; spine?: never; mirror?: never };
 /** A face by id, or a region of faces by their ids. */
 export type CageFaces = string | string[];
 /** Cage.extrude's options. `by` is required: a distance along the faces' normal, or an [x, y, z] offset. */

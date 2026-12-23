@@ -111,7 +111,9 @@ describe("cage: mesh start refuses a mesh that is not one closed, outward quad s
   });
   it("a start that is not one of box and mesh", () => {
     expect(() => createCage({ box: { size: [1, 1, 1] }, mesh: cube() })).toThrow(/^cage: give box or mesh, not both/);
-    expect(() => createCage({})).toThrow(/^cage: createCage needs \{ box: \{ size, center\?, segs\? \} \} or \{ mesh: \{ points, faces, ids\?, creases\? \} \}/);
+    expect(() => createCage({ spine: [{ at: [0, 0, 0], size: [2, 2] }, { at: [5, 0, 0], size: [2, 2] }], mesh: cube() }))
+      .toThrow(/^cage: give spine or mesh, not both/);
+    expect(() => createCage({})).toThrow(/^cage: createCage needs \{ box: \{ size, center\?, segs\? \} \}, \{ spine: \[\{ at, size \}, …\] \} or \{ mesh: \{ points, faces, ids\?, creases\? \} \}/);
     expect(() => createCage({ mesh: 3 })).toThrow(/^cage: mesh must be \{ points, faces, ids\?, creases\? \}/);
   });
   it("a mirror", () => {
