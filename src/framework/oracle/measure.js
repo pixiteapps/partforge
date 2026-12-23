@@ -31,6 +31,7 @@ import { REPORT_SHARE_MS } from "./changes.js";
 import { normalizeCollisions } from "../collide/declaration.js";
 import { compareTolerance, COMPARE_MAX_TRIANGLES } from "./compare.js";
 import { holdsLimbs, limbFacts } from "./limb-sections.js";
+import { createSheetCollector } from "./profile-sheets.js";
 
 const size = ({ min, max }) => [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
 const unionBounds = (list) => list.reduce(
@@ -144,19 +145,24 @@ function resolveProbeValue(v, depth = 0) {
   return Object.fromEntries(Object.entries(v).map(([key, x]) => [key, resolveProbeValue(x, depth + 1)]));
 }
 
-// Evaluate every declared probe with resolved (p, d). Reads all solid facts
-// eagerly, so the caller may free the kernel's objects afterwards. Never
-// throws: each probe's failure is its own `{ error }` entry.
-function evaluateProbes(kernel, part, params, reads) {
+// Evaluate the declared probes named in `names` with resolved (p, d). Reads all solid
+// facts eagerly, so the caller may free the kernel's objects afterwards. Never
+// throws: each probe's failure is its own `{ error }` entry. `sheets` (a
+// profile-sheets.js collector, only with `opts.profileSheets`) is handed each raw
+// value that came back, while its Shape2D values still exist.
+function evaluateProbes(kernel, part, names, params, reads, sheets) {
   const { p, d } = resolveParams(part, params, undefined, reads);
   // Oracle-owned cache round, same reasoning as buildView's: probe geometry must
   // not evict what the viewer is showing, and the next round evicts this one.
   kernel.beginSubPart?.("oracle:probes");
   try {
-    return Object.fromEntries(Object.entries(part.probes).map(([name, fn]) => {
+    return Object.fromEntries(names.map((name) => {
+      const fn = part.probes[name];
       try {
         if (typeof fn !== "function") throw new Error("probe must be a function (k, p, d)");
-        return [name, resolveProbeValue(fn(kernel, p, d))];
+        const value = fn(kernel, p, d);
+        sheets?.add(name, value);
+        return [name, resolveProbeValue(value)];
       } catch (e) {
         return [name, { error: e?.message || String(e) }];
       }
@@ -684,12 +690,18 @@ export function measure(kernel, part, view = Object.keys(part.views)[0], params 
 
   // Declared probes, evaluated regardless of view (they are part-level facts —
   // per-view probes were exactly the annoyance this replaces) and before
-  // assemblyOverlaps/cleanup below frees the kernel's objects. `opts.probes:
-  // false` skips them: verify's per-case re-measures pass it because no gate
-  // reads probe values, so re-running their booleans per case buys nothing.
-  const probes = opts.probes !== false && part.probes && Object.keys(part.probes).length
-    ? evaluateProbes(kernel, part, params, reads)
-    : undefined;
+  // assemblyOverlaps/cleanup below frees the kernel's objects. `opts.probes` is
+  // `true` or absent (all of them), `false` (none), or a list of probe names (those
+  // alone): verify's per-case re-measures pass the names its `_probes` gates read,
+  // else `false`, so a probe no gate reads never re-runs its booleans per case.
+  const probeNames = !part.probes ? [] : opts.probes === false ? []
+    : Array.isArray(opts.probes) ? Object.keys(part.probes).filter((n) => opts.probes.includes(n))
+    : Object.keys(part.probes);
+  // `opts.profileSheets === true` also keeps the flat shapes those probes returned as
+  // drawing data (profile-sheets.js); otherwise no sheet work is done at all.
+  const sheets = opts.profileSheets === true && probeNames.length ? createSheetCollector(isShape2D, { now: opts.now ?? Date.now }) : null;
+  const probes = probeNames.length ? evaluateProbes(kernel, part, probeNames, params, reads, sheets) : undefined;
+  const sheetReport = sheets?.report() ?? null;
 
   // Pose-mode handles (where each sits and which params it drives), for the view and
   // params measured. Absent on a part with none, so those reports are unchanged; it
@@ -895,6 +907,9 @@ export function measure(kernel, part, view = Object.keys(part.views)[0], params 
     // Present only when the part declares probes AND this run evaluated them —
     // a probe error stays inside its own entry and never reaches `ok` below.
     ...(probes ? { probes } : {}),
+    // Present only with `profileSheets: true` and a probe that returned a drawing:
+    // `profileSheets` and `profileDrawingsSkipped` (profile-sheets.js).
+    ...(sheetReport ?? {}),
     ...(handles ? { handles } : {}),
     ...(lines ? { lines } : {}),
     ...(previewHandlesReport ? { previewHandles: previewHandlesReport } : {}),

@@ -7,7 +7,7 @@ import { cleanupMesh, CLEANUP, PREVIEW_CLEANUP } from "./cleanup.js";
 import { cutCreases, untangle } from "./crease.js";
 import { applySurfaceDetail } from "./detail.js";
 import { sharpenMesh } from "./sharpen.js";
-import { implicitResult, sharpCounts, triangleOwners } from "./result.js";
+import { implicitResult, sharpCounts, sharpMarks, triangleOwners } from "./result.js";
 import { meshImplicitCore } from "../../core/implicit-core.js";
 import { hashableSpec } from "./call-id.js";
 
@@ -46,8 +46,10 @@ export function meshImplicit(compiled, edge, { tier, owners = true, cache } = {}
   mesh = sharpenMesh(store, mesh);
   if (ownerPath) mesh = untangle(store, mesh);
   const sharp = sharpCounts(mesh);
+  const marks = compiled.detail.length ? null : sharpMarks(mesh);
   if (compiled.detail.length) mesh = applySurfaceDetail(store, mesh, compiled);
   const result = implicitResult(compiled, edge, plan, mesh, store.clipped, sharp);
+  if (marks) result.sharp = marks;
   result.stats.cacheHits = store.cacheHits;
   if (ownerPath) Object.assign(result, { vertOwner: mesh.vertOwner, ownerHeld: mesh.ownerHeld, pinned: mesh.pinned, crease: mesh.crease, triOwner: triangleOwners(mesh) });
   return result;

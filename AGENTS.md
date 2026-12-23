@@ -15,7 +15,7 @@ import handling.
 
 This directory is its **own git repo** (`pixiteapps/partforge`), independent of
 the surrounding Robot KB wiki. The retired `drum.js` example now lives in the
-separate Drum-Machine repo; `src/parts/` now has thirty-one: `demo.js` (minimal
+separate Drum-Machine repo; `src/parts/` now has thirty-three: `demo.js` (minimal
 spacer), `planter.js` (rich - facets/taper/twist/verify block), `filleted-box.js`
 (fillet/chamfer dress-ups, mesh-native since contract v3), `bracket.js` (Shape2D union/intersect/cut toolkit),
 `gasket.js` (the profile-editing reference part - curve-native `pathProfile`,
@@ -73,7 +73,7 @@ organic domain's `k.subdiv` reference part and the worked example of the cage se
 of `docs/domains/organic.md` - one mirrored `k.cage` box-modelled into body, tail stock,
 flukes, dorsal and pectoral fins, smoothed by `k.subdiv`, with a flat cut under the belly;
 `length` and `tailLift` controls; the guide shows `whaleCage` verbatim and
-`test/organic-docs.test.js` holds the two equal; no demo page), `cage-hand.js` (the reference part for Pose mode on a `k.subdiv` body and the worked hand of the cage section of `docs/domains/organic.md`, which shows its code from the kinematics import to the end of `poseDigits` verbatim (`test/organic-docs.test.js` holds the two equal) - the cage is built straight and posed by one `cage.skin` call from a `limb` per digit posed in `derive`: a palm seven columns across (a finger, a strip, a finger, …) whose top three rings are the base knuckles, the fingers' `mcp` joints inside the palm, and the thumb's limb from the wrist with `abduct` and `oppose` joints; one angles-mode handle per digit on `<f>Knuckle`/`<f>Curl` (the thumb's on `thumbCurl`, with `abduct`/`oppose` rings); a pose moves cage points, never faces; neighbouring base knuckles more than about 70° apart fold the strip between them, and an opposed thumb can meet closed fingers; `cage-hand.html`), `gearbox.js` (the rotary-handle reference part and the
+`test/organic-docs.test.js` holds the two equal; no demo page), `cage-hand.js` (the reference part for Pose mode on a `k.subdiv` body and the worked hand of the cage section of `docs/domains/organic.md`, which shows its code from the kinematics import to the end of `poseDigits` verbatim (`test/organic-docs.test.js` holds the two equal) - the cage is built straight and posed by one `cage.skin` call from a `limb` per digit posed in `derive`: a palm seven columns across (a finger, a strip, a finger, …) whose top three rings are the base knuckles, the fingers' `mcp` joints inside the palm, and the thumb's limb from the wrist with `abduct` and `oppose` joints; one angles-mode handle per digit on `<f>Knuckle`/`<f>Curl` (the thumb's on `thumbCurl`, with `abduct`/`oppose` rings); a pose moves cage points, never faces; neighbouring base knuckles more than about 70° apart fold the strip between them, and an opposed thumb can meet closed fingers; `cage-hand.html`), `slime-stand.js` (the goo reference part - a stand-in gamepad held about 80 mm above the desk on forking strands of goo, built from the `partforge/organic` goo helpers (`gooWeb`, `gooSection`, `gooPuddle`, `gooDrip`, `goo`, `onSurface`) as one `k.implicit` tree, its seat and ground cut as mesh booleans after meshing; `slime-stand.html`), `gearbox.js` (the rotary-handle reference part and the
 worked example of `docs/domains/mechanisms.md` - three spur gears placed by one
 `gearTrain` from `partforge/mechanisms` in `derive`, a rotary handle on every gear and a
 crank, all writing one `wrap: true` `driveAngle`, and a `spin` animation that never
@@ -84,10 +84,18 @@ no value of it is dead, and each drawer's handle swept and gated; `drawer-box.ht
 worked example of the capstan section of `docs/domains/mechanisms.md` - a motor drum and an
 output pulley placed by one `capstan` in `derive`, the rope declared in `lines`, a
 `motorAngle` sweep gated by `lineDrift` and `sweepContacts`, a rotary handle on the drum,
-the rope report in a `rope` probe; the dev-only `capstan-joint.html`, not in `rollupOptions.input`), and `material-swatches.js` (not a reference part: the dev-only
+the rope report in a `rope` probe; the dev-only `capstan-joint.html`, not in `rollupOptions.input`), `spiral-flexure.js` (the stroked-profiles
+reference part and the worked example of the guide's "A centreline with a width" - a hub
+held in a square frame by two interleaved `pathProfile` spirals given their width with
+`stroke`, unioned and filleted at the joins; an `armGap` probe (`Shape2D.distanceTo`)
+held by a `verify.expect._probes` gate, and an `arms` probe returning the flat shapes for
+a profile drawing; no demo page), and `material-swatches.js` (not a reference part: the dev-only
 contact sheet of material presets behind `materials.html`), and `offset-demo.js`
 (not a reference part either: the dev-only `Solid.offset` skin/cage viewer behind
-`offset-demo.html`).
+`offset-demo.html`), `lattice-box.js` (the guide's worked example for the views map - a
+lidded box built as it prints, each view entry only moving the pieces), and
+`solid-leaf-demo.js` (dev-only: the `k.implicit` `solid` leaf and `offset` node; not a
+reference part).
 
 ## Node version
 
@@ -572,10 +580,27 @@ the installed package, so let the publish finish before bumping the dep there.
   behind `type: "image"`/`"vector"`/`"font"`, and the `onAssetUpload` mount
   option — is documented in `docs/AUTHORING-PARTS.md`'s "Getting files into a
   part".
+- **Stroked profiles and the 2-D gap** (`src/framework/geometry/`). `pathProfile`'s
+  `smoothTo`/`spiralTo`/`stroke` live in `polygon.js`; `stroke()` returns ONE finished
+  region `{ outer, holes }`, never stroke data. Behind it: `stroke-outline.js` (a
+  constant width, offset by `contour-offset.js`), `stroke-taper.js` (a width easing
+  between `[t, width]` stops, fitted as cubics within `OFFSET_TOL`) and `stroke-join.js`,
+  the caps, corner joins and ring resolver (`resolveStrokeRing`) both share (neither
+  imports the other). `contour-distance.js`
+  is `Shape2D.distanceTo`'s boundary distance on the stored curves (closed-form for lines
+  and arcs, subdivision for cubics), a paper-free leaf; the overlap test before it is an
+  ordinary `intersect`. `helper-points.js` is a
+  no-import leaf: the `Symbol.for` mark partforge's point helpers (and the profile
+  transforms, on a marked input) put on the arrays they return, so lint's
+  `sampled-curve-profile` note skips them. The mark is a `Symbol.for` OWN property of
+  the array, never a module-scoped `Symbol()`, `WeakSet` or other module state:
+  partforge-cloud's worker holds two instances of this code, and a mark made by one must
+  read in the other.
 - **`src/framework/oracle/`** - the geometric oracle: `measure.js`, `verify.js`,
   `build.js`, `gaps.js`, `min-wall.js`, `overhang.js`, `bed-contact.js` (bed contact, and
   the posed `base` extent and `lowestAt` that `measure.js` turns into `footprintPct`), `bvh.js`, `mesh.js`, `assert-dsl.js`,
-  `dfm-profiles.js`, `cases.js`. Despite reading like test code this is shared
+  `dfm-profiles.js`, `cases.js`, `profile-sheets.js` and `profile-draw/` (the profile
+  drawings, below). Despite reading like test code this is shared
   runtime: the browser worker runs it for the `inspect` job, and `lint` reads its
   DFM profiles and assertion grammar. It is therefore DOM-free, `three`-free and
   `node:`-free, same as the rest of the worker graph
@@ -589,6 +614,28 @@ the installed package, so let the publish finish before bumping the dep there.
   its worker job through the generic seam `runWorker(part, { jobs })` (jobs.js's
   HOST JOBS comment). Never add anything oracle-shaped here — no package name, no
   message types, no error codes: apps without it must keep building.
+- **Profile probes in the oracle.** `verify.expect._probes` gates a declared probe's
+  value (`oracle/verify.js`'s `probeChecks`; paths resolve through
+  `verify-metrics.js`'s `resolveProbePath`, shared with lint): rows have `scope: "probe"`,
+  and verify's per-case re-measures run only the probes a gate reads. With
+  `measure(…, { profileSheets: true })`, `oracle/profile-sheets.js` keeps the flat shapes a
+  probe returned (a `Shape2D`, or an object holding some) as plain drawing data — two
+  sheets, six shapes each, pair measurements on a 1.5 s budget — and
+  `oracle/profile-draw/` (`index.js` the layout; `raster.js`, `font.js` and `png.js` a
+  small rasterizer, bitmap text and PNG encoder; all DOM-free and paper-free) draws them as PNG data
+  URLs: `drawProfileSheets` on `partforge/oracle`, and the `inspect` job's
+  `profileDrawings: true`, which loads it lazily and never ships the raw sheets — it
+  returns `report.measure.profileDrawings: [{ probe, image }]` beside
+  `profileDrawingsSkipped` (the probes past the two-sheet cap, all-empty, unreadable, or
+  with bounds that are not finite). The drawer's grid and loops are bounded by the image,
+  never by the coordinates.
+  A sheet names the shapes it left out (empty, or past the sixth) in `dropped` and the
+  pairs the budget or the per-pair work cap (`MAX_SHEET_PAIR_WORK`, 4 million segment pairs)
+  left unmeasured in `unmeasured`; the drawing captions both. This host
+  wiring is deliberately NOT in docs/AUTHORING-PARTS.md, which is agent-facing: the guide
+  says only what a part author sees. A view
+  with neither a profile probe nor a `_probes` gate reports byte-identically
+  (`test/verify-golden.test.js`).
 - **Sheet parts in the oracle.** `measure()` stamps every sub-part row with
   `sheet` — the process's 2-D facts for a `sheetPart()` sub-part (recognised by the
   plain-data `sp.sheet` alone, `isSheetPart`, on both sides), else `null` — and, in a

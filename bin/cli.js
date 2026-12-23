@@ -766,7 +766,8 @@ function printVerify(v) {
       // A cost has a price (supports, a brim), so it gets `$`, not a warning sign.
       const icon = ch.status === "pass" ? "✓" : ch.status === "fail" ? "✗" : ch.status === "warn" ? "⚠"
         : ch.status === "cost" ? "$" : "·";
-      console.log(`    ${icon} ${ch.subpart ?? "_view"} ${ch.metric} ${ch.expr}  (${ch.message})${ch.accepted ? " (accepted)" : ""}`);
+      // A row is named by where it was declared: its sub-part, else `_probes` or `_view`.
+      console.log(`    ${icon} ${ch.subpart ?? (ch.scope === "probe" ? "_probes" : "_view")} ${ch.metric} ${ch.expr}  (${ch.message})${ch.accepted ? " (accepted)" : ""}`);
       // A measurement caveat prints whatever the verdict — "passed, but sampled"
       // is precisely the line a reader must not miss.
       if (ch.note) console.log(`        note: ${ch.note}`);

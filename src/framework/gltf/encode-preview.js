@@ -123,8 +123,9 @@ import { invertRigid, isRigid, mulMat4 } from "../geometry/pose.js";
 // 4: animation channels + partforgeAnimation extras; 5: same format, but a forge
 // whose tracked param reaches build() only through derive now bakes its animation;
 // 6: partforgeParams extra — the params the meshes sit at; 7: a cage body's ties;
-// 8: a declared line's tube as a partforgeLine node
-export const PREVIEW_ENCODER_VERSION = 8;
+// 8: a declared line's tube as a partforgeLine node; 9: same format, but a k.implicit surface's
+// NORMAL is now its field's (field-normals.js), so a goo forge's file changes
+export const PREVIEW_ENCODER_VERSION = 9;
 
 // −90° about X as [x, y, z, w]: model (x, y, z) → glTF (x, z, −y), the viewer's pivot.
 const Z_UP_TO_Y_UP = [-Math.SQRT1_2, 0, 0, Math.SQRT1_2];

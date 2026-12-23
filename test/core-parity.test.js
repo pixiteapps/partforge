@@ -12,6 +12,8 @@ import { bootManifoldKernel, buildView, measure, setCoreEnabled } from "../src/t
 import { core, coreStatus, setCoreForTesting } from "../src/framework/core/core.js";
 import { handSpec, nailSpecs, vaseSpec, ADVERSARIAL } from "./fixtures/implicit-trees.js";
 import { TREES } from "./fixtures/implicit-small-trees.js";
+import { DAMPED } from "./fixtures/implicit-damped-trees.js";
+import { TRIANGLE } from "./fixtures/implicit-triangle-trees.js";
 import { creasedNormals } from "../src/framework/geometry/creased-normals.js";
 import { ORGANIC } from "../src/framework/geometry/shading-policy.js";
 import { compileImplicit, meshImplicit } from "../src/framework/geometry/implicit/index.js";
@@ -80,11 +82,24 @@ const IMPLICIT = {
     { kind: "capsule", a: [0, 0, 0], b: [0, 0, 1], r: [4, 1] },
     { kind: "tube", points: [[10, 0, 0], [10, 0, 0], [10, 0, 8]], r: [3, 1, 1] },
   ] }, preview: 0.8 }]),
+  // A smooth tube (a chain of narrow blends) and a flat capsule (an expr), blended.
+  "implicit smooth tube and flat capsule": implicitPart([{ root: { kind: "union", k: 3, children: [
+    { kind: "tube", points: [[0, 0, 0], [14, 0, 2], [20, 0, 12], [18, 0, 22]], r: [6, 5, 3.5, 2.5], smooth: true },
+    { kind: "capsule", a: [18, 0, 22], b: [14, 10, 25], r: [5, 2.5], thickness: 3, across: "x" },
+  ] }, preview: 0.8 }]),
   "implicit flush pocket":implicitPart([{ root: { kind: "subtract", children: [{ kind: "box", size: [10, 10, 10] }, { kind: "box", size: [4, 4, 10], at: [0, 0, 5] }] }, preview: 0.5 }]),
   // The MESH op (solid leaves): the plate and boss join at both tiers, the blob shrink.
   "implicit solid join": solidPart((k) => solidJoin(k, { preview: 0.6 })),
   "implicit solid join, print tier": solidPart((k) => solidJoin(k, { resolution: 0.6 }), "print"),
   "implicit solid shrink": solidPart((k) => solidShrink(k, { preview: 0.6 })),
+  // The damped blend's UNION_D and INTER_D: 2-, 3- and 12-child unions (each with exact ties)
+  // and a 5-child subtract.
+  "implicit damped union of 2": implicitPart([{ ...DAMPED.union2, preview: 0.8 }]),
+  "implicit damped union of 3": implicitPart([{ ...DAMPED.union3, preview: 0.8 }]),
+  "implicit damped union": implicitPart([{ ...DAMPED.union12, preview: 0.8 }]),
+  "implicit damped subtract": implicitPart([{ ...DAMPED.subtract5, preview: 0.8 }]),
+  // The triangle primitive (PRIM 9): alone, in a damped union, with a capsule cut, through a frame.
+  ...Object.fromEntries(Object.entries(TRIANGLE).map(([k, spec]) => [`implicit triangle ${k}`, implicitPart([{ ...spec, preview: 0.8 }])])),
   // The contact node's CONTACT and BULGE ops: every contact tree.
   ...Object.fromEntries(Object.keys(TREES).filter((k) => k.startsWith("contact"))
     .map((k) => [`implicit ${k}`, implicitPart([{ ...TREES[k], preview: 0.8 }])])),
@@ -242,6 +257,9 @@ describe("owner path: every seam fixture", () => {
             expect(on[k]?.constructor, `${k} (${simd ? "SIMD" : "scalar"})`).toBe(off[k].constructor);
             expect(Buffer.compare(bytes(on[k]), bytes(off[k])), `${k} (${simd ? "SIMD" : "scalar"})`).toBe(0);
           }
+          // The sharpen marks: on a mesh without detail, on both paths alike; with detail, on neither.
+          expect(on.sharp === undefined, "sharp present").toBe(off.sharp === undefined);
+          if (off.sharp) expect(Buffer.compare(bytes(on.sharp), bytes(off.sharp)), `sharp (${simd ? "SIMD" : "scalar"})`).toBe(0);
           expect(on.warnings).toEqual(off.warnings);
           expect(on.stats).toEqual(off.stats);
         }
@@ -376,7 +394,9 @@ describe("the sharpen stage runs on the core", () => {
     ["4-faced pyramid at 1.0", () => pyramid(4, 25, 0, 10.17), 1.0, "preview", true],
     ["6-faced pyramid at 0.6", () => pyramid(6, 35, 0.3, 10.17), 0.6, "preview", true],
   ];
-  const FIELDS = ["positions", "indices", "normals"];
+  // `sharp`: the stage's per-vertex marks (result.js sharpMarks), which the backend leaves out of
+  // field-normal shading. Its other tables (sharpPlanes) never leave the engine.
+  const FIELDS = ["positions", "indices", "normals", "sharp"];
   const OWNER_FIELDS = [...FIELDS, "vertOwner", "ownerHeld", "pinned", "crease", "triOwner"];
   for (const [name, make, edge, tier, expectSharp] of CASES) {
     test(`core on == core off: ${name}`, () => {
@@ -386,7 +406,10 @@ describe("the sharpen stage runs on the core", () => {
       const off = meshImplicit(compiled, edge, { tier });
       expect(off.indices.length).toBeGreaterThan(0);
       expect(off.stats.sharpEdges + off.stats.sharpCorners > 0, "sharp points").toBe(expectSharp);
-      expect(off.sharp).toBeUndefined();
+      // The marks count what the stats count, one per vertex.
+      expect(off.sharp.length).toBe(off.positions.length / 3);
+      expect(off.sharp.filter((m) => m === 1).length).toBe(off.stats.sharpEdges);
+      expect(off.sharp.filter((m) => m === 2).length).toBe(off.stats.sharpCorners);
       expect(off.sharpPlanes).toBeUndefined();
       for (const simd of [true, false]) {
         if (simd) delete globalThis.PARTFORGE_CORE_SIMD; else globalThis.PARTFORGE_CORE_SIMD = false;
@@ -406,7 +429,6 @@ describe("the sharpen stage runs on the core", () => {
           expect(on[key]?.constructor, `${key} (${build})`).toBe(off[key].constructor);
           expect(Buffer.compare(bytes(on[key]), bytes(off[key])), `${key} (${build})`).toBe(0);
         }
-        expect(on.sharp).toBeUndefined();
         expect(on.sharpPlanes).toBeUndefined();
         expect(on.warnings).toEqual(off.warnings);
         expect(on.stats).toEqual(off.stats);

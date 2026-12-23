@@ -6,6 +6,7 @@ import { PRESETS } from "../framework/materials/presets.js";
 import { sheetPart } from "../framework/sheet/part.js";
 import { sheetHole } from "../framework/sheet/joinery.js";
 import { routedPart } from "../framework/sheet/routed.js";
+import { circlePolygon } from "../framework/geometry/polygon.js";
 
 const ids = Object.keys(PRESETS);
 const COLS = 6, PITCH = 40;
@@ -97,7 +98,7 @@ const plywoodParts = {
   ply_routed_disc: routedPart({
     // names no material: drawn as its stock (sheet-look.js realisticDisplay)
     label: "Routed plywood disc, 18 mm (no material)", views: ["plywood"], material: "birch plywood", thickness: 18,
-    profile: (k) => k.shape2d(Array.from({ length: 96 }, (_, i) => [90 + 22 * Math.cos((i / 96) * 2 * Math.PI), -45 + 22 * Math.sin((i / 96) * 2 * Math.PI)])),
+    profile: (k) => k.shape2d(circlePolygon(22, [90, -45], 96)),
   }),
   ply_routed_pine: routedPart({
     label: "Routed pine plywood, 18 mm", views: ["plywood"], material: "pine plywood", thickness: 18, display: { material: "pine-plywood" },

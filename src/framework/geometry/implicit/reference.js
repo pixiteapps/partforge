@@ -2,7 +2,7 @@
 // The semantic oracle: a plain recursive walk of the IR. The interval pass and the
 // bytecode interpreter must agree with it EXACTLY (tests hold them to it).
 import { xformPoint, xformDir } from "./frames.js";
-import { evalPrim, unionN, intersectN, warpPoint, mirrorPoint, sanitize, clampUnit } from "./primitives.js";
+import { evalPrim, unionN, intersectN, unionD, intersectD, warpPoint, mirrorPoint, sanitize, clampUnit } from "./primitives.js";
 import { contactValue, clearance, bulgeOffset, ATTACH_STRIDE, BULGE_STRIDE } from "./contact.js";
 import { evalExprScalar } from "./expr-lower.js";
 import { sampleTexture } from "./textures.js";
@@ -31,6 +31,9 @@ function evalNode(c, id, x, y, z, dep) {
     case "union": case "intersect": case "subtract": {
       const N = n.children.length, v = scratch(dep, N);
       for (let i = 0; i < N; i++) { const d = evalNode(c, n.children[i], x, y, z, dep + 1); v[i] = n.kind === "subtract" && i > 0 ? -d : d; }
+      // As program.js: a damped node runs the damped blend only with k > 0; at k = 0 it is the
+      // plain (first-wins) extreme, so the two agree to the sign of zero.
+      if (n.damped && n.k > 0) return n.kind === "union" ? unionD(v, N, n.k) : intersectD(v, N, n.k);
       return n.kind === "union" ? unionN(v, N, n.k) : intersectN(v, N, n.k);
     }
     case "contact": {

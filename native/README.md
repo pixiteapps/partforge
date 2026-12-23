@@ -233,7 +233,8 @@ tables (`sharp`, `sharpPlanes`) in the session. untangle carries them through it
 compaction; every other stage that makes or changes the mesh clears them, detail
 included, as the JS's detail drops them. `ip_sharp_count` gives the counts the result's
 `stats.sharpEdges` and `stats.sharpCorners` report, read after untangle and before
-detail. The orders that decide a result:
+detail; `ip_sharp_marks` hands the per-vertex table itself to the result's `sharp` (a mesh
+without detail only: the backend leaves those vertices out of field-normal shading). The orders that decide a result:
 
 - **Candidates** in the order the triangle list first names their edge (the
   adjacency's counting sort, as sharpen-mesh.js builds it); the density rule counts

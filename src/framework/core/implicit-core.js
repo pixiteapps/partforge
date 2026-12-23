@@ -422,6 +422,16 @@ export class NativeSession {
     return this.#call(() => ({ edges: c.x.ip_sharp_count(this.id, 1), corners: c.x.ip_sharp_count(this.id, 2) }));
   }
 
+  /** sharpMarks (result.js) of the session mesh of `nv` vertices: a Uint8Array, before any detail. */
+  sharpMarks(nv) {
+    const { c } = this;
+    return this.#call(() => {
+      const out = new Uint8Array(nv), ptr = c.x.ip_sharp_marks(this.id, nv);
+      if (ptr) out.set(c.copyOut(Uint8Array, ptr, nv));
+      return out;
+    });
+  }
+
   /** untangle on the session's cut owner mesh: the mesh with its owner fields and `crease`. */
   untangle({ readBack = true } = {}) {
     return this.#ownerStage("ip_untangle", "to untangle (no cut owner mesh)", readBack);
@@ -631,7 +641,7 @@ export function meshImplicitCore(compiled, edge, plan, opts = CLEANUP, { owners 
   if (!acceptsPlan(plan)) { countRefusedMesh(); return null; }
   const flat = compiled.detail.length ? flattenDetail(compiled) : null;
   const ownerPath = owners && compiled.ownerRoot >= 0;
-  let s = null, mesh, clipped, cacheHits = 0, triOwner = null, sharp = null;
+  let s = null, mesh, clipped, cacheHits = 0, triOwner = null, sharp = null, marks = null;
   try {
     s = new NativeSession(c);
     // Plan order: a leaf's progIndex and a program's texture and mesh slots are session
@@ -650,6 +660,7 @@ export function meshImplicitCore(compiled, edge, plan, opts = CLEANUP, { owners 
       mesh = s.untangle({ readBack: !flat });
       sharp = s.sharpCounts();
       if (flat) mesh = s.detail(flat);
+      else marks = s.sharpMarks(mesh.positions.length / 3);
       triOwner = s.triOwners();
     } else {
       s.mesh({ readBack: false });
@@ -657,6 +668,7 @@ export function meshImplicitCore(compiled, edge, plan, opts = CLEANUP, { owners 
       mesh = s.sharpen({ readBack: !flat });
       sharp = s.sharpCounts();
       if (flat) mesh = s.detail(flat);
+      else marks = s.sharpMarks(mesh.positions.length / 3);
     }
   } catch (err) {
     if (err === CORE_FAULT) return null;   // poisoned and reported already
@@ -669,6 +681,7 @@ export function meshImplicitCore(compiled, edge, plan, opts = CLEANUP, { owners 
   // Outside the try: pure JS, so a throw here can never poison the core.
   const result = implicitResult(compiled, edge, plan, mesh, clipped, sharp);
   result.stats.cacheHits = cacheHits;
+  if (marks) result.sharp = marks;
   if (ownerPath) Object.assign(result, { vertOwner: mesh.vertOwner, ownerHeld: mesh.ownerHeld, pinned: mesh.pinned, crease: mesh.crease, triOwner });
   return result;
 }

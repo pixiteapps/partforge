@@ -85,7 +85,7 @@ export const SHAPE2D_OPS = [
   "union", "cut", "cutAll", "intersect", "offset", "area", "boundingBox", "toRegions", "simple", "regions", "clone",
   "extrude", "revolve",
   "translate", "rotate", "scale", "mirror", "toContours", "fillet", "chamfer", "simplify", "corners", "contains",
-  "isEmpty",
+  "isEmpty", "distanceTo",
 ];
 
 // Solid ops a core (mesh) kernel MAY lack. solid-sugar generates KernelCapability-

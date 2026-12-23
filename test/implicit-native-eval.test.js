@@ -9,11 +9,13 @@ import { NativeSession, CORE_FAULT, CORE_REFUSED } from "../src/framework/core/i
 import { bootManifoldKernel } from "../src/testing/manifold.js";
 import { lowerSpec } from "../src/framework/geometry/implicit/ir.js";
 import { blockDecision, fullDecision } from "../src/framework/geometry/implicit/interval.js";
-import { emitProgram, evalBatch, evalBatchContact, runProgram } from "../src/framework/geometry/implicit/program.js";
+import { emitProgram, evalBatch, evalBatchContact, runProgram, OP } from "../src/framework/geometry/implicit/program.js";
 import { compileImplicit } from "../src/framework/geometry/implicit/index.js";
 import { TREES } from "./fixtures/implicit-small-trees.js";
 import { vaseSpec, handSpec, HAND_POSES, ADVERSARIAL } from "./fixtures/implicit-trees.js";
 import { threePress } from "./fixtures/implicit-seam-cases.js";
+import { DAMPED } from "./fixtures/implicit-damped-trees.js";
+import { TRIANGLE } from "./fixtures/implicit-triangle-trees.js";
 
 afterEach(() => setCoreForTesting(undefined));
 
@@ -53,6 +55,14 @@ const CASES = {
       { kind: "sphere", r: 2 },
     ] } },
   },
+};
+
+// The 2,000 lattice points: x −12..12 by 1, y −6.25..5 by 1.25, z −3..4 by 1. They hit the
+// MESH tests' box's faces (x = ±10, y = ±5, z = ±2), its edges and its corners exactly.
+const lattice = () => {
+  const X = [], Y = [], Z = [];
+  for (let i = 0; i < 25; i++) for (let j = 0; j < 10; j++) for (let l = 0; l < 8; l++) { X.push(i - 12); Y.push(-6.25 + 1.25 * j); Z.push(l - 3); }
+  return [X, Y, Z].map((a) => Float64Array.from(a));
 };
 
 function points(N, scale) {
@@ -422,13 +432,6 @@ describe.each([["SIMD", true], ["scalar", false]])("native MESH op (%s build)", 
     solid(k.box({ min: [-10, -5, -2], max: [10, 5, 2] })),
     solid(k.cylinder({ r: 6, h: 20 }), { at: [8, 0, 0] }),
   ] } });
-  // The 2,000 lattice points: x −12..12 by 1, y −6.25..5 by 1.25, z −3..4 by 1. They hit the
-  // box's faces (x = ±10, y = ±5, z = ±2), its edges and its corners exactly.
-  const lattice = () => {
-    const X = [], Y = [], Z = [];
-    for (let i = 0; i < 25; i++) for (let j = 0; j < 10; j++) for (let l = 0; l < 8; l++) { X.push(i - 12); Y.push(-6.25 + 1.25 * j); Z.push(l - 3); }
-    return [X, Y, Z].map((a) => Float64Array.from(a));
-  };
   // Every vertex and edge midpoint of the field's mesh, each pushed out and in along the
   // face normal of a triangle that holds it, diagonally off it, and to three random
   // points within 0.6 of it (so every region of every triangle is reached).
@@ -603,4 +606,85 @@ describe.each([["SIMD", true], ["scalar", false]])("native MESH op (%s build)", 
       expect(core().poisoned).toBe(false);
     } finally { s.destroy(); }
   });
+});
+
+// The damped blend's UNION_D / INTER_D (2-, 3- and 12-child unions with exact ties, a 4-child
+// intersect and a 5-child subtract, which is INTER_D over negated cutters) in both builds. A core without the opcodes
+// refuses the program and the JS answers, so each case asserts the core ran it.
+describe.each([["SIMD", true], ["scalar", false]])("native damped blend (%s build)", (_, simd) => {
+  beforeAll(() => {
+    if (!simd) globalThis.PARTFORGE_CORE_SIMD = false;
+    setCoreForTesting(undefined);
+  });
+  afterAll(() => { delete globalThis.PARTFORGE_CORE_SIMD; setCoreForTesting(undefined); });
+
+  for (const [name, op] of [["union2", OP.UNION_D], ["union3", OP.UNION_D], ["union12", OP.UNION_D], ["intersect4", OP.INTER_D], ["subtract5", OP.INTER_D]]) {
+    test(`${name}: the core runs it and agrees with evalBatch to the bit on the lattice`, () => {
+      expect(core().simd).toBe(simd);
+      const c = lowerSpec(DAMPED[name], { images: new Map() });
+      const full = emitProgram(c, fullDecision(c));
+      expect(Array.from(full)).toContain(op);
+      const progs = [full];
+      for (let q = 0; q < 12; q++) progs.push(emitProgram(c, blockDecision(c, rnd() * 8, rnd() * 4, rnd() * 3, 1 + Math.abs(rnd()) * 3).dec));
+      const [X, Y, Z] = lattice();
+      const s = new NativeSession(core());
+      try {
+        for (const prog of progs) {
+          const js = new Float64Array(X.length);
+          evalBatch(prog, c.textures, X, Y, Z, js);
+          let nat = null, err = null;
+          try { nat = s.eval(s.addProgram(prog), X, Y, Z); } catch (e) { err = e; }
+          expect(err, "the core did not refuse").toBeNull();
+          for (let i = 0; i < X.length; i++) {
+            if (!Object.is(nat[i], js[i])) throw new Error(`${name} at (${X[i]}, ${Y[i]}, ${Z[i]}): native ${nat[i]} vs JS ${js[i]}`);
+          }
+        }
+        // Not vacuous: the lattice reaches inside and outside the full field.
+        const js = new Float64Array(X.length);
+        evalBatch(full, c.textures, X, Y, Z, js);
+        expect(js.some((v) => v < 0) && js.some((v) => v > 0)).toBe(true);
+      } finally { s.destroy(); }
+      expect(core().poisoned).toBe(false);
+    });
+  }
+});
+
+// The triangle primitive (PRIM 9): alone, in a damped union with two capsules, with a capsule
+// subtracted, and placed through a rotated frame with an `at`, in both builds. A core without
+// the primitive refuses the program and the JS answers, so each case asserts the core ran it.
+describe.each([["SIMD", true], ["scalar", false]])("native triangle (%s build)", (_, simd) => {
+  beforeAll(() => {
+    if (!simd) globalThis.PARTFORGE_CORE_SIMD = false;
+    setCoreForTesting(undefined);
+  });
+  afterAll(() => { delete globalThis.PARTFORGE_CORE_SIMD; setCoreForTesting(undefined); });
+
+  for (const name of Object.keys(TRIANGLE)) {
+    test(`${name}: the core runs it and agrees with evalBatch to the bit on the lattice`, () => {
+      expect(core().simd).toBe(simd);
+      const c = lowerSpec(TRIANGLE[name], { images: new Map() });
+      const full = emitProgram(c, fullDecision(c));
+      const progs = [full];
+      for (let q = 0; q < 12; q++) progs.push(emitProgram(c, blockDecision(c, rnd() * 8, rnd() * 4, rnd() * 3, 1 + Math.abs(rnd()) * 3).dec));
+      const [X, Y, Z] = lattice();
+      const s = new NativeSession(core());
+      try {
+        for (const prog of progs) {
+          const js = new Float64Array(X.length);
+          evalBatch(prog, c.textures, X, Y, Z, js);
+          let nat = null, err = null;
+          try { nat = s.eval(s.addProgram(prog), X, Y, Z); } catch (e) { err = e; }
+          expect(err, "the core did not refuse").toBeNull();
+          for (let i = 0; i < X.length; i++) {
+            if (!Object.is(nat[i], js[i])) throw new Error(`${name} at (${X[i]}, ${Y[i]}, ${Z[i]}): native ${nat[i]} vs JS ${js[i]}`);
+          }
+        }
+        // Not vacuous: the lattice reaches inside and outside the full field.
+        const js = new Float64Array(X.length);
+        evalBatch(full, c.textures, X, Y, Z, js);
+        expect(js.some((v) => v < 0) && js.some((v) => v > 0)).toBe(true);
+      } finally { s.destroy(); }
+      expect(core().poisoned).toBe(false);
+    });
+  }
 });

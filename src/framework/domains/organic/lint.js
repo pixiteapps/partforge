@@ -97,6 +97,11 @@ export function implicitCalls({ part, probe }) {
 
 const compiledCalls = (ctx) => implicitCalls(ctx).filter((c) => c.compiled && c.op === "implicit");
 const mm = (v) => `${v.toFixed(2)} mm`;
+// The straight-line gap between two axis-aligned boxes ({min, max}), 0 when they overlap.
+const boxGap = (a, b) => Math.sqrt([0, 1, 2].reduce((s, i) => {
+  const d = Math.max(0, a.min[i] - b.max[i], b.min[i] - a.max[i]);
+  return s + d * d;
+}, 0));
 
 // Kinds a sharp-edged CAD model is made of; any other kind (a sphere, a warp, offset,
 // onion, displace, expr, contact) is what k.implicit is for. A `solid` leaf counts as CAD:
@@ -223,10 +228,25 @@ export const ORGANIC_LINT_RULES = [
       const { nodes } = compiled.ir, out = [];
       for (const n of nodes) {
         if (!["union", "intersect", "subtract"].includes(n.kind) || !(n.k > 0) || !n.path) continue;
-        for (const c of n.children) if (nodes[c].thin < n.k) {
+        // A damped blend of n children moves a surface by up to 0.854k · (1 − 1/√n) (k/4 for
+        // two), and with two children it is within 0.011k of the plain blend, so two warn alike.
+        // The relaxed k/4 threshold is a heuristic for three or more pieces melting together,
+        // where a thin strand is meant to merge. It is not a bound. It applies to a child only
+        // where it melts in a crowd: at least two of the node's other children come within k of
+        // it (bounding boxes, so an overestimate of who is near). A thin child that meets one
+        // other piece — a sheet on the body in goo's crisp union — is a two-way joint and keeps
+        // the plain threshold, as it had while only goo's melt union was damped.
+        const crowd = n.damped === true && n.children.length >= 3;
+        for (const c of n.children) {
+          const damped = crowd && n.children.filter((o) => o !== c && boxGap(nodes[o].box, nodes[c].box) <= n.k).length >= 2;
+          if (!(nodes[c].thin < (damped ? n.k / 4 : n.k))) continue;
           out.push(warn("implicit-blend-eats-child",
-            `k.implicit: ${n.path} blends with k = ${mm(n.k)}, wider than ${nodes[c].path} (${mm(nodes[c].thin)} thick) — the blend swallows it into a blob`,
-            "Make the blend narrower than the thinnest child it joins, or blend that child separately with its own smaller k. See ERROR-PATTERNS.md#implicit-blend-eats-child.",
+            damped
+              ? `k.implicit: ${n.path} blends (damped) with k = ${mm(n.k)}, more than four times the thickness of ${nodes[c].path} (${mm(nodes[c].thin)} thick) — the blend swallows it`
+              : `k.implicit: ${n.path} blends with k = ${mm(n.k)}, wider than ${nodes[c].path} (${mm(nodes[c].thin)} thick) — the blend swallows it into a blob`,
+            damped
+              ? "Make the blend narrower than four times the thinnest child it joins, or blend that child separately with its own smaller k. See ERROR-PATTERNS.md#implicit-blend-eats-child."
+              : "Make the blend narrower than the thinnest child it joins, or blend that child separately with its own smaller k. See ERROR-PATTERNS.md#implicit-blend-eats-child.",
             "parts"));
         }
       }

@@ -27,6 +27,7 @@ const TYPES = {
     ? null : "must be a number > 0 or one number > 0 per point"),
   points: (v) => (Array.isArray(v) && v.length >= 2 && v.every(isVec3) ? null : "must be at least two [x, y, z] points"),
   string: (v) => (typeof v === "string" && v.length > 0 ? null : "must be a non-empty string"),
+  bool: (v) => (typeof v === "boolean" ? null : "must be true or false"),
   children: (v) => (Array.isArray(v) && v.length > 0 ? null : "must be a non-empty array of nodes"),
 };
 
@@ -41,10 +42,10 @@ const SHAPE_KINDS = {
   torus: { req: { R: "pos", r: "pos" }, opt: { axis: "axis" } },
   tube: { req: { points: "points", r: "tubeRadius" } },
   halfspace: { req: { normal: "axis" }, opt: { offset: "num" } },
-  union: { req: { children: "children" }, opt: { k: "nonneg" } },
+  union: { req: { children: "children" }, opt: { k: "nonneg", damped: "bool" } },
 };
 /** k.implicit kinds with no closed form here (they need the implicit engine). */
-const ENGINE_KINDS = new Set(["intersect", "subtract", "contact", "mirror", "round", "onion", "displace", "twist", "bend", "taper", "repeat", "expr"]);
+const ENGINE_KINDS = new Set(["intersect", "subtract", "contact", "mirror", "round", "onion", "displace", "twist", "bend", "taper", "repeat", "expr", "triangle"]);
 const ENGINE_FIX = "needs the implicit engine — pass a distance function (x, y, z) => mm instead; implicitDistance(node) from partforge/geometry makes one";
 
 const defaultFail = (field, msg) => { throw new SpecError(`${field}: ${msg}`, { field }); };

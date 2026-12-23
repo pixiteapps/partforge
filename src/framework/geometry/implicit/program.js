@@ -4,13 +4,13 @@
 // reference.js, in the same order, so the two agree exactly. PR 2 ports runProgram
 // to C++; the program format is the contract between them.
 import { xformPoint, xformDir } from "./frames.js";
-import { evalPrim, unionN, intersectN, warpPoint, mirrorPoint, sanitize, clampUnit } from "./primitives.js";
+import { evalPrim, unionN, intersectN, unionD, intersectD, warpPoint, mirrorPoint, sanitize, clampUnit } from "./primitives.js";
 import { UN, BIN, TER } from "./expr-lower.js";
 import { sampleTexture } from "./textures.js";
 import { contactValue, clearance, bulgeOffset, ATTACH_STRIDE, BULGE_STRIDE } from "./contact.js";
 import { meshDistance } from "./mesh-field.js";
 
-export const OP = Object.freeze({ END: 0, XFORM: 1, XDIR: 2, PRIM: 3, UNION: 4, INTER: 5, NEG: 6, MIN2: 7, MIRRORP: 8, ADDC: 9, ONION: 10, WARP: 11, DISP: 12, SANITIZE: 13, CONTACT: 14, BULGE: 15, GET: 20, CONST: 21, UN: 22, BIN: 23, TER: 24, TEX: 25, MESH: 26 });
+export const OP = Object.freeze({ END: 0, XFORM: 1, XDIR: 2, PRIM: 3, UNION: 4, INTER: 5, NEG: 6, MIN2: 7, MIRRORP: 8, ADDC: 9, ONION: 10, WARP: 11, DISP: 12, SANITIZE: 13, CONTACT: 14, BULGE: 15, UNION_D: 16, INTER_D: 17, GET: 20, CONST: 21, UN: 22, BIN: 23, TER: 24, TEX: 25, MESH: 26 });
 export const UN_NAMES = Object.keys(UN), BIN_NAMES = Object.keys(BIN), TER_NAMES = Object.keys(TER);
 // The fn codes UN/BIN/TER ops carry. Pinned by test: the native tables index these
 // arrays, so reordering or inserting a function is a program-format change.
@@ -88,7 +88,9 @@ export function emitProgram(compiled, dec) {
         });
         if (vs.length === 1) return vs[0];
         const out = newV();
-        code.push(n.kind === "union" ? OP.UNION : OP.INTER, out, n.k, vs.length, ...vs);
+        // The damped blend is its own opcode (k > 0 only), so the plain ops' bytes never change.
+        const damped = n.damped && n.k > 0;
+        code.push(n.kind === "union" ? (damped ? OP.UNION_D : OP.UNION) : (damped ? OP.INTER_D : OP.INTER), out, n.k, vs.length, ...vs);
         return out;
       }
       case "contact": {
@@ -170,7 +172,7 @@ export function programOps(prog, meshes = []) {
       case OP.END: return ops;
       case OP.XFORM: case OP.XDIR: pc += 15; break;
       case OP.PRIM: case OP.WARP: pc += 5 + prog[pc + 4]; break;
-      case OP.UNION: case OP.INTER: ops += prog[pc + 3]; pc += 4 + prog[pc + 3]; break;
+      case OP.UNION: case OP.INTER: case OP.UNION_D: case OP.INTER_D: ops += prog[pc + 3]; pc += 4 + prog[pc + 3]; break;
       case OP.CONTACT: { const cnt = prog[pc + 4], nA = prog[pc + 5]; ops += cnt + nA; pc += 6 + cnt + nA * ATTACH_STRIDE + 2 * cnt; break; }
       case OP.BULGE: ops += prog[pc + 4]; pc += 5 + prog[pc + 4] * BULGE_STRIDE; break;
       case OP.NEG: case OP.SANITIZE: case OP.CONST: pc += 3; break;
@@ -219,13 +221,14 @@ export function runProgram(prog, textures, X, Y, Z, n, out, cap = null, off = 0)
         for (let i = 0; i < n; i++) dv[i] = evalPrim(code, P, sx[i], sy[i], sz[i]);
         pc += 5 + np; break;
       }
-      case OP.UNION: case OP.INTER: {
+      case OP.UNION: case OP.INTER: case OP.UNION_D: case OP.INTER_D: {
         const dv = V[prog[pc + 1]], k = prog[pc + 2], cnt = prog[pc + 3];
         if (cnt > gather.length) gather = new Float64Array(Math.max(64, cnt));
         const g = gather;
         for (let i = 0; i < n; i++) {
           for (let j = 0; j < cnt; j++) g[j] = V[prog[pc + 4 + j]][i];
-          dv[i] = op === OP.UNION ? unionN(g, cnt, k) : intersectN(g, cnt, k);
+          dv[i] = op === OP.UNION ? unionN(g, cnt, k) : op === OP.INTER ? intersectN(g, cnt, k)
+            : op === OP.UNION_D ? unionD(g, cnt, k) : intersectD(g, cnt, k);
         }
         pc += 4 + cnt; break;
       }
