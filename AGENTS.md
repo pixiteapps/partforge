@@ -15,7 +15,7 @@ import handling.
 
 This directory is its **own git repo** (`pixiteapps/partforge`), independent of
 the surrounding Robot KB wiki. The retired `drum.js` example now lives in the
-separate Drum-Machine repo; `src/parts/` now has thirty-three: `demo.js` (minimal
+separate Drum-Machine repo; `src/parts/` now has thirty-four: `demo.js` (minimal
 spacer), `planter.js` (rich - facets/taper/twist/verify block), `filleted-box.js`
 (fillet/chamfer dress-ups, mesh-native since contract v3), `bracket.js` (Shape2D union/intersect/cut toolkit),
 `gasket.js` (the profile-editing reference part - curve-native `pathProfile`,
@@ -89,7 +89,10 @@ reference part and the worked example of the guide's "A centreline with a width"
 held in a square frame by two interleaved `pathProfile` spirals given their width with
 `stroke`, unioned and filleted at the joins; an `armGap` probe (`Shape2D.distanceTo`)
 held by a `verify.expect._probes` gate, and an `arms` probe returning the flat shapes for
-a profile drawing; no demo page), and `material-swatches.js` (not a reference part: the dev-only
+a profile drawing; no demo page), `voronoi-panel.js` (the flat-patterns reference part and
+the worked example of the guide's "Flat patterns: Voronoi and honeycomb" - a screw-down
+panel whose web is one `voronoiHoles` call, extruded with no booleans; the dev-only
+`voronoi-panel.html`, not in `rollupOptions.input`), and `material-swatches.js` (not a reference part: the dev-only
 contact sheet of material presets behind `materials.html`), and `offset-demo.js`
 (not a reference part either: the dev-only `Solid.offset` skin/cage viewer behind
 `offset-demo.html`), `lattice-box.js` (the guide's worked example for the views map - a
@@ -596,6 +599,14 @@ the installed package, so let the publish finish before bumping the dep there.
   the array, never a module-scoped `Symbol()`, `WeakSet` or other module state:
   partforge-cloud's worker holds two instances of this code, and a mark made by one must
   read in the other.
+- **Flat patterns** (`src/framework/geometry/flat-patterns.js`): `scatterPoints` and
+  `voronoiHoles`, pure and exported from `partforge/geometry`. Randomness is
+  `latticeHash(cell, seed)`, so a point depends on nothing but its cell and the seed;
+  changing that hash or the jitter reshuffles every part already published. A hole is its
+  cell eroded by `rib/2 + round`, clipped to the outline inset by `rim + round`, then grown
+  back by `round`, so widths hold by construction; only pieces of ONE cell, pinched by a
+  notch or a screw hole, need the explicit gap test. `test/flat-patterns.test.js` measures
+  the finished curves.
 - **`src/framework/oracle/`** - the geometric oracle: `measure.js`, `verify.js`,
   `build.js`, `gaps.js`, `min-wall.js`, `overhang.js`, `bed-contact.js` (bed contact, and
   the posed `base` extent and `lowestAt` that `measure.js` turns into `footprintPct`), `bvh.js`, `mesh.js`, `assert-dsl.js`,

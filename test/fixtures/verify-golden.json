@@ -33955,5 +33955,119 @@
     "unevaluated": [],
     "declared": 0,
     "evaluated": 0
+  },
+  "voronoi-panel.js#panel": {
+    "ok": true,
+    "view": "panel",
+    "cases": [
+      {
+        "name": "defaults",
+        "params": {
+          "spacing": 12,
+          "rib": 1.8,
+          "rim": 3,
+          "round": 1.5,
+          "randomness": 80,
+          "seed": 1,
+          "width": 100,
+          "height": 70,
+          "t": 3,
+          "corner": 6,
+          "screwD": 3.4,
+          "inset": 6
+        },
+        "checks": [
+          {
+            "scope": "view",
+            "subpart": null,
+            "metric": "bbox",
+            "kind": "gate",
+            "expr": "<=[220,220,250]",
+            "actual": [
+              100,
+              70,
+              3
+            ],
+            "status": "pass",
+            "pass": true,
+            "message": "[100,70,3] <= [220,220,250]"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "panel",
+            "metric": "minWall",
+            "kind": "warn",
+            "expr": ">=1.2",
+            "actual": 1.7998982,
+            "status": "pass",
+            "pass": true,
+            "message": "1.7998982034471263 >= 1.2"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "panel",
+            "metric": "overhangArea",
+            "kind": "cost",
+            "expr": "<=1",
+            "accepted": false,
+            "actual": 0,
+            "status": "pass",
+            "pass": true,
+            "message": "0 <= 1"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "panel",
+            "metric": "bedContactPct",
+            "kind": "gate",
+            "expr": ">=50",
+            "actual": 100,
+            "status": "pass",
+            "pass": true,
+            "message": "100 >= 50"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "panel",
+            "metric": "footprintPct",
+            "kind": "cost",
+            "expr": ">=10",
+            "accepted": false,
+            "actual": 100,
+            "status": "pass",
+            "pass": true,
+            "message": "100 >= 10"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "panel",
+            "metric": "watertight",
+            "kind": "gate",
+            "expr": "true",
+            "actual": true,
+            "status": "pass",
+            "pass": true,
+            "message": "true == true"
+          },
+          {
+            "scope": "probe",
+            "subpart": null,
+            "metric": "pattern.holes",
+            "kind": "gate",
+            "expr": ">=1",
+            "actual": 53,
+            "status": "pass",
+            "pass": true,
+            "message": "53 >= 1"
+          }
+        ]
+      }
+    ],
+    "failures": [],
+    "warnings": [],
+    "costs": [],
+    "unevaluated": [],
+    "declared": 7,
+    "evaluated": 7
   }
 }

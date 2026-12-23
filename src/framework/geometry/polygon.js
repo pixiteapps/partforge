@@ -809,6 +809,10 @@ export { routedPart } from "../sheet/routed.js";
 export { fingers, tabs, tSlots, sheetPanel, matchingSlots, fingerBox, printedTab, sheetHole, JOINERY_SCREWS } from "../sheet/joinery.js";
 export { sheetToWorld, worldToSheet } from "../sheet/pose.js";
 
+// Flat procedural patterns: seeded points in an outline, and the rounded holes of a Voronoi
+// or honeycomb web with a set rib width. Pure, and returned as ordinary points and contours.
+export { scatterPoints, voronoiHoles } from "./flat-patterns.js";
+
 // Rotation converters: degrees/radians, Euler angles <-> frame-style rotate steps, and
 // applying steps to a Solid. Plain JS (the Solid's `rotate` is the only op they call).
 export { deg, rad, euler, toEuler, applyRotation } from "./rotations.js";

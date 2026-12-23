@@ -839,7 +839,8 @@ points until 0.132.) The **solid patterns** (`linearPattern`, `circularPattern`)
 `{outer, holes}` region and grows or shrinks it by a delta in mm — printer-clearance
 offsetting with round/chamfer/sharp corner styles — validating its input and result and
 throwing rather than ever returning degenerate (self-intersecting or collapsed)
-geometry. All are therefore portable by construction: a host implements the kernel and
+geometry. The **flat patterns** (`scatterPoints`, `voronoiHoles`) are pure functions of an
+outline, numbers and an integer seed, returning points and closed line-and-arc contours. All are therefore portable by construction: a host implements the kernel and
 the helpers come along unmodified. (`test/kernel-contract.test.js` asserts every
 `polygon.js` export is named here.)
 
