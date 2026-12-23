@@ -1,5 +1,6 @@
-// The Cage: a coarse, closed quad mesh an author box-models from a box start with
-// extrude / move / scale / rotate, read back by face id, and hands to k.subdiv as snapshot().
+// The Cage: a coarse, closed quad mesh an author box-models from a box start, or hands
+// over whole as points and faces ("The mesh start" below), changes with
+// extrude / move / scale / rotate, reads back by face id, and hands to k.subdiv as snapshot().
 // Plain JavaScript, no kernel: every method changes the cage in place or throws a
 // `cage: ` error naming the problem, and every change leaves the mesh closed.
 //
@@ -129,10 +130,12 @@ const SIDES = [
 ];
 
 export function createCage(spec) {
-  const { box, mirror } = spec ?? {};
+  const { box, mesh, mirror } = spec ?? {};
   if (mirror !== undefined && !MIRRORS.includes(mirror))
     fail(`mirror must be "yz", "xz" or "xy", not ${JSON.stringify(mirror)}`);
-  if (!box || typeof box !== "object") fail("createCage needs { box: { size, center?, segs? } }");
+  if (mesh !== undefined) return makeCage(meshState(mesh, { box, mirror }));
+  if (!box || typeof box !== "object")
+    fail("createCage needs { box: { size, center?, segs? } } or { mesh: { points, faces, ids?, creases? } }");
   if (!isVec3(box.size) || !box.size.every((x) => x > 0)) fail("box.size must be three positive finite numbers");
   const center = box.center ?? [0, 0, 0];
   if (!isVec3(center)) fail("box.center must be three finite numbers");
@@ -233,6 +236,128 @@ function reflectPoint(p, ax, plane) {
   const q = p.slice();
   q[ax] = 2 * plane - p[ax];
   return q;
+}
+
+// ---- The mesh start --------------------------------------------------------------------
+// A cage given whole: { points, faces, ids?, creases? }, the shape snapshot() returns, so
+// createCage({ mesh: cage.snapshot() }) is that cage again. It is how a build uses a cage
+// it worked out itself: a base cage's points plus weighted per-point offsets, say, with
+// the faces unchanged (so the result differs from the base in its points alone, which is
+// what the cage pose drag draws without a rebuild).
+//
+// `points` are [x, y, z] in mm; `faces` are four point indices each, counter-clockwise
+// seen from outside; `ids` names the faces in order (default `f0`, `f1`, …); `creases`
+// are point pairs, each an edge of a face. The data is copied. Every later change works on
+// the result by face id, as on a box cage.
+//
+// The mesh must be what every cage change keeps true, since k.subdiv relies on it: every
+// point used, every edge between exactly two faces that run along it in opposite
+// directions, the faces at a point in one ring around it, one piece, and wound outward.
+// There is no mirror: both halves are in the data.
+const MESH_FIELDS = ["points", "faces", "ids", "creases"];
+
+function meshState(mesh, { box, mirror }) {
+  if (box !== undefined) fail("give box or mesh, not both");
+  if (mirror !== undefined) fail("mirror is not available with a mesh start; give the whole mesh");
+  if (mesh === null || typeof mesh !== "object" || Array.isArray(mesh)) fail("mesh must be { points, faces, ids?, creases? }");
+  for (const key of Object.keys(mesh))
+    if (!MESH_FIELDS.includes(key)) fail(`mesh has no field ${JSON.stringify(key)}; it takes points, faces, ids and creases`);
+  const { points: givenPoints, faces: givenFaces, ids: givenIds, creases: givenCreases } = mesh;
+
+  if (!Array.isArray(givenPoints) || givenPoints.length === 0) fail("mesh.points must be a list of [x, y, z] finite numbers");
+  givenPoints.forEach((p, i) => {
+    if (!isVec3(p)) fail(`mesh.points[${i}] must be [x, y, z] finite numbers, not ${JSON.stringify(p)}`);
+  });
+  const V = givenPoints.length;
+  if (!Array.isArray(givenFaces) || givenFaces.length === 0) fail("mesh.faces must be a list of faces, each four point indices");
+  const F = givenFaces.length;
+  if (F > MAX_CAGE_FACES) fail(`mesh has ${F} faces, more than MAX_CAGE_FACES (${MAX_CAGE_FACES})`);
+  givenFaces.forEach((f, i) => {
+    if (!Array.isArray(f) || f.length !== 4 || !f.every((p) => Number.isInteger(p) && p >= 0 && p < V) || new Set(f).size !== 4)
+      fail(`mesh.faces[${i}] must be four different indices into mesh.points (0 to ${V - 1}), not ${JSON.stringify(f)}`);
+  });
+
+  let ids;
+  if (givenIds === undefined) ids = givenFaces.map((_, i) => `f${i}`);
+  else {
+    if (!Array.isArray(givenIds) || givenIds.length !== F)
+      fail(`mesh.ids must be one id string per face (${F}), not ${Array.isArray(givenIds) ? givenIds.length : JSON.stringify(givenIds)}`);
+    const seen = new Set();
+    givenIds.forEach((id, i) => {
+      if (typeof id !== "string" || id === "") fail(`mesh.ids[${i}] must be a non-empty string, not ${JSON.stringify(id)}`);
+      if (id.includes("~")) fail(`mesh.ids[${i}] may not contain "~" (it marks reflected faces): "${id}"`);
+      if (seen.has(id)) fail(`mesh.ids names "${id}" twice`);
+      seen.add(id);
+    });
+    ids = givenIds.slice();
+  }
+
+  const used = new Uint8Array(V);
+  for (const f of givenFaces) for (const p of f) used[p] = 1;
+  const unused = used.indexOf(0);
+  if (unused >= 0) fail(`mesh.points[${unused}] is used by no face`);
+  givenFaces.forEach((f, i) => f.forEach((a, k) => {
+    if (len(sub(givenPoints[a], givenPoints[f[(k + 1) % 4]])) < MIN_EDGE) fail(`mesh face "${ids[i]}" has an edge shorter than ${MIN_EDGE} mm`);
+  }));
+
+  // Every edge: the faces along it, and which way each runs.
+  const undirected = (a, b) => (a < b ? `${a}>${b}` : `${b}>${a}`);
+  const edges = new Map();
+  givenFaces.forEach((f, i) => f.forEach((a, k) => {
+    const b = f[(k + 1) % 4], key = undirected(a, b);
+    if (!edges.has(key)) edges.set(key, []);
+    edges.get(key).push({ face: i, forward: a < b });
+  }));
+  for (const [key, on] of edges) {
+    const [a, b] = key.split(">");
+    if (on.length !== 2)
+      fail(`mesh is not closed: the edge between points ${a} and ${b} has ${on.length === 1 ? "one face" : `${on.length} faces`} (${on.map((e) => ids[e.face]).join(", ")})`);
+    if (on[0].forward === on[1].forward)
+      fail(`mesh faces "${ids[on[1].face]}" and "${ids[on[0].face]}" wind opposite ways across the edge between points ${a} and ${b}`);
+  }
+
+  // Faces joined across edges: the groups at each point (one ring, or a pinch), then
+  // over the whole mesh (one piece).
+  const groups = (members, joined) => {
+    const parent = new Map(members.map((m) => [m, m]));
+    const find = (m) => { while (parent.get(m) !== m) m = parent.get(m); return m; };
+    for (const [m, n] of joined) parent.set(find(m), find(n));
+    return new Set(members.map(find)).size;
+  };
+  const around = Array.from({ length: V }, () => ({ faces: [], joined: [] }));
+  givenFaces.forEach((f, i) => f.forEach((p) => around[p].faces.push(i)));
+  for (const [key, on] of edges) for (const p of key.split(">")) around[p].joined.push([on[0].face, on[1].face]);
+  around.forEach((at, p) => {
+    if (groups(at.faces, at.joined) !== 1) fail(`mesh pinches at point ${p}: its faces do not make one ring around it`);
+  });
+  const pieces = groups(givenFaces.map((_, i) => i), [...edges.values()].map((on) => [on[0].face, on[1].face]));
+  if (pieces !== 1) fail(`mesh is ${pieces} separate pieces; start a cage for each`);
+
+  // Six times the signed volume, about the first point (so a far-off mesh loses no digits).
+  const o = givenPoints[0];
+  let volume = 0;
+  for (const f of givenFaces) for (const [i, j] of [[1, 2], [2, 3]]) {
+    const a = sub(givenPoints[f[0]], o), b = sub(givenPoints[f[i]], o), c = sub(givenPoints[f[j]], o);
+    volume += a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+  }
+  if (volume < 0) fail("mesh faces wind inward (its volume is negative); list each face's points counter-clockwise seen from outside");
+
+  const creases = new Set();
+  if (givenCreases !== undefined) {
+    if (!Array.isArray(givenCreases)) fail("mesh.creases must be a list of point pairs");
+    givenCreases.forEach((c, i) => {
+      if (!Array.isArray(c) || c.length !== 2 || !c.every((p) => Number.isInteger(p) && p >= 0 && p < V))
+        fail(`mesh.creases[${i}] must be two point indices, not ${JSON.stringify(c)}`);
+      if (!edges.has(undirected(c[0], c[1]))) fail(`mesh.creases[${i}] ${JSON.stringify(c)} is not an edge of a face`);
+      creases.add(undirected(c[0], c[1]));
+    });
+  }
+
+  return {
+    points: givenPoints.map((p) => p.slice()),
+    faces: new Map(givenFaces.map((f, i) => [ids[i], f.slice()])),
+    removed: new Map(), ax: -1, plane: 0, twin: [], half: [], creases,
+  };
 }
 
 export function isCage(value) {
