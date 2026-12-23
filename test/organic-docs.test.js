@@ -92,7 +92,7 @@ beforeAll(async () => {
 
 test("every runnable example in the guide returns the value it shows", () => {
   expect(fences("js").length).toBeGreaterThanOrEqual(7);
-  expect(scope.checked.length).toBe(96);   // every shown value; a parse change that drops one fails here
+  expect(scope.checked.length).toBe(100);   // every shown value; a parse change that drops one fails here
 });
 
 test("the import line names exactly the partforge/organic exports", () => {
@@ -566,6 +566,11 @@ test("every quoted cage and subdiv error is the code's own", async () => {
     () => bar().move(["+y:0,0", "-y:0,0"], 1),
     () => bar().faces("", { facing: "up" }),
     () => bar().faces("", { towards: "+x" }),
+    () => k.cage({ box: { size: [10, 10, 10] }, spine: [] }),
+    () => k.cage({ spine: [{ at: [0, 0, 0], size: [20, 10] }] }),
+    () => k.cage({ spine: [{ at: [0, 0, 0], size: [20, 10] }, { at: [10, 0, 0], size: 20 }] }),
+    () => k.cage({ spine: [{ at: [0, 0, 0], size: [20, 10] }, { at: [0, 0, 0], size: [20, 10] }] }),
+    () => k.cage({ spine: [{ at: [0, 0, 0], size: [20, 10] }, { at: [30, 4, 0], size: [20, 10] }], mirror: "xz" }),
   ];
   const message = (f) => { try { f(); } catch (e) { return e.message; } throw new Error(`no throw: ${f}`); };
   expect(cageTriggers.map(message)).toEqual(cageBlock);
