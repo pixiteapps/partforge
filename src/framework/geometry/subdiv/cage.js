@@ -436,7 +436,6 @@ function meshState(mesh, { box, spine, mirror }) {
     const seen = new Set();
     givenIds.forEach((id, i) => {
       if (typeof id !== "string" || id === "") fail(`mesh.ids[${i}] must be a non-empty string, not ${JSON.stringify(id)}`);
-      if (id.includes("~")) fail(`mesh.ids[${i}] may not contain "~" (it marks reflected faces): "${id}"`);
       if (seen.has(id)) fail(`mesh.ids names "${id}" twice`);
       seen.add(id);
     });

@@ -75,7 +75,6 @@ describe("cage: mesh start refuses a mesh that is not one closed, outward quad s
     ["ids of the wrong length", (m) => { m.ids.pop(); }, /^cage: mesh\.ids must be one id string per face \(6\), not 5/],
     ["a repeated id", (m) => { m.ids[1] = m.ids[0]; }, /^cage: mesh\.ids names "\+x:0,0" twice/],
     ["an empty id", (m) => { m.ids[1] = ""; }, /^cage: mesh\.ids\[1\] must be a non-empty string/],
-    ["a reflected id", (m) => { m.ids[1] = "a~"; }, /^cage: mesh\.ids\[1\] may not contain "~" \(it marks reflected faces\): "a~"/],
     ["a crease that is no edge", (m) => { m.creases = [[0, 7]]; }, /^cage: mesh\.creases\[0\] \[0,7\] is not an edge of a face/],
     ["a crease that is not a pair", (m) => { m.creases = [[0]]; }, /^cage: mesh\.creases\[0\] must be two point indices/],
     ["an unknown field", (m) => { m.normals = []; }, /^cage: mesh has no field "normals"; it takes points, faces, ids and creases/],
@@ -174,4 +173,17 @@ test("a change of offsets alone is a pose the cage drag can draw", () => {
   expect(b.cages[0].points).toEqual(offsetPoints({ lift: 0.7, widen: 0.4 }));
   expect(a.shapeHash).toBe(b.shapeHash);
   expect(a.baseHash).not.toBe(b.baseHash);
+});
+
+test("a mesh start takes a mirrored cage's snapshot, reflected ids and all", () => {
+  const half = createCage({ box: { size: [20, 10, 10], segs: [2, 1, 1] }, mirror: "yz" });
+  half.extrude(["+x:0,0"], { by: 5, id: "arm" });
+  const snap = half.snapshot();
+  expect(snap.ids.some((id) => id.endsWith("~"))).toBe(true);
+  const whole = createCage({ mesh: snap });
+  expect(whole.snapshot()).toEqual(snap);
+  // No mirror on a mesh start: a reflected id is one more face, and moves alone.
+  whole.move(["arm:0~"], [-3, 0, 0]);
+  expect(whole.bounds().min[0]).toBeCloseTo(snap.points.reduce((m, p) => Math.min(m, p[0]), Infinity) - 3, 9);
+  expect(whole.bounds().max[0]).toBeCloseTo(half.bounds().max[0], 9);
 });

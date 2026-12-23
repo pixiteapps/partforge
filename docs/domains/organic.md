@@ -1650,7 +1650,8 @@ fitted shape stored as numbers, or a base shape plus weighted offsets.
 - `points` is a list of `[x, y, z]` in mm.
 - `faces` is a list of faces, each four indices into `points`, counter-clockwise seen
   from outside.
-- `ids` names the faces in order. Without it they are `f0`, `f1`, …
+- `ids` names the faces in order. Without it they are `f0`, `f1`, … A mirrored cage's
+  snapshot keeps its `~` ids, and here each is one more face that moves alone.
 - `creases` is a list of point pairs, each an edge of a face (see "Creases").
 
 This is the shape `cage.snapshot()` returns, so a snapshot starts the same cage again:
