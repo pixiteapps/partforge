@@ -178,8 +178,9 @@ export function resolveGuides(guides, { rings, zs }) {
 }
 
 // Catmull-Rom of x and y over z (non-uniform knots at the points' own heights). Each
-// slope is held to 3x the gentler of its two chords: without that, a short steep step
-// beside a long flat run throws the curve far past the points it was drawn through.
+// slope is held to 3x the gentler of its two chords, and is flat where they disagree in
+// sign, so the curve never leaves the range of the two points it runs between: a guide
+// drawn out to x = 18 gives a part that reaches 18, however its points are spaced.
 function splineOverZ(pts, up) {
   const n = pts.length;
   const slope = (i) => sub(pts[i + 1], pts[i]).slice(0, 2).map((v) => v / (pts[i + 1][2] - pts[i][2]));
@@ -188,7 +189,7 @@ function splineOverZ(pts, up) {
     if (i === n - 1) return slope(n - 2);
     const a = slope(i - 1), b = slope(i), ha = pts[i][2] - pts[i - 1][2], hb = pts[i + 1][2] - pts[i][2];
     return a.map((v, k) => {
-      const most = 3 * Math.min(Math.abs(v), Math.abs(b[k]));
+      const most = v * b[k] > 0 ? 3 * Math.min(Math.abs(v), Math.abs(b[k])) : 0;
       return Math.min(most, Math.max(-most, (v * hb + b[k] * ha) / (ha + hb)));
     });
   });

@@ -788,8 +788,9 @@ const grip = k.loftSmooth({
 ```
 
 One guide moves its side and leaves the far side about where it was; two opposite guides
-set a width; four set width and depth. The curve passes through every point you give, but
-between points it can bow slightly past them; add a point where it must not. Straight sides stay straight and circles stretch
+set a width; four set width and depth. The curve passes through every point you give and
+never swings past them, so the widest point you draw is the widest the guide gets. A few
+points are enough: it is smooth between them. Straight sides stay straight and circles stretch
 to ellipses. Guides already fix how the surface leaves each end, so they do not combine
 with `startTangent`/`endTangent`, and none of the three combines with `closed`.
 

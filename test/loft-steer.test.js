@@ -84,9 +84,19 @@ test("a station stands at every guide point, however few are asked for", () => {
 
 test("unevenly spaced guide points do not throw the surface past them", () => {
   const widest = (guide) => Math.max(...smoothLoftRings(tube, { guides: [guide] }).flatMap(ends).map((p) => p[0]));
-  expect(widest([[10, 0, 0], [14, 0, 7], [10, 0, 60]])).toBeLessThan(16); // was 18.3
+  expect(widest([[10, 0, 0], [14, 0, 7], [10, 0, 60]])).toBeCloseTo(14, 1); // was 18.3
   const flat = smoothLoftRings(tube, { guides: [[[10, 0, 0], [10, 0, 29], [14, 0, 30], [10, 0, 31], [10, 0, 60]]] });
   for (const r of flat.filter((q) => q.z < 29)) expect(Math.max(...ends(r).map((p) => p[0]))).toBeCloseTo(10, 1);
+});
+
+test("a guide of many points stays inside the station cap, and one past it is refused", () => {
+  const guide = (n) => Array.from({ length: n }, (_, i) => [10 + 3 * Math.sin((Math.PI * i) / (n - 1)), 0, (60 * i) / (n - 1)]);
+  for (const o of [{}, { stations: 1024 }, { stations: 2 }]) {
+    const rings = smoothLoftRings(tube, { guides: [guide(400)], samples: 16, ...o });
+    expect(rings.length).toBeGreaterThanOrEqual(400);
+    expect(rings.length).toBeLessThanOrEqual(1024);
+  }
+  expect(() => smoothLoftRings(tube, { guides: [guide(1100)] })).toThrow("loftSmooth: the guides need 1100 stations");
 });
 
 test("a guide drawn on a large section's true outline is accepted", () => {

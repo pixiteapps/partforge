@@ -442,10 +442,14 @@ export function smoothLoftRings(sections, {
     cuts.forEach((t0, c) => pieces.push({ i, t0, t1: cuts[c + 1] ?? knots[i + 1] }));
   }
   // Every guided piece keeps 2 stations inside it whatever the budget, so a bend between
-  // two close guide points survives; the rest go half by length, half evenly.
-  const least = guided ? 2 : 0;
+  // two close guide points survives; the rest go half by length, half evenly. A guide of
+  // very many points already draws its own bends, so it gives those up to stay in the cap.
+  if (pieces.length > 1023)
+    throw new Error(`loftSmooth: the guides need ${pieces.length + 1} stations, one at every point's height, and the most is 1024; use fewer guide points (the curve is smooth between them)`);
+  const room = Math.floor(((sparse ? 256 : 1024) - 1) / pieces.length) - 1; // inside each piece
+  const least = guided ? Math.min(2, Math.max(0, room)) : 0;
   const S2 = Math.max(S, n, steered ? Math.min((n - 1) * 8 + 1, 1024) : 0,
-    guided ? pieces.length * (stations == null && !sparse ? 8 : least + 1) + 1 : 0);
+    guided ? Math.min(pieces.length * (stations == null && !sparse ? 8 : least + 1) + 1, 1024) : 0);
   const extra = S2 - n - (pieces.length - spanCount) - pieces.length * least;
   // steered spans share the budget by length × how much each has to turn
   const wall = start === "wall" || end === "wall";
