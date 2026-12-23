@@ -183,7 +183,7 @@ export function finishKernel(k) {
     // A steered loft has its own exact surface through the shared stations (occt-loft.js);
     // an unsteered one keeps the native skin over the bare control sections.
     if (brepLoft && (startTangent != null || endTangent != null || guides != null))
-      return k._loftAligned(smoothLoftRings(sections, { samples, closed, sparse: true, ...steer }));
+      return k._loftAligned(smoothLoftRings(sections, { stations, samples, closed, sparse: true, ...steer }));
     return brepLoft
       ? k.loft({ rings: smoothLoftRings(sections, { stations: "controls", samples }), ruled: false })
       : k.loft({ rings: smoothLoftRings(sections, { stations, samples, closed, ...steer }), ...(shading ? { shading } : {}), closed });

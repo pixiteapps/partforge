@@ -12,12 +12,16 @@ const SEW_TOLERANCE = 1e-5;  // neighbouring columns share their edge's poles ex
 const FACE_TOLERANCE = 1e-7;
 
 // The poles of one curve through `pts` at parameters `ts`, as a C1 cubic B-spline with
-// double interior knots: tangents from the parabola through each point and its neighbours.
+// double interior knots: tangents from the parabola through each point and its neighbours,
+// held to 3x the gentler chord beside it so uneven stations cannot overshoot.
 function columnPoles(pts, ts) {
   const n = pts.length;
   const h = (i) => ts[i + 1] - ts[i];
   const slope = (i) => pts[i].map((v, k) => (pts[i + 1][k] - v) / h(i));
-  const mid = (i) => { const a = slope(i - 1), b = slope(i); return a.map((v, k) => (v * h(i) + b[k] * h(i - 1)) / (h(i - 1) + h(i))); };
+  const mid = (i) => { const a = slope(i - 1), b = slope(i); return a.map((v, k) => {
+    const most = 3 * Math.min(Math.abs(v), Math.abs(b[k]));
+    return Math.min(most, Math.max(-most, (v * h(i) + b[k] * h(i - 1)) / (h(i - 1) + h(i))));
+  }); };
   const m = pts.map((_, i) => {
     if (n === 2) return slope(0);
     if (i === 0) { const s = slope(0), q = mid(1); return s.map((v, k) => 2 * v - q[k]); }
@@ -37,7 +41,8 @@ function columnPoles(pts, ts) {
 /**
  * @param oc  the raw OCCT instance
  * @param rings  [{ polygon: all-cubic contour, z, t }]: same segment count, t rising
- * @param capFace  (contour, z) => a planar TopoDS_Face the caller made; deleted here
+ * @param capFace  (contour, z) => a planar replicad Face; its wrapper is deleted here, never
+ *   the raw handle, which the wrapper would delete again when it is garbage-collected
  * @returns {TopoDS_Solid} the caller's to delete
  */
 export function loftSolid(oc, rings, capFace) {
@@ -66,7 +71,7 @@ export function loftSolid(oc, rings, capFace) {
         sew.Add(l(l(new oc.BRepBuilderAPI_MakeFace(surface, FACE_TOLERANCE)).Face()));
       } finally { for (const v of local.reverse()) v.delete(); }
     }
-    for (const q of [rings[0], rings[n - 1]]) sew.Add(r(capFace(q.polygon, q.z)));
+    for (const q of [rings[0], rings[n - 1]]) sew.Add(r(capFace(q.polygon, q.z)).wrapped);
     sew.Perform(r(new oc.Message_ProgressRange()));
     const sewn = r(sew.SewedShape());
     const open = sew.NbFreeEdges();

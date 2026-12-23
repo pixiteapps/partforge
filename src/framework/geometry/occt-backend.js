@@ -714,7 +714,10 @@ export function createOcctKernel(replicad) {
   const loftAligned = (rings) => {
     const key = h("loftAligned", rings);
     return cached(key, () => wrap(new replicad.Solid(loftSolid(replicad.getOC(), rings,
-      (contour, z) => contourDrawing(contour).sketchOnPlane("XY", z).face().wrapped)), [], key));
+      (contour, z) => {
+        const sketch = contourDrawing(contour).sketchOnPlane("XY", z);
+        try { return sketch.face(); } finally { sketch.delete(); }
+      })), [], key));
   };
 
   // Sweep a 2-D profile along a 3-D polyline path. DEFAULT (§3A recipe): loft the SAME

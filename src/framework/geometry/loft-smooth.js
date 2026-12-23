@@ -335,22 +335,25 @@ export function smoothLoftRings(sections, {
     throw new Error("loftSmooth: startTangent/endTangent need sections whose z runs one way");
   if (closed && stations === "controls")
     throw new Error('loftSmooth: closed:true cannot combine with stations:"controls"');
+  if (steered && stations === "controls")
+    throw new Error('loftSmooth: startTangent, endTangent and guides cannot combine with stations:"controls"');
   if (closed && n < 3) throw new Error("loftSmooth: closed:true needs at least 3 control sections");
   // The defaults cap at the clamp ceilings: at 129+ sections the raw 8-per-span
   // stations (and at a 2049+-point section the raw largest-section samples)
   // would trip the range check on an option the caller never passed.
-  // Steered lofts bend inside a span: a wall end turns 90° in one, and a guide bends
-  // at its own points, so those get more stations. `sparse` is the B-rep budget.
+  // Steered lofts bend inside a span: a wall end turns 90° in one, so it gets more
+  // stations (guides add theirs in step 3). `sparse` is the B-rep budget, which the
+  // caller's `stations` does not change.
   const perSpan = (i) => {
     const turns = (i === 0 && start === "wall") || (i === n - 2 && end === "wall");
     return turns && !sparse ? 32 : 8;
   };
-  const guideRings = guides ? Math.max(0, ...[].concat(guides).map((g) => g?.length ?? 0)) * (sparse ? 3 : 8) + 1 : 0;
   const spanStations = Array.from({ length: n - 1 }, (_, i) => perSpan(i));
-  const steeredDefault = Math.max(spanStations.reduce((a, b) => a + b, 1), guideRings);
-  const S = stations ?? Math.min(steered ? steeredDefault : closed ? n * 8 : (n - 1) * 8 + 1, 1024);
+  const steeredDefault = spanStations.reduce((a, b) => a + b, 1);
+  const S = (sparse ? null : stations) ?? Math.min(steered ? steeredDefault : closed ? n * 8 : (n - 1) * 8 + 1, 1024);
   const V = samples ?? Math.min(Math.max(64, ...resolved.map((r) => r.pts2d.length)), 2048);
-  if (stations !== "controls" && !(Number.isFinite(S) && S >= 2 && S <= 1024))
+  const asked = stations ?? S;
+  if (stations !== "controls" && !(Number.isFinite(asked) && asked >= 2 && asked <= 1024))
     throw new Error('loftSmooth: stations must be 2…1024 (or "controls")');
   if (!(Number.isFinite(V) && V >= 8 && V <= 2048)) throw new Error("loftSmooth: samples must be 8…2048");
 
@@ -413,43 +416,72 @@ export function smoothLoftRings(sections, {
   //    raised to it (the knots alone already cost n rings). Closed mode has one
   //    more span than open mode (the wrap chord back to control 0) and never
   //    re-emits the final knot — it would duplicate ring 0.
+  //    A steered loft also raises it to 8 per span: fewer would flatten the steering.
   const spanCount = closed ? n : n - 1;
   const tEnd = knots[closed ? n : n - 1];
-  const S2 = Math.max(S, n);
-  const extra = S2 - n;
-  const spans = [];
-  for (let i = 0; i < spanCount; i++) spans.push(knots[i + 1] - knots[i]);
+  const zs = resolved.map((r) => r.z);
+  const guided = guides ? resolveGuides(guides, { rings, zs }) : null;
+  const span = steered ? steeredSpans({ rings, zs, knots, start, end }) : null;
+  // Pieces of the loft between which a station always stands: the spans, cut again at
+  // every guide point's height (z rises steadily along a span, so bisection finds it).
+  const pieces = [];
+  for (let i = 0; i < spanCount; i++) {
+    const cuts = [knots[i]];
+    if (guided) {
+      const up = Math.sign(rise);
+      const inside = guided.heights.filter((z) => (z - zs[i]) * up > 0 && (zs[i + 1] - z) * up > 0);
+      for (const z of inside.sort((p, q) => (p - q) * up)) {
+        let lo = knots[i], hi = knots[i + 1];
+        for (let k = 0; k < 50; k++) {
+          const mid = (lo + hi) / 2;
+          if ((span(0, i, mid)[2] - z) * up < 0) lo = mid; else hi = mid;
+        }
+        if (Math.min(hi - cuts[cuts.length - 1], knots[i + 1] - hi) > 1e-5 * tEnd) cuts.push(hi);
+      }
+    }
+    cuts.forEach((t0, c) => pieces.push({ i, t0, t1: cuts[c + 1] ?? knots[i + 1] }));
+  }
+  // Every guided piece keeps 2 stations inside it whatever the budget, so a bend between
+  // two close guide points survives; the rest go half by length, half evenly.
+  const least = guided ? 2 : 0;
+  const S2 = Math.max(S, n, steered ? Math.min((n - 1) * 8 + 1, 1024) : 0,
+    guided ? pieces.length * (stations == null && !sparse ? 8 : least + 1) + 1 : 0);
+  const extra = S2 - n - (pieces.length - spanCount) - pieces.length * least;
   // steered spans share the budget by length × how much each has to turn
-  const share = spans.map((len, i) => (start === "wall" || end === "wall" ? len * perSpan(i) : len));
-  const shareSum = start === "wall" || end === "wall" ? share.reduce((a, b) => a + b, 0) : tEnd;
+  const wall = start === "wall" || end === "wall";
+  const share = pieces.map(({ i, t0, t1 }) =>
+    guided ? t1 - t0 + tEnd / pieces.length : wall ? (t1 - t0) * perSpan(i) : t1 - t0);
+  const shareSum = wall || guided ? share.reduce((a, b) => a + b, 0) : tEnd;
   const exact = share.map((len) => (extra * len) / shareSum);
   const alloc = exact.map(Math.floor);
   let left = extra - alloc.reduce((a, b) => a + b, 0);
   const order = exact.map((e, i) => [e - alloc[i], i]).sort((p, q) => q[0] - p[0] || p[1] - q[1]);
   for (let j = 0; j < left; j++) alloc[order[j][1]]++;
-  const span = start || end
-    ? steeredSpans({ rings, zs: resolved.map((r) => r.z), knots, start, end }) : null;
   const ts = [];
-  for (let i = 0; i < spanCount; i++) {
-    ts.push(knots[i]);
-    if (span && alloc[i]) ts.push(...evenTurns((j, t) => span(j, i, t), knots[i], knots[i + 1], VOut, alloc[i]));
-    else for (let m = 1; m <= alloc[i]; m++) ts.push(knots[i] + (spans[i] * m) / (alloc[i] + 1));
-  }
+  pieces.forEach(({ i, t0, t1 }, p) => {
+    const count = alloc[p] + least;
+    ts.push(t0);
+    if (span && count) {
+      const columns = [];
+      for (let j = 0; j < VOut; j += Math.max(1, Math.floor(VOut / 32))) columns.push((t) => span(j, i, t));
+      for (const c of guided?.curves ?? []) columns.push((t) => { const z = span(0, i, t)[2]; return [...c(z), z]; });
+      ts.push(...evenTurns(columns, t0, t1, count, guided ? 128 : 512));
+    } else for (let m = 1; m <= count; m++) ts.push(t0 + ((t1 - t0) * m) / (count + 1));
+  });
   if (!closed) ts.push(tEnd);
 
   // 4. Evaluate the stations. z uses the same segment/knots as every vertex,
   //    evaluated once per station (1-D Barry–Goldman via crPoint).
   const out = [];
-  const zs = resolved.map((r) => r.z);
   if (start === "wall" && !wallEndCovers(rings[0], rings[1])) warn?.(wallWarning("startTangent", 0, 1));
   if (end === "wall" && !wallEndCovers(rings[n - 1], rings[n - 2])) warn?.(wallWarning("endTangent", n - 1, n - 2));
-  const steer = guides ? resolveGuides(guides, { rings, zs }) : null;
   for (const t of ts) {
     let seg = 0; // segment index: t ∈ [knots[seg], knots[seg+1]]
     while (seg < (closed ? n - 1 : n - 2) && t > knots[seg + 1]) seg++;
     if (span) {
       const pts = Array.from({ length: VOut }, (_, j) => span(j, seg, t));
-      out.push({ polygon: fitBezierRing(pts.map(([x, y]) => [x, y]), corners), z: pts[0][2], ...(sparse ? { t } : {}) });
+      const z = pts[0][2], flat = pts.map(([x, y]) => [x, y]);
+      out.push({ polygon: fitBezierRing(guided ? guided.move(flat, z) : flat, corners), z, ...(sparse ? { t } : {}) });
       continue;
     }
     const t0 = knotAt(seg - 1), t1 = knots[seg], t2 = knotAt(seg + 1), t3 = knotAt(seg + 2);
@@ -459,7 +491,7 @@ export function smoothLoftRings(sections, {
     const polygon = [];
     for (let j = 0; j < VOut; j++)
       polygon.push(crPoint(ptAt(j, seg - 1), ptAt(j, seg), ptAt(j, seg + 1), ptAt(j, seg + 2), t0, t1, t2, t3, t));
-    out.push({ polygon: fitBezierRing(steer ? steer(polygon, z) : polygon, corners), z, ...(sparse ? { t } : {}) });
+    out.push({ polygon: fitBezierRing(polygon, corners), z });
   }
   return out;
 }

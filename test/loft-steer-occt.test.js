@@ -1,4 +1,6 @@
 // Steered loftSmooth on the exact backend (OCCT only; never boot Manifold here).
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { beforeAll, expect, test } from "vitest";
 import { bootOcctKernel } from "../src/testing.js";
 import { STEERED } from "./fixtures/steered-lofts.js";
@@ -23,6 +25,19 @@ test("a wall start unions onto a plate and exports to STEP", async () => {
   expect(k._solidProblem(body)).toBe(null);
   expect((await k.toSTEP([{ name: "arm", solid: body }])).byteLength).toBeGreaterThan(10000);
 }, 30_000);
+
+test("an out-of-range stations is refused here too, though the exact surface does not use it", () => {
+  expect(() => k.loftSmooth({ ...STEERED.wall.opts, stations: 1 })).toThrow("loftSmooth: stations must be 2");
+});
+
+// Collection can only be forced with --expose-gc, so the lofts run in a child process.
+test("cap faces are freed once: garbage collection reports no double delete", () => {
+  const script = fileURLToPath(new URL("./helpers/loft-steer-gc.mjs", import.meta.url));
+  const run = spawnSync(process.execPath, ["--expose-gc", script], { encoding: "utf8", timeout: 60_000 });
+  expect(run.stderr).not.toContain("already deleted");
+  expect(run.stdout).toContain("collected");
+  expect(run.status).toBe(0);
+}, 60_000);
 
 test("a closed steered loft gets the steering refusal", () => {
   expect(() => k.loftSmooth({ ...STEERED.wall.opts, closed: true })).toThrow("loftSmooth: ");

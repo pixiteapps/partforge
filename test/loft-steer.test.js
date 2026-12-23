@@ -71,6 +71,24 @@ test("guides keep every section exact and straight sides straight", () => {
   for (const p of right) expect(p[0]).toBeCloseTo(18, 1);
 });
 
+test("a station stands at every guide point, however few are asked for", () => {
+  const guide = [[10, 0, 0], [10, 0, 29], [14, 0, 30], [10, 0, 31], [10, 0, 60]];
+  for (const stations of [undefined, 2]) {
+    const rings = smoothLoftRings(tube, { guides: [guide], stations });
+    for (const [x, , z] of guide) {
+      const ring = rings.find((r) => Math.abs(r.z - z) < 1e-6);
+      expect(Math.max(...ends(ring).map((p) => p[0]))).toBeCloseTo(x, 1);
+    }
+  }
+});
+
+test("unevenly spaced guide points do not throw the surface past them", () => {
+  const widest = (guide) => Math.max(...smoothLoftRings(tube, { guides: [guide] }).flatMap(ends).map((p) => p[0]));
+  expect(widest([[10, 0, 0], [14, 0, 7], [10, 0, 60]])).toBeLessThan(16); // was 18.3
+  const flat = smoothLoftRings(tube, { guides: [[[10, 0, 0], [10, 0, 29], [14, 0, 30], [10, 0, 31], [10, 0, 60]]] });
+  for (const r of flat.filter((q) => q.z < 29)) expect(Math.max(...ends(r).map((p) => p[0]))).toBeCloseTo(10, 1);
+});
+
 test("a guide drawn on a large section's true outline is accepted", () => {
   const a = 0.05, on = (z) => [100 * Math.cos(a), 100 * Math.sin(a), z];
   const circle = { start: [100, 0], segments: [{ to: [-100, 0], via: [0, 100] }, { to: [100, 0], via: [0, -100] }] };
@@ -89,6 +107,7 @@ test("refusals", () => {
   no(cone, { startTangent: "flat" }, 'loftSmooth: startTangent must be "wall" or a direction [dx, dy, dz]');
   no(cone, { endTangent: [0, 0, -1] }, "loftSmooth: endTangent must point from the first section toward the last");
   no(cone, { startTangent: [1, 0, 0] }, "its z must be positive");
+  no(cone, { startTangent: "wall", stations: "controls" }, 'cannot combine with stations:"controls"');
   no(cone, { closed: true, startTangent: "wall" }, "loftSmooth: a closed loop has no ends");
   no(tube, { guides: [bow(18)], startTangent: "wall" }, "loftSmooth: guides already set how the surface leaves each end");
   no([cone[0], cone[2], cone[1]], { startTangent: "wall" }, "loftSmooth: startTangent/endTangent need sections whose z runs one way");

@@ -477,7 +477,8 @@ export interface LoftSmoothOptions {
   endTangent?: "wall" | Point3;
   /** 3-D curves the surface runs along, each `[[x,y,z],…]` touching every section's outline. */
   guides?: Point3[][];
-  /** Output ring count along the spine (default 8 per span + 1; closed: 8 per section; capped at 1024). */
+  /** Output ring count along the spine (default 8 per span + 1; closed: 8 per section; capped at 1024).
+   *  A steered loft raises a lower value to what its bends need. */
   stations?: number;
   /** Output vertex count around each ring (default max(64, largest section), capped at 2048). */
   samples?: number;

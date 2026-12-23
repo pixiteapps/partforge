@@ -72,17 +72,16 @@ export function steeredSpans({ rings, zs, knots, start, end }) {
 }
 
 /**
- * `count` interior parameters of one span, spaced by how much the surface turns (its
- * most-turning vertex column) plus a little for length. A wall end turns fastest right at
+ * `count` interior parameters of t0…t1, spaced by how much the surface turns (the most
+ * turning of `columns`, each a t => [x, y, z] running along the loft) plus a little for length. A wall end turns fastest right at
  * the wall, where evenly spaced stations bend more than the 5° the viewer calls a crease.
  */
-export function evenTurns(at, t0, t1, columns, count) {
-  const FINE = 512, step = Math.max(1, Math.floor(columns / 32));
+export function evenTurns(columns, t0, t1, count, FINE = 512) {
   const turn = new Array(FINE + 1).fill(0); // at each fine point, between its two chords
-  for (let j = 0; j < columns; j += step) {
-    let prev = at(j, t0), dir = null;
+  for (const at of columns) {
+    let prev = at(t0), dir = null;
     for (let f = 1; f <= FINE; f++) {
-      const p = at(j, t0 + ((t1 - t0) * f) / FINE), d = sub(p, prev), l = Math.hypot(...d);
+      const p = at(t0 + ((t1 - t0) * f) / FINE), d = sub(p, prev), l = Math.hypot(...d);
       if (l > 1e-12) {
         const u = d.map((v) => v / l);
         if (dir) turn[f - 1] = Math.max(turn[f - 1], Math.acos(Math.min(1, u[0] * dir[0] + u[1] * dir[1] + u[2] * dir[2])));
@@ -123,7 +122,9 @@ const touchOf = (ring) => {
 const Z_SLACK = 0.05; // mm a guide may stop short of the end sections
 
 /**
- * Validate guides and return `(ring, z) => ring`, moving each station onto them.
+ * Validate guides. `move(ring, z)` puts one station's ring onto them; `curves` are the
+ * guides as z => [x, y], and `heights` every z a guide point sits at, where the loft must
+ * have a station or it would cut the corner.
  * A guide is [[x, y, z], …] through which a smooth curve (Catmull-Rom over z) is drawn.
  * At a station every guide asks its own point of the ring to move by some amount; the
  * whole ring takes the smallest affine move (shift + stretch) that satisfies them, so
@@ -157,7 +158,7 @@ export function resolveGuides(guides, { rings, zs }) {
   const N = rings[0].length;
   for (const row of touch) for (let i = 1; i < row.length; i++) // unwrap across the seam
     row[i].at += N * Math.round((row[i - 1].at - row[i].at) / N);
-  return (ring, z) => {
+  const move = (ring, z) => {
     let s = 0;
     while (s < zs.length - 2 && (z - zs[s + 1]) * up > 0) s++;
     const w = Math.min(1, Math.max(0, (z - zs[s]) / (zs[s + 1] - zs[s])));
@@ -173,9 +174,12 @@ export function resolveGuides(guides, { rings, zs }) {
     }
     return moveRing(ring, asks);
   };
+  return { move, curves, heights: guides.flatMap((g) => g.map((p) => p[2])) };
 }
 
-// Catmull-Rom of x and y over z (non-uniform knots at the points' own heights).
+// Catmull-Rom of x and y over z (non-uniform knots at the points' own heights). Each
+// slope is held to 3x the gentler of its two chords: without that, a short steep step
+// beside a long flat run throws the curve far past the points it was drawn through.
 function splineOverZ(pts, up) {
   const n = pts.length;
   const slope = (i) => sub(pts[i + 1], pts[i]).slice(0, 2).map((v) => v / (pts[i + 1][2] - pts[i][2]));
@@ -183,7 +187,10 @@ function splineOverZ(pts, up) {
     if (i === 0) return slope(0);
     if (i === n - 1) return slope(n - 2);
     const a = slope(i - 1), b = slope(i), ha = pts[i][2] - pts[i - 1][2], hb = pts[i + 1][2] - pts[i][2];
-    return a.map((v, k) => (v * hb + b[k] * ha) / (ha + hb));
+    return a.map((v, k) => {
+      const most = 3 * Math.min(Math.abs(v), Math.abs(b[k]));
+      return Math.min(most, Math.max(-most, (v * hb + b[k] * ha) / (ha + hb)));
+    });
   });
   if (n > 2) { // ends with zero curvature, the natural spline condition
     m[0] = slope(0).map((v, k) => (3 * v - m[1][k]) / 2);

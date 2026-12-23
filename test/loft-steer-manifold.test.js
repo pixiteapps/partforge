@@ -14,6 +14,13 @@ test.each(Object.entries(STEERED))("%s is watertight, in band, and unions onto a
   expect(plate.union(s).volume()).toBeCloseTo(plate.volume() + s.volume(), 0);
 });
 
+test("a low stations count keeps the steering", () => {
+  for (const name of ["wall", "guides", "bunched guide points"]) {
+    const { opts, volume } = STEERED[name];
+    expect(Math.abs(k.loftSmooth({ ...opts, stations: 2 }).volume() / volume - 1), name).toBeLessThan(0.02);
+  }
+});
+
 test("an unsteered loft is unchanged by the new options being absent", () => {
   const { sections } = STEERED.wall.opts;
   const a = k.loftSmooth({ sections }), b = k.loftSmooth({ sections, startTangent: undefined, guides: undefined });
