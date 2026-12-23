@@ -69,6 +69,7 @@ describe("cage: mesh start refuses a mesh that is not one closed, outward quad s
     ["a repeated index", (m) => { m.faces[1][1] = m.faces[1][0]; }, /^cage: mesh\.faces\[1\] must be four different indices/],
     ["a missing face", (m) => { m.faces.pop(); m.ids.pop(); }, /^cage: mesh is not closed: the edge between points \d+ and \d+ has one face \(.+\)/],
     ["a face wound the other way", (m) => { m.faces[4].reverse(); }, /^cage: mesh faces "\+z:0,0" and ".+" wind opposite ways across the edge between points \d+ and \d+/],
+    ["a flat mesh", (m) => { m.points.forEach((q) => { if (q[2] > 0) { q[0] /= 2; q[1] /= 2; } q[2] = 0; }); }, /^cage: mesh is flat \(its volume is zero\); a cage must enclose a volume/],
     ["every face wound inward", (m) => { m.faces.forEach((f) => f.reverse()); }, /^cage: mesh faces wind inward \(its volume is negative\); list each face's points counter-clockwise seen from outside/],
     ["a point no face uses", (m) => { m.points.push([50, 50, 50]); }, /^cage: mesh\.points\[8\] is used by no face/],
     ["two points in one place", (m) => { m.points[1] = m.points[0].slice(); }, /^cage: mesh face ".+" has an edge shorter than 0\.000001 mm/],

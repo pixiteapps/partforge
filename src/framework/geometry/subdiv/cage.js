@@ -490,6 +490,7 @@ function meshState(mesh, { box, spine, mirror }) {
     const a = sub(givenPoints[f[0]], o), b = sub(givenPoints[f[i]], o), c = sub(givenPoints[f[j]], o);
     volume += a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
   }
+  if (volume === 0) fail("mesh is flat (its volume is zero); a cage must enclose a volume");
   if (volume < 0) fail("mesh faces wind inward (its volume is negative); list each face's points counter-clockwise seen from outside");
 
   const creases = new Set();
