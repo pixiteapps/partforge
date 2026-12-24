@@ -593,14 +593,26 @@ export type CageSegs = number | number[];
 /** One station of a cage spine: its centre, and the body's [width, height] there (mm). */
 export interface CageStation { at: [number, number, number]; size: [number, number] }
 /**
- * k.cage's start: a box, optionally split into segments, or a spine of two or more stations
- * along a path (one oval ring a station, eight faces a span); give one, not both. `mirror`
- * reflects across a plane through the box's center, or the plane the spine's stations lie on.
+ * A cage as data, the shape Cage.snapshot() returns: points in mm, faces of four point
+ * indices each (counter-clockwise seen from outside), the faces' ids in order (default
+ * `f0`, `f1`, …) and the creased edges as point pairs. It must be one closed surface.
  */
-export type CageOptions = (
-  | { box: { size: [number, number, number]; center?: [number, number, number]; segs?: [CageSegs, CageSegs, CageSegs] }; spine?: never }
-  | { spine: [CageStation, CageStation, ...CageStation[]]; box?: never }
-) & { mirror?: "yz" | "xz" | "xy" };
+export interface CageMesh {
+  points: number[][];
+  faces: number[][];
+  ids?: string[];
+  creases?: number[][];
+}
+/**
+ * k.cage's start, one of three: a box, optionally split into segments; a spine of two or
+ * more stations along a path (one oval ring a station, eight faces a span); or a finished
+ * quad mesh. `mirror` reflects across a plane through the box's center, or the plane the
+ * spine's stations lie on. A mesh takes no mirror: give both halves.
+ */
+export type CageOptions =
+  | { box: { size: [number, number, number]; center?: [number, number, number]; segs?: [CageSegs, CageSegs, CageSegs] }; mirror?: "yz" | "xz" | "xy"; spine?: never; mesh?: never }
+  | { spine: [CageStation, CageStation, ...CageStation[]]; mirror?: "yz" | "xz" | "xy"; box?: never; mesh?: never }
+  | { mesh: CageMesh; box?: never; spine?: never; mirror?: never };
 /** A face by id, or a region of faces by their ids. */
 export type CageFaces = string | string[];
 /** Cage.extrude's options. `by` is required: a distance along the faces' normal, or an [x, y, z] offset. */
