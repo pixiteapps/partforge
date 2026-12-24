@@ -10,7 +10,9 @@
 //      keys a `point` function reads) are read by a sub-part shown in the view, in its
 //      build or its placement there. Applied only when SOME view's sub-parts read that
 //      source: a source no view draws tells nothing about where the handle belongs, so
-//      relevance alone decides then (a limb used only to compute other values);
+//      relevance alone decides then (a limb used only to compute other values). A view
+//      whose reads are unknown (viewSourceReads: null) skips the test for itself, and
+//      counts as possibly drawing the source for the others, which keep the test;
 //   3. `showOn` — when it names only known sub-parts, at least one is in the view.
 // Relevance alone was the old rule, and it is too generous: a print layout that reads any
 // derived value attributes that read to every derive input when derive is one function,
@@ -114,9 +116,10 @@ export function handlesShownInView(part, view, params = {}, { relevant, sourceRe
     if (!allReads.has(v)) allReads.set(v, readsOf(v));
     return allReads.get(v);
   };
-  const drawnAnywhere = (keys) => views.some((v) => {
+  // a view whose reads are unknown may be the one that draws the source
+  const maybeDrawnSomewhere = (keys) => views.some((v) => {
     const r = readsIn(v);
-    return r instanceof Set && keys.some((k) => r.has(k));
+    return !(r instanceof Set) || keys.some((k) => r.has(k));
   });
   return ids.filter((id) => {
     const h = handles[id];
@@ -130,6 +133,6 @@ export function handlesShownInView(part, view, params = {}, { relevant, sourceRe
     if (!keys.length) return true;
     const here = readsIn(view);
     if (!(here instanceof Set) || keys.some((k) => here.has(k))) return true;
-    return !drawnAnywhere(keys);
+    return !maybeDrawnSomewhere(keys);
   });
 }

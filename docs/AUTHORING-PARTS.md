@@ -3297,18 +3297,23 @@ says the whole view.
 - **Every change its build reads is a full rebuild.** That includes a transform at the end
   of `build`, and a drag on a `k.subdiv` or `k.implicit` body, which does not follow the
   pointer in place. A parameter read only in a `views` pose still moves the piece with no
-  rebuild, so put motion there.
+  rebuild, so put motion there. With a one-function `derive`, a build that reads any `d`
+  value counts every parameter `derive` reads as its own, so such a pose parameter can
+  still rebuild the piece. Split `derive` into named groups to keep them apart.
 - **The cached preview offers no handles** in a view that shows the piece, and it stands
   still when its animation drives a parameter the piece's build reads, directly or through
   `derive`. An animation that only moves pieces in `views` poses still plays.
-- **Handles may show in a view you did not mean.** The test that hides a handle where its
-  source is not drawn is skipped for a view that shows the piece ("When a handle shows").
-  Declare `views` on the handle.
+- **Extra handles may show in a view that shows the piece.** The test that hides a handle
+  where its source is not drawn is skipped for that view ("When a handle shows"). Other
+  views keep the test. Declare `views` on the handle.
 - **Sweeps are slower and coarser.** Every sweep in a view that shows the piece rebuilds it
   on 24 steps ("How a sweep steps").
 - **Lint checks less.** Rules that need a whole dry-run build skip the sub-part, so an
-  unknown op after `k.data` first shows up in the real build. `motion-unswept` does not
-  check a view that shows the piece, so declare its sweeps yourself.
+  unknown op after `k.data` first shows up in the real build.
+- **Nothing reports a missing sweep.** In a view that shows the piece, neither lint's
+  `motion-unswept` nor `verify`'s sweep-coverage check (`sweepCoverage`) looks for unswept
+  motions. `verify.ok` can be `true` with a motion there that nothing checked, so
+  declare the sweep yourself in `verify.sweeps`.
 - **Backend.** A `shell` after `k.data` is not seen in advance. The sub-part starts on
   Manifold and moves to OCCT when the build fails there.
 - **STEP is faceted.** The sub-part is written as a mesh (a tessellated solid), even when

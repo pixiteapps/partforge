@@ -186,12 +186,16 @@ What a part that reads data loses, all through existing fallbacks:
 - **Fast sweeps.** A build whose reads cannot be obtained counts as rebuilding
   for every motion, so `verify.sweeps` take the rebuild path. A build that
   swallows the refusal counts the same (`collide/untrusted-reads.js`): the reads
-  seen are those of its no-data branch. For the same reason `motion-unswept` finds no
-  place-only motion in a view showing a data sub-part, and says nothing there.
+  seen are those of its no-data branch. For the same reason lint's `motion-unswept`
+  and `verify`'s `sweepCoverage` check, which share `uncoveredMotions`, find no
+  place-only motion in a view showing a data sub-part. Both are silent there, so
+  `verify.ok` does not flag the missing sweep; the author must declare it.
 - **The handle-source test.** In a view where a sub-part's dry run was refused for
   data, which derived values the view draws is unknown, so the test stands aside
   (`pose/handle-views.js`), and predicted relevance answers "every param"
-  (`param-deps.js`). That view may show handles it would otherwise hide, and lint's
+  (`param-deps.js`). That view may show handles it would otherwise hide. Other
+  views keep the test: the refused view counts as possibly drawing the source, so a
+  view known not to draw it still hides the handle. Lint's
   `handle-source-unread` gives no verdict. The author's remedy is `views` on the
   handle. An extra handle is better than a missing one.
 - **Backend routing.** `detectBackends` catches and answers Manifold. A data part
@@ -303,6 +307,9 @@ Version 0.233.0, bumped in the same PR.
   not animate there when the animation drives a param the build reads.
 - In the editor, such a view may show handles it would otherwise hide, rather than
   miss one it should show.
+  Other views are not affected.
+- `verify.ok` does not flag a missing sweep for a motion in a view showing a data
+  sub-part, and neither does lint: the guide tells the author to declare it.
 - A drag on a data-built cage body rebuilds it; it does not follow the pointer in
   place.
 - The partforge-cloud work gets its own design after this ships.

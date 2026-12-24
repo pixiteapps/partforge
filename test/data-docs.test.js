@@ -46,6 +46,8 @@ describe("ERROR-PATTERNS.md", () => {
   });
 
   test("explains a faceted STEP", () => {
-    expect(live.map((e) => e.id)).toContain("data-step-faceted");
+    const entry = patterns.split(/^## /m).find((s) => s.startsWith("data-step-faceted\n")) ?? "";
+    expect(entry).toContain("The geometry-free dry run has no data files, so the export cannot tell whether");
+    expect(entry).toContain('set `meta.backend: "occt"`: the export then builds it exactly.');
   });
 });

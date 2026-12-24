@@ -52,3 +52,25 @@ test("a build that throws for any other reason keeps the reads the view did make
   expect(handlesShownInView(partWith(throwing, { gauge: true }), "print", {})).toEqual(["tip"]);
   expect(unread(partWith(throwing))).toHaveLength(1);
 });
+
+// The refused view may well draw the source, so its unknown reads never let the handle into
+// a view whose reads are known and lack it.
+test.each([["escapes", refused], ["is swallowed", swallowed], ["does not happen", readsTip]])("a view that draws other pieces keeps the handle out (the refusal %s)", (_, build) => {
+  const part = partWith(build);
+  expect(handlesShownInView(part, "v", {})).toEqual(["tip"]);
+  // every param relevant, as in mount before a build: the source test alone decides
+  expect(handlesShownInView(part, "print", {}, { relevant: "all" })).toEqual([]);
+  expect(handlesShownInView({ ...part, derive: (p) => ({ tip: [p.reach, 0, 0], h: 1 }),
+    parts: { ...part.parts, stand: { views: ["v", "w", "print"], build: (k, p, d) => box(k, d.h) } } }, "print", {})).toEqual([]);
+});
+
+test("handle-crowded counts the handles of the data view alone", () => {
+  const part = partWith(refused);
+  const crowded = { ...part, derive: (p) => ({ tip: [p.reach, 0, 0], h: 1 }),
+    parts: { ...part.parts, stand: { views: ["v", "w", "print"], build: (k, p, d) => box(k, d.h) } },
+    handles: Object.fromEntries([..."abcdef"].map((id) => [id, part.handles.tip])) };
+  const { errors, warnings, notes } = lintPart(crowded);
+  const messages = [...errors, ...warnings, ...notes].filter((f) => f.rule === "handle-crowded").map((f) => f.message);
+  expect(messages.map((m) => /view "(\w+)"/.exec(m)?.[1])).toEqual(["v", "w"]);
+  expect(unread(crowded)).toEqual([]);
+});
