@@ -32,3 +32,13 @@ export class SpecError extends Error {
     this.issues = issues ?? [message];
   }
 }
+
+// Thrown when a data file (data-format.js) is not one partforge reads: malformed, or outside
+// the subset of safetensors it accepts. `.code` is the stable handle.
+export class DataFormatError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "DataFormatError";
+    this.code = "BAD_DATA_FILE";
+  }
+}
