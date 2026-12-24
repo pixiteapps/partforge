@@ -350,7 +350,7 @@ export const KERNEL_OP_SPECS = {
     },
   },
   // loftSmooth: range checks live in loft-smooth.js, next to the defaults they guard.
-  loftSmooth: { toArgs: passThrough("loftSmooth", ["sections", "stations", "samples", "shading", "closed"], ["sections"]) },
+  loftSmooth: { toArgs: passThrough("loftSmooth", ["sections", "startTangent", "endTangent", "guides", "stations", "samples", "shading", "closed"], ["sections"]) },
   // implicit({frames?, root, detail?, resolution?, preview?}); the tree itself is
   // validated by implicit/grammar.js with path-precise messages.
   implicit: { toArgs: passThrough("implicit", ["frames", "root", "detail", "resolution", "preview"], ["root"]) },

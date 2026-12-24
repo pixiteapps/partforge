@@ -235,7 +235,7 @@ describe("cage: spine start, refusals", () => {
   it("takes a box or a spine, never both, and says so when it has neither", () => {
     expect(() => createCage({ box: { size: [1, 1, 1] }, spine: [st([0, 0, 0], [2, 2]), st([5, 0, 0], [2, 2])] }))
       .toThrow(/^cage: give box or spine, not both/);
-    expect(() => createCage({})).toThrow(/^cage: createCage needs \{ box: \{ size, center\?, segs\? \} \} or \{ spine: \[\{ at, size \}, …\] \}/);
+    expect(() => createCage({})).toThrow(/^cage: createCage needs \{ box: \{ size, center\?, segs\? \} \}, \{ spine: \[\{ at, size \}, …\] \} or \{ mesh: \{ points, faces, ids\?, creases\? \} \}/);
   });
   it("keeps to the face limit", () => {
     const many = Array.from({ length: MAX_CAGE_FACES / 8 + 1 }, (_, i) => st([i * 5, 0, 0], [4, 4]));

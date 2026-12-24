@@ -1641,6 +1641,52 @@ it. The far half is named with `~` as usual: under `mirror: "xz"` a span's ids a
 `+w0`, `+w1`, `+h0`, `-h0` and their `~` twins. Every method under "Changing the cage"
 works on a spine cage as on a box cage.
 
+### A cage from data: `mesh`
+
+`k.cage({ mesh: { points, faces, ids?, creases? } })` starts the cage from a finished
+quad mesh. Use it when the build works out the cage's points itself, for example a
+fitted shape stored as numbers, or a base shape plus weighted offsets.
+
+- `points` is a list of `[x, y, z]` in mm.
+- `faces` is a list of faces, each four indices into `points`, counter-clockwise seen
+  from outside.
+- `ids` names the faces in order. Without it they are `f0`, `f1`, … A mirrored cage's
+  snapshot keeps its `~` ids, and here each is one more face that moves alone.
+- `creases` is a list of point pairs, each an edge of a face (see "Creases").
+
+This is the shape `cage.snapshot()` returns, so a snapshot starts the same cage again:
+
+```js
+const seed = k.cage({ box: { size: [40, 20, 20], segs: [2, 1, 1] } }).snapshot();
+seed.points.length;   // 12
+seed.faces.length;   // 10
+k.cage({ mesh: seed }).faces("+z");   // ["+z:0,0", "+z:1,0"]
+k.cage({ mesh: { points: seed.points, faces: seed.faces } }).faces("f").length;   // 10
+```
+
+The mesh must be one closed surface: every point is used, every edge is shared by
+exactly two faces, the faces around a point make one ring, and the mesh is one piece.
+A mesh that is not gets a `cage: mesh …` error that names the point, edge or face. The
+data is copied, the limit is the same (see "The surface: `k.subdiv`"), and every change
+in "Changing the cage" works on the result by face id. There is no `mirror` with
+`mesh`: give both halves.
+
+**A shape from offsets.** Keep the faces fixed and move the points. Each control is one
+offset per point, and a point's place is the base plus each control's offset times its
+weight:
+
+```js
+const taller = seed.points.map((p) => (p[2] > 0 ? [0, 0, 1] : [0, 0, 0]));   // one offset per point
+const wider = seed.points.map((p) => [0, Math.sign(p[1]), 0]);
+const shaped = (w) => k.cage({ mesh: { ...seed,
+  points: seed.points.map((p, i) => p.map((x, a) => x + w.taller * taller[i][a] + w.wider * wider[i][a])) } });
+shaped({ taller: 5, wider: 2 }).bounds().max;   // [20, 12, 15]
+k.subdiv(shaped({ taller: 5, wider: 2 })).volume() > k.subdiv(shaped({ taller: 0, wider: 0 })).volume();   // true
+```
+
+Because the faces never change, a slider that drives a weight moves the body live, the
+same way a pose drag does (see "The surface: `k.subdiv`").
+
 ### Face ids
 
 Every face has an id string. Box faces are `${side}:${i},${j}`, where `side` is one of
@@ -2293,6 +2339,8 @@ cage: spine needs at least two stations, each { at: [x, y, z], size: [width, hei
 cage: spine[1].size must be [width, height], two positive finite numbers (mm), not 20
 cage: spine[1] is at the same point as spine[0]
 cage: mirror "xz" needs every spine station on one plane of constant y; spine[1].at[1] is 4, spine[0].at[1] is 0
+cage: mesh is not closed: the edge between points 0 and 1 has one face (f0)
+cage: mesh faces wind inward (its volume is negative); list each face's points counter-clockwise seen from outside
 ```
 
 `k.subdiv` throws or warns with `subdiv: ` messages:
