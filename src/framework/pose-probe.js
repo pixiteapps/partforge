@@ -5,9 +5,9 @@
 import { probeSubPartPose } from "./pose-probe-core.js";
 import { viewSubParts, resolveParamsAttributed, recordedParams } from "./part-model.js";
 import { newReadSink, expandReads } from "./read-recorder.js";
-// From the import-free leaf, never fonts/images/vectors.js: vectors.js reaches paper
+// From the import-free leaf, never fonts/images/vectors/data.js: vectors.js reaches paper
 // (test/mount-no-paper.test.js).
-import { fontsFor, imagesFor, vectorsFor } from "./asset-decls.js";
+import { fontsFor, imagesFor, vectorsFor, dataFor } from "./asset-decls.js";
 import { h, byteAwareReplacer } from "./geometry/solid-hash.js";
 
 // The sources behind every NAMED asset a build can reach. A build says
@@ -22,7 +22,7 @@ import { h, byteAwareReplacer } from "./geometry/solid-hash.js";
 // Serialized with byteAwareReplacer, not h(): h() reads an ArrayBuffer as {},
 // so two byte-valued fonts would hash alike — the same bug one level down.
 function assetSources(part, p) {
-  return [fontsFor(part, p) ?? null, imagesFor(part, p) ?? null, vectorsFor(part, p) ?? null];
+  return [fontsFor(part, p) ?? null, imagesFor(part, p) ?? null, vectorsFor(part, p) ?? null, dataFor(part) ?? null];
 }
 
 // Probe every subpart the view shows. Never throws; a failing/queried/weird
