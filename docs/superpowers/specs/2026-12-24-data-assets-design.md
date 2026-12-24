@@ -284,7 +284,7 @@ Left for phase 2:
 
 ## Release
 
-Version 0.233.0, bumped in the same PR.
+Version 0.234.0 (0.233.0 was taken by another change on main), bumped in the same PR.
 
 ## Left to the builder
 

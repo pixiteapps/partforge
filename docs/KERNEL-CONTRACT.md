@@ -873,7 +873,7 @@ the helpers come along unmodified. (`test/kernel-contract.test.js` asserts every
   JS, not kernel ops. (The `limb` helper that builds on them is a domain, exported from
   `partforge/kinematics`, not from `partforge/geometry`.)
 
-- **Numeric data** (0.233) — `parseDataFile` takes a numeric data file's bytes and returns
+- **Numeric data** (0.234) — `parseDataFile` takes a numeric data file's bytes and returns
   the arrays `data(name)` hands out, or throws an error with code `BAD_DATA_FILE`. Plain
   JS, no kernel and no contract entry of its own.
 - **Implicit field** (0.179) — `implicitDistance` —
@@ -1098,7 +1098,7 @@ contract bump, though the versioning rules call a changed meaning breaking: the 
 three releases old, no published part uses it, and the goo helpers were its only writer
 (the owner's decision, 2026-12-21).
 
-**Additive within v4** (partforge 0.233): `data` joins `KERNEL_OPS` (a declared numeric
+**Additive within v4** (partforge 0.234): `data` joins `KERNEL_OPS` (a declared numeric
 data file, read as typed arrays). No contract bump, the `heightfield` precedent: nothing
 existing calls it, and both in-repo backends implement it. A third-party kernel must add
 it to stay conforming.
