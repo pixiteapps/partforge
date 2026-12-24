@@ -40,6 +40,7 @@ import { checkBooleanResult } from "./boolean-gate.js";
 import { exportEdgeFacts } from "./export-edges.js";
 import { KernelCapabilityError } from "./errors.js";
 import { heightfieldMesh, hashGridData } from "./heightfield.js";
+import { createDataStore } from "./data-store.js";
 import { composeAffine, dedupeRuns, mirrorAffine, rotateAffine, scaleAffine, translateAffine } from "./run-lineage.js";
 
 // A boolean whose operand was already broken. See `judged` below.
@@ -444,6 +445,9 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
   // pre-build via `_registerImage` (ensureImages, Task 4). Kernel-lifetime like
   // `imports` above: plain data, not WASM, so there is nothing to T()/dispose.
   const images = new Map();
+  // Numeric data files the framework registers pre-build via `_registerData`
+  // (ensureData). Kernel-lifetime plain data, like `images`.
+  const dataStore = createDataStore();
   // Boundary ops route through cache.lookup; on a miss `make` runs the WASM op,
   // tracks the result, and returns the triple the cache needs to pin/dispose it.
   // Delete an embind handle once. Every WASM object a build makes is T()-tracked
@@ -1885,6 +1889,11 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
     _pruneImages: (keep) => {
       for (const name of [...images.keys()]) if (!keep.has(name)) images.delete(name);
     },
+    // Declared numeric data files (data-store.js), registered pre-build by ensureData.
+    data: dataStore.read,
+    _registerData: dataStore.register,
+    _dataDigest: dataStore.digest,
+    _pruneData: dataStore.prune,
     _acceptsMesh: true,
     _sampleCache: sampleCache,   // tests and the bench: k.implicit's preview sample cache
     _meshFieldMemo: () => ({ entries: meshFields.size, bytes: meshFieldBytes }),   // tests: the mesh field memo's size
