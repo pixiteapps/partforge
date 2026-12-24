@@ -685,7 +685,7 @@ and the detection rule.
 | `k.revolve({ profile, degrees? })` | revolve a lathe profile in `[r, z]` (r ≥ 0) around the Z axis (full or partial): a point list, a `{start, segments}` path contour (its arcs stay exact), an `{outer, holes}` region, or a `Shape2D`. A partial sweep spends the circle count in proportion to its angle |
 | `k.helixSweptTube({ pathR, profileR, pitch, turns, z0, lefthand })` | circle swept along a helix (e.g. a rope groove). **Not for threads** — the profile is always circular and rides a frenet frame that rolls with the helix, tilting a tooth off-axis. For threads use `k.screwSweep` |
 | `k.screwSweep({ profile, pitch, turns, lefthand? })` | screw-motion sweep of an **axial** lathe profile `[[r, z], …]` (same convention as `k.revolve`) — threads, worms, helical ridges. `h = pitch · turns`. The profile's axial extent must not exceed `pitch`; a profile spanning exactly `pitch` must be **periodic** (first radius == last radius) and yields a complete threaded body with no boolean (both backends) |
-| `k.loftSmooth({ sections, stations?, samples?, shading?, closed? })` | smooth organic loft: ≥2 sparse control sections — point rings, `sides`+`radius`, curve contours, or `Shape2D`, vertex/corner counts may differ per section — interpolated with splines on both backends — the "here are 5 airfoil sections, make it smooth" op. The surface passes through every section exactly. A point section may tag `sharp: [indices]` to keep those vertices true corners instead of letting the spline round them off; a curve/`Shape2D` section gets its corners implicitly from its own non-smooth joints. All sections need the same corner count. `closed: true` closes the loft into a loop (Manifold-only, like `k.loft`). See the propeller reference part (`sharpTE` toggle) |
+| `k.loftSmooth({ sections, startTangent?, endTangent?, guides?, stations?, samples?, shading?, closed? })` | smooth organic loft: ≥2 sparse control sections — point rings, `sides`+`radius`, curve contours, or `Shape2D`, vertex/corner counts may differ per section — interpolated with splines on both backends — the "here are 5 airfoil sections, make it smooth" op. The surface passes through every section exactly. A point section may tag `sharp: [indices]` to keep those vertices true corners instead of letting the spline round them off; a curve/`Shape2D` section gets its corners implicitly from its own non-smooth joints. All sections need the same corner count. `closed: true` closes the loft into a loop (Manifold-only, like `k.loft`). See the propeller reference part (`sharpTE` toggle) |
 | `k.union(solids[])` | boolean union |
 
 **`loft` rings** — each ring is `{ polygon:[[x,y],…] | sides+radius | {start,segments} | Shape2D, z, rotate?, scale? }`
@@ -752,6 +752,47 @@ joint, say), so it needs no `sharp` of its own (and rejects one if given):
 const D = { start: [0, -8], segments: [{ to: [0, 8] }, { to: [0, -8], via: [8, 0] }] };
 k.loftSmooth({ sections: [{ polygon: D, z: 0 }, { polygon: D, z: 10 }] });
 ```
+
+**An arm that grows out of a wall.** `startTangent: "wall"` spreads the first section
+flat into its own plane, like a cast fillet, so a bracket arm, hook, handle or spout
+flows out of its plate; `endTangent: "wall"` does the same where it lands. Make the wall
+section larger than the next one all the way round (the flare fills the gap between
+them; a section that is not larger undercuts, and the build warns), put it on the wall's
+face, and union the two:
+
+```js
+const arm = k.loftSmooth({
+  sections: [
+    { polygon: roundedRectProfile(30, 40, 14), z: 0 },   // the flare's outline on the wall
+    { polygon: roundedRectProfile(18, 22, 8), z: 18 },   // the arm proper starts here
+    { polygon: roundedRectProfile(14, 14, 6.5), z: 50 },
+  ],
+  startTangent: "wall",
+});
+return plate.union(arm);                          // the plate's face is at z = 0
+```
+
+Either end also takes a direction `[dx, dy, dz]`, pointing the way the loft runs:
+`[0, 0, 1]` leaves square to the section, `[1, 0, 1]` leans out at 45°.
+
+**A silhouette you can draw.** `guides` are 3-D curves, each `[[x, y, z], …]`, that the
+surface runs along between sections. Each one starts on the first section's outline,
+ends on the last one's, and touches every section between:
+
+```js
+const grip = k.loftSmooth({
+  sections: [{ sides: 48, radius: 10, z: 0 }, { sides: 48, radius: 10, z: 60 }],
+  guides: [[[10, 0, 0], [18, 0, 30], [10, 0, 60]],        // bulges on +x …
+           [[-10, 0, 0], [-13, 0, 30], [-10, 0, 60]]],    // … and less on -x
+});
+```
+
+One guide moves its side and leaves the far side about where it was; two opposite guides
+set a width; four set width and depth. The curve passes through every point you give and
+never swings past them, so the widest point you draw is the widest the guide gets. A few
+points are enough: it is smooth between them. Straight sides stay straight and circles stretch
+to ellipses. Guides already fix how the surface leaves each end, so they do not combine
+with `startTangent`/`endTangent`, and none of the three combines with `closed`.
 
 Pass `closed: true` to close the loft into a loop instead of capping both
 ends (Manifold-only, same restriction as `k.loft`'s `closed`; a part that

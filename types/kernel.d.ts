@@ -470,7 +470,15 @@ export interface LoftSmoothSection {
 export interface LoftSmoothOptions {
   /** Sparse control sections; vertex counts may differ between sections. */
   sections: LoftSmoothSection[];
-  /** Output ring count along the spine (default 8 per span + 1; closed: 8 per section; capped at 1024). */
+  /** How the surface leaves the first section: `"wall"` spreads it flat into the plane of
+   *  that section, like a fillet; `[dx, dy, dz]` is a direction, pointing the way the loft runs. */
+  startTangent?: "wall" | Point3;
+  /** How the surface arrives at the last section; same values as `startTangent`. */
+  endTangent?: "wall" | Point3;
+  /** 3-D curves the surface runs along, each `[[x,y,z],…]` touching every section's outline. */
+  guides?: Point3[][];
+  /** Output ring count along the spine (default 8 per span + 1; closed: 8 per section; capped at 1024).
+   *  A steered loft raises a lower value to what its bends need. */
   stations?: number;
   /** Output vertex count around each ring (default max(64, largest section), capped at 2048). */
   samples?: number;
@@ -582,11 +590,29 @@ export interface ImplicitOptions {
 
 /** One axis of a cage box's split: a count of even segments, or a list of widths (mm) that add up to the box's size on that axis. */
 export type CageSegs = number | number[];
-/** k.cage's start: a box, optionally split into segments and mirrored across a plane through its center. */
-export interface CageOptions {
-  box: { size: [number, number, number]; center?: [number, number, number]; segs?: [CageSegs, CageSegs, CageSegs] };
-  mirror?: "yz" | "xz" | "xy";
+/** One station of a cage spine: its centre, and the body's [width, height] there (mm). */
+export interface CageStation { at: [number, number, number]; size: [number, number] }
+/**
+ * A cage as data, the shape Cage.snapshot() returns: points in mm, faces of four point
+ * indices each (counter-clockwise seen from outside), the faces' ids in order (default
+ * `f0`, `f1`, …) and the creased edges as point pairs. It must be one closed surface.
+ */
+export interface CageMesh {
+  points: number[][];
+  faces: number[][];
+  ids?: string[];
+  creases?: number[][];
 }
+/**
+ * k.cage's start, one of three: a box, optionally split into segments; a spine of two or
+ * more stations along a path (one oval ring a station, eight faces a span); or a finished
+ * quad mesh. `mirror` reflects across a plane through the box's center, or the plane the
+ * spine's stations lie on. A mesh takes no mirror: give both halves.
+ */
+export type CageOptions =
+  | { box: { size: [number, number, number]; center?: [number, number, number]; segs?: [CageSegs, CageSegs, CageSegs] }; mirror?: "yz" | "xz" | "xy"; spine?: never; mesh?: never }
+  | { spine: [CageStation, CageStation, ...CageStation[]]; mirror?: "yz" | "xz" | "xy"; box?: never; mesh?: never }
+  | { mesh: CageMesh; box?: never; spine?: never; mirror?: never };
 /** A face by id, or a region of faces by their ids. */
 export type CageFaces = string | string[];
 /** Cage.extrude's options. `by` is required: a distance along the faces' normal, or an [x, y, z] offset. */

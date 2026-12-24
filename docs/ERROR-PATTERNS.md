@@ -690,6 +690,18 @@ Variant literal for a curve-adjacent corner: `filletProfile: corner <i> at (<x>,
 - **Cause:** `samples` is clamped to 8…2048. The default `max(64, largest section)` caps itself at 2048, so omitting the option never trips this — even when a control section has more than 2048 points.
 - **Fix:** pass a `samples` value in 8…2048, or omit it for the capped default — and thin any control section above ~2048 points: `loftSmooth` interpolates a smooth outline through sparse control points, so sections that dense defeat the sparse-sections design (pass the dense rings straight to `k.loft` instead). See the `loftSmooth` row in [KERNEL-CONTRACT.md](KERNEL-CONTRACT.md).
 
+## loftsmooth-guide-misses-section
+
+- **Symptom:** `loftSmooth: guide 0 must touch every section, but passes 3.00 mm from section 0 (guide at [13.00,0.00], nearest outline point [10.00,0.00] at z 0)`
+- **Cause:** a guide is a curve the surface runs along, so it has to meet the outline of every control section at that section's `z`. The outline is the one after the section's own `rotate` and `scale`, and an untagged corner of a point section is rounded by the spline.
+- **Fix:** move the guide's point at that `z` to the nearest outline point the message names, or add a guide point there if it has none. To change the width between sections, move the guide's other points; to change it at a section, change the section. See "Smooth organic lofts" in [AUTHORING-PARTS.md](AUTHORING-PARTS.md).
+
+## loftsmooth-wall-undercut
+
+- **Symptom:** build warning `loftSmooth: startTangent "wall" spreads outward onto section 0, but section 1 reaches past it, so the surface undercuts there; …` (or the same for `endTangent`), often with a pinched or lipped base in the render.
+- **Cause:** a wall end fans out from the neighbouring section to the wall section, so the wall section is the flare's outer edge. Where it is no larger than its neighbour there is nothing to fan out to.
+- **Fix:** make the wall section larger than its neighbour on every side (the difference is the flare's reach), or move the neighbour back over it.
+
 ## duplicate-preset-name-throws
 
 - **Symptom:** `duplicate preset name across sections:` thrown from verify/measure, naming the repeated preset (e.g. `duplicate preset name across sections: "Compact"`).

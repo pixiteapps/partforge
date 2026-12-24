@@ -1512,8 +1512,9 @@ is a length, as `src/parts/slime-stand.js` does.
 
 ## A controlled surface: the subdivision cage
 
-A second way to build a smooth body. Start from a box, and box-model a coarse closed
-mesh of quads, the **cage**, by extruding, moving and scaling its faces. Then
+A second way to build a smooth body. Start from a box, or from a spine of stations along
+the body, and model a coarse closed mesh of quads, the **cage**, by extruding, moving and
+scaling its faces. Then
 `k.subdiv` smooths the cage into one watertight solid (Catmull-Clark subdivision).
 The cage is a builder object you change in place inside `build`:
 
@@ -1573,6 +1574,118 @@ perched.volume() > torso.union(post).volume();   // true
   widths across the plane must read the same from both ends.
 - `mirror` is `"yz"` (reflect X), `"xz"` (reflect Y) or `"xy"` (reflect Z), through
   the box's centre. See "Mirror".
+
+### Starting from a spine
+
+`k.cage({ spine: [{ at, size }, …], mirror? })` starts the cage from stations along a
+path. Use it for a body that has a length: a creature's trunk, a fish, a bottle, a limb.
+You give each station's position and its width and height, so the outline is stated
+directly, and the cross-section is an oval from the start. Give `box` or `spine`, not
+both.
+
+```js
+const pike = k.cage({ spine: [
+  { at: [0, 0, 0], size: [8, 8] },
+  { at: [15, 0, 0], size: [24, 20] },
+  { at: [40, 0, 0], size: [20, 16] },
+  { at: [60, 0, 4], size: [6, 6] },
+] });
+pike.faces("seg1:");
+// ["seg1:+w0", "seg1:+h0", "seg1:+h1", "seg1:-w0", "seg1:-w1", "seg1:-h1", "seg1:-h0", "seg1:+w1"]
+pike.faces("end:");   // ["end:0", "end:1", "end:2", "end:3"]
+pike.extrude(pike.faces("seg1:+w"), { by: 8, scale: 0.4, id: "fin" });   // ["fin:0", "fin:1"]
+pike.extrude(pike.faces("end:"), { by: 6, scale: [1, 0.3, 2], id: "tail" }).length;   // 4
+```
+
+- `at` is the station's centre, `[x, y, z]` in mm. `size` is `[width, height]` in mm,
+  both positive. A spine has two stations or more, and two neighbours may not share a
+  point.
+- **A station's size is exact only where its neighbours match it.** For a run of
+  stations of one size the smooth surface is exactly the stated width and height (the
+  cage ring is drawn a little larger, so `bounds()` is a little larger too). Where the
+  size changes, the surface is a blend of the station and its two neighbours: a wide
+  station between narrow ones comes out narrower than stated, and a narrow one between
+  wide ones comes out wider (a 4 mm station 30 mm from 20 mm ones on both sides is
+  about 9 mm). For a size the body must reach, give two stations of that size close
+  together.
+- **Each station is a ring that faces along the path.** Height is the direction square
+  to the path that is nearest +Z. Width is to the left when you look along the path with
+  height up: for a path along +X, width is along Y and `+w` is +Y; for a path along -X,
+  `+w` is -Y. A path that starts straight up or down has its width along Y. The frame
+  follows the path through its bends without twisting, and at a bend the ring sits on
+  the mitre, halfway between the two directions.
+- **The ends are flat** until you shape them. For a rounded nose or tail tip, end the
+  spine with a small station close to the one before it, or `extrude` the end with a
+  `scale` below 1.
+
+A spine cage's ids:
+
+| faces | ids |
+|---|---|
+| the span from station `k` to `k + 1` | `seg${k}:+w0`, `seg${k}:+w1`, `seg${k}:+h0`, `seg${k}:+h1`, `seg${k}:-w0`, `seg${k}:-w1`, `seg${k}:-h0`, `seg${k}:-h1` |
+| the first station's end | `start:0` … `start:3` |
+| the last station's end | `end:0` … `end:3` |
+
+Each span has eight faces around the body, two on each side. `faces("seg2:+w")` is the
+two faces on the `+w` side of the third span, and they are one region, so a limb grows
+from them with one `extrude`. `faces("seg2:-h")` is the two underneath. Of a pair, `0` is
+the face nearer `+h` (for the `w` sides) or nearer `+w` (for the `h` sides).
+`faces("end:")` is the whole end, also one region: `extrude` it to carry the body on.
+`faces("seg2:", { facing })` works too, but on a flat or strongly tapered body a side's
+faces can lean more than 45° from the axis, and the side names do not depend on that.
+
+With `mirror`, every station must lie on the mirror plane (the plane is where the
+stations are, not through a centre). `"yz"` and `"xz"` put the width across the plane,
+and `+w` is the positive side whichever way the path runs. `"xy"` puts the height across
+it. The far half is named with `~` as usual: under `mirror: "xz"` a span's ids are
+`+w0`, `+w1`, `+h0`, `-h0` and their `~` twins. Every method under "Changing the cage"
+works on a spine cage as on a box cage.
+
+### A cage from data: `mesh`
+
+`k.cage({ mesh: { points, faces, ids?, creases? } })` starts the cage from a finished
+quad mesh. Use it when the build works out the cage's points itself, for example a
+fitted shape stored as numbers, or a base shape plus weighted offsets.
+
+- `points` is a list of `[x, y, z]` in mm.
+- `faces` is a list of faces, each four indices into `points`, counter-clockwise seen
+  from outside.
+- `ids` names the faces in order. Without it they are `f0`, `f1`, … A mirrored cage's
+  snapshot keeps its `~` ids, and here each is one more face that moves alone.
+- `creases` is a list of point pairs, each an edge of a face (see "Creases").
+
+This is the shape `cage.snapshot()` returns, so a snapshot starts the same cage again:
+
+```js
+const seed = k.cage({ box: { size: [40, 20, 20], segs: [2, 1, 1] } }).snapshot();
+seed.points.length;   // 12
+seed.faces.length;   // 10
+k.cage({ mesh: seed }).faces("+z");   // ["+z:0,0", "+z:1,0"]
+k.cage({ mesh: { points: seed.points, faces: seed.faces } }).faces("f").length;   // 10
+```
+
+The mesh must be one closed surface: every point is used, every edge is shared by
+exactly two faces, the faces around a point make one ring, and the mesh is one piece.
+A mesh that is not gets a `cage: mesh …` error that names the point, edge or face. The
+data is copied, the limit is the same (see "The surface: `k.subdiv`"), and every change
+in "Changing the cage" works on the result by face id. There is no `mirror` with
+`mesh`: give both halves.
+
+**A shape from offsets.** Keep the faces fixed and move the points. Each control is one
+offset per point, and a point's place is the base plus each control's offset times its
+weight:
+
+```js
+const taller = seed.points.map((p) => (p[2] > 0 ? [0, 0, 1] : [0, 0, 0]));   // one offset per point
+const wider = seed.points.map((p) => [0, Math.sign(p[1]), 0]);
+const shaped = (w) => k.cage({ mesh: { ...seed,
+  points: seed.points.map((p, i) => p.map((x, a) => x + w.taller * taller[i][a] + w.wider * wider[i][a])) } });
+shaped({ taller: 5, wider: 2 }).bounds().max;   // [20, 12, 15]
+k.subdiv(shaped({ taller: 5, wider: 2 })).volume() > k.subdiv(shaped({ taller: 0, wider: 0 })).volume();   // true
+```
+
+Because the faces never change, a slider that drives a weight moves the body live, the
+same way a pose drag does (see "The surface: `k.subdiv`").
 
 ### Face ids
 
@@ -2083,7 +2196,12 @@ smoothBox([2, 2, 2]).max[0];   // 10
 
 ### Recipes
 
-- **A round body** starts from few faces. A box side with one face across it rounds
+- **A body with a length** (a trunk, a fish, a bottle, a tail) starts from a `spine`:
+  one station where the outline changes, 4 to 8 for a creature's trunk. State the
+  outline in the stations, then grow the limbs from the span sides. A branch that leaves
+  the trunk at an angle (a neck, a leg) is an `extrude` of a span side or an end, with
+  `steps` for its own taper.
+- **A round body** from a box starts from few faces. A box side with one face across it rounds
   fully; a side with two or more stays flat in the middle. So give `segs` only the faces
   the limbs need (three toes on one end are `segs: [3, 1, 1]`, four fingers
   `segs: [4, 1, 2]`), and keep one face across the thin directions. Then taper the ends:
@@ -2216,6 +2334,13 @@ cage: extrude steps[1] 0 makes a ring edge shorter than 0.000001 mm; use a large
 cage: move by a number, but the faces' normal sums to zero length; give [x, y, z]
 cage: faces facing must be "+x", "-x", "+y", "-y", "+z", "-z" or a non-zero [x, y, z], not "up"
 cage: faces has no option "towards"
+cage: give box or spine, not both
+cage: spine needs at least two stations, each { at: [x, y, z], size: [width, height] }
+cage: spine[1].size must be [width, height], two positive finite numbers (mm), not 20
+cage: spine[1] is at the same point as spine[0]
+cage: mirror "xz" needs every spine station on one plane of constant y; spine[1].at[1] is 4, spine[0].at[1] is 0
+cage: mesh is not closed: the edge between points 0 and 1 has one face (f0)
+cage: mesh faces wind inward (its volume is negative); list each face's points counter-clockwise seen from outside
 ```
 
 `k.subdiv` throws or warns with `subdiv: ` messages:

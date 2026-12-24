@@ -92,7 +92,7 @@ beforeAll(async () => {
 
 test("every runnable example in the guide returns the value it shows", () => {
   expect(fences("js").length).toBeGreaterThanOrEqual(7);
-  expect(scope.checked.length).toBe(96);   // every shown value; a parse change that drops one fails here
+  expect(scope.checked.length).toBe(106);   // every shown value; a parse change that drops one fails here
 });
 
 test("the import line names exactly the partforge/organic exports", () => {
@@ -549,6 +549,7 @@ test("every quoted cage and subdiv error is the code's own", async () => {
   const grown = () => { const c = fish(); c.extrude("+y:0,0", { by: 12 }); return c; };
   const bar = () => { const c = k.cage({ box: { size: [40, 20, 20], segs: [2, 1, 1] } }); c.extrude("+x:0,0", { by: 10 }); return c; };
   const ring = k.cage({ box: { size: [30, 30, 30], segs: [3, 3, 3] } });
+  const cube = k.cage({ box: { size: [10, 10, 10] } }).snapshot();
   const cageTriggers = [
     () => bar().move("+x:0,0", [1, 0, 0]),
     () => grown().extrude("+y:9,0", { by: 1 }),
@@ -566,6 +567,13 @@ test("every quoted cage and subdiv error is the code's own", async () => {
     () => bar().move(["+y:0,0", "-y:0,0"], 1),
     () => bar().faces("", { facing: "up" }),
     () => bar().faces("", { towards: "+x" }),
+    () => k.cage({ box: { size: [10, 10, 10] }, spine: [] }),
+    () => k.cage({ spine: [{ at: [0, 0, 0], size: [20, 10] }] }),
+    () => k.cage({ spine: [{ at: [0, 0, 0], size: [20, 10] }, { at: [10, 0, 0], size: 20 }] }),
+    () => k.cage({ spine: [{ at: [0, 0, 0], size: [20, 10] }, { at: [0, 0, 0], size: [20, 10] }] }),
+    () => k.cage({ spine: [{ at: [0, 0, 0], size: [20, 10] }, { at: [30, 4, 0], size: [20, 10] }], mirror: "xz" }),
+    () => k.cage({ mesh: { points: cube.points, faces: cube.faces.slice(0, 5) } }),
+    () => k.cage({ mesh: { points: cube.points, faces: cube.faces.map((f) => f.slice().reverse()) } }),
   ];
   const message = (f) => { try { f(); } catch (e) { return e.message; } throw new Error(`no throw: ${f}`); };
   expect(cageTriggers.map(message)).toEqual(cageBlock);
