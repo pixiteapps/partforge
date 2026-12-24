@@ -65,6 +65,8 @@ const BASELINE_IDS = [
   "loftsmooth-zero-perimeter-arc",
   "loftsmooth-stations-out-of-range",
   "loftsmooth-samples-out-of-range",
+  "loftsmooth-guide-misses-section",
+  "loftsmooth-wall-undercut",
   "heightfield-unknown-image",
   "images-only-png-supported",
   "png-interlaced-unsupported",

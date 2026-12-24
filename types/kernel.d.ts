@@ -470,7 +470,15 @@ export interface LoftSmoothSection {
 export interface LoftSmoothOptions {
   /** Sparse control sections; vertex counts may differ between sections. */
   sections: LoftSmoothSection[];
-  /** Output ring count along the spine (default 8 per span + 1; closed: 8 per section; capped at 1024). */
+  /** How the surface leaves the first section: `"wall"` spreads it flat into the plane of
+   *  that section, like a fillet; `[dx, dy, dz]` is a direction, pointing the way the loft runs. */
+  startTangent?: "wall" | Point3;
+  /** How the surface arrives at the last section; same values as `startTangent`. */
+  endTangent?: "wall" | Point3;
+  /** 3-D curves the surface runs along, each `[[x,y,z],…]` touching every section's outline. */
+  guides?: Point3[][];
+  /** Output ring count along the spine (default 8 per span + 1; closed: 8 per section; capped at 1024).
+   *  A steered loft raises a lower value to what its bends need. */
   stations?: number;
   /** Output vertex count around each ring (default max(64, largest section), capped at 2048). */
   samples?: number;
