@@ -9,6 +9,7 @@ import { fontsFor, resolveFonts, forgetFontSource } from "./fonts.js";
 import { normalizeOpentype, parseFont } from "./geometry/opentype-interop.js";
 import { imageControlAllows, imageSourceAllowed, isNoImageSource } from "./image-source.js";
 import { imagesFor, ensureImages } from "./images.js";
+import { dataFor, ensureData, setDataSources } from "./data.js";
 import { describeKernelThrow } from "./kernel-error.js";
 import { ensureImports, resolveImports } from "./imports.js";
 import { safeName } from "./safe-name.js";
@@ -503,6 +504,16 @@ async function runJob(kernel, part, msg, post, opts, retryable) {
       }),
     );
     await ensureVectors(kernel, declaredVectors);
+    // Numeric data files, the last asset family. Unset sources are dropped with a note, as
+    // above. The prune runs for a part with no `data` too, as the vectors one does: a
+    // worker rebound from a part that declared a name must not go on serving its arrays.
+    const declaredData = setDataSources(dataFor(part), (name) =>
+      onProgress(`no data source declared for "${name}" — skipping`));
+    if (Object.keys(declaredData).length) {
+      onProgress("resolving data");
+      await ensureData(kernel, declaredData);
+    }
+    kernel._pruneData?.(new Set(Object.keys(declaredData)));
     // Local shorthand over the shared helper: kernel/part/view/p/d are fixed per job.
     const posed = (name, purpose, prog) => buildPosed(kernel, part, name, { purpose, view: msg.view, p, d, onProgress: prog });
     // Canonical delivery (spec 2026-10-03 place-only pose, §2): when place() can be read

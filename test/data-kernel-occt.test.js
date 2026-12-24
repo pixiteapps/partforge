@@ -2,9 +2,14 @@
 // backends read through the same store (geometry/data-store.js).
 import { beforeAll, expect, test } from "vitest";
 import { bootOcctKernel } from "../src/testing/occt.js";
+import part from "./fixtures/data-cage-part.js";
 
 let k;
-beforeAll(async () => { k = await bootOcctKernel(); });
+beforeAll(async () => { k = await bootOcctKernel({ data: part.data }); });
+
+test("bootOcctKernel({ data }) registers a file: URL", () => {
+  expect(k.data("cage").points.data[0]).toBe(-10);
+});
 
 test("reads registered arrays", () => {
   k._registerData({

@@ -27,10 +27,26 @@ export { dataFor } from "./asset-decls.js";
 // An unset source declares no data for that name — mirrors isNoImageSource.
 export const isNoDataSource = (v) => v === undefined || v === null || v === "";
 
-export async function resolveData(dataDecl) {
+function refuseFunction(dataDecl) {
   if (typeof dataDecl === "function") {
     throw new Error("resolveData: `data` must be a plain { name: source } map");
   }
+}
+
+// The declaration less its unset sources, which must not reach ensureData ("" would be
+// fetched). `onUnset(name)` hears each one dropped. A function is refused here too, since
+// it would otherwise read as an empty map.
+export function setDataSources(dataDecl, onUnset = () => {}) {
+  refuseFunction(dataDecl);
+  return Object.fromEntries(Object.entries(dataDecl ?? {}).filter(([name, src]) => {
+    if (!isNoDataSource(src)) return true;
+    onUnset(name);
+    return false;
+  }));
+}
+
+export async function resolveData(dataDecl) {
+  refuseFunction(dataDecl);
   return resolveDecl(dataDecl, resolveOne);
 }
 
