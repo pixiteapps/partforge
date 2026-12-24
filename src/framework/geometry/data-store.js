@@ -6,6 +6,8 @@
 // Reads copy. The registered arrays are shared with the resolver's cache and with every
 // other kernel, so a build that writes into what it was handed must not reach them.
 
+import { DataInDryRunError } from "./errors.js";
+
 export function createDataStore() {
   const entries = new Map(); // name -> { digest, arrays: { [arrayName]: { data, shape, dtype } } }
 
@@ -27,5 +29,21 @@ export function createDataStore() {
       }
       return copy;
     },
+  };
+}
+
+// `k.data` for a geometry-free kernel (probe.js, ../pose-probe-core.js), which has no files of
+// its own. `data` is the Map resolveData returns, or nothing. A name it holds reads as it does
+// in a real build; any other is refused, and `onRefuse` hears it first, so a build that
+// swallows the error is still on record as refused.
+export function createDryRunData(data, onRefuse) {
+  const store = createDataStore();
+  for (const [name, { digest, arrays }] of data ?? []) store.register({ name, digest, arrays });
+  return (name) => {
+    if (!data?.has(name)) {
+      onRefuse();
+      throw new DataInDryRunError();
+    }
+    return store.read(name);
   };
 }

@@ -15,9 +15,10 @@ import { exportSubParts } from "./part-model.js";
  * its own backend, so a mixed part previews its plain sub-parts on fast Manifold
  * while only the CAD-op ones pay for OCCT. Sub-parts build independently by
  * construction (buildPosed builds one at a time), which is what makes splitting
- * them across the two workers sound.
+ * them across the two workers sound. `data` (the Map resolveData returns) is what a build's
+ * k.data reads; without it such a build stops there and routes by the ops it reached.
  */
-export function detectBackends(part, params = {}) {
+export function detectBackends(part, params = {}, { data } = {}) {
   const forced = part.meta?.backend;
   const p = { ...part.defaults, ...params };
   let d = {};
@@ -28,7 +29,7 @@ export function detectBackends(part, params = {}) {
   const backends = {};
   for (const name of Object.keys(part.parts)) {
     if (forced) { backends[name] = forced; continue; }
-    const { kernel, cadCalls } = createProbeKernel();
+    const { kernel, cadCalls } = createProbeKernel({ data });
     try { part.parts[name].build(kernel, p, d); } catch { /* probe miss → capability backstop covers it */ }
     // cadCalls currently holds only Solid.shell calls. Solid fillet/chamfer start
     // on Manifold and use the runtime capability backstop below only when the mesh
@@ -58,7 +59,7 @@ const hollowAdvice = (ops) => (ops.length === 1
 // them) and return the organic ones, each with the mesh-native ops it calls. A sub-part
 // that also calls `shell` cannot build on either backend, so it throws, naming it and the
 // ops it calls. The one probe behind organicExportParts and exactExportParts.
-function probeOrganicParts(part, { view, params = {}, parts } = {}) {
+function probeOrganicParts(part, { view, params = {}, parts, data } = {}) {
   const p = { ...part.defaults, ...params };
   let d = {};
   try { d = resolveDerived(part, p); } catch { /* the export's own build reports a throwing derive */ }
@@ -67,7 +68,7 @@ function probeOrganicParts(part, { view, params = {}, parts } = {}) {
     : exportSubParts(part, view, p);
   const organic = [];
   for (const name of names) {
-    const { kernel, used, cadCalls } = createProbeKernel();
+    const { kernel, used, cadCalls } = createProbeKernel({ data });
     try { part.parts[name].build(kernel, p, d); } catch { /* a probe miss: the OCCT build names it */ }
     const ops = [...MESH_NATIVE_OPS].filter((op) => used.has(op));
     if (ops.length === 0) continue;

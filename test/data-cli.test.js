@@ -10,11 +10,10 @@ import part from "./fixtures/data-cage-part.js";
 const CLI = fileURLToPath(new URL("../bin/cli.js", import.meta.url));
 const PART = fileURLToPath(new URL("./fixtures/data-cage-part.js", import.meta.url));
 // execFileSync throws on a non-zero exit, so a returned string is also an exit of 0.
-// --no-lint: these tests are about the real kernel, and lint runs the build without one.
-const cliMeasure = (...flags) => execFileSync("node", [CLI, "measure", PART, "--no-lint", ...flags], { encoding: "utf8" });
+const cliMeasure = (...flags) => execFileSync("node", [CLI, "measure", PART, ...flags], { encoding: "utf8" });
 
 test("partforge measure builds a part from its data file", () => {
-  expect(cliMeasure()).toContain("watertight");
+  expect(cliMeasure()).toContain("watertight ✓");
 });
 
 test("a declared probe reads the data file", () => {
