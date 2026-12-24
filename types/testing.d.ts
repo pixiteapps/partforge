@@ -7,7 +7,7 @@
 // Node-bound.
 
 import type { GeometryKernel, Mesh, Point2, Point3, Region2D, Solid } from "./kernel.js";
-import type { Derived, FontSource, PartDefinition, ResolvedParams } from "./part.js";
+import type { DataSource, Derived, FontSource, PartDefinition, ResolvedParams } from "./part.js";
 import type { KitOptions } from "./index.js";
 import type { LimbFacts } from "./oracle.js";
 
@@ -41,7 +41,7 @@ export function bootManifoldKernel(opts?: {
   quality?: "preview" | "print";
   fonts?: Record<string, FontSource>;
   /** Numeric data files the part's `k.data()` calls read, as `{ name: source }`. */
-  data?: Record<string, FontSource | URL>;
+  data?: Record<string, DataSource>;
   /**
    * Also load the mesh field builder (`loadMeshFieldBuilder`) before it returns. A
    * k.implicit `solid` leaf needs it. Default false.
@@ -53,7 +53,7 @@ export function bootManifoldKernel(opts?: {
 export function bootOcctKernel(opts?: {
   fonts?: Record<string, FontSource>;
   /** Numeric data files the part's `k.data()` calls read, as `{ name: source }`. */
-  data?: Record<string, FontSource | URL>;
+  data?: Record<string, DataSource>;
 }): Promise<GeometryKernel>;
 
 // --- the job loop -----------------------------------------------------------

@@ -102,7 +102,8 @@ implicit: OCCT cannot build k.implicit (it is mesh-native) — this part reached
   keep its fillets and chamfers mesh-buildable. A kernel with no subdivision engine throws
   `subdiv: this kernel has no subdivision engine — build the part on the Manifold backend`.
   `k.cage` is plain data, so it works on both backends.
-- **A STEP export writes a `k.subdiv` body as an exact solid.** A sub-part whose build
+- **A STEP export writes a `k.subdiv` body as an exact solid**, unless its build reads
+  `k.data`, which makes it a mesh body (the authoring guide, "Numeric data"). A sub-part whose build
   calls `k.subdiv` and not `k.implicit` is built on OCCT while the file is written: the
   limit surface becomes bicubic B-spline faces sewn into one solid, within 0.05 mm of
   the true surface and 1° of tangent break across each patch edge that is not a crease.

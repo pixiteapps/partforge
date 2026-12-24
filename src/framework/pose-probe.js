@@ -13,7 +13,8 @@ import { h, byteAwareReplacer } from "./geometry/solid-hash.js";
 // The sources behind every NAMED asset a build can reach. A build says
 // `k.text2d(s, { font: "face" })`, `k.heightfield("img")` or `k.vector2d("art")`,
 // and the probe sees only the name — which stays the same whichever font,
-// image or artwork a control has picked. Without this, a font pick hashed
+// image or artwork a control has picked. `k.data("name")` hides its file the same way,
+// though no control picks one. Without this, a font pick hashed
 // identically before and after, so the fast path re-posed the OLD letters
 // instead of rebuilding them (the Lattice Box's raised text kept its previous
 // typeface while the pocket cut from the same text updated, 2026-10-02). Folded

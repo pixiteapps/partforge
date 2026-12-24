@@ -64,7 +64,8 @@ const hollowAdvice = (ops) => (ops.length === 1
 // { name, ops: [], dataRefused: true }: the probe cannot tell whether it goes on to a
 // mesh-native op, which OCCT could not build. That holds when the build swallows the refusal,
 // since the ops seen then are its no-data branch's; for the same reason no op it did reach is
-// reported, and the shell refusal does not apply. (One that really shells fails on Manifold.)
+// reported, and the shell refusal does not apply. (One that really needs OCCT, for a shell or
+// a fillet or chamfer the mesh backend cannot blend, fails on Manifold: "needs OCCT backend".)
 // A part pinned to OCCT is the exception: its author says OCCT can build it, and the export's
 // real kernel has the data, so its refused builds are left to OCCT like any ordinary one.
 function probeOrganicParts(part, { view, params = {}, parts, data } = {}) {

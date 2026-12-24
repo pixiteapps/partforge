@@ -171,26 +171,49 @@ return a solid token there, and a build tolerant of that could come back trusted
 
 What a part that reads data loses, all through existing fallbacks:
 
-- **Pose by matrix, skinning, cage re-posing.** `probeSubPartPose` returns
-  `{ trusted: false, threw: true }`, so the sub-part rebuilds on every param
-  change.
-- **Baked preview animation and preview handles.** `samplePreviewAnimation` and
-  `previewHandles` need a trusted build probe; a view showing a data sub-part
-  keeps its cached preview still, and the preview offers no handles for it.
+- **Pose by matrix inside `build`, skinning, cage re-posing.** `probeSubPartPose`
+  returns `{ trusted: false, threw: true, dataRefused: true }`, so the sub-part
+  rebuilds on every change of a param its build reads. A param read only in a
+  `views` pose still re-poses it by matrix: that probe never runs `build`. A live
+  cage drag whose dry run is refused falls back to the exact rebuild
+  (`skin/skin-drag.js`); it does not hold the pose as invalid, which is what an
+  ordinary throw means there.
+- **Baked preview animation and preview handles.** `previewHandles` needs a trusted
+  build probe for every sub-part in the view, so a view showing a data sub-part
+  offers no handles in the cached preview. `samplePreviewAnimation` needs one only
+  for a build that reads a tracked param: an animation that drives one keeps the
+  preview still, and one that only moves pieces in `views` poses is baked.
 - **Fast sweeps.** A build whose reads cannot be obtained counts as rebuilding
-  for every motion, so `verify.sweeps` take the rebuild path.
+  for every motion, so `verify.sweeps` take the rebuild path. A build that
+  swallows the refusal counts the same (`collide/untrusted-reads.js`): the reads
+  seen are those of its no-data branch. For the same reason `motion-unswept` finds no
+  place-only motion in a view showing a data sub-part, and says nothing there.
+- **The handle-source test.** In a view where a sub-part's dry run was refused for
+  data, which derived values the view draws is unknown, so the test stands aside
+  (`pose/handle-views.js`), and predicted relevance answers "every param"
+  (`param-deps.js`). That view may show handles it would otherwise hide, and lint's
+  `handle-source-unread` gives no verdict. The author's remedy is `views` on the
+  handle. An extra handle is better than a missing one.
 - **Backend routing.** `detectBackends` catches and answers Manifold. A data part
   that needs OCCT sets `meta.backend`.
-- **Exact STEP.** `probeOrganicParts` (`backend-select.js`) learns which
+- **Exact STEP, unless pinned to OCCT.** `probeOrganicParts` (`backend-select.js`) learns which
   sub-parts call `k.subdiv` or `k.implicit` from a dry run, and a build that
   refuses at `k.data` never reaches them. Left alone, a data-built subdivision
   body would be sent to OCCT as an ordinary sub-part and fail. So: a sub-part
   whose dry run was refused with `DATA_IN_DRY_RUN` is treated as organic and not
   exact. It is meshed on Manifold and written to STEP as a tessellated solid.
-  STL and 3MF are unaffected. The cost is that a data part's STEP is faceted
-  even where an exact body would have been possible; that returns with data in
-  dry runs. `probeOrganicParts` needs to tell this refusal from any other throw,
-  which is why the error carries a code.
+  STL and 3MF are unaffected. The cost is that an unpinned data part's STEP is
+  faceted even where an exact body would have been possible; that returns with data
+  in dry runs. The probe kernel reports the refusal (`dataRefused()`), so one the
+  build swallows counts too.
+
+  A part pinned with `meta.backend: "occt"` is the exception: its author says OCCT
+  can build it, so its data sub-parts go to OCCT and export exact. The limits:
+  - An unpinned data part that needs OCCT for any reason (`shell`, or a fillet or
+    chamfer the mesh backend cannot blend) fails STEP with "needs OCCT backend",
+    since its meshing step runs on Manifold. The fix is the pin.
+  - A data part pinned to OCCT that calls `k.subdiv` or `k.implicit` cannot build
+    under that pin, in the preview or in an export.
 
 Lint:
 
@@ -272,7 +295,14 @@ Version 0.233.0, bumped in the same PR.
 - No function-of-params form for `data`, and no panel control.
 - Lint is silent, not a note, when a dry run is refused for reading data.
 - No new lint rule; a wrong name is reported by the build.
-- A data part's STEP export is a faceted mesh, never exact surfaces, until dry
-  runs can read data. STL and 3MF are the same as for any part.
-- A data part's cached preview does not animate and offers no handles.
+- An unpinned data part's STEP export is a faceted mesh until dry runs can read
+  data. One pinned with `meta.backend: "occt"` exports exact surfaces, and a data
+  part that needs OCCT must be pinned to export STEP at all. STL and 3MF are the
+  same as for any part.
+- A view showing a data sub-part offers no handles in its cached preview, and does
+  not animate there when the animation drives a param the build reads.
+- In the editor, such a view may show handles it would otherwise hide, rather than
+  miss one it should show.
+- A drag on a data-built cage body rebuilds it; it does not follow the pointer in
+  place.
 - The partforge-cloud work gets its own design after this ships.

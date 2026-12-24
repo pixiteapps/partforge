@@ -92,6 +92,7 @@ export default {
   fonts?,                                  // { name: source } — or (p) => ({ name: source }) when a control drives the typeface
   imports?,                                // { name: source } — STEP/STL/3MF files a part's k.import() needs; same preload timing as fonts (see below)
   vectors?,                                // { name: source } — declared vector files k.vector2d() places: authored partforge-vector JSON or ingested SVG; same source grammar and preload timing as fonts
+  data?,                                   // { name: source } — numeric data files k.data() reads as typed arrays (see "Numeric data" below)
   derive?,                                 // (p) => d, or { group: (p, d) => {…}, … } — dependent values computed once per build
   parts: {                                 // named sub-parts; each builds ONE solid
     <name>: {
@@ -144,7 +145,8 @@ export default {
   In a STEP, a piece whose build calls `k.implicit` is a tessellated (mesh) solid beside
   the others' exact B-rep. A piece that calls `k.subdiv` and not `k.implicit` is exact
   B-rep too, or its mesh with a note when the exact build fails
-  ([`docs/domains/organic.md`](domains/organic.md), "Backend").
+  ([`docs/domains/organic.md`](domains/organic.md), "Backend"). A piece whose build reads
+  `k.data` is tessellated unless the part is pinned to OCCT (see "Numeric data").
 
 The Lattice Box's `lid` shows all of it (helpers elided — see `src/parts/lattice-box.js` for the whole part, whose `swing` is `(s, p, d) => s.rotate(-p.lidAngle, d.hinge, [1, 0, 0])`):
 
@@ -189,6 +191,9 @@ lid: {
   rather than bytes or a URL pointing at it — which is the form to use when the artwork
   lives beside the part and is meant to stay hand-editable.
   See "Vector geometry" below for the full contract.
+- `data` declares the numeric data files a part's `k.data()` calls read, same preload
+  timing as `fonts` above. A plain map only, never a function of the params. See "Numeric
+  data" below.
 
 ### Legacy: views arrays and place()
 
@@ -687,6 +692,7 @@ and the detection rule.
 | `k.screwSweep({ profile, pitch, turns, lefthand? })` | screw-motion sweep of an **axial** lathe profile `[[r, z], …]` (same convention as `k.revolve`) — threads, worms, helical ridges. `h = pitch · turns`. The profile's axial extent must not exceed `pitch`; a profile spanning exactly `pitch` must be **periodic** (first radius == last radius) and yields a complete threaded body with no boolean (both backends) |
 | `k.loftSmooth({ sections, startTangent?, endTangent?, guides?, stations?, samples?, shading?, closed? })` | smooth organic loft: ≥2 sparse control sections — point rings, `sides`+`radius`, curve contours, or `Shape2D`, vertex/corner counts may differ per section — interpolated with splines on both backends — the "here are 5 airfoil sections, make it smooth" op. The surface passes through every section exactly. A point section may tag `sharp: [indices]` to keep those vertices true corners instead of letting the spline round them off; a curve/`Shape2D` section gets its corners implicitly from its own non-smooth joints. All sections need the same corner count. `closed: true` closes the loft into a loop (Manifold-only, like `k.loft`). See the propeller reference part (`sharpTE` toggle) |
 | `k.union(solids[])` | boolean union |
+| `k.data(name)` | not a solid: the arrays of a declared data file, `{ [arrayName]: { data, shape, dtype } }`, fresh copies on every call (see "Numeric data") |
 
 **`loft` rings** — each ring is `{ polygon:[[x,y],…] | sides+radius | {start,segments} | Shape2D, z, rotate?, scale? }`
 (`rotate` is degrees about Z, `scale` is a number or `[sx,sy]`). A ring's `polygon` may be:
@@ -3195,6 +3201,128 @@ the CLI and both backends.
 
 ---
 
+## Numeric data
+
+`k.data(name)` returns the arrays of a declared data file as typed arrays. Use it for
+numbers too many to write into the part's source: a cage of 2,000 points, a table of
+per-point offsets, a measured curve. It returns numbers, not geometry: your build turns
+them into points, rings or a cage with the ordinary ops.
+
+```js
+/** A two-dimensional array as a list of plain rows, the form k.cage takes. */
+const rows = ({ data, shape: [count, width] }) =>
+  Array.from({ length: count }, (_, i) => Array.from(data.subarray(i * width, (i + 1) * width)));
+
+export default {
+  meta: { title: "Head", units: "mm" },
+  data: { face: new URL("./assets/face.safetensors", import.meta.url) },
+  parameters: [{ id: "shape", title: "Shape", controls: [
+    { key: "smile", type: "slider", label: "Smile", min: 0, max: 1, step: 0.05 },
+  ] }],
+  defaults: { smile: 0 },
+  parts: {
+    head: {
+      views: { head: true },
+      build(k, p) {
+        const { points, faces, smile } = k.data("face");
+        // points: { data: Float32Array, shape: [1910, 3], dtype: "F32" }, in mm
+        // smile:  { data: Int16Array,   shape: [1910, 3], dtype: "I16" }, in 0.001 mm
+        for (let i = 0; i < points.data.length; i++) points.data[i] += p.smile * smile.data[i] * 0.001;
+        return k.subdiv(k.cage({ mesh: { points: rows(points), faces: rows(faces) } }));
+      },
+    },
+  },
+  views: { head: { label: "Head" } },
+};
+```
+
+**Declaring data (the `data` field).** A plain `{ name: source }` map. A source is a
+`URL`, a URL string, bytes (an `ArrayBuffer` or typed array), or a thunk returning one of
+those. There is no function-of-params form and no control for data: a part's files are
+fixed, and parameters change what the build does with them. A source left empty is skipped
+with a progress note. A file is read once per session.
+
+**What `k.data(name)` returns.** An object keyed by the array names in the file. Each entry
+is `{ data, shape, dtype }`:
+
+- `data`: a typed array, row by row. Entry `[i, j]` of a `[1910, 3]` array is `data[i * 3 + j]`.
+- `shape`: the sizes, a list of whole numbers.
+- `dtype`: the number type as the file spells it, `"F32"` and so on.
+
+Every call returns fresh copies, so a build may write into them, as above. Call it once per
+build and keep the result. A name the `data` field lacks throws
+([ERROR-PATTERNS.md#data-unknown-name](ERROR-PATTERNS.md#data-unknown-name)). Call it in
+`build` or in a declared probe; `derive`, `views` poses, `handles` and `verify` have no
+kernel, so they cannot read data.
+
+**The file.** [safetensors](https://github.com/huggingface/safetensors), a small format for
+named arrays. From Python:
+
+```python
+import numpy as np
+from safetensors.numpy import save_file
+
+save_file({
+    "points": points.astype(np.float32),                  # (1910, 3)
+    "faces": faces.astype(np.uint16),                     # (1908, 4)
+    "smile": np.round(smile * 1000).astype(np.int16),     # mm to 0.001 mm
+}, "face.safetensors")
+```
+
+partforge reads a subset of the format and refuses the rest, naming the array and the
+reason ([ERROR-PATTERNS.md#data-file-refused](ERROR-PATTERNS.md#data-file-refused)):
+
+| | Limit |
+|---|---|
+| Number types | `F32`, `F64`, `I8`, `U8`, `I16`, `U16`, `I32`, `U32` |
+| Header | at most 65,536 bytes |
+| Arrays in a file | at most 256 |
+| Array name | 1 to 64 characters, never `__proto__`, `constructor` or `prototype` |
+| Shape | at most 4 dimensions |
+
+NumPy's default whole number is 64-bit, which is not on the list, so convert with `astype`.
+Offsets stored as `I16` with a fixed scale take half the space of `F32`. To check a file in
+a script, call `parseDataFile(bytes)` from `partforge/geometry`: it returns the same object
+`k.data` does, or throws the refusal.
+
+### What a part that reads data gives up
+
+partforge runs each `build` without geometry first, to learn what it will do. That dry run
+has no data files, so `k.data` refuses there (code `DATA_IN_DRY_RUN`, "data is read only in
+a real build"). This is expected: lint does not report it, and the real build is not
+affected. Do not catch it. But partforge then cannot predict that sub-part, which costs it
+the following. Sub-parts that read no data keep their own behaviour except where a line
+says the whole view.
+
+- **Every change its build reads is a full rebuild.** That includes a transform at the end
+  of `build`, and a drag on a `k.subdiv` or `k.implicit` body, which does not follow the
+  pointer in place. A parameter read only in a `views` pose still moves the piece with no
+  rebuild, so put motion there.
+- **The cached preview offers no handles** in a view that shows the piece, and it stands
+  still when its animation drives a parameter the piece's build reads, directly or through
+  `derive`. An animation that only moves pieces in `views` poses still plays.
+- **Handles may show in a view you did not mean.** The test that hides a handle where its
+  source is not drawn is skipped for a view that shows the piece ("When a handle shows").
+  Declare `views` on the handle.
+- **Sweeps are slower and coarser.** Every sweep in a view that shows the piece rebuilds it
+  on 24 steps ("How a sweep steps").
+- **Lint checks less.** Rules that need a whole dry-run build skip the sub-part, so an
+  unknown op after `k.data` first shows up in the real build. `motion-unswept` does not
+  check a view that shows the piece, so declare its sweeps yourself.
+- **Backend.** A `shell` after `k.data` is not seen in advance. The sub-part starts on
+  Manifold and moves to OCCT when the build fails there.
+- **STEP is faceted.** The sub-part is written as a mesh (a tessellated solid), even when
+  its shape could be exact. STL and 3MF are the same as for any part.
+
+**When the part needs OCCT, set `meta.backend: "occt"`.** That covers a `shell`, and a
+fillet or chamfer the mesh backend cannot blend. Without the pin, the STEP export of such a
+part fails with `needs OCCT backend`
+([ERROR-PATTERNS.md#data-step-needs-occt](ERROR-PATTERNS.md#data-step-needs-occt)). With it,
+the STEP is exact. The pin covers the whole part: a pinned part cannot call `k.subdiv` or
+`k.implicit`, which OCCT does not build.
+
+---
+
 ## Importing geometry (STEP/STL/3MF)
 
 `k.import(name)` returns a previously-registered imported file as an ordinary `Solid` — the same handle a `k.box()` or `k.loft()` call would give you. It exists for two uses: a **reference** the agent workflow measures and rebuilds a parametric part around (with a verify-time deviation gate holding the rebuild to it), or a **component** — a real body that participates in booleans, scaling, and export like any other solid. `src/parts/import-demo.js` is the worked example for both; read it alongside this section.
@@ -3475,7 +3603,8 @@ picked (a native file-input dialog behind a click, for a mouse/keyboard user
 with no drag-and-drop) lands in the same param a URL or a picker selection
 would. There is no drop target for `imports` (STEP/STL/3MF) — those are
 reference geometry, checked in or fetched, not something a panel field takes a
-file for. `src/framework/panel/widgets/file-drop.js` is the shared
+file for. There is none for `data` either: a numeric data file is fixed in the part's
+source (see "Numeric data", above). `src/framework/panel/widgets/file-drop.js` is the shared
 implementation behind all three; this section documents its contract, not its
 code.
 
@@ -3800,7 +3929,8 @@ handle without it belongs to every view that passes three tests:
    sits on (`on`, or what a `point` function reads of `d`), in its build or its placement
    there. A print view that lays the pieces flat by fixed offsets reads no limb, so a
    finger's handle stays out of it. When no view reads that source at all, this test is
-   skipped;
+   skipped; it is also skipped for a view showing a sub-part whose build reads `k.data`
+   ("Numeric data");
 3. when its `showOn` names sub-parts, at least one of them is in the view.
 
 The second test matters because relevance alone is generous: when `derive` is one
@@ -5906,7 +6036,8 @@ ribs finds none and throws its own guard — so that throw is reported as a
 `build-throws` **note** naming the queries it read ("could not be evaluated
 geometry-free"), never an error: it does not block loading, `measure`, or
 `--strict`. A throw with no query read before it is the build's own logic and
-stays an error. Lint cannot tell which throws depended on the placeholder, so any
+stays an error. A build or probe that stops at `k.data` is not reported at all: the
+dry run has no data files ("Numeric data"). Lint cannot tell which throws depended on the placeholder, so any
 throw after a query is a note; a real fault still surfaces when the real build
 runs. The ops the build would have called after the throw were never run, so lint
 did not check them (unknown ops, option keys, the Manifold pin, determinism). A

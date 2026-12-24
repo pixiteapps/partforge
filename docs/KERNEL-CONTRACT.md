@@ -873,6 +873,9 @@ the helpers come along unmodified. (`test/kernel-contract.test.js` asserts every
   JS, not kernel ops. (The `limb` helper that builds on them is a domain, exported from
   `partforge/kinematics`, not from `partforge/geometry`.)
 
+- **Numeric data** (0.233) — `parseDataFile` takes a numeric data file's bytes and returns
+  the arrays `data(name)` hands out, or throws an error with code `BAD_DATA_FILE`. Plain
+  JS, no kernel and no contract entry of its own.
 - **Implicit field** (0.179) — `implicitDistance` —
   `implicitDistance(node, { images })` returns `(x, y, z) => mm`, a `k.implicit` node's field (negative inside) evaluated by
   the engine's own program, in part coordinates; the node names no frames. On the plain
