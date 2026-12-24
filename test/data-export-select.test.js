@@ -27,6 +27,15 @@ test("so is a data-built body with no organic op, which the dry run cannot tell 
   expect(exactExportParts(boxed, inView)).toEqual([]);
 });
 
+test("a data part pinned to OCCT is neither organic nor exact: OCCT builds it like any other", () => {
+  const shelled = partWith((k) => { k.data("cage"); return unitBox(k).shell({ t: 0.1, open: { dir: "Z" } }); });
+  const pinned = { ...shelled, meta: { backend: "occt" } };
+  expect(organicExportParts(pinned, inView)).toEqual([]);
+  expect(exactExportParts(pinned, inView)).toEqual([]);
+  expect(organicExportParts(shelled, inView)).toEqual(["body"]);
+  expect(organicExportParts({ ...shelled, meta: { backend: "manifold" } }, inView)).toEqual(["body"]);
+});
+
 test("a refusal the build swallows counts the same", () => {
   const swallows = partWith((k) => { try { k.data("cage"); } catch { /* builds without it */ } return cageBody(k); });
   expect(organicExportParts(swallows, inView)).toEqual(["body"]);

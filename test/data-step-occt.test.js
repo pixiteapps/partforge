@@ -74,6 +74,17 @@ describe("STEP export of a data-built subdivision body", () => {
     expect(text).toContain("MANIFOLD_SOLID_BREP");
   }, 60000);
 
+  it("writes a part pinned to OCCT as an exact solid, shell and all", async () => {
+    const cup = { views: ["v"], build: (k) => k.box({ size: k.data("cage").points.shape.concat(6) }).shell({ t: 0.5, open: { dir: "Z" } }) };
+    const { controller, sent, files } = setup({ ...cagePart, meta: { ...cagePart.meta, backend: "occt" }, parts: { body: cup } });
+    await controller.exportParts({ format: "step" });
+    expect(sent.map(({ msg, backend }) => [msg.type, backend])).toEqual([["export-step", "occt"]]);
+    const text = await textOf(files[0].data);
+    expect(text).toContain("MANIFOLD_SOLID_BREP");
+    expect(text).not.toContain("TESSELLATED_SOLID");
+    expect(text.match(/ADVANCED_FACE/g).length).toBeGreaterThan(6); // a plain box has six
+  }, 60000);
+
   it("exports a data part with no organic op", async () => {
     const boxed = { views: ["v"], build: (k) => k.box({ size: k.data("cage").points.shape.concat(2) }) };
     const { controller, files } = setup({ ...cagePart, parts: { body: boxed } });

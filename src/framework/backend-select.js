@@ -65,6 +65,8 @@ const hollowAdvice = (ops) => (ops.length === 1
 // mesh-native op, which OCCT could not build. That holds when the build swallows the refusal,
 // since the ops seen then are its no-data branch's; for the same reason no op it did reach is
 // reported, and the shell refusal does not apply. (One that really shells fails on Manifold.)
+// A part pinned to OCCT is the exception: its author says OCCT can build it, and the export's
+// real kernel has the data, so its refused builds are left to OCCT like any ordinary one.
 function probeOrganicParts(part, { view, params = {}, parts, data } = {}) {
   const p = { ...part.defaults, ...params };
   let d = {};
@@ -76,7 +78,10 @@ function probeOrganicParts(part, { view, params = {}, parts, data } = {}) {
   for (const name of names) {
     const { kernel, used, cadCalls, dataRefused } = createProbeKernel({ data });
     try { part.parts[name].build(kernel, p, d); } catch { /* a probe miss: the OCCT build names it */ }
-    if (dataRefused()) { organic.push({ name, ops: [], dataRefused: true }); continue; }
+    if (dataRefused()) {
+      if (part.meta?.backend !== "occt") organic.push({ name, ops: [], dataRefused: true });
+      continue;
+    }
     const ops = [...MESH_NATIVE_OPS].filter((op) => used.has(op));
     if (ops.length === 0) continue;
     if (cadCalls.some(({ op, args }) => !isZeroMagnitudeCadOp(op, args))) {
@@ -95,8 +100,9 @@ function probeOrganicParts(part, { view, params = {}, parts, data } = {}) {
  * Manifold and writes them as tessellated solids, since OCCT cannot build them, except
  * the exactExportParts ones, which it tries as exact solids first (the mesh is their
  * fallback). A sub-part that also calls `shell` cannot build on either backend, so it
- * throws, naming it and the ops it calls. `meta.backend` does not change the answer: a STEP export
- * splits by sub-part whatever the pin says.
+ * throws, naming it and the ops it calls. `meta.backend` changes the answer only for a
+ * build that reads k.data: pinned to "occt", it is left to OCCT. Otherwise a STEP export splits
+ * by sub-part whatever the pin says.
  */
 export function organicExportParts(part, options = {}) {
   return probeOrganicParts(part, options).map(({ name }) => name);
