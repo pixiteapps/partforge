@@ -179,14 +179,16 @@ export function createProbeKernel({ data } = {}) {
   const solidUsed = new Set();  // ops recorded on kernel/Solid handles only — the
                                 // routing set: Shape2D.fillet must not look like Solid.fillet
   const cadCalls = [];          // Probe-routed Solid ops WITH args (currently shell).
+  let refused = false;          // k.data refused a read, whether or not the build let the error out
+  const onQuery = (scope, op) => { if (scope === "kernel" && op === "data") refused = true; };
   const { kernel } = makeProbe((scope, key, args) => {
     used.add(key);
     if (scope !== "shape2d") {
       solidUsed.add(key);
       if (CAD_OPS.has(key)) cadCalls.push({ op: key, args });
     }
-  }, undefined, data);
-  return { kernel, used, solidUsed, cadCalls };
+  }, onQuery, data);
+  return { kernel, used, solidUsed, cadCalls, dataRefused: () => refused };
 }
 
 export function createValidatingProbe({ maxOps = MAX_PROBE_OPS, data } = {}) {

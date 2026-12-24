@@ -40,17 +40,20 @@ export function declaredViews(handle) {
 /**
  * The derived keys (`d.<key>`) the sub-parts shown in `view` read, in their build or their
  * placement there, from a geometry-free probe: a Set, or null when the probe cannot tell
- * (derive throws, or every sub-part's probe does). A sub-part whose probe throws keeps the
- * reads it made before the throw, and the others still count: one unprobeable sub-part
- * must not blind the view (it would show every handle there again). `d` may be passed in
- * when the caller already resolved it.
+ * (derive throws, every sub-part's probe does, or a build is refused its k.data). A
+ * sub-part whose probe throws keeps the reads it made before the throw, and the others
+ * still count: one unprobeable sub-part must not blind the view (it would show every
+ * handle there again). A build refused its k.data (a dry run has no files; caught by the
+ * build or not) is the exception: it works in a real build, its later reads are unknown,
+ * and an extra handle in its view beats a missing one. `d` may be passed in when the
+ * caller already resolved it.
  */
 export function viewSourceReads(part, view, params = {}, d = undefined) {
-  let p, derived, kernel, names;
+  let p, derived, kernel, dataRefused, names;
   try {
     p = { ...part.defaults, ...params };
     derived = d ?? resolveDerived(part, p);
-    ({ kernel } = createProbeKernel());
+    ({ kernel, dataRefused } = createProbeKernel());
     names = viewSubParts(part, view, p);
   } catch {
     return null;
@@ -67,6 +70,7 @@ export function viewSourceReads(part, view, params = {}, d = undefined) {
       failed++;
     }
   }
+  if (dataRefused()) return null;
   return names.length && failed === names.length ? null : seen;
 }
 

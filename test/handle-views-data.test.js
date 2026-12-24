@@ -1,0 +1,54 @@
+// A dry run has no data files, so a build stops at k.data and the reads after it are never
+// seen. A view holding such a build cannot say what it draws (viewSourceReads: null), and the
+// source test stands aside: its handles show, and lint gives no handle-source-unread verdict.
+import { expect, test } from "vitest";
+import { lintPart } from "../src/lint.js";
+import { handlesShownInView, viewSourceReads } from "../src/framework/pose/handle-views.js";
+
+const box = (k, w = 1) => k.box({ size: [w, 1, 1] });
+const readsTip = (k, p, d) => box(k, 1 + d.tip[0]);
+
+// Views "v" and "w" draw the hand (`build`) beside a plain stand; "print" draws the stand,
+// and with `gauge` a piece that reads the handle's source too.
+const partWith = (build, { gauge = false } = {}) => ({
+  meta: { title: "T" },
+  defaults: { reach: 1 },
+  parameters: [{ id: "s", title: "S", controls: [{ key: "reach", type: "slider", label: "Reach", min: 0, max: 5 }] }],
+  derive: { tip: (p) => [p.reach, 0, 0] },
+  parts: {
+    hand: { views: ["v", "w"], build },
+    stand: { views: ["v", "w", "print"], build: (k) => box(k) },
+    ...(gauge ? { gauge: { views: ["print"], build: readsTip } } : {}),
+  },
+  views: { v: { label: "V" }, w: { label: "W" }, print: { label: "Print" } },
+  handles: { tip: { point: (p, d) => d.tip, drag: "axis", axis: [1, 0, 0], params: ["reach"] } },
+});
+const unread = (part) => {
+  const { errors, warnings, notes } = lintPart(part);
+  return [...errors, ...warnings, ...notes].filter((f) => f.rule === "handle-source-unread");
+};
+
+const refused = (k, p, d) => { k.data("hand"); return readsTip(k, p, d); };
+const swallowed = (k, p, d) => {
+  try { k.data("hand"); } catch { return box(k); }
+  return readsTip(k, p, d);
+};
+const throwing = (k, p, d) => { if (k) throw new Error("bad maths"); return readsTip(k, p, d); };
+
+test.each([["escapes", refused], ["is swallowed", swallowed]])("a handle shows where its data build is drawn (the refusal %s)", (_, build) => {
+  const part = partWith(build, { gauge: true });
+  expect(viewSourceReads(part, "v")).toBeNull();
+  expect(viewSourceReads(part, "print")).toEqual(new Set(["tip"])); // no refused build: as before
+  for (const view of ["v", "w", "print"]) expect(handlesShownInView(part, view, {})).toEqual(["tip"]);
+});
+
+test.each([["escapes", refused], ["is swallowed", swallowed]])("lint gives no handle-source-unread verdict (the refusal %s)", (_, build) => {
+  expect(unread(partWith(build))).toEqual([]);
+});
+
+test("a build that throws for any other reason keeps the reads the view did make", () => {
+  expect(viewSourceReads(partWith(throwing), "v")).toEqual(new Set());
+  expect(handlesShownInView(partWith(throwing, { gauge: true }), "v", {})).toEqual([]);
+  expect(handlesShownInView(partWith(throwing, { gauge: true }), "print", {})).toEqual(["tip"]);
+  expect(unread(partWith(throwing))).toHaveLength(1);
+});
