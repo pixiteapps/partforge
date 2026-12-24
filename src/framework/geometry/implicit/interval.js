@@ -4,8 +4,7 @@
 // program emitted from a decision equals the full tree there, bit for bit.
 import { xformPoint, xformDir } from "./frames.js";
 import { evalPrim, warpPoint, mirrorPoint, sanitize, DAMPED_WIDTH, dampedMaxSink } from "./primitives.js";
-import { evalExprScalar } from "./expr-lower.js";
-import { sampleTexture } from "./textures.js";
+import { probeExpr } from "./expr-probe.js";
 import { meshDistance } from "./mesh-field.js";
 import { clearance, contactInterval, attachWeightRange, bulgeRange, ATTACH_STRIDE, BULGE_STRIDE } from "./contact.js";
 
@@ -70,7 +69,7 @@ function visit(c, id, x, y, z, r, pd) {
   if (n.inv) { const q = [0, 0, 0]; xformPoint(q, n.inv, x, y, z); x = q[0]; y = q[1]; z = q[2]; }
   switch (n.kind) {
     case "prim": { const v = evalPrim(n.prim.code, n.prim.P, x, y, z); return { lo: v - n.L * r, hi: v + n.L * r, dec: { id } }; }
-    case "expr": { const v = sanitize(evalExprScalar(n.expr, x, y, z, c.textures, sampleTexture)); return { lo: v - n.L * r, hi: v + n.L * r, dec: { id } }; }
+    case "expr": { const v = sanitize(probeExpr(n.expr, x, y, z, c.textures)); return { lo: v - n.L * r, hi: v + n.L * r, dec: { id } }; }
     case "mesh": { const v = meshDistance(c.meshes[n.slot], x, y, z); return { lo: v - n.L * r, hi: v + n.L * r, dec: { id } }; }
     case "union": case "intersect": case "subtract": {
       // union keeps slot i unless lo_i > T = H + w + margin (H = min hi); intersect/subtract

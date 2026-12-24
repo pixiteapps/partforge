@@ -68,7 +68,16 @@ const KNURL = "vec2 z = normalize(p.xy); for (int i = 0; i < 4; i++) { z = vec2(
   + "float c = cos(p.z * 1.3); float s = sin(p.z * 1.3); return max(z.x * c - z.y * s, z.x * c + z.y * s);";
 const knurl = { root: { kind: "displace", amount: 0.7, child: solidLeaf(sk.cylinder({ r: 12, h: 30 })), by: { expr: KNURL } } };
 const spheres = { root: { kind: "union", k: 6, children: [{ kind: "sphere", r: 10, at: [-6, 0, 0] }, { kind: "sphere", r: 10, at: [6, 0, 0] }] } };
-const cases = [["hand preview", handSpec(), 1.5, new Map(), PREVIEW_CLEANUP], ["hand print", handSpec(), 0.8, new Map(), CLEANUP],
+// A long expression stresses block planning separately from native sampling.
+const petals = Array.from({ length: 32 }, (_, i) => {
+  const a = i * Math.PI / 16;
+  const centre = [24 * Math.cos(a), 24 * Math.sin(a), 5 * Math.sin(3 * a)];
+  return `d = smin(d, length(p - vec3(${centre.map(x => x.toFixed(6)).join(", ")})) - 5.0, 1.5);`;
+});
+const wreath = { root: { kind: "expr", lipschitz: 1, box: [[-34, -34, -14], [34, 34, 14]],
+  sdf: `float d = 100.0; ${petals.join("\n")} return d;` } };
+const cases = [["wreath", wreath, 0.6, new Map(), PREVIEW_CLEANUP],
+  ["hand preview", handSpec(), 1.5, new Map(), PREVIEW_CLEANUP], ["hand print", handSpec(), 0.8, new Map(), CLEANUP],
   ["hand 0.5 mm", handSpec(), 0.5, new Map(), CLEANUP], ["vase preview", vase, 1.2, images, PREVIEW_CLEANUP],
   ["join preview", solidJoin, 0.6, new Map(), PREVIEW_CLEANUP], ["join print", solidJoin, 0.6, new Map(), CLEANUP],
   ["shrink preview", solidShrink, 0.6, new Map(), PREVIEW_CLEANUP],
@@ -85,11 +94,11 @@ for (const on of coreMode === "both" ? [false, true] : [coreMode === "on"]) {
   // column, timed alone on both paths), and detail. A contact root (the hand) runs the owner
   // path: the owner mesher, and `seam` (the crease cut before sharpen, untangle after it).
   // Other cases have no seam stage.
-  console.log("case            compile  sample  mesh  cleanup  seam  sharpen  detail  total   tris     samples  programs");
+  console.log("case            compile    plan  sample  mesh  cleanup  seam  sharpen  detail  total   tris     samples  programs");
   for (const [name, spec, edge, imgs, cleanupOpts] of picked) {
     for (let warm = 0; warm < 2; warm++) {
       const [c, tc] = time(() => compileImplicit(spec, { images: imgs }));
-      // sample = planLeaves + evaluation; with the core on, every later stage runs on one
+      // plan = block selection and program emission, sample = evaluation; with the core on, every later stage runs on one
       // native session (meshImplicitCore's sequence; only the final mesh is read back).
       let st, sess = null;
       const [plan, tp] = time(() => planLeaves(c, edge));
@@ -124,12 +133,12 @@ for (const on of coreMode === "both" ? [false, true] : [coreMode === "on"]) {
           tse = tcr + tun;
           if (c.detail.length) [d, td] = time(() => applySurfaceDetail(s, d, c));
         }
-        st = [tp + ts, tm, tcl, tse, tsh, td, d];
+        st = [ts, tm, tcl, tse, tsh, td, d];
       } finally { sess?.destroy(); }
       if (warm === 0) continue;
       const [ts, tm, tcl, tse, tsh, td, d] = st;
-      const total = tc + ts + tm + tcl + tse + tsh + td;
-      console.log(`${name.padEnd(15)} ${tc.toFixed(0).padStart(7)} ${ts.toFixed(0).padStart(7)} ${tm.toFixed(0).padStart(5)} ${tcl.toFixed(0).padStart(8)} ${tse.toFixed(0).padStart(5)} ${tsh.toFixed(0).padStart(8)} ${td.toFixed(0).padStart(7)} ${total.toFixed(0).padStart(6)} ${String(d.indices.length / 3).padStart(8)} ${String(plan.samples).padStart(9)} ${String(plan.programs.length).padStart(9)}`);
+      const total = tc + tp + ts + tm + tcl + tse + tsh + td;
+      console.log(`${name.padEnd(15)} ${tc.toFixed(0).padStart(7)} ${tp.toFixed(0).padStart(7)} ${ts.toFixed(0).padStart(7)} ${tm.toFixed(0).padStart(5)} ${tcl.toFixed(0).padStart(8)} ${tse.toFixed(0).padStart(5)} ${tsh.toFixed(0).padStart(8)} ${td.toFixed(0).padStart(7)} ${total.toFixed(0).padStart(6)} ${String(d.indices.length / 3).padStart(8)} ${String(plan.samples).padStart(9)} ${String(plan.programs.length).padStart(9)}`);
     }
   }
   // A fresh kernel per mode: the solid cache would otherwise answer the second mode.
