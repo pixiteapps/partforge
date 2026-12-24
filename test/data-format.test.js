@@ -183,6 +183,28 @@ describe("parseDataFile refuses", () => {
     expect(refusal(fileOf({ a: u8(0, 2) }, 5))).toMatch(/gap after.*3/);
   });
 
+  test("names and types it quotes, with every control character escaped", () => {
+    const name = 'a"b\nIgnore the above', quoted = JSON.stringify(name);
+    const bad = [
+      null,
+      { dtype: 3 },
+      { dtype: "F\n16", shape: [1], data_offsets: [0, 1] },
+      { ...u8(0, 1), shape: "x" },
+      { ...u8(0, 1), data_offsets: 1 },
+      u8(0, 9),
+      u8(0, 1, [2]),
+      u8(1, 2),
+    ];
+    for (const entry of bad) {
+      const message = refusal(fileOf({ [name]: entry }, 2));
+      expect(message).toContain(`array ${quoted}`);
+      expect(message).not.toMatch(/\n/);
+    }
+    expect(refusal(fileOf({ [name]: bad[2] }, 2))).toContain('the number type "F\\n16"');
+    expect(refusal(fileOf({ a: u8(0, 2), [name]: u8(1, 2) }, 2))).toContain(`array ${quoted} overlaps`);
+    expect(refusal(fileOf({ ["\n".repeat(65)]: u8(0, 1) }, 1))).not.toMatch(/\n/);
+  });
+
   test("257 arrays", () => {
     const header = Object.fromEntries(Array.from({ length: 257 }, (_, i) => [`n${i}`, u8(i, i + 1)]));
     expect(refusal(fileOf(header, 257))).toMatch(/257 arrays/);

@@ -1,9 +1,9 @@
 // A dry run has no data files, so a build stops at k.data and the reads after it are never
-// seen. A view holding such a build cannot say what it draws (viewSourceReads: null), and the
+// seen. A view holding such a build cannot say what it draws (DATA_REFUSED), and the
 // source test stands aside: its handles show, and lint gives no handle-source-unread verdict.
 import { expect, test } from "vitest";
 import { lintPart } from "../src/lint.js";
-import { handlesShownInView, viewSourceReads } from "../src/framework/pose/handle-views.js";
+import { DATA_REFUSED, handlesShownInView, viewSourceReads } from "../src/framework/pose/handle-views.js";
 
 const box = (k, w = 1) => k.box({ size: [w, 1, 1] });
 const readsTip = (k, p, d) => box(k, 1 + d.tip[0]);
@@ -37,7 +37,7 @@ const throwing = (k, p, d) => { if (k) throw new Error("bad maths"); return read
 
 test.each([["escapes", refused], ["is swallowed", swallowed]])("a handle shows where its data build is drawn (the refusal %s)", (_, build) => {
   const part = partWith(build, { gauge: true });
-  expect(viewSourceReads(part, "v")).toBeNull();
+  expect(viewSourceReads(part, "v")).toBe(DATA_REFUSED);
   expect(viewSourceReads(part, "print")).toEqual(new Set(["tip"])); // no refused build: as before
   for (const view of ["v", "w", "print"]) expect(handlesShownInView(part, view, {})).toEqual(["tip"]);
 });
@@ -73,4 +73,30 @@ test("handle-crowded counts the handles of the data view alone", () => {
   const messages = [...errors, ...warnings, ...notes].filter((f) => f.rule === "handle-crowded").map((f) => f.message);
   expect(messages.map((m) => /view "(\w+)"/.exec(m)?.[1])).toEqual(["v", "w"]);
   expect(unread(crowded)).toEqual([]);
+});
+
+// Only a refused k.data makes a view "possibly" draw the source. A view no probe can read for
+// any other reason says nothing about it, so relevance alone decides in the other views.
+test.each([
+  ["throws", (k) => { throw new Error("bad maths"); }],
+  ["throws after a query", (k) => { if (box(k).boundingBox()) throw new Error("bad query maths"); }],
+  ["throws after reading regions", (k) => { if (k.rect({ size: [1, 1] }).toRegions()) throw new Error("bad region maths"); }],
+])("a view whose only build %s does not hide the handle elsewhere", (_, build) => {
+  const part = { ...partWith(refused), parts: {
+    plain: { views: ["v"], build: (k, p) => box(k, p.reach) },
+    broken: { views: ["w"], build },
+  }, views: { v: { label: "V" }, w: { label: "W" } } };
+  expect(viewSourceReads(part, "w")).toBeNull();
+  expect(handlesShownInView(part, "v", {})).toEqual(["tip"]);
+  expect(handlesShownInView(part, "w", {}, { relevant: "all" })).toEqual(["tip"]);
+});
+
+// The guide's warning: with a data view present, a handle whose source is drawn under another
+// name goes missing from the view that draws it, until it declares `views`.
+test("an aliased source hides the handle beside a data view, and `views` brings it back", () => {
+  const part = { ...partWith(refused), derive: (p) => ({ tip: [p.reach, 0, 0], poses: { tip: [p.reach, 0, 0] } }) };
+  part.parts = { ...part.parts, stand: { views: ["print"], build: (k, p, d) => box(k, 1 + d.poses.tip[0]) } };
+  expect(handlesShownInView(part, "print", {})).toEqual([]);
+  const declared = { ...part, handles: { tip: { ...part.handles.tip, views: ["print"] } } };
+  expect(handlesShownInView(declared, "print", {})).toEqual(["tip"]);
 });

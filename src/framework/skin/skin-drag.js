@@ -120,8 +120,9 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
   // fails only while a cage drag is live (`dragLive`): the cage code threw at this pose.
   // Before that, and for an entry untrusted for any other reason (a build refused its
   // k.data, which the real build has, included), it is an ordinary change the probe cannot
-  // follow, and the exact build takes it. The base's own build is valid without a check (it is what the base shows). A trusted entry's verdict is memoized per
-  // probe map (one check per params version).
+  // follow, and the exact build takes it. The base's own build is valid without a check (it
+  // is what the base shows). A trusted entry's verdict is memoized per probe map (one check
+  // per params version).
   const verdictMemo = new WeakMap();
   function cageVerdict(name, map, dragLive) {
     const base = bases.get(name);

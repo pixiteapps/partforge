@@ -3303,11 +3303,16 @@ says the whole view.
 - **The cached preview offers no handles** in a view that shows the piece, and it stands
   still when its animation drives a parameter the piece's build reads, directly or through
   `derive`. An animation that only moves pieces in `views` poses still plays.
-- **Extra handles may show in a view that shows the piece.** The test that hides a handle
-  where its source is not drawn is skipped for that view ("When a handle shows"). Other
-  views keep the test. Declare `views` on the handle.
+- **A handle may show in the wrong view, or go missing from the right one.** The test that
+  hides a handle where its source is not drawn is skipped for a view that shows the piece,
+  so extra handles may show there. Every other view keeps the test, even when no view reads
+  the source: a handle on `d.indexLimb` hides in a view whose placements read the same limb
+  as `d.poses.index` ("When a handle shows"). Lint's `handle-source-unread` is silent.
+  Declare `views` on the handle.
 - **Sweeps are slower and coarser.** Every sweep in a view that shows the piece rebuilds it
-  on 24 steps ("How a sweep steps").
+  on 24 steps ("How a sweep steps"), and lint's `sweep-rebuilds` does not mention it.
+  Contact is checked at those steps only, so a brief contact between two steps can be missed
+  and `sweepContacts: 0` can pass.
 - **Lint checks less.** Rules that need a whole dry-run build skip the sub-part, so an
   unknown op after `k.data` first shows up in the real build.
 - **Nothing reports a missing sweep.** In a view that shows the piece, neither lint's
@@ -3934,16 +3939,17 @@ handle without it belongs to every view that passes three tests:
    sits on (`on`, or what a `point` function reads of `d`), in its build or its placement
    there. A print view that lays the pieces flat by fixed offsets reads no limb, so a
    finger's handle stays out of it. When no view reads that source at all, this test is
-   skipped; it is also skipped for a view showing a sub-part whose build reads `k.data`
-   ("Numeric data");
+   skipped. A view showing a sub-part whose build reads `k.data` ("Numeric data") may read
+   the source, but partforge cannot tell: the test is skipped for that view, and every
+   other view keeps it;
 3. when its `showOn` names sub-parts, at least one of them is in the view.
 
 The second test matters because relevance alone is generous: when `derive` is one
 function, a layout that reads any derived value counts as reading every parameter derive
 uses, the pose parameters included.
 
-**If no view reads the source, the second test is skipped**, and that is easy to do by
-accident. Name each posed limb once, and read it under the name the handle uses:
+**If no view reads the source, the second test is skipped** (unless some view shows a
+sub-part that reads `k.data`; see below), and that is easy to do by accident. Name each posed limb once, and read it under the name the handle uses:
 
 ```js
 derive: (p) => {
@@ -3969,7 +3975,13 @@ the posed position over a flat hand. Lint warns (`handle-source-unread`). Either
 `on: "index"` with `index` returned from `derive` and read as `d.index` in the placement, or
 say where it belongs with `views: ["posed"]`. A part with a posed view beside unposed ones
 (assembly, print layout) is better off declaring `views` on its handles anyway: the choice
-is then in the source, not inferred. The viewer, `npx partforge measure`'s handle
+is then in the source, not inferred.
+
+Add a view that shows a sub-part reading `k.data`, and the same alias does the opposite: the
+handle hides in both `assembly` and `posed`, the view that draws the finger included, and
+lint does not warn. Declare `views` on the handle there too.
+
+The viewer, `npx partforge measure`'s handle
 list and the `handles` of an inspect report all use this rule. A view switch drops the old
 view's hover, pointer cursor and readout; pins on a handle the new view hides are kept, but
 are not drawn and hold nothing until a view shows it again.
@@ -4466,7 +4478,8 @@ object, or names no motion), `sweep-goal-handle` (a warning: a goal handle is ne
 swept), `sweep-bad-clearance` (a warning: a `clearance` that is present but no finite
 number, which the sweep would replace with the declared default —
 [sweep-bad-clearance](ERROR-PATTERNS.md#sweep-bad-clearance)), `sweep-rebuilds` (a warning: a
-build changes along the motion, so the sweep rebuilds geometry at every step) and `motion-unswept` (a warning: a param moves one piece
+build changes along the motion, so the sweep rebuilds geometry at every step; not raised for
+a build that rebuilds only because it reads `k.data`) and `motion-unswept` (a warning: a param moves one piece
 against another in some view and no sweep moves it there; the hint gives the sweep to add,
 always with `clearance: 0` —
 [motion-unswept](ERROR-PATTERNS.md#motion-unswept)). The lint rules for declared `lines`
@@ -4487,7 +4500,8 @@ are in [Lines](#lines-ropes-read-along-a-motion).
 - **Rebuild** (a param the motion moves changes some build): those sub-parts are rebuilt on
   24 evenly spaced steps (`SWEEP_REBUILD_STEPS`) and checked at the steps only, since a
   rebuilt mesh has no placement to bound its motion by. Slower and coarser; the row says
-  `rebuilds: true`, and lint's `sweep-rebuilds` warns. A build that queries its own solid
+  `rebuilds: true`, and lint's `sweep-rebuilds` warns (but not for a build that only reads
+  `k.data`, "Numeric data"). A build that queries its own solid
   (`volume()`, `boundingBox()`) cannot be compared step to step without building it, so it
   is judged by what it reads: one that never reads a param the motion moves is moved
   rigidly; one that reads one, or throws, is rebuilt.
@@ -5759,6 +5773,9 @@ const k = await bootManifoldKernel();
 const solid = part.parts.<name>.build(k, part.defaults, resolveDerived(part, part.defaults));
 expect(solid.toMesh().triangles).toBeGreaterThan(0);
 ```
+
+A part with a `data` field needs its files registered: `bootManifoldKernel({ data: part.data })`.
+Without them `k.data` throws `unknown data`.
 
 **Collision check (assemblies).** `assemblyOverlaps` builds every sub-part of a view in
 its assembly pose and returns any interpenetrating pair with its overlap volume —

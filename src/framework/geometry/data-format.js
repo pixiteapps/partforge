@@ -2,7 +2,8 @@
 // subset below. The file is 8 bytes of header length (little-endian u64), that many bytes of
 // JSON `{ name: { dtype, shape, data_offsets: [begin, end] } }`, then the raw little-endian
 // numbers, with the offsets counted from the end of the header. Anything outside the subset
-// is refused with a DataFormatError. Pure and worker-safe: it imports the error type alone.
+// is refused with a DataFormatError, whose message quotes the file's own text as JSON, so no
+// newline in a name reaches it. Pure and worker-safe: it imports the error type alone.
 import { DataFormatError } from "./errors.js";
 
 const LENGTH_BYTES = 8;
@@ -51,32 +52,32 @@ function readHeader(file) {
 
 function checkName(name) {
   if (name.length < 1 || name.length > MAX_NAME_LENGTH) {
-    refuse(`the array name "${name.slice(0, MAX_NAME_LENGTH)}" is ${name.length} characters; a name has 1 to ${MAX_NAME_LENGTH}`);
+    refuse(`the array name ${JSON.stringify(name.slice(0, MAX_NAME_LENGTH))} is ${name.length} characters; a name has 1 to ${MAX_NAME_LENGTH}`);
   }
-  if (RESERVED_NAMES.includes(name)) refuse(`"${name}" cannot be used as an array name`);
+  if (RESERVED_NAMES.includes(name)) refuse(`${JSON.stringify(name)} cannot be used as an array name`);
 }
 
 /** Checks one header entry on its own and returns the fields partforge uses. */
 function readEntry(name, entry, dataBytes) {
-  if (!isObject(entry)) refuse(`array "${name}" is not described by an object`);
+  if (!isObject(entry)) refuse(`array ${JSON.stringify(name)} is not described by an object`);
   const { dtype, shape, data_offsets: offsets } = entry;
-  if (typeof dtype !== "string") refuse(`array "${name}" has a dtype that is not text`);
+  if (typeof dtype !== "string") refuse(`array ${JSON.stringify(name)} has a dtype that is not text`);
   if (!Object.hasOwn(DATA_DTYPES, dtype)) {
-    refuse(`array "${name}" has the number type ${dtype.slice(0, 32)}; the types read are ${Object.keys(DATA_DTYPES).join(", ")}`);
+    refuse(`array ${JSON.stringify(name)} has the number type ${JSON.stringify(dtype.slice(0, 32))}; the types read are ${Object.keys(DATA_DTYPES).join(", ")}`);
   }
   if (!Array.isArray(shape) || shape.length > MAX_DIMENSIONS || !shape.every(isCount)) {
-    refuse(`array "${name}" has a bad shape; a shape is at most ${MAX_DIMENSIONS} whole numbers, none negative`);
+    refuse(`array ${JSON.stringify(name)} has a bad shape; a shape is at most ${MAX_DIMENSIONS} whole numbers, none negative`);
   }
   if (!Array.isArray(offsets) || offsets.length !== 2 || !offsets.every(isCount) || offsets[0] > offsets[1]) {
-    refuse(`array "${name}" has bad data_offsets; they are [begin, end] in bytes`);
+    refuse(`array ${JSON.stringify(name)} has bad data_offsets; they are [begin, end] in bytes`);
   }
   const [begin, end] = offsets;
   if (end > dataBytes) {
-    refuse(`array "${name}" has data_offsets [${begin}, ${end}], past the end of the file's ${dataBytes} data bytes`);
+    refuse(`array ${JSON.stringify(name)} has data_offsets [${begin}, ${end}], past the end of the file's ${dataBytes} data bytes`);
   }
   const expected = shape.reduce((product, size) => product * size, 1) * DATA_DTYPES[dtype].bytes;
   if (end - begin !== expected) {
-    refuse(`array "${name}" holds ${end - begin} bytes, but ${dtype} [${shape.join(", ")}] needs ${expected}`);
+    refuse(`array ${JSON.stringify(name)} holds ${end - begin} bytes, but ${dtype} [${shape.join(", ")}] needs ${expected}`);
   }
   return { name, dtype, shape: [...shape], begin, end };
 }
@@ -85,8 +86,8 @@ function readEntry(name, entry, dataBytes) {
 function checkCoverage(entries, dataBytes) {
   let covered = 0;
   for (const { name, begin, end } of [...entries].sort((a, b) => a.begin - b.begin || a.end - b.end)) {
-    if (begin < covered) refuse(`array "${name}" overlaps the array before it`);
-    if (begin > covered) refuse(`array "${name}" has a gap before it (unclaimed bytes: ${begin - covered})`);
+    if (begin < covered) refuse(`array ${JSON.stringify(name)} overlaps the array before it`);
+    if (begin > covered) refuse(`array ${JSON.stringify(name)} has a gap before it (unclaimed bytes: ${begin - covered})`);
     covered = end;
   }
   if (covered < dataBytes) refuse(`there is a gap after the last array (unclaimed bytes: ${dataBytes - covered})`);

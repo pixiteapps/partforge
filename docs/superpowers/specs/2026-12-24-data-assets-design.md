@@ -186,18 +186,21 @@ What a part that reads data loses, all through existing fallbacks:
 - **Fast sweeps.** A build whose reads cannot be obtained counts as rebuilding
   for every motion, so `verify.sweeps` take the rebuild path. A build that
   swallows the refusal counts the same (`collide/untrusted-reads.js`): the reads
-  seen are those of its no-data branch. For the same reason lint's `motion-unswept`
-  and `verify`'s `sweepCoverage` check, which share `uncoveredMotions`, find no
+  seen are those of its no-data branch. Such a sweep checks contact at its 24 steps
+  only. Lint's `sweep-rebuilds` does not fire when a data refusal is the only cause.
+  For the same reason lint's `motion-unswept` and `verify`'s `sweepCoverage` check, which share `uncoveredMotions`, find no
   place-only motion in a view showing a data sub-part. Both are silent there, so
   `verify.ok` does not flag the missing sweep; the author must declare it.
 - **The handle-source test.** In a view where a sub-part's dry run was refused for
   data, which derived values the view draws is unknown, so the test stands aside
   (`pose/handle-views.js`), and predicted relevance answers "every param"
-  (`param-deps.js`). That view may show handles it would otherwise hide. Other
-  views keep the test: the refused view counts as possibly drawing the source, so a
-  view known not to draw it still hides the handle. Lint's
-  `handle-source-unread` gives no verdict. The author's remedy is `views` on the
-  handle. An extra handle is better than a missing one.
+  (`param-deps.js`). That view may show handles it would otherwise hide. The
+  refused view counts as possibly drawing the source, so every other view keeps the
+  test even when no view reads the source. A view that draws the source under another
+  name (`on: "indexLimb"`, placements reading `d.poses.index`) then hides the handle.
+  Lint's `handle-source-unread` gives no verdict in either case. The author's remedy is
+  `views` on the handle. Only a data refusal counts this way: a view the probe cannot
+  read for another reason counts as not drawing the source, as before.
 - **Backend routing.** `detectBackends` catches and answers Manifold. A data part
   that needs OCCT sets `meta.backend`.
 - **Exact STEP, unless pinned to OCCT.** `probeOrganicParts` (`backend-select.js`) learns which
@@ -306,8 +309,8 @@ Version 0.233.0, bumped in the same PR.
 - A view showing a data sub-part offers no handles in its cached preview, and does
   not animate there when the animation drives a param the build reads.
 - In the editor, such a view may show handles it would otherwise hide, rather than
-  miss one it should show.
-  Other views are not affected.
+  miss one it should show. Another view of the same part can miss one, when the handle's
+  source is drawn there under another name; the remedy for both is `views` on the handle.
 - `verify.ok` does not flag a missing sweep for a motion in a view showing a data
   sub-part, and neither does lint: the guide tells the author to declare it.
 - A drag on a data-built cage body rebuilds it; it does not follow the pointer in
