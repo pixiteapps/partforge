@@ -60,6 +60,8 @@ const RANGES_BUDGET_MIN_MS = 1000;
 const rangesBudget = (ms) => (Number.isFinite(ms)
   ? Math.min(RANGES_BUDGET_MAX_MS, Math.max(RANGES_BUDGET_MIN_MS, ms))
   : RANGES_BUDGET_MS);
+// The codes runJob's catch answers with `needs-occt` / `needs-import-mesh`.
+const REROUTE_CODES = new Set(["NEEDS_OCCT", "NEEDS_IMPORT_MESH"]);
 const countOr = (n, fallback) => (Number.isInteger(n) && n >= 0 ? n : fallback);
 
 // `profileDrawings: true` on an inspect: measure() captured the profile probes as sheets
@@ -875,8 +877,9 @@ async function runJob(kernel, part, msg, post, opts, retryable) {
         ends: countOr(msg.ends, 12),
         reduce: 3,
         deadline: Date.now() + rangesBudget(msg.budgetMs),
-        // An error handle() answers by loading something is not a fact about the pose.
-        rethrow: (e) => retryable.has(e?.code),
+        // These say what the kernel lacks, not that the pose is bad: the catch below answers
+        // them as it does for every job (a rerun, or a reply that sends the host elsewhere).
+        rethrow: (e) => retryable.has(e?.code) || REROUTE_CODES.has(e?.code),
       });
       post({ type: "ranges-report", jobId: msg.jobId, ...result });
     } else if (opts.jobs && Object.hasOwn(opts.jobs, msg.type)) {

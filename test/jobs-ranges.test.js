@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { bootManifoldKernel } from "../src/testing.js";
 import { handle, RANGES_BUDGET_MAX_MS, RANGES_BUDGET_MS } from "../src/framework/jobs.js";
 import { fullCoreLoaded, setFullCoreForTesting } from "../src/framework/core/core.js";
+import { KernelCapabilityError } from "../src/framework/geometry/errors.js";
 import { sweepRanges } from "../src/framework/oracle/ranges.js";
 import part from "./fixtures/ranges-part.js";
 
@@ -84,6 +85,25 @@ describe("ranges job", () => {
     expect(error.message).toMatch(/no view "nope"; the part's views are main/);
     expect(error.jobId).toBe(9);
     expect(reportOf(posts)).toBeUndefined();
+  });
+
+  // Routing signals, as for `inspect`: the host answers them, so they are not a fact about
+  // the values. Only the w = max poses throw, after others have built.
+  it.each([
+    ["needs-occt", () => new KernelCapabilityError("fillet")],
+    ["needs-import-mesh", () => Object.assign(new Error("no mesh yet"), { code: "NEEDS_IMPORT_MESH" })],
+  ])("posts %s, as inspect does, when a pose needs it", async (type, error) => {
+    const needy = {
+      ...part,
+      parts: { body: { views: { main: true }, build: (k, p) => {
+        if (p.w === 50) throw error();
+        return k.box({ size: [p.w, 5, 5] });
+      } } },
+    };
+    const posts = await runJobFor({ type: "ranges", jobId: 11, random: 0, ends: 0 }, needy);
+    const inspected = await runJobFor({ type: "inspect", jobId: 11, params: { w: 50 } }, needy);
+    expect(posts).toEqual([{ type, jobId: 11, subparts: undefined }]);
+    expect(posts).toEqual(inspected);
   });
 
   // Only the r = max pose calls k.implicit, so the error comes from inside the sweep.
