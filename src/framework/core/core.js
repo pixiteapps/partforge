@@ -100,7 +100,7 @@ export function core() {
 // for that (setFullCoreRequired: it loads the build and runs the work again);
 // otherwise this asks for the load, so a later build finds it. A base instance
 // something still holds (a live BVH) also answers null, until it is released.
-export function fullCore() {
+export function fullCore(fields = null) {
   const c = core();
   if (c && c.full === false && fullWasm === null && !fullFailed) {
     if (fullCoreRequired()) {
@@ -108,7 +108,8 @@ export function fullCore() {
     }
     void loadFullCore();
   }
-  return c && c.full !== false ? c : null;
+  if (!c || c.full === false) return null;
+  return fields?.instance?.(boot) ?? c;
 }
 
 // Load the full build (core-full-wasm.js: the implicit engine). Resolves true once

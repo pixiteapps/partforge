@@ -34,7 +34,9 @@ export { compileImplicit, IMPLICIT_DEFAULTS } from "./compile.js";
 // (ip_sample_cached): core on and off alike, the same bytes.
 export function meshImplicit(compiled, edge, { tier, owners = true, cache } = {}) {
   const opts = tier === "preview" ? PREVIEW_CLEANUP : CLEANUP;
-  const plan = planLeaves(compiled, edge, { anchor: !!cache });
+  const fields = tier === "preview" && compiled.ownerRoot < 0 && cache?.fields;
+  const plan = planLeaves(compiled, edge, { anchor: !!cache, fields: !!fields && fields.enabled && compiled.hasExpr });
+  if (fields) fields.prepare(plan);
   const native = meshImplicitCore(compiled, edge, plan, opts, { owners, cache: cache ?? null });
   if (native) return native;
   const store = evaluateLeaves(plan, { cache });
