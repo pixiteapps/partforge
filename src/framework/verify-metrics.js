@@ -19,7 +19,7 @@
 import { PROCESSES } from "./process/registry.js";
 import { DOMAINS } from "./domains/registry.js";
 import { sweepContactBlocks } from "./collide/pairs.js";
-import { lineErrorWhy, worseLimit } from "./lines/read.js";
+import { lineErrorWhy, limitNumbers, worseLimit } from "./lines/read.js";
 
 // `bounds` is written the way measure() reports it — `bounds: { min: [x,y,z], max:
 // [x,y,z] }` — so a reader who copies the shape of a measurement gets a legal
@@ -364,20 +364,20 @@ function limitsPast(r) {
   for (const { reading } of lineReadings(r)) add(reading.name, limitsOf(reading, reading.bendMin, reading.bendMinAt));
   return [...past.values()];
 }
-// A limit known to be past wins over an unread line, as a known contact does in lineContacts.
+// A limit known to be past wins over an unread line, as a known contact does in lineContacts
+// (a reading that stopped partway along a sweep keeps the limits it had read).
 function lineLimits(r) {
   if (!r.lines && !lineReadings(r).length) return null;
   const n = limitsPast(r).length;
   if (n) return n;
   return poseLineUnread(r) || sweepLineUnread(r) ? null : 0;
 }
-const trim2 = (v) => String(+v.toFixed(2));
 // "bend 9.8 mm, limit 12 mm (at 90)", "kink 20°, limit 5°", "bend ratio 15, limit 18".
 function limitText({ what, value, limit, unit, at }) {
-  const where = at != null ? ` (at ${trim2(at)})` : "";
-  if (unit === "ratio") return `${what} ratio ${trim2(value)}, limit ${trim2(limit)}${where}`;
-  const u = !unit || unit.startsWith("°") ? unit : ` ${unit}`;
-  return `${what} ${trim2(value)}${u}, limit ${trim2(limit)}${u}${where}`;
+  const where = at != null ? ` (at ${+at.toFixed(2)})` : "";
+  const ratio = unit === "ratio";
+  const [v, max] = limitNumbers({ value, limit, unit: ratio ? "" : unit });
+  return `${what}${ratio ? " ratio" : ""} ${v}, limit ${max}${where}`;
 }
 
 // The (line, piece) pairs a declared line is in contact with: at the measured pose

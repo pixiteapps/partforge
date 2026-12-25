@@ -36,16 +36,40 @@ export function lineErrorWhy(reading) {
 
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
-const LIMIT_KINDS = new Set(["bend", "twist", "kink", "flip"]);
+const LIMIT_KINDS = ["bend", "twist", "kink", "flip"];
+const show = (v) => (typeof v === "string" ? JSON.stringify(v) : String(v));
 
-// A line's own limits, `[{ what, value, limit, unit, ok }]`, copied field by field. An entry
-// without all five is left out: a gate cannot judge half a limit, and one bad entry must not
-// take the line's other readings with it.
-function readLimits(list) {
-  if (!Array.isArray(list)) return [];
-  return list
-    .filter((l) => isObj(l) && LIMIT_KINDS.has(l.what) && num(l.value) != null && num(l.limit) != null && typeof l.unit === "string" && typeof l.ok === "boolean")
-    .map(({ what, value, limit, unit, ok }) => ({ what, value, limit, unit, ok }));
+// A line's own limits, `[{ what, value, limit, unit, ok }]`, copied field by field (none
+// declared is `[]`). A malformed one makes the whole line unreadable, as a missing length
+// does: left out, a twist of Infinity would count as no limit passed and the gate would read
+// 0. `bad(why)` throws.
+function readLimits(list, bad) {
+  if (list === undefined) return [];
+  if (!Array.isArray(list)) bad(`limits is ${show(list)}, not an array`);
+  return Array.from(list, (l, i) => {
+    const at = `limits[${i}]`;
+    if (!isObj(l)) bad(`${at} is ${show(l)}, not an object`);
+    const { what, value, limit, unit, ok } = l;
+    if (!LIMIT_KINDS.includes(what)) bad(`${at}.what is ${show(what)}, not one of ${LIMIT_KINDS.map(show).join(", ")}`);
+    if (num(value) == null) bad(`${at}.value is ${show(value)}, not a finite number`);
+    if (num(limit) == null) bad(`${at}.limit is ${show(limit)}, not a finite number`);
+    if (typeof unit !== "string") bad(`${at}.unit is ${show(unit)}, not a unit's name`);
+    if (typeof ok !== "boolean") bad(`${at}.ok is ${show(ok)}, not true or false`);
+    return { what, value, limit, unit, ok };
+  });
+}
+
+/**
+ * A limit's `value` and `limit` as text with their unit, `["9.8 mm", "12 mm"]`: 2 decimals at
+ * most, or as many as it takes for two different numbers to print differently, so a near miss
+ * never reads "12 mm, limit 12 mm".
+ */
+export function limitNumbers({ value, limit, unit }) {
+  const u = !unit || unit.startsWith("°") ? unit : ` ${unit}`;
+  const at = (dp) => [value, limit].map((v) => String(+v.toFixed(dp)));
+  let dp = 2, words = at(dp);
+  while (words[0] === words[1] && value !== limit && dp < 20) words = at(++dp);
+  return words.map((w) => w + u);
 }
 
 // How far a reading is past its limit (negative while inside it). A bend radius is worse
@@ -81,6 +105,6 @@ export function readLine(d, decl) {
     bendRatio: num(l.bendRatio), minBendRatio: num(l.minBendRatio),
     // a slack line's own: the smallest bend radius along it (null when it is straight), and
     // the smallest its cable allows, mm
-    limits: readLimits(l.limits), minBend: num(l.minBend), minBendLimit: num(l.minBendLimit), points: l.points ?? [],
+    limits: readLimits(l.limits, (why) => fail(`derive().${decl.on} line "${decl.line}": ${why}`)), minBend: num(l.minBend), minBendLimit: num(l.minBendLimit), points: l.points ?? [],
   };
 }

@@ -86,9 +86,11 @@ class LineTimeout extends Error {}
  * (`[{ what, value, limit, unit, ok, at }]`), the worst reading of each `what` over every
  * reading (read.js worseLimit) and the motion value of the first one that bad. A line with a
  * `minBendRatio` gets the one read where its bend is tightest: a row verify ran in another
- * view has no pose reading to take it from.
+ * view has no pose reading to take it from. A slack line's reading has `mode: "slack"`.
  * The first reading that throws ends that line as `{ name, error, at }` (a derive that throws
- * ends every line still reading). `budget` (lineBudget's, default a fresh one) stops a line
+ * ends every line still reading); it keeps the `limits` tallied before it stopped (and a
+ * declared `minBendRatio` with its `bendMin`, `bendMinAt`), so a limit known to be passed
+ * still fails lineLimits. `budget` (lineBudget's, default a fresh one) stops a line
  * not yet finished as `{ name, error: "timeout", at }`. Never throws.
  *
  * On a sweep row (sweep.js runSweeps), a reading without an error then gains its clearance
@@ -106,12 +108,19 @@ export function sweepLines(part, view, motion, decls = linesInView(part, view), 
       if (over()) throw new LineTimeout(TIMEOUT);
       return resolveParams(part, motion.at(v)).d;
     };
-    const fail = (x, e) => { x.out = { name: x.decl.name, error: e instanceof LineTimeout ? TIMEOUT : errText(e), at: x.at }; };
+    // what was read before the line stopped still stands: a limit already passed is passed
+    const fail = (x, e) => {
+      x.out = {
+        name: x.decl.name, error: e instanceof LineTimeout ? TIMEOUT : errText(e), at: x.at,
+        ...(x.minBendRatio != null ? { bendMin: x.bendMin, bendMinAt: x.bendMinAt } : {}), ...limitKeys(x),
+      };
+    };
     const n = LINE_SWEEP_SAMPLES;
     const vs = Array.from({ length: n }, (_, i) => (i === n - 1 ? hi : lo + ((hi - lo) * i) / (n - 1)));
-    const st = decls.map((decl) => ({ decl, out: null, at: null, samples: 0, lens: [], bends: [], bendMin: null, bendMinAt: null, minBendRatio: null, limits: new Map() }));
+    const st = decls.map((decl) => ({ decl, out: null, at: null, samples: 0, lens: [], bends: [], bendMin: null, bendMinAt: null, minBendRatio: null, limits: new Map(), slack: false }));
     // keeps the tightest bend and the worst of each limit, over every reading of a line
     const tally = (x, r, v) => {
+      if (r.mode === "slack") x.slack = true;
       if (r.bendRatio != null && (x.bendMin == null || r.bendRatio < x.bendMin)) { x.bendMin = r.bendRatio; x.bendMinAt = v; x.minBendRatio = r.minBendRatio; }
       for (const l of r.limits) if (!x.limits.has(l.what) || worseLimit(l, x.limits.get(l.what))) x.limits.set(l.what, { ...l, at: v });
     };
@@ -132,6 +141,12 @@ export function sweepLines(part, view, motion, decls = linesInView(part, view), 
 // A slack line's bend radius as a value to minimise: a straight one has none (Infinity), and
 // so has a taut line, whose bends are its drums' and are read at the even samples alone.
 const slackBend = (r) => (r.mode === "slack" ? r.minBend ?? Infinity : Infinity);
+
+// The keys a sweep reading has only for a line with something to judge it against.
+const limitKeys = (x) => ({
+  ...(x.minBendRatio != null ? { minBendRatio: x.minBendRatio } : {}),
+  ...(x.limits.size ? { limits: [...x.limits.values()] } : {}),
+});
 
 function refineLine(x, vs, derive, tally, tol, fail) {
   const { lens, bends } = x, n = vs.length;
@@ -159,8 +174,7 @@ function refineLine(x, vs, derive, tally, tol, fail) {
     if (iBend > 0 && iBend < n - 1 && bends[iBend] < Infinity) refine(iBend, -bends[iBend], (r) => -slackBend(r));
     return {
       name: x.decl.name, lengthMin, lengthMinAt, lengthMax, lengthMaxAt, drift: lengthMax - lengthMin, bendMin: x.bendMin, bendMinAt: x.bendMinAt, samples: x.samples,
-      ...(x.minBendRatio != null ? { minBendRatio: x.minBendRatio } : {}),
-      ...(x.limits.size ? { limits: [...x.limits.values()] } : {}),
+      ...limitKeys(x), ...(x.slack ? { mode: "slack" } : {}),
     };
   } catch (e) {
     fail(x, e);

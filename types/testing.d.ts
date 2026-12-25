@@ -692,6 +692,8 @@ export interface SweepRow {
 export type SweepLineReading =
   | {
       name: string;
+      /** Present only for a slack line (a cable). */
+      mode?: "slack";
       /** mm, the shortest and longest the line reads along the motion. */
       lengthMin: number;
       lengthMinAt: number;
@@ -730,9 +732,14 @@ export type SweepLineReading =
   /**
    * The line could not be read along the motion: the thrown message, or `"timeout"` when the
    * line pass's own budget (2000 ms per measure() call) ran out first; `at` is the motion
-   * value being read.
+   * value being read. What was read before it stopped stays: the `limits` it had tallied, and
+   * a declared `minBendRatio` with the tightest bend.
    */
-  | { name: string; error: string; at: number | null };
+  | {
+      name: string; error: string; at: number | null;
+      limits?: Array<LineLimit & { at: number }>;
+      minBendRatio?: number; bendMin?: number; bendMinAt?: number;
+    };
 
 /** A line's distance to one piece: mm, the piece's name, and the nearest point on it. */
 export interface LineClearance { distance: number; b: string; at: [number, number, number] | null }

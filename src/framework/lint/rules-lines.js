@@ -16,7 +16,7 @@ const POINT_EPS = 1e-6;
 // Where along each continuous control's range a param is sampled (fractions of the range).
 const SAMPLES = [0, 0.5, 1];
 
-const BLOCK_SHAPE = "Declare each line as `lines: { rope: { on: \"drive\" } }`: `on` names a key of `derive`'s output whose value has `lineInfo()` (a `capstan` from `partforge/mechanisms`, or a `line()` from `partforge/lines`), `line` picks one of its lines (default: the entry's own name), `views` (optional) lists the views it shows in, `display: { color: 0xRRGGBB }` (optional) sets its colour, `clearance` (optional, mm, default 0) is how close it may come to a piece, and `allow` (optional) lists the sub-parts it runs on (a drum, a pulley), which its clearance ignores.";
+const BLOCK_SHAPE = "Declare each line as `lines: { rope: { on: \"drive\" } }`: `on` names a key of `derive`'s output whose value has `lineInfo()` (a `capstan` from `partforge/mechanisms`, or a `line()` from `partforge/lines`), `line` picks one of its lines (default: the entry's own name), `views` (optional) lists the views it shows in, `display: { color: 0xRRGGBB }` (optional) sets its colour, `clearance` (optional, mm, default 0) is how close it may come to a piece, and `allow` (optional) lists the sub-parts it runs on (a drum, a pulley), which its clearance ignores, and `hidden: true` (optional) checks the line without drawing it.";
 
 const show = (v) => (typeof v === "string" ? JSON.stringify(v) : JSON.stringify(v) ?? String(v));
 
@@ -76,6 +76,10 @@ function badSource({ part, d, deriveError }) {
     if (e.clearance !== undefined && !(isNum(e.clearance) && e.clearance >= 0)) {
       out.push(err("line-bad-source", `lines.${name}.clearance is ${show(e.clearance)}, not a number of at least 0`,
         "`clearance` (optional, mm) is how close the rope may come to a piece before it counts as touching: a finite number from 0 up, e.g. `clearance: 0.5`; leave it out for 0.", path));
+    }
+    if (e.hidden !== undefined && typeof e.hidden !== "boolean") {
+      out.push(err("line-bad-source", `lines.${name}.hidden is ${show(e.hidden)}, not true or false`,
+        "`hidden: true` (optional) reads and checks the line without drawing it; anything but `true` draws it. Leave it out to draw the line.", path));
     }
     if (e.allow !== undefined) {
       if (!Array.isArray(e.allow) || e.allow.some((a) => typeof a !== "string")) {

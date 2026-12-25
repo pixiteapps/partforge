@@ -7,7 +7,8 @@ import { tubeMesh, LINE_COLOR } from "./tube.js";
 // the assertion grammar alone: assert-dsl.js imports nothing
 import { parseAssertion } from "../oracle/assert-dsl.js";
 
-const drawnLines = (part, view) => linesInView(part, view).filter((decl) => !decl.hidden);
+/** The declared lines `view` draws: linesInView less the `hidden` ones. */
+export const drawnLines = (part, view) => linesInView(part, view).filter((decl) => !decl.hidden);
 
 const errText = (e) => String(e?.message || e).split("\n")[0].slice(0, 200);
 

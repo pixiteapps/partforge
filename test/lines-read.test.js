@@ -1,6 +1,6 @@
 // lines/read.js: the `lines` block and one declared line read out of derive's output.
 import { describe, it, expect } from "vitest";
-import { normalizeLines, linesInView, readLine, worseLimit } from "../src/framework/lines/read.js";
+import { normalizeLines, linesInView, readLine, worseLimit, limitNumbers } from "../src/framework/lines/read.js";
 import { lineMeshes, lineReadings } from "../src/framework/lines/meshes.js";
 import { cable, cablePart, twist } from "./fixtures/cable-lines-fixture.js";
 
@@ -76,11 +76,27 @@ describe("limits", () => {
       { what: "twist", value: 400, limit: 360, unit: "°/m", ok: false },
     ]);
   });
-  it("drops a malformed limit and keeps the others", () => {
+  it("a malformed limit makes the line unreadable, naming the entry and its field", () => {
     const good = twist(10);
-    const r = read({ ...cable({ minBend: null }), limits: [{ what: "bend" }, null, 3, { ...good, what: "sag" }, { ...good, value: NaN }, { ...good, ok: "yes" }, { ...good, unit: undefined }, good] });
-    expect(r.limits).toEqual([good]);
-    expect(read({ ...cable(), limits: "bend" }).limits).toEqual([]);
+    const bad = [
+      [{ ...good, value: Infinity }, "limits[1].value is Infinity, not a finite number"],
+      [{ ...good, value: NaN }, "limits[1].value is NaN, not a finite number"],
+      [{ ...good, limit: "360" }, 'limits[1].limit is "360", not a finite number'],
+      [{ what: "bend", unit: "mm", ok: true }, "limits[1].value is undefined, not a finite number"],
+      [{ ...good, what: "sag" }, 'limits[1].what is "sag", not one of "bend", "twist", "kink", "flip"'],
+      [{ ...good, ok: "yes" }, 'limits[1].ok is "yes", not true or false'],
+      [{ ...good, unit: undefined }, "limits[1].unit is undefined, not a unit's name"],
+      [null, "limits[1] is null, not an object"],
+    ];
+    for (const [entry, why] of bad) {
+      let e;
+      try { read({ ...cable(), limits: [good, entry] }); } catch (x) { e = x; }
+      expect(e?.name, why).toBe("SpecError");
+      expect(e.field).toBe("lines.bus");
+      expect(e.message).toBe(`line "bus": derive().wiring line "bus": ${why}`);
+    }
+    expect(() => read({ ...cable(), limits: "bend" })).toThrow('limits is "bend", not an array');
+    expect(read({ ...cable(), limits: undefined }).limits).toEqual([]);
   });
   it("reads a straight slack line: no bend, no bend limit", () => {
     expect(read(cable({ minBend: null }))).toMatchObject({ minBend: null, minBendLimit: 12, limits: [], bendRatio: null });
@@ -94,6 +110,16 @@ describe("limits", () => {
     expect(worseLimit(twist(400), twist(380))).toBe(true);
     // an ok:false reading wins whatever its margin
     expect(worseLimit({ ...twist(100), ok: false }, twist(300))).toBe(true);
+  });
+});
+
+describe("limitNumbers", () => {
+  it("adds decimals only while the two would print the same", () => {
+    expect(limitNumbers({ value: 9.8, limit: 12, unit: "mm" })).toEqual(["9.8 mm", "12 mm"]);
+    expect(limitNumbers({ value: 11.998, limit: 12, unit: "mm" })).toEqual(["11.998 mm", "12 mm"]);
+    expect(limitNumbers({ value: 360.00004, limit: 360, unit: "°/m" })).toEqual(["360.00004°/m", "360°/m"]);
+    expect(limitNumbers({ value: 12 - 1e-14, limit: 12, unit: "mm" })[0]).not.toBe("12 mm");
+    expect(limitNumbers({ value: 5, limit: 5, unit: "°" })).toEqual(["5°", "5°"]);
   });
 });
 

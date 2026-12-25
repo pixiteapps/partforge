@@ -2,7 +2,7 @@
 // function so a test can hold its wording. A row's `ms` is never printed.
 import { pairKey, sweepContactBlocks } from "../src/framework/collide/pairs.js";
 import { TOUCH_TOL_MM } from "../src/framework/collide/depth.js";
-import { lineErrorWhy } from "../src/framework/lines/read.js";
+import { lineErrorWhy, limitNumbers } from "../src/framework/lines/read.js";
 
 const fmtV = (v) => (Number.isInteger(v) ? String(v) : v.toFixed(2));
 const mm = (d) => `${d.toFixed(2)}mm`;
@@ -15,7 +15,7 @@ const moreText = (n) => (n > 0 ? ` (+${n} more)` : "");
  * sweep) the contact-free range; or why it stopped short. Then each declared line's drift
  * along the motion (`, rope drift 0.03mm`, or `, rope unreadable`); a cable's length is
  * fixed, so a line with a bend limit gives its tightest bend instead (`, bus bend R9.8 at 90
- * (min 12.0)`).
+ * (min 12.0)`), and a twist, kink or flip is named only when it is past its limit.
  */
 // The nearest piece a line touched along the motion (contacts are nearest first), with the motion
 // value where it came nearest: `, rope touches post at 41.5`.
@@ -23,12 +23,22 @@ const touchText = (l) => (l.contacts?.length ? `, ${l.name} touches ${l.contacts
 // A clearance walk that stopped short (its budget): `, rope clearance unread: timeout`.
 const unreadClearance = (l) => (l.clearanceError != null ? `, ${l.name} clearance unread: ${l.clearanceError}` : "");
 const radius = (value, min) => `bend R${value.toFixed(1)}${min}`;
+// A passed twist, kink or flip: `twist 400°/m at 41.5 (max 360°/m)`, no `at` at the pose.
+const failedText = (l) => (l.limits ?? []).filter((x) => !x.ok && x.what !== "bend").map((x) => {
+  const [value, max] = limitNumbers(x);
+  return `${x.what} ${value}${x.at != null ? ` at ${+x.at.toFixed(2)}` : ""} (max ${max})`;
+});
+// A line along a motion: its tightest bend where it has a limit, else a rope's drift (a slack
+// line's length is fixed, so its drift says nothing); then the other limits it passed. A line
+// that stopped reading keeps only what it had already passed.
 function motionText(l) {
-  const b = l.limits?.find((x) => x.what === "bend");
-  return b ? `${l.name} ${radius(b.value, ` at ${+b.at.toFixed(2)} (min ${b.limit.toFixed(1)})`)}` : `${l.name} drift ${mm(l.drift)}`;
+  const b = l.limits?.find((x) => x.what === "bend" && !(l.error && x.ok));
+  const bend = b ? [radius(b.value, ` at ${+b.at.toFixed(2)} (min ${b.limit.toFixed(1)})`)] : [];
+  const lead = l.error ? ["unreadable", ...bend] : b ? bend : l.mode === "slack" ? [] : [`drift ${mm(l.drift)}`];
+  return [...lead, ...failedText(l)].map((t) => `, ${l.name} ${t}`).join("");
 }
 export function sweepText(s) {
-  const lines = (s.lines ?? []).map((l) => (l.error ? `, ${l.name} unreadable` : `, ${motionText(l)}${touchText(l)}${unreadClearance(l)}`));
+  const lines = (s.lines ?? []).map((l) => `${motionText(l)}${touchText(l)}${unreadClearance(l)}`);
   return rowText(s) + lines.join("");
 }
 
@@ -78,5 +88,6 @@ export function lineText(l) {
     : !l.clearance ? ""
       : l.contact ? `, touches ${l.clearance.b}`
         : `, clear ${mm(l.clearance.distance)} of ${l.clearance.b}`;
-  return `${l.name} ${mm(l.length)}${bend}${clear}`;
+  const failed = failedText(l).map((t) => `, ${t}`).join("");
+  return `${l.name} ${mm(l.length)}${bend}${failed}${clear}`;
 }

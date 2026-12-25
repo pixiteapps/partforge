@@ -274,7 +274,7 @@ describe("lineLimits", () => {
     expect(m.extract(facts)).toBe(1);
   });
   it("is withheld when a line cannot be read, as lineBend is", () => {
-    const part = cablePart((h) => { if (h > 100) throw new Error("snapped"); return { bus: cable() }; }, { view: { ...view, lineBend: ">=1" } });
+    const part = cablePart(() => ({ bus: cable() }), { view: { ...view, lineBend: ">=1" } });
     part.derive = (p) => ({ wiring: { lineInfo: () => { if (p.hinge > 100) throw new Error("snapped"); return { kind: "partforge.lines", lines: { bus: cable() } }; } } });
     const v = run(part);
     const c = gateOf(v, "lineLimits");
@@ -282,6 +282,35 @@ describe("lineLimits", () => {
     expect(c.message).toMatch(/^not evaluated — line "bus" could not be read along sweep "hinge" \(at [\d.]+\): snapped$/);
     expect(c.message).toBe(gateOf(v, "lineBend").message);
     expect(v.ok).toBe(null);
+  });
+  it("is withheld, never 0, when a limit's number is not finite", () => {
+    for (const value of [Infinity, NaN]) {
+      // at the pose, and only along the sweep
+      for (const from of [0, 90]) {
+        const bad = { what: "twist", value, limit: 360, unit: "°/m", ok: false };
+        const v = run(cablePart((h) => ({ bus: cable({ limits: h >= from ? [bad] : [] }) }), { view: { ...view, lineBend: ">=1", lineDrift: "<=1" } }));
+        for (const metric of ["lineLimits", "lineBend", "lineDrift"]) {
+          const c = gateOf(v, metric);
+          expect(c, metric).toMatchObject({ status: "skip", unevaluated: true });
+          expect(c.message, metric).toContain(`limits[1].value is ${value}, not a finite number`);
+        }
+        expect(v.ok).toBe(null);
+      }
+    }
+  });
+  it("still fails on a limit passed before the line stopped reading along the sweep", () => {
+    const part = cablePart(() => ({ bus: cable() }), { view });
+    part.derive = (p) => ({ wiring: { lineInfo: () => {
+      if (p.hinge > 100) throw new Error("snapped");
+      return { kind: "partforge.lines", lines: { bus: cable({ limits: [twist(p.hinge * 5)] }) } };
+    } } });
+    const v = run(part);
+    expect(gateOf(v, "lineLimits")).toMatchObject({ status: "fail", actual: 1 });
+    expect(gateOf(v, "lineLimits").note).toMatch(/^line "bus": twist \d+(\.\d+)?°\/m, limit 360°\/m \(at [\d.]+\)$/);
+    expect(v.ok).toBe(false);
+  });
+  it("the note's two numbers never print the same", () => {
+    expect(m.note({ lines: [{ name: "bus", limits: [{ what: "bend", value: 11.998, limit: 12, unit: "mm", ok: false }] }] })).toBe('line "bus": bend 11.998 mm, limit 12 mm');
   });
   it("a limit known to be passed fails it, whatever else is unread (as lineContacts)", () => {
     const known = { lines: [{ name: "bus", limits: [twist(400)] }, { name: "x", error: "boom" }] };

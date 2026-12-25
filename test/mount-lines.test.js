@@ -449,6 +449,22 @@ describe("mount draws a part's declared lines", () => {
     runtime.dispose();
   });
 
+  test("a cached preview draws no tube for a line the part now hides", async () => {
+    const first = await setup(capstanPart(), "assembly");
+    const glb = await first.runtime.exportPreview();
+    first.runtime.dispose();
+    const part = capstanPart();
+    part.lines = { rope: { ...part.lines.rope, hidden: true } };
+    vi.useRealTimers();
+    const createWorker = () => ({ postMessage: vi.fn(), terminate: vi.fn(), onmessage: null });
+    const runtime = mount(part, { createWorker, elements: makeElements(), preview: glb });
+    const parts = new THREE.Group();
+    for (const o of fakeViewers.at(-1).displayObjects) parts.add(o);
+    await vi.waitFor(() => expect(runtime.previewActive).toBe(true), { timeout: 5000 });
+    expect(parts.getObjectByName("line:rope")).toBeUndefined();
+    runtime.dispose();
+  });
+
   test("the first show draws the view's lines before the assembly is shown and framed", async () => {
     const { runtime, v } = await setup(capstanPart(), "assembly");
     const [scene] = scenes;

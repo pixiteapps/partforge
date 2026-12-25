@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import { lintPart } from "../src/lint.js";
 import { concentricCapstan, slackCapstan, staticSlackCapstan } from "./fixtures/capstan-fixtures.js";
 import { lineContactsPart } from "./fixtures/line-contacts-fixture.js";
+import { cable, cablePart } from "./fixtures/cable-lines-fixture.js";
 
 const lineFindings = (part) => {
   const r = lintPart(part);
@@ -139,6 +140,30 @@ test("allow must be an array of sub-part names", () => {
   expect(ghost[0].message).toContain('"ghost"');
   expect(ghost[0].message).toContain("not a sub-part");
   expect(f(["drum", "pulley"])).toEqual([]);
+});
+
+test("hidden must be a boolean", () => {
+  const f = (hidden) => {
+    const part = lineContactsPart();
+    return lineFindings({ ...part, lines: { rope: { ...part.lines.rope, hidden } } }).filter((x) => x.rule === "line-bad-source");
+  };
+  for (const bad of ["yes", 1, null, {}]) {
+    const found = f(bad);
+    expect(found.length, JSON.stringify(bad)).toBe(1);
+    expect(found[0]).toMatchObject({ severity: "error", path: "lines.rope" });
+    expect(found[0].message).toContain("hidden");
+  }
+  expect(f(true)).toEqual([]);
+  expect(f(false)).toEqual([]);
+  expect(lineFindings({ ...lineContactsPart(), lines: 3 })[0].hint).toContain("hidden");
+});
+
+test("a malformed limit is a line-bad-source error", () => {
+  const part = cablePart(() => ({ bus: cable({ limits: [{ what: "twist", value: Infinity, limit: 360, unit: "°/m", ok: false }] }) }));
+  const f = lineFindings(part).filter((x) => x.rule === "line-bad-source");
+  expect(f).toHaveLength(1);
+  expect(f[0]).toMatchObject({ severity: "error", path: "lines.bus" });
+  expect(f[0].message).toContain("limits[1].value is Infinity");
 });
 
 test("line-unchecked-contacts: other pieces, a sweep, and no lineContacts expectation", () => {

@@ -132,7 +132,7 @@ export interface MechanismLines {
     bendRatio?: number | null;
     /** The least bend ratio the line's material allows, or null. */
     minBendRatio?: number | null;
-    /** The limits the line declares; one missing any field is ignored. */
+    /** The limits the line declares. A malformed one (a value that is not finite, a missing field) makes the line unreadable. */
     limits?: LineLimit[];
     /** A slack line's smallest bend radius, mm; null when it is straight. Its `bendRatio` is `2 * minBend / d`. */
     minBend?: number | null;

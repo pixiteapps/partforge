@@ -318,6 +318,47 @@ describe("a line's limits", () => {
     } } }) };
     expect(sweepLines(strict, "assembly", m)[0].minBendRatio).toBe(18);
   });
+  it("an unread line keeps the limits read before it stopped", () => {
+    const part = cablePart(() => ({ bus: cable() }));
+    part.derive = (p) => ({ wiring: { lineInfo: () => {
+      if (p.hinge > 100) throw new Error("snapped");
+      return { kind: "partforge.lines", lines: { bus: cable({ limits: [twist(p.hinge * 5)] }) } };
+    } } });
+    const [l] = sweepLines(part, "assembly", motion);
+    expect(l.error).toBe('line "bus": snapped');
+    expect(l.limits.find((x) => x.what === "twist")).toMatchObject({ ok: false, at: 95.625 });
+    // out of time in the refinement: every even reading was made
+    let t = 0;
+    const dip = cablePart((h) => ({ bus: cable({ minBend: 9.8 + Math.abs(h - 90) }) }));
+    const slow = { ...dip, derive: (p) => { t += 1; return dip.derive(p); } };
+    const [late] = sweepLines(slow, "assembly", motion, undefined, { budget: lineBudget({ now: () => t, ms: LINE_SWEEP_SAMPLES + 2 }) });
+    expect(late).toMatchObject({ error: "timeout", limits: [{ what: "bend", value: 9.8, ok: false, at: 90 }] });
+    // a rope's declared minimum ratio is kept the same way
+    const m = { lo: 0, hi: 10, at: (v) => ({ motorAngle: v }) };
+    const rope = { ...concentricCapstan, derive: (p) => ({ drive: { lineInfo: () => {
+      if (p.motorAngle > 5) throw new Error("snapped");
+      return { kind: "partforge.lines", lines: { rope: { mode: "taut", d: 1, length: 10, bendRatio: 10, minBendRatio: 18 } } };
+    } } }) };
+    expect(sweepLines(rope, "assembly", m)[0]).toMatchObject({ bendMin: 10, bendMinAt: 0, minBendRatio: 18 });
+  });
+  it("words a twist, kink or flip only when it fails", () => {
+    const kink = { what: "kink", value: 20, limit: 5, unit: "°", ok: false };
+    const bus = { name: "bus", mode: "slack", length: 72.1, minBend: 14.2, minBendLimit: 12 };
+    expect(lineText({ ...bus, limits: [twist(400), kink] })).toBe("bus 72.10mm, bend R14.2 (min 12.0), twist 400°/m (max 360°/m), kink 20° (max 5°)");
+    expect(lineText({ ...bus, limits: [twist(100)] })).toBe("bus 72.10mm, bend R14.2 (min 12.0)");
+    const row = (l) => sweepText({ name: "hinge", clear: true, contacts: [], lines: [{ name: "bus", mode: "slack", drift: 0, ...l }] });
+    const bend = { what: "bend", value: 14.2, limit: 12, unit: "mm", ok: true, at: 90 };
+    expect(row({ limits: [bend, { ...twist(400), at: 41.5 }] })).toBe("hinge clear, bus bend R14.2 at 90 (min 12.0), bus twist 400°/m at 41.5 (max 360°/m)");
+    expect(row({ limits: [bend, { ...twist(100), at: 41.5 }] })).toBe("hinge clear, bus bend R14.2 at 90 (min 12.0)");
+    // straight along the whole motion: no bend, and a cable's drift says nothing
+    expect(row({})).toBe("hinge clear");
+    expect(row({ limits: [{ ...kink, at: 0 }] })).toBe("hinge clear, bus kink 20° at 0 (max 5°)");
+    // an unread line still names the failures it met first
+    expect(row({ error: "snapped", at: 100, limits: [bend, { ...twist(400), at: 90 }] })).toBe("hinge clear, bus unreadable, bus twist 400°/m at 90 (max 360°/m)");
+  });
+  it("a slack line's sweep reading says so", () => {
+    expect(sweepLines(cablePart(() => ({ bus: cable() })), "assembly", motion)[0].mode).toBe("slack");
+  });
   it("is worded in mm of radius, the sweep's in place of the drift", () => {
     expect(lineText({ name: "bus", mode: "slack", length: 72.1, bendRatio: 18.9, minBendRatio: null, minBend: 14.2, minBendLimit: 12 })).toBe("bus 72.10mm, bend R14.2 (min 12.0)");
     expect(lineText({ name: "bus", mode: "slack", length: 72.1, bendRatio: 18.9, minBendRatio: null, minBend: 14.2, minBendLimit: null })).toBe("bus 72.10mm, bend R14.2");
