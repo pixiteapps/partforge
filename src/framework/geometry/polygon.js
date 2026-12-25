@@ -809,6 +809,10 @@ export { routedPart } from "../sheet/routed.js";
 export { fingers, tabs, tSlots, sheetPanel, matchingSlots, fingerBox, printedTab, sheetHole, JOINERY_SCREWS } from "../sheet/joinery.js";
 export { sheetToWorld, worldToSheet } from "../sheet/pose.js";
 
+// Flat procedural patterns: seeded points in an outline, and the rounded holes of a Voronoi
+// or honeycomb web with a set rib width. Pure, and returned as ordinary points and contours.
+export { scatterPoints, voronoiHoles } from "./flat-patterns.js";
+
 // Reads a numeric data file, the source behind `k.data`. Pure, no kernel: a script or a
 // host checks a file with it before a part declares it.
 export { parseDataFile } from "./data-format.js";

@@ -290,3 +290,30 @@ than a `.wasm` file because partforge ships as source into a browser worker,
 Node (the CLI, tests, a host's server), and `blob:` hosts — an import works in
 all of them with no loader or asset-URL rewriting, and instantiates
 synchronously.
+
+### Optional field cache for interactive previews
+
+A host can opt in with `runWorker(part, { fieldCache: true })`. The default
+is off. Use it for repeated edits to expensive world-space expressions.
+Alternatively pass a synchronous predicate as fieldCache. It receives
+`{ fieldCount, maxOps }` for eligible plans, counting distinct expression
+objects and the largest compiled expression operation count. This lets a
+host change policy across worker rebinds. Budget checks still apply.
+The worker keeps the existing whole-leaf cache. On a miss, the private
+WASM instance evaluates only new points for each eligible expression
+and runs the residual blend with those double values in the original
+operation order. See `implicit_fields.cpp` and `field-cache.js`.
+Texture-dependent or transformed expressions stay in the residual
+program. Boundary leaves, exact float32 zeros, contact owners, JS fallback
+and print/export keep their normal paths.
+
+The budget applies to grid payload, separate from the ordinary sample
+cache, WASM scratch space and viewer. The worker uses browser hints when
+available. At 2 GiB of reported device memory or less it bypasses grids.
+Mobile workers allow 32 MiB, or 64 MiB at 8 GiB or above. Other workers
+allow 128 MiB, lowered to 64 MiB when reported memory is at most 4 GiB.
+A plan that cannot fit drops the old instance before native sampling.
+An instance exceeding the grid allowance plus 96 MiB of workspace is
+discarded after use. The worker also releases its reference on rebind,
+cache clear or 30 seconds of inactivity. Browser timer throttling and
+garbage collection can delay physical reclamation.

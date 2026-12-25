@@ -76,6 +76,20 @@ test("the worker import closure reaches nothing under src/framework/ingest/", ()
   }
 });
 
+test("the worker import closure reaches nothing under src/framework/trace/", () => {
+  // The image tracer runs once per image, in the CLI or in a host's own code,
+  // and its output is a partforge-vector file. A build reads that file through
+  // k.vector2d; it never traces. Keeping the tracer out of the worker keeps
+  // every part's first load from paying for it.
+  const { files, importer } = graph();
+  for (const file of files) {
+    const inTrace = file.startsWith(`${ROOT}/src/framework/trace/`);
+    expect(inTrace, inTrace
+      ? `the image tracer is not part of a build; the geometry worker must not reach it:\n  ${chainTo(file, importer, ROOT)}`
+      : "").toBe(false);
+  }
+});
+
 test("the worker import closure reaches nothing under src/testing/", () => {
   // src/testing/ is the Node-only harness (kernel booters, the PNG renderer, the
   // ERROR-PATTERNS reader). The worker-reachable oracle lives in src/framework/oracle/.
