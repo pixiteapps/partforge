@@ -5062,7 +5062,8 @@ the rope diameter), or `{ name, on, error }` when the source cannot be read. The
 A cable (a `harness` run) has `mode: "slack"` and more readings. `minBend` is its bend
 radius, mm, and `minBendLimit` the limit for that bend, both `null` for a straight cable.
 They describe the bend nearest its own limit. `limits` lists what the line is held to:
-`{ what, value, limit, unit, ok }`, where `what` is `"bend"`, `"twist"`, `"kink"` or `"flip"`.
+`{ what, value, limit, unit, ok }`, where `what` is `"bend"`, `"twist"`, `"kink"`, `"flip"` or `"range"`
+(a joint turned past the range its crossing was given).
 The CLI prints `lines: cable 727.06mm, bend R12.0 (min 12.0)`.
 
 **Along a sweep.** Each sweep row gains `lines`, one reading per line: `{ name, lengthMin,
@@ -5100,8 +5101,8 @@ Four view gates read them:
   pose alone, so a bend that tightens elsewhere along the motion fails only the full verify.
 - **`lineLimits`**: how many of the lines' own limits are passed, at the pose and along the sweeps
   (`lineLimits: 0`, [line-limits](ERROR-PATTERNS.md#line-limits)). A cable's limits are its bend,
-  twist, kink and flip; a rope with a `minBendRatio` is held to that. A skip when no line has a
-  limit. Withheld when a line could not be read, unless a limit is already passed. A quick lap
+  twist, kink and flip, and its joints' ranges; a rope with a `minBendRatio` is held to that. Withheld when no line in the
+  view has a limit, and when a line could not be read, unless a limit is already passed. A quick lap
   reads it at the pose alone.
 - **`lineContacts`**: the number of (line, piece) pairs where a line comes within its `clearance`
   of a piece it does not `allow` (`lineContacts: 0`, [line-contacts](ERROR-PATTERNS.md#line-contacts)).
@@ -5110,8 +5111,8 @@ Four view gates read them:
 
 Lint adds `line-bad-source` (an error: an entry whose `on`, `line` or `views` cannot be read,
 or whose `views: []` shows it in no view —
-[line-bad-source](ERROR-PATTERNS.md#line-bad-source)) and `line-unswept` (a warning: a line
-moves with a slider or number param and no sweep moves it in a view the line shows in; the
+[line-bad-source](ERROR-PATTERNS.md#line-bad-source)) and `line-unswept` (a warning: a line, or
+the value of one of its limits, moves with a slider or number param and no sweep moves it in a view the line shows in; the
 hint gives the sweep and a `lineDrift` gate, `lineLimits: 0` for a cable, and `lineContacts: 0` instead for an
 `access:` line —
 [line-unswept](ERROR-PATTERNS.md#line-unswept)). An unswept line is only a warning: it never
@@ -5119,7 +5120,10 @@ withholds `verify.ok`. A line may also name `clearance` (mm, at least 0) and `al
 sub-parts it runs on, keys of `parts`), which `line-bad-source` checks too, and `line-unchecked-contacts`
 (a warning: the line shows among other pieces, the part declares sweeps and no
 `verify.expect._view.lineContacts` gates them —
-[line-unchecked-contacts](ERROR-PATTERNS.md#line-unchecked-contacts)) points at the gate.
+[line-unchecked-contacts](ERROR-PATTERNS.md#line-unchecked-contacts)) points at the gate. Its twin
+`line-unchecked-limits` (a warning: a line has limits and no `verify.expect._view.lineLimits` holds it to
+them; `lineBend` will do for a rope's `minBendRatio` —
+[line-unchecked-limits](ERROR-PATTERNS.md#line-unchecked-limits)) asks for that gate, sweeps or not.
 
 **Where a line may touch.** An entry may also say how close its tube may come to the part's
 other pieces:
@@ -5245,7 +5249,7 @@ pieces are not.
 During a pose drag the readout adds one item for each line, such as `rope 286.51 (+0.03)`: the
 length, and how far it moved since the press. A cable shows its bend instead, `cable bend R20.0 (min 20.0)`:
 the bend nearest its own limit, so often a fixed corner that does not change. A line shows in a red tint when it is past one of its limits
-(a rope's minimum bend ratio, a cable's bend, twist, kink or flip), or, during a drag, when its drift passes the view's `lineDrift` bound. The
+(a rope's minimum bend ratio, a cable's bend, twist, kink, flip or joint range), or, during a drag, when its drift passes the view's `lineDrift` bound. The
 drift tint clears when the drag ends.
 
 ## Probes: measuring geometry into the report
@@ -6485,7 +6489,9 @@ in `derive`'s output: `flex-unanchored` (a run goes straight from a port into a 
 or from one into a port, so the connector takes the flexing;
 [flex-unanchored](ERROR-PATTERNS.md#flex-unanchored)) (warning); `connector-no-access` (a port
 has no `access`, or no `lines` entry reads its `access:<port>` line, so nothing checks that
-its plug has room; [connector-no-access](ERROR-PATTERNS.md#connector-no-access)) (warning).
+its plug has room; [connector-no-access](ERROR-PATTERNS.md#connector-no-access)) (warning);
+`cable-unread` (a run that no `lines` entry reads, so its cable is neither drawn nor checked;
+[cable-unread](ERROR-PATTERNS.md#cable-unread)) (warning).
 
 **Source rules** — the tenth group, which runs only when the caller hands over
 `sources` (above) — `control-default-not-literal` (a control's `defaults` entry is

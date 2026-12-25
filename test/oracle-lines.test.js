@@ -292,6 +292,24 @@ describe("a line's limits", () => {
     // the refinement read past the even samples' own best
     expect(l.limits[0].value).toBeLessThan(9.8 + 78.75 - 77);
   });
+  it("a rounded corner does not hide the dip of a bend with a larger limit", () => {
+    // a corner always at its own 12 mm, and a loop held to 20 that dips under it around 77: the
+    // reading is whichever is nearer its own limit, as harness() gives it
+    const part = cablePart((h) => {
+      const loop = 18 + Math.abs(h - 77);
+      return { bus: loop / 20 < 1 ? cable({ minBend: loop, minBendLimit: 20 }) : cable({ minBend: 12, minBendLimit: 12 }) };
+    });
+    const [l] = sweepLines(part, "assembly", motion);
+    expect(l.limits[0]).toMatchObject({ what: "bend", limit: 20, ok: false });
+    expect(l.limits[0].at).toBeCloseTo(77, 1);
+    expect(l.limits[0].value).toBeCloseTo(18, 1);
+  });
+  it("a cable that never bends still says what it is held to", () => {
+    const [flat] = sweepLines(cablePart(() => ({ bus: cable({ minBend: null }) })), "assembly", motion);
+    expect(flat.minBendLimit).toBe(12);
+    const [bent, access] = sweepLines(cablePart(() => ({ bus: cable(), access: cable({ minBend: null, minBendLimit: null }) })), "assembly", motion);
+    expect("minBendLimit" in bent || "minBendLimit" in access).toBe(false);
+  });
   it("a line straight at some poses is read where it bends", () => {
     const part = cablePart((h) => ({ bus: cable({ minBend: h < 60 || h > 120 ? null : 10 + Math.abs(h - 91) / 10 }) }));
     const [l] = sweepLines(part, "assembly", motion);
@@ -350,6 +368,9 @@ describe("a line's limits", () => {
     const bend = { what: "bend", value: 14.2, limit: 12, unit: "mm", ok: true, at: 90 };
     expect(row({ limits: [bend, { ...twist(400), at: 41.5 }] })).toBe("hinge clear, bus bend R14.2 at 90 (min 12.0), bus twist 400°/m at 41.5 (max 360°/m)");
     expect(row({ limits: [bend, { ...twist(100), at: 41.5 }] })).toBe("hinge clear, bus bend R14.2 at 90 (min 12.0)");
+    const range = { what: "range", value: 62.5, limit: 0, unit: "°", ok: false };
+    expect(lineText({ ...bus, limits: [range] })).toBe("bus 72.10mm, bend R14.2 (min 12.0), 62.5° outside a joint's range");
+    expect(row({ limits: [bend, { ...range, at: 41.5 }] })).toBe("hinge clear, bus bend R14.2 at 90 (min 12.0), bus 62.5° outside a joint's range at 41.5");
     // straight along the whole motion: no bend, and a cable's drift says nothing
     expect(row({})).toBe("hinge clear");
     expect(row({ limits: [{ ...kink, at: 0 }] })).toBe("hinge clear, bus kink 20° at 0 (max 5°)");

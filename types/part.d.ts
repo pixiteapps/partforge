@@ -706,8 +706,9 @@ export interface ViewExpectations {
   lineBend?: Expectation;
   /**
    * How many limits the declared lines are past, each line judged against its own (a cable's
-   * bend, twist, kink or flip, a rope's `minBendRatio`), at the measured pose and along the
-   * declared sweeps — e.g. `0`. A gate.
+   * bend, twist, kink or flip, a joint past a crossing's `range`, a rope's `minBendRatio`), at
+   * the measured pose and along the declared sweeps — e.g. `0`. A gate, withheld when no line
+   * in the view has a limit.
    */
   lineLimits?: Expectation;
   /**

@@ -797,6 +797,10 @@ for (const s of wired.report().runs.bus.segments) {
   if (s.kind === "throughBore") { const t: number = s.over.twist; void t; }
   if (s.kind === "wrap") { const t: number = s.turns, gap: number | null = s.over.spacing; void t; void gap; }
 }
+// The limit type is reachable from either entry that hands one out.
+const wiredLimit: import("partforge/wiring").LineLimit | undefined = wired.report().runs.bus.limits.find((l) => l.what === "range");
+const lineLimit: import("partforge/lines").LineLimit | undefined = wiredLimit;
+void lineLimit;
 // @ts-expect-error a wrap needs its radii
 wrap({ center: [0, 0, 0], axis: [0, 0, 1], angle: 0, range: [-90, 90] });
 

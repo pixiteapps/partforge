@@ -76,6 +76,41 @@ test("the clip table is what the helper finds", () => {
   }
 });
 
+test("the lean's two vectors give the table's 83 mm, and a dir against the travel is told so", () => {
+  const dirs = /`dir: (\[.+?\])` on `a` and `dir: (\[.+?\])` on `b`/.exec(flat).slice(1).map((v) => JSON.parse(v));
+  const loop = (...[da, db]) => bus(harness({
+    cables: CABLES,
+    clips: { a: { at: [-40, -8, 0], dir: da }, b: { frame: "fore", at: [40, -8, 0], dir: db } },
+    runs: { bus: { cable: "signal", path: ["a", serviceLoop({ center: [0, 0, 0], axis: [0, 0, 1], angle: 0, range: [0, 120], bulge: [0, -1, 0] }), "b"] } },
+  }, { fore: { at: [0, 0, 0], rotate: { axis: "z", deg: 0 } } })).segments[0];
+  expect(loop(...dirs)).toMatchObject({ flipAt: null });
+  expect(loop(...dirs).length.toFixed(0)).toBe("83");
+  expect(loop(...dirs).over.minBend).toBeGreaterThan(CABLES.signal.minBendMoving);
+  // `b` leaned toward bulge as `a` is: no gain at all
+  expect(loop(dirs[0], [0.97, -0.26, 0]).length).toBeGreaterThan(200);
+  // nothing beside these clips says which way the cable goes
+  expect(() => loop([-1, 0, 0], [-1, 0, 0])).toThrow(/point each dir the way the cable travels/);
+});
+
+test("a lid that closes over its base: the lengths the guide gives", () => {
+  expect(flat).toContain("40 mm out from a hinge midway between them and 50 mm apart, the example's cable needs 97 mm to open by 110°, and 194 mm when they are 16 mm apart");
+  for (const [apart, length] of [[50, "97"], [16, "194"]]) for (const q of [-110, -40, 0]) {
+    const lid = bus(harness({
+      cables: CABLES,
+      clips: { base: { at: [-40, -apart / 2, 0], dir: [1, 0, 0] }, lid: { frame: "lid", at: [-40, apart / 2, 0], dir: [-1, 0, 0] } },
+      runs: { bus: { cable: "signal", path: ["base", serviceLoop({ center: [0, 0, 0], axis: [0, 0, 1], angle: q, range: [-110, 0], bulge: [1, 0, 0] }), "lid"] } },
+    }, { lid: { at: [0, 0, 0], rotate: { axis: "z", deg: q } } }));
+    expect(lid.length.toFixed(0)).toBe(length);
+    expect(lid.limits.filter((l) => !l.ok)).toEqual([]);
+  }
+});
+
+test("a length that is given hides a wrong sign, as the guide warns", () => {
+  const spread = (o) => new Set([10, 45, 80].map((q) => bus(hinge(q, o)).length)).size;
+  expect(spread({ sign: -1, length: 90 })).toBe(1);
+  expect(spread({ sign: -1 })).toBe(3);
+});
+
 test("a bend point misses the cable by what the guide says", () => {
   expect(flat).toContain("at `minBend: 5` it misses by 2 mm at 90°, 8 mm at 135° and 52 mm at 170°");
   for (const [turn, miss] of [[90, 2], [135, 8], [170, 52]]) {
@@ -124,10 +159,11 @@ test("the wrap's prose: spacing, turns and which way it winds", () => {
   const most = (inner, outer, half) => Math.max(...quarters.flatMap((t) => [2, 3, 4, 5, 6, 7, 8].map((turns) => {
     try { return over(inner, outer, half, t, { turns }).spacing; } catch { return 0; } // too few turns for the range
   })));
-  expect(flat).toContain("(at most 3.3 mm, whatever the turns) and 20 to 60 leave 9 to 23 mm");
+  expect(flat).toContain("(at most 3.3 mm, whatever the turns) and 20 to 60 leave 9 to 25 mm");
   expect(most(20, 40, 90).toFixed(1)).toBe("3.3");
-  const wide = quarters.map((t) => over(20, 60, 90, t).spacing);
-  expect([Math.min(...wide).toFixed(0), Math.max(...wide).toFixed(0)]).toEqual(["9", "23"]);
+  // the extremes are not at quarter turns
+  const wide = Array.from({ length: 48 }, (_, i) => over(20, 60, 90, i / 48).spacing);
+  expect([Math.min(...wide).toFixed(0), Math.max(...wide).toFixed(0)]).toEqual(["9", "25"]);
   expect(flat).toContain("radii 10 to 20 never leave more than about 0.7 mm");
   expect(most(10, 20, 180).toFixed(1)).toBe("0.7");
 

@@ -446,8 +446,9 @@ guide is `docs/domains/wiring.md`, the reference part `src/parts/cable-arm.js`. 
 3. **A snap-through is real, so it is reported** as the limit `flip`, not hidden.
 4. **A loop's length and a wrap's turns are found when left out**, and cached by layout.
 5. **`bend`, `kink` and `twist` are judged at the pose**, so a sweep finds where they fail; `over` gives a
-   crossing's worst over its range. `flip` belongs to the range and is judged there.
-6. **One gate, `lineLimits: 0`**, for every line's own limits, a rope's `minBendRatio` included.
+   crossing's worst over its range. `flip` belongs to the range and is judged there. A pose outside a
+   crossing's `range` fails a fifth limit, `range`, since no flip was looked for there.
+6. **One gate, `lineLimits: 0`**, for every line's own limits, a rope's `minBendRatio` included. It is withheld when no line in the view has one.
 7. **Connector access is a declared volume**: a hidden straight line `access:<port>`, read by
    `lineContacts`. `connector-no-access` warns when it is not declared or not read.
 8. **Cables are a domain of their own**, over the shared `lines/` core.
@@ -495,12 +496,12 @@ Follow-ups in the API, from writing the cable arm:
 - A wrong `dir` at a wrap's clip reads only as `kink 180`; it could say that the cable winds against the clip.
 - The hub clip's tangent and the point where the cable turns up are worked out by hand (`RISE`, `HUB`). A helper
   would remove the hardest lines of the part.
-- `report()`'s `minBend` is the tightest bend anywhere, often a fixed corner. A `minBendMoving`
+- `report()`'s `minBend` is the bend nearest its own limit, often a fixed corner. A `minBendMoving`
   reading would save a walk through `segments`, in the drag readout too.
-- The verify golden reads the cable arm's line clearances on the real clock, so on a very loaded machine
-  `LINE_CLEARANCE_BUDGET_MS` can run out and withhold `lineContacts`. A stopped clock there would end that.
+- A sweep closes in on the bend nearest its limit, and a rounded corner, always at its limit, can hide a
+  tighter moment of a crossing between two samples (2.3% is the largest miss seen).
 - `domains/wiring/check.js` repeats the input checks of `domains/mechanisms/frame.js`, since a domain
-  may not import another.
+  may not import another. Moving them to core changes mechanisms too, so it is a change of its own.
 
 After the merge, in partforge-cloud: `partforge/wiring` joins `PARTFORGE_SUBPATHS`, with
 `src/sandbox/wiring-module.js`, a loader entry and a smoke test. Its `DOMAINS` test fails until

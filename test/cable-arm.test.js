@@ -79,7 +79,7 @@ describe("cable-arm", () => {
     for (const waist of [-90, 0, 90]) for (const elbow of [0, 55, 110]) for (const roll of [-90, 0, 90]) {
       const { cable } = resolveParams(part, { waist, elbow, roll }).d.wiring.report().runs;
       expect(cable.limits.filter((l) => !l.ok), `${waist} ${elbow} ${roll}`).toEqual([]);
-      expect(cable.limits.map((l) => l.what).sort()).toEqual(["bend", "flip", "kink", "twist"]);
+      expect(cable.limits.map((l) => l.what).sort()).toEqual(["bend", "flip", "kink", "range", "twist"]);
       lengths.push(cable.length);
     }
     expect(Math.max(...lengths) - Math.min(...lengths)).toBeLessThan(0.01);

@@ -11,6 +11,8 @@ const drawn = (points) => points.slice(1).reduce((t, p, i) => t + gap(p, points[
 const line = (h) => h.lineInfo().lines.bus;
 const seg = (h, i = 0) => h.report().runs.bus.segments[i];
 const limitOf = (h, what) => line(h).limits.find((l) => l.what === what);
+/** The limit every crossing adds, at a pose inside its range. */
+const IN_RANGE = { what: "range", value: 0, limit: 0, unit: "°", ok: true };
 
 function thrown(fn) {
   try { fn(); } catch (e) { expect(e.code, e.message).toBe("SPEC"); return e; }
@@ -36,9 +38,9 @@ test("a bore's twist is the joint's angle over its length, per metre", () => {
 });
 
 test("the twist limit is there only for a cable that declares maxTwist, and is unsigned", () => {
-  expect(line(bore(90)).limits).toEqual([]);
+  expect(line(bore(90)).limits).toEqual([IN_RANGE]);
   const cable = { maxTwist: 2000 };
-  expect(line(bore(90, { cable })).limits).toEqual([{ what: "twist", value: 1800, limit: 2000, unit: "°/m", ok: true }]);
+  expect(line(bore(90, { cable })).limits).toEqual([{ what: "twist", value: 1800, limit: 2000, unit: "°/m", ok: true }, IN_RANGE]);
   expect(limitOf(bore(-90, { cable }), "twist")).toMatchObject({ value: 1800, ok: true });
   expect(limitOf(bore(180, { cable }), "twist")).toMatchObject({ value: 3600, ok: false });
   expect(limitOf(bore(100, { cable }), "twist")).toMatchObject({ value: 2000, ok: true }); // exactly at it
@@ -49,8 +51,16 @@ test("a run with several bores keeps one twist limit, the worst", () => {
     const d = boreDef(a, { cable: { maxTwist: 1000 } });
     d.clips.c3 = { at: [0, 0, 100], dir: [0, 0, 1] };
     d.runs.bus.path.push(throughBore({ angle: b, range: [0, 90] }), "c3");
-    expect(line(harness(d, roll(a))).limits).toEqual([{ what: "twist", value: 1600, limit: 1000, unit: "°/m", ok: false }]);
+    expect(line(harness(d, roll(a))).limits).toEqual([{ what: "twist", value: 1600, limit: 1000, unit: "°/m", ok: false }, IN_RANGE]);
   }
+});
+
+test("a bore turned past its range fails by the degrees it is outside", () => {
+  const at = (q) => bore(q, { bore: { range: [30, 60] } });
+  for (const q of [30, 45, 60, 60 + 1e-9]) expect([limitOf(at(q), "range"), seg(at(q)).inside], `${q}°`).toEqual([IN_RANGE, true]);
+  expect(limitOf(at(0), "range")).toEqual({ what: "range", value: 30, limit: 0, unit: "°", ok: false });
+  expect(limitOf(at(72.5), "range")).toMatchObject({ value: 12.5, ok: false });
+  expect(line(at(0)).points).toHaveLength(2); // still drawn
 });
 
 test("a bore's clips must be in line with it, within 1°", () => {
@@ -208,7 +218,7 @@ test("automatic turns keep the cable off itself where any number does, and are t
   // turns that were asked for are used as they are, and a wrap that touches itself is no limit
   const h = wound(0, { cable: { d: 0.5 }, wrap: { turns: 3 } });
   expect(seg(h)).toMatchObject({ turns: 3, over: { spacing: 0.033 } });
-  expect(line(h).limits.map((l) => l.what)).toEqual(["bend"]);
+  expect(line(h).limits.map((l) => l.what)).toEqual(["bend", "range"]);
 });
 
 test("the hub's clip is the one nearer inner, however close the radii", () => {
@@ -263,7 +273,7 @@ test("a wrap's bend is held to minBendMoving, and read over the range", () => {
   expect(limitOf(wound(-180, { cable }), "bend")).toMatchObject({ limit: 10.2, ok: false });
   expect(s.over.minBend).toBeCloseTo(10, 2);
   expect(limitOf(wound(180, { cable }), "bend")).toMatchObject({ limit: 10.2, ok: true });
-  expect(line(wound(0, { cable })).limits.map((l) => l.what)).toEqual(["bend"]);
+  expect(line(wound(0, { cable })).limits.map((l) => l.what)).toEqual(["bend", "range"]);
 });
 
 test("the bend reported is that of the curve drawn", () => {
@@ -312,6 +322,8 @@ test("a clip off its radius or off the hub's plane is refused by name", () => {
 test("outside its range a wrap is solved while its length serves, then refused by angle", () => {
   const o = { wrap: { turns: 6 } }; // room to spare
   expect(seg(wound(200, o)).inside).toBe(false);
+  expect(limitOf(wound(200, o), "range")).toEqual({ what: "range", value: 20, limit: 0, unit: "°", ok: false });
+  expect(limitOf(wound(180, o), "range")).toEqual(IN_RANGE);
   expect(line(wound(200, o)).length).toBe(line(wound(0, o)).length);
   expect(thrown(() => wound(200)).message).toMatch(/^harness: runs\.bus\.path\[1\]: the 275\.\d+ mm wrap from "hub" to "box" cannot take up -200° — it is as long as its range \(±180°\) needs$/);
   expect(() => wound(-2000)).toThrow(/cannot take up 2000°/);
@@ -364,7 +376,7 @@ test("a wrap, a loop and a bore in one run each give their own limit", () => {
   const d = boreDef(90, { cable: { maxTwist: 2000 } });
   Object.assign(d.clips, { c3: { frame: "roll", at: [0, 0, 60], dir: [0, 0, 1] }, c4: { frame: "roll", at: [30, 0, 60], dir: [0, 0, -1] } });
   d.runs.bus.path.push("c3", serviceLoop({ frame: "roll", center: [15, 0, 50], axis: [0, 1, 0], angle: 0, range: [-20, 20], bulge: [0, 0, 1] }), "c4");
-  expect(line(harness(d, roll(90))).limits.map((l) => l.what).toSorted()).toEqual(["bend", "flip", "kink", "twist"]);
+  expect(line(harness(d, roll(90))).limits.map((l) => l.what).toSorted()).toEqual(["bend", "flip", "kink", "range", "twist"]);
 });
 
 test("500 poses of one wrap run in under a second", () => {

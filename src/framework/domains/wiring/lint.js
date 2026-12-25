@@ -1,7 +1,7 @@
 // The wiring domain's lint rules. They read a harness as declared (`harnessInfo()`), found by
 // its plain-data `kind` in derive's output, so nothing here solves a cable or builds geometry.
-// Both are warnings: a cable that flexes its connector, or a plug with no room, is a part that
-// will be hard to live with, not one that is broken.
+// All are warnings: a cable that flexes its connector, a plug with no room or a cable nobody
+// checks is a part that may be hard to live with, not one that is broken.
 //
 // Imports: lint/finding.js and nothing else from lint (the registry rule). lines/read.js says
 // which line a `lines` entry reads, so this and the oracle cannot disagree about it.
@@ -73,7 +73,24 @@ function connectorNoAccess({ part, d }) {
   return out;
 }
 
+function cableUnread({ part, d }) {
+  const out = [];
+  const entries = normalizeLines(part), all = harnessesIn(d);
+  for (const { keys, runs } of all) {
+    for (const name of Object.keys(runs)) {
+      if (entries.some((e) => keys.includes(e.on) && e.line === name)) continue;
+      const key = all.length > 1 ? `${keys[0]}${name[0].toUpperCase()}${name.slice(1)}` : name;
+      out.push(warn("cable-unread",
+        `run "${name}" is read by no lines entry, so its cable is not drawn and nothing checks its bend, its twist or what it touches`,
+        `Add \`lines: { ${keyText(key)}: { on: ${quote(keys[0])}${key === name ? "" : `, line: ${quote(name)}`} } }\` with \`verify.expect._view: { lineLimits: 0, lineContacts: 0 }\`, and a sweep of each joint the cable crosses.`,
+        "lines", "cable-unread"));
+    }
+  }
+  return out;
+}
+
 export const WIRING_LINT_RULES = [
   { id: "flex-unanchored", run: flexUnanchored },
   { id: "connector-no-access", run: connectorNoAccess },
+  { id: "cable-unread", run: cableUnread },
 ];

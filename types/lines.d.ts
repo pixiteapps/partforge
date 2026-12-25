@@ -4,6 +4,8 @@
 import type { Point3 } from "./geometry.js";
 import type { MechanismLines, MechanismPoints } from "./mechanisms.js";
 
+export type { LineLimit } from "./mechanisms.js";
+
 /** The rope's numbers; explicit `mu`, `EA` and `minBendRatio` win over the preset's. */
 export interface LineRope {
   /** The rope's diameter, mm. */

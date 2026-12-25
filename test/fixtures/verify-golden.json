@@ -580,6 +580,14 @@
                 "at": -90
               },
               {
+                "what": "range",
+                "value": 0,
+                "limit": 0,
+                "unit": "°",
+                "ok": true,
+                "at": -90
+              },
+              {
                 "what": "flip",
                 "value": 0,
                 "limit": 0,
@@ -713,6 +721,14 @@
                 "at": 0
               },
               {
+                "what": "range",
+                "value": 0,
+                "limit": 0,
+                "unit": "°",
+                "ok": true,
+                "at": 0
+              },
+              {
                 "what": "flip",
                 "value": 0,
                 "limit": 0,
@@ -841,6 +857,14 @@
                 "what": "kink",
                 "value": 0,
                 "limit": 5,
+                "unit": "°",
+                "ok": true,
+                "at": -90
+              },
+              {
+                "what": "range",
+                "value": 0,
+                "limit": 0,
                 "unit": "°",
                 "ok": true,
                 "at": -90

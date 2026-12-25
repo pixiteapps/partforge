@@ -19,7 +19,7 @@
 import { PROCESSES } from "./process/registry.js";
 import { DOMAINS } from "./domains/registry.js";
 import { sweepContactBlocks } from "./collide/pairs.js";
-import { lineErrorWhy, limitNumbers, worseLimit } from "./lines/read.js";
+import { lineErrorWhy, limitNumbers, worseLimit, hasLimit, rangeText } from "./lines/read.js";
 
 // `bounds` is written the way measure() reports it — `bounds: { min: [x,y,z], max:
 // [x,y,z] }` — so a reader who copies the shape of a measurement gets a legal
@@ -370,11 +370,17 @@ function lineLimits(r) {
   if (!r.lines && !lineReadings(r).length) return null;
   const n = limitsPast(r).length;
   if (n) return n;
-  return poseLineUnread(r) || sweepLineUnread(r) ? null : 0;
+  if (poseLineUnread(r) || sweepLineUnread(r)) return null;
+  return limitDeclared(r) ? 0 : null;
 }
-// "bend 9.8 mm, limit 12 mm (at 90)", "kink 20°, limit 5°", "bend ratio 15, limit 18".
+// Whether any line has something to be judged on. With none, 0 would say that a rope nobody
+// gave a limit, or the clear way in front of a connector, had met its limits.
+const limitDeclared = (r) => [...(r.lines ?? []), ...lineReadings(r).map(({ reading }) => reading)].some(hasLimit);
+// "bend 9.8 mm, limit 12 mm (at 90)", "kink 20°, limit 5°", "bend ratio 15, limit 18",
+// "12.5° outside a joint's range (at 0)".
 function limitText({ what, value, limit, unit, at }) {
   const where = at != null ? ` (at ${+at.toFixed(2)})` : "";
+  if (what === "range") return rangeText({ value, limit, unit }) + where;
   const ratio = unit === "ratio";
   const [v, max] = limitNumbers({ value, limit, unit: ratio ? "" : unit });
   return `${what}${ratio ? " ratio" : ""} ${v}, limit ${max}${where}`;
@@ -475,20 +481,21 @@ export const VIEW_METRICS = {
   // cables can share a view, which one `lineBend` number cannot serve. Read at the measured
   // pose and along the declared sweeps; from the pose alone without sweeps, a quick lap
   // included. Withheld when a line could not be read, as lineBend is, unless a limit is
-  // already known to be past, which fails it. A line with no limit to judge (a straight
-  // cable) counts nothing. The note words the first pair's worst reading.
+  // already known to be past, which fails it, and when no line in the view has a limit
+  // (hasLimit). Beside one that has, a line without counts nothing. The note words the first pair's worst reading.
   lineLimits: { kind: "gate", extract: lineLimits,
     withheld: (r) => {
       if (lineLimits(r) !== null) return null;
       const bad = unreadText(r, { pose: true });
-      return bad ? `not evaluated — ${bad}` : null;
+      if (bad) return `not evaluated — ${bad}`;
+      return r.lines || lineReadings(r).length ? "not evaluated — no line in this view has a limit to be held to" : null;
     },
-    withheldHint: LINE_UNREAD_HINT,
+    withheldHint: (r) => (unreadText(r, { pose: true }) ? LINE_UNREAD_HINT : "give the line a limit (a rope's `minBendRatio`; a `harness` cable always has its `minBend`), or leave lineLimits out of this part"),
     note: (r) => {
       const p = limitsPast(r)[0];
       return p ? `line "${p.line}": ${limitText(p.limit)}` : null;
     },
-    hint: "a line is past a limit it declares — bend: lengthen the loop or move its clips apart; twist: lengthen the run along the axis; kink: turn the clip's dir along the cable; flip: lean both clips toward the loop's bulge",
+    hint: "a line is past a limit it declares — bend: lengthen the loop or move its clips apart; twist: lengthen the run along the axis; kink: turn the clip's dir along the cable; flip: head the cable toward the loop's bulge as it leaves the first clip, and back from the bulge side as it arrives at the second; range: the joint turns further than the crossing's `range`, where nothing was sized or looked for — make `range` the joint's whole travel",
     skipMessage: "not measured — no declared line in this view",
     pattern: "line-limits" },
   // The number of distinct (line, piece) pairs where a declared line comes within its

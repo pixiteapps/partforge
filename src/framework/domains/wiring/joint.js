@@ -11,6 +11,18 @@ export function travel(fail, { angle, range }) {
   return { angle: now, range: [range[0] + 0, range[1] + 0] };
 }
 
+const OUTSIDE = 1e-6; // degrees: past an end of the range by this is rounding
+
+/**
+ * The limit every crossing adds: how far past its `range` the joint stands, degrees, against
+ * none at all. A crossing is sized, and a loop's flip looked for, over the range alone. Past it
+ * the cable may be drawn well enough and still do what nobody looked for, so the pose fails.
+ */
+export function rangeLimit({ angle, range: [lo, hi] }) {
+  const past = Math.max(lo - angle, angle - hi), ok = !(past > OUTSIDE);
+  return { what: "range", value: ok ? 0 : Math.round(past * 1e6) / 1e6, limit: 0, unit: "°", ok };
+}
+
 /** `{ frame }` when the joint is given in a frame of its own, `{}` when in part coordinates. */
 export function jointFrame(fail, { frame }) {
   if (frame == null) return {};

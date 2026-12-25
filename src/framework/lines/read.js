@@ -36,7 +36,8 @@ export function lineErrorWhy(reading) {
 
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
-const LIMIT_KINDS = ["bend", "twist", "kink", "flip"];
+const LIMIT_KINDS = ["bend", "twist", "kink", "flip", "range"];
+const REL_TOL = 1e-9; // a bend made at exactly its limit meets it
 const show = (v) => (typeof v === "string" ? JSON.stringify(v) : String(v));
 
 // A line's own limits, `[{ what, value, limit, unit, ok }]`, copied field by field (none
@@ -59,6 +60,24 @@ function readLimits(list, bad) {
   });
 }
 
+// A slack line's limits, with its bend's worked out when the source gives the bend and the
+// least its cable allows but does not judge the one against the other.
+function withBend(limits, { mode, minBend, minBendLimit }) {
+  const value = num(minBend), limit = num(minBendLimit);
+  if (mode !== "slack" || value == null || limit == null || limits.some((l) => l.what === "bend")) return limits;
+  return [...limits, { what: "bend", value, limit, unit: "mm", ok: value >= limit * (1 - REL_TOL) }];
+}
+
+/**
+ * Whether a line's reading (readLine's, measure's or a sweep's) has anything to be judged on:
+ * limits of its own, the least bend its cable allows though it may run straight just now, or
+ * a rope's least bend ratio. The line in front of a connector (`access:<port>`) has none.
+ */
+export const hasLimit = (r) => !!r.limits?.length || r.minBendLimit != null || r.minBendRatio != null;
+
+/** How a `range` limit past its end reads: "12.5° outside a joint's range". Its limit of 0° says nothing. */
+export const rangeText = (l) => `${limitNumbers(l)[0]} outside a joint's range`;
+
 /**
  * A limit's `value` and `limit` as text with their unit, `["9.8 mm", "12 mm"]`: 2 decimals at
  * most, or as many as it takes for two different numbers to print differently, so a near miss
@@ -73,7 +92,7 @@ export function limitNumbers({ value, limit, unit }) {
 }
 
 // How far a reading is past its limit (negative while inside it). A bend radius is worse
-// when smaller; a twist, a kink and a flip are worse when larger.
+// when smaller; the others are worse when larger.
 const pastLimit = (l) => (l.what === "bend" ? l.limit - l.value : l.value - l.limit);
 
 /** Whether `a` is a worse reading of one limit than `b`: failing beats passing, then the one further past its limit. */
@@ -105,6 +124,6 @@ export function readLine(d, decl) {
     bendRatio: num(l.bendRatio), minBendRatio: num(l.minBendRatio),
     // a slack line's own: the smallest bend radius along it (null when it is straight), and
     // the smallest its cable allows, mm
-    limits: readLimits(l.limits, (why) => fail(`derive().${decl.on} line "${decl.line}": ${why}`)), minBend: num(l.minBend), minBendLimit: num(l.minBendLimit), points: l.points ?? [],
+    limits: withBend(readLimits(l.limits, (why) => fail(`derive().${decl.on} line "${decl.line}": ${why}`)), l), minBend: num(l.minBend), minBendLimit: num(l.minBendLimit), points: l.points ?? [],
   };
 }

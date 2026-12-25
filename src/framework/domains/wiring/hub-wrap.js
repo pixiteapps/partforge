@@ -26,7 +26,7 @@
 // turn as the joint does. A clip whose dir is not the tangent is reported as a kink.
 import { xformPoint, xformDir } from "../../geometry/xform.js";
 import { vec3, unit, num, show } from "./check.js";
-import { travel, jointFrame, placer, remembered } from "./joint.js";
+import { travel, jointFrame, placer, remembered, rangeLimit } from "./joint.js";
 import { angleBetween } from "./fixed.js";
 
 const RAD = Math.PI / 180, TAU = 2 * Math.PI;
@@ -105,7 +105,7 @@ export function solveWrap(def, { from, to, cable, resolve, fail }) {
     fail("", `${r3(def.turns)} turn${Math.abs(def.turns) === 1 ? "" : "s"} ${between} cannot take up ${over} — use at least ${least}${way < 0 ? `, wound the same way (-${least})` : ""}`);
   }
 
-  const { length } = fit, turns = fit.turns + perDeg * angle;
+  const { length } = fit, turns = fit.turns + perDeg * angle, within = rangeLimit(def);
   const s = spiral(inner, outer, turns, length);
   if (!s) fail("", `the ${r3(length)} mm wrap from ${show(from.name)} to ${show(to.name)} cannot take up ${r1(angle)}° — it is as long as its range (${over}) needs`);
 
@@ -124,11 +124,11 @@ export function solveWrap(def, { from, to, cable, resolve, fail }) {
   }
 
   return {
-    points, length, minBend: s.minBend, minBendAt: hubFirst ? s.at : length - s.at, twist: null, kink, limits: [],
+    points, length, minBend: s.minBend, minBendAt: hubFirst ? s.at : length - s.at, twist: null, kink, limits: [within],
     report: {
       kind: "wrap", length: r3(length), turns: r3(way * turns), auto: def.turns == null,
       minBend: r3(s.minBend), spacing: s.spacing && r3(s.spacing), over: { minBend: r3(fit.minBend), spacing: fit.spacing && r3(fit.spacing) },
-      inside: angle >= lo && angle <= hi,
+      inside: within.ok,
     },
   };
 }

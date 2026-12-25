@@ -3,7 +3,7 @@
 // nothing here reaches the kernel, the BVH or an oracle module. Never throws on a malformed
 // block: what cannot be read is reported, or skipped.
 import { err, warn } from "./finding.js";
-import { normalizeLines, readLine } from "../lines/read.js";
+import { normalizeLines, readLine, hasLimit } from "../lines/read.js";
 import { viewSubParts, resolveParams } from "../part-model.js";
 import { rangesOf } from "../pose/param-solve.js";
 import { continuousKeys, coveredParams, readSweeps } from "../collide/motion-coverage.js";
@@ -13,6 +13,8 @@ const isNum = (v) => typeof v === "number" && Number.isFinite(v);
 
 // How far a line's points must move for the line to count as moving with a param (mm).
 const POINT_EPS = 1e-6;
+// How far one of its limits must change, in the limit's own unit: a kink is given to 0.001°.
+const LIMIT_EPS = 2e-3;
 // Where along each continuous control's range a param is sampled (fractions of the range).
 const SAMPLES = [0, 0.5, 1];
 
@@ -29,6 +31,11 @@ function pointsDiffer(a, b) {
     for (let j = 0; j < p.length; j++) if (!(Math.abs(p[j] - q[j]) <= POINT_EPS)) return true;
   }
   return false;
+}
+
+/** Whether two readings of one line are held to limits that differ: another set of them, or another value. */
+function limitsDiffer(a, b) {
+  return a.length !== b.length || a.some((l) => { const m = b.find((x) => x.what === l.what); return !m || Math.abs(l.value - m.value) > LIMIT_EPS; });
 }
 
 function badSource({ part, d, deriveError }) {
@@ -108,14 +115,16 @@ function badSource({ part, d, deriveError }) {
 }
 
 /**
- * The continuous params each readable line moves with: name → [param], each param's line
- * sampled at SAMPLES of its range with the others at `p`, against its points at `p`.
+ * The continuous params each readable line changes with: name → [{ param, moves }], each param's
+ * line sampled at SAMPLES of its range with the others at `p`, against its reading at `p`. It
+ * `moves` when its points do; else only a limit's value changes, as the twist of a cable does
+ * that lies on its joint's axis.
  * A sample whose derive or line read throws is skipped (verify reports it along a sweep).
  */
 function movingParams(part, p, d, lines) {
   const base = new Map();
   for (const decl of lines) {
-    try { base.set(decl.name, readLine(d, decl).points); } catch { /* line-bad-source */ }
+    try { base.set(decl.name, readLine(d, decl)); } catch { /* line-bad-source */ }
   }
   const out = new Map([...base.keys()].map((n) => [n, []]));
   if (!base.size) return out;
@@ -129,10 +138,9 @@ function movingParams(part, p, d, lines) {
     }
     for (const decl of lines) {
       if (!base.has(decl.name)) continue;
-      const moves = ds.some((ds1) => {
-        try { return pointsDiffer(readLine(ds1, decl).points, base.get(decl.name)); } catch { return false; }
-      });
-      if (moves) out.get(decl.name).push(param);
+      const at = base.get(decl.name), reads = ds.flatMap((d1) => { try { return [readLine(d1, decl)]; } catch { return []; } });
+      const moves = reads.some((r) => pointsDiffer(r.points, at.points));
+      if (moves || reads.some((r) => limitsDiffer(r.limits, at.limits))) out.get(decl.name).push({ param, moves });
     }
   }
   return out;
@@ -164,12 +172,12 @@ function unswept({ part, p, d, deriveError }) {
       : slack
       ? "verify.expect._view: { lineDrift: \"<=0.2\", lineLimits: 0 }, so the cable is read along the motion and one that bends or twists past its limits fails."
       : "verify.expect._view: { lineDrift: \"<=0.2\" }, so the line's length is read along the motion and a rope that goes slack fails.";
-    for (const param of params) {
+    for (const { param, moves } of params) {
       const view = shown.find((v) => !coveredIn(v).has(param));
       if (view === undefined) continue;
       const key = /^[A-Za-z_$][\w$]*$/.test(param) ? param : JSON.stringify(param);
       out.push(warn("line-unswept",
-        `line "${decl.name}" moves with "${param}" in view "${view}" and no sweep reads it along that motion`,
+        `line "${decl.name}" ${moves ? "moves" : "is held to a limit that changes"} with "${param}" in view "${view}" and no sweep reads it along that motion`,
         `Add verify.sweeps: { ${key}: { param: ${JSON.stringify(param)} } } and ${gate}`,
         "verify.sweeps"));
     }
@@ -206,10 +214,35 @@ function unchecked({ part, p, resolveExpectOnce }) {
   return out;
 }
 
+function uncheckedLimits({ part, d, deriveError, resolveExpectOnce }) {
+  if (deriveError || !isPlainObject(part?.views)) return [];
+  const lines = normalizeLines(part);
+  if (!lines.length) return [];
+  const { expect } = resolveExpectOnce?.() ?? { expect: part.verify?.expect };
+  const gates = isPlainObject(expect) && isPlainObject(expect._view) ? expect._view : {};
+  if (gates.lineLimits != null) return [];
+  const out = [];
+  for (const decl of lines) {
+    let r;
+    try { r = readLine(d, decl); } catch { continue; } // line-bad-source
+    if (!hasLimit(r)) continue;
+    // a rope's one limit is the ratio that lineBend reads
+    if (gates.lineBend != null && !r.limits.length && r.minBendLimit == null) continue;
+    out.push(warn("line-unchecked-limits",
+      `line "${decl.name}" has limits and no \`lineLimits\` expectation holds it to them`,
+      "Add verify.expect._view: { lineLimits: 0 } so a cable that bends or twists too far, or a rope round too small a drum, fails verify. Without it the reading is only reported.",
+      "verify.expect._view", "line-unchecked-limits"));
+  }
+  return out;
+}
+
 export const LINE_RULES = [
   { id: "line-bad-source", run: badSource },
   // A warning, never an error: a moving line with no sweep is unchecked, not broken.
   { id: "line-unswept", run: unswept },
   // Also a warning: a line among other pieces with sweeps declared, but nothing gating its contacts.
   { id: "line-unchecked-contacts", run: unchecked },
+  // And its twin: a line that says what it is held to, and nothing that holds it. No sweep is
+  // asked for, since the limits are read at the measured pose too.
+  { id: "line-unchecked-limits", run: uncheckedLimits },
 ];

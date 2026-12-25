@@ -5,6 +5,8 @@
 import type { Point3, RotateStep } from "./geometry.js";
 import type { LineLimit, MechanismLines, MechanismPoints } from "./mechanisms.js";
 
+export type { LineLimit } from "./mechanisms.js";
+
 /** One frame: where it sits in its parent (the part, when absent), and how it is turned. */
 export interface HarnessFrame {
   parent?: string;
@@ -57,8 +59,11 @@ export interface HarnessClip {
   frame?: string;
   at: Point3;
   /**
-   * The way the cable goes through, either way round. The clip's kink is the worse of its
-   * angles to the cable on both sides, so a clip with a `dir` at a corner fails "kink".
+   * The way the cable goes through. Either way round while another point on the clip's own piece
+   * is beside it in the path: that leg says which. With only a crossing beside it (or the path's
+   * end) nothing does, and `dir` must point along the cable's travel, in the order of the path.
+   * The clip's kink is the worse of its angles to the cable on both sides, so a clip with a
+   * `dir` at a corner fails "kink".
    */
   dir?: Point3;
 }
@@ -81,11 +86,17 @@ export interface ServiceLoopOptions {
    * fixed one, negate the angle and the range, or point `axis` the other way.
    */
   angle: number;
-  /** The joint's whole travel, degrees, least first, at most 720° wide. The loop is sized over it. */
+  /** The joint's whole travel, degrees, least first, at most 720° wide. The loop is sized, and its flips looked for, over it alone; a pose outside fails the "range" limit. */
   range: [number, number];
   /** The side the loop hangs out to, judged at the middle of `range`. */
   bulge: Point3;
-  /** mm. Absent: the shortest it finds that keeps the cable's `minBendMoving` over the whole range without hanging on the wrong side throughout, at most 3 times the farthest the clips get apart. */
+  /**
+   * mm. Absent: the shortest it finds that keeps the cable's `minBendMoving` over the whole range
+   * without hanging on the wrong side throughout, at most 3 times the farthest the clips get
+   * apart; when it finds none, a long one whose "bend" limit fails. Leave it out while wiring
+   * the joint up: a length given is the same at every angle, so `lineDrift` cannot catch a wrong
+   * sign of `angle` or a `center` off the axis.
+   */
   length?: number;
 }
 
@@ -185,7 +196,7 @@ export interface ServiceLoopSegment {
   over: { minBend: number | null; at: number };
   /** The joint angle where the loop snaps through to another shape (the largest such change); null when it never does. */
   flipAt: number | null;
-  /** Whether `angle` lies in `range`. */
+  /** Whether `angle` lies in `range`; the "range" limit fails when it does not. */
   inside: boolean;
 }
 
@@ -202,7 +213,7 @@ export interface ThroughBoreSegment {
   twist: number;
   /** The largest twist over the range, unsigned. */
   over: { twist: number };
-  /** Whether `angle` lies in `range`. */
+  /** Whether `angle` lies in `range`; the "range" limit fails when it does not. */
   inside: boolean;
 }
 
@@ -227,7 +238,7 @@ export interface WrapSegment {
   spacing: number | null;
   /** The smallest bend radius and the smallest `spacing` found over the range. */
   over: { minBend: number; spacing: number | null };
-  /** Whether `angle` lies in `range`. */
+  /** Whether `angle` lies in `range`; the "range" limit fails when it does not. */
   inside: boolean;
 }
 
@@ -238,7 +249,7 @@ export interface HarnessRunReport {
   /** mm. */
   length: number;
   segments: HarnessSegment[];
-  /** The run's smallest bend radius, mm; null when it is straight. */
+  /** The bend radius nearest its own limit, mm: often a rounded corner, which is always at its limit. Not always the run's smallest; `segments` has each. Null when it is straight. */
   minBend: number | null;
   /** The point whose `dir` the cable meets worst, and by how many degrees; null when no point has a `dir`. */
   kink: { at: string; angle: number } | null;
@@ -247,6 +258,7 @@ export interface HarnessRunReport {
    * the run is fixed, `minBendMoving` in a crossing; a straight run has none. "flip" is there
    * when the run has a service loop: how far the cable's direction jumps, degrees, limit 0.
    * "twist" is there when the run has a bore and its cable a `maxTwist`: degrees per metre, unsigned.
+   * "range" is there when the run has a crossing: how far `angle` is outside its `range`, degrees, limit 0.
    */
   limits: LineLimit[];
 }
@@ -288,8 +300,11 @@ export function harness(def: {
 
 /**
  * A flat loop of cable beside a hinge, for a run's `path`. Both ends need a `dir`, square to
- * the axis; lean them toward `bulge`, or the loop may flip. One that would hang on the other
- * side at every angle is refused. Throws a SpecError starting `serviceLoop:` for a bad field.
+ * the axis. The cable should leave the first heading along its arm or a little toward `bulge`,
+ * and arrive at the second coming back from the `bulge` side: with `bulge` -Y and a path along
+ * +X, `[0.97, -0.26, 0]` and `[0.97, 0.26, 0]`. The other way the loop may flip, and one that would
+ * hang on the other side at every angle is refused. Throws a SpecError starting `serviceLoop:`
+ * for a bad field.
  */
 export function serviceLoop(opts: ServiceLoopOptions): ServiceLoop;
 

@@ -16,7 +16,7 @@
 import { xformPoint, xformDir } from "../../geometry/xform.js";
 import { solveSlack, slackDistance } from "../../lines/slack.js";
 import { vec3, unit, num, show } from "./check.js";
-import { travel, jointFrame, placer, remembered } from "./joint.js";
+import { travel, rangeLimit, jointFrame, placer, remembered } from "./joint.js";
 
 const RAD = Math.PI / 180, TAU = 2 * Math.PI;
 const SCAN = 64; // steps over the range, or more to keep each at most
@@ -109,7 +109,7 @@ export function solveServiceLoop(def, { from, to, cable, resolve, fail }) {
     fail("", `a ${r3(length)} mm loop does not reach from ${pair} at ${r1(q)}° (it needs at least ${Math.floor(d * 10 + 1) / 10} mm)`);
   if (scan.meet != null) fail("", `the clips ${show(from.name)} and ${show(to.name)} meet at ${r1(scan.meet)}° — a loop needs room between its ends; move one of them`);
   if (scan.short) tooShort(def.length, scan.short.q, scan.short.chord);
-  if (scan.away) fail("bulge", `${show(from.name)} and ${show(to.name)} lean the loop to the side away from bulge at every angle of its range — lean their dirs toward bulge, or point bulge the other way`);
+  if (scan.away) fail("bulge", `${show(from.name)} and ${show(to.name)} send the loop to the side away from bulge at every angle of its range — point each dir the way the cable travels, heading toward bulge at ${show(from.name)} and coming back from it at ${show(to.name)}, or point bulge the other way`);
   if (!scan.over) fail("", `the loop from ${pair} could not be calculated at any angle of its range; check its numbers`);
 
   // This pose, from where the clips really are and not from the rounded layout.
@@ -127,17 +127,17 @@ export function solveServiceLoop(def, { from, to, cable, resolve, fail }) {
   const points = r.points.map(([x, y]) => from.at.map((c, i) => c + x * X[i] + y * Y[i]));
   points[0] = from.at.slice();
   points[points.length - 1] = to.at.slice();
-  const minBend = finite(r.minRadius);
+  const minBend = finite(r.minRadius), within = rangeLimit(def);
   return {
     points, length, minBend, minBendAt: minBend == null ? null : r.minAt, twist: null,
     // How far the cable's direction jumps, against none at all: "flip 96°, limit 0°".
-    limits: [{ what: "flip", value: scan.flip ? r1(scan.flip.jump / RAD) : 0, limit: 0, unit: "°", ok: !scan.flip }],
+    limits: [{ what: "flip", value: scan.flip ? r1(scan.flip.jump / RAD) : 0, limit: 0, unit: "°", ok: !scan.flip }, within],
     report: {
       kind: "serviceLoop", length: r3(length), auto: def.length == null, spare: r3(length - reach),
       minBend: minBend == null ? null : r3(minBend),
       over: { minBend: finite(r3(scan.over.minBend)), at: r3(scan.over.at) },
       flipAt: scan.flip ? r3(scan.flip.at) : null,
-      inside: def.angle >= lo && def.angle <= hi,
+      inside: within.ok,
     },
   };
 }

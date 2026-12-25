@@ -1,6 +1,6 @@
 // lines/read.js: the `lines` block and one declared line read out of derive's output.
 import { describe, it, expect } from "vitest";
-import { normalizeLines, linesInView, readLine, worseLimit, limitNumbers } from "../src/framework/lines/read.js";
+import { normalizeLines, linesInView, readLine, worseLimit, limitNumbers, hasLimit } from "../src/framework/lines/read.js";
 import { lineMeshes, lineReadings } from "../src/framework/lines/meshes.js";
 import { cable, cablePart, twist } from "./fixtures/cable-lines-fixture.js";
 
@@ -83,7 +83,7 @@ describe("limits", () => {
       [{ ...good, value: NaN }, "limits[1].value is NaN, not a finite number"],
       [{ ...good, limit: "360" }, 'limits[1].limit is "360", not a finite number'],
       [{ what: "bend", unit: "mm", ok: true }, "limits[1].value is undefined, not a finite number"],
-      [{ ...good, what: "sag" }, 'limits[1].what is "sag", not one of "bend", "twist", "kink", "flip"'],
+      [{ ...good, what: "sag" }, 'limits[1].what is "sag", not one of "bend", "twist", "kink", "flip", "range"'],
       [{ ...good, ok: "yes" }, 'limits[1].ok is "yes", not true or false'],
       [{ ...good, unit: undefined }, "limits[1].unit is undefined, not a unit's name"],
       [null, "limits[1] is null, not an object"],
@@ -96,7 +96,25 @@ describe("limits", () => {
       expect(e.message).toBe(`line "bus": derive().wiring line "bus": ${why}`);
     }
     expect(() => read({ ...cable(), limits: "bend" })).toThrow('limits is "bend", not an array');
-    expect(read({ ...cable(), limits: undefined }).limits).toEqual([]);
+    expect(read({ ...cable({ minBend: null }), limits: undefined }).limits).toEqual([]);
+  });
+  it("a slack line that gives its bend and the least allowed, but no bend limit, is judged on the two", () => {
+    const bare = (o) => read({ ...cable(o), limits: [twist(10)] }).limits;
+    expect(bare({ minBend: 9.8 })).toEqual([twist(10), { what: "bend", value: 9.8, limit: 12, unit: "mm", ok: false }]);
+    expect(bare({ minBend: 12 })[1].ok).toBe(true);
+    expect(bare({ minBendLimit: null })).toEqual([twist(10)]);
+    // its own bend limit is the one that counts, and a rope is left as it was
+    const own = { what: "bend", value: 9.8, limit: 8, unit: "mm", ok: true };
+    expect(read({ ...cable({ minBend: 9.8 }), limits: [own] }).limits).toEqual([own]);
+    expect(read({ ...cable({ minBend: 9.8 }), mode: "taut", limits: undefined }).limits).toEqual([]);
+  });
+  it("hasLimit: a line has something to be judged on, though it may be straight just now", () => {
+    expect(hasLimit(read(cable()))).toBe(true);
+    expect(hasLimit(read(cable({ minBend: null })))).toBe(true);
+    expect(hasLimit(read(cable({ minBend: null, minBendLimit: null })))).toBe(false); // an access line
+    const rope = (o) => read({ mode: "taut", d: 1, length: 10, bendRatio: 10, ...o });
+    expect(hasLimit(rope())).toBe(false);
+    expect(hasLimit(rope({ minBendRatio: 18 }))).toBe(true);
   });
   it("reads a straight slack line: no bend, no bend limit", () => {
     expect(read(cable({ minBend: null }))).toMatchObject({ minBend: null, minBendLimit: 12, limits: [], bendRatio: null });

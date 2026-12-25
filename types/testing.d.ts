@@ -725,6 +725,8 @@ export type SweepLineReading =
       bendMinAt: number | null;
       /** The least bend ratio the line allows, present only when it declares one. */
       minBendRatio?: number;
+      /** The least bend radius a cable allows, mm, present only when it was straight at every reading and so has no "bend" in `limits`. */
+      minBendLimit?: number;
       /**
        * The worst reading of each limit the line declares, with the motion value it was read
        * at: a failing reading over a passing one, then the one furthest past its limit.
@@ -758,6 +760,7 @@ export type SweepLineReading =
       name: string; error: string; at: number | null;
       limits?: Array<LineLimit & { at: number }>;
       minBendRatio?: number; bendMin?: number; bendMinAt?: number;
+      minBendLimit?: number;
     };
 
 /** A line's distance to one piece: mm, the piece's name, and the nearest point on it. */

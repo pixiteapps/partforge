@@ -5,7 +5,7 @@
 // The axis is the line from the first clip to the second and is not asked for: the two dirs
 // have to follow it, which is also what makes sure the clips really are on it.
 import { show } from "./check.js";
-import { travel } from "./joint.js";
+import { travel, rangeLimit } from "./joint.js";
 import { angleBetween } from "./fixed.js";
 
 const RAD = Math.PI / 180;
@@ -32,14 +32,14 @@ export function solveThroughBore(def, { from, to, cable, fail }) {
   const twist = perMetre(def.angle), most = perMetre(Math.max(Math.abs(lo), Math.abs(hi)));
   // the harness checks its limits for this, but a cable need not declare one
   if (!Number.isFinite(twist) || !Number.isFinite(most)) fail("", "its angle and range are too large to calculate with over so short a bore");
-  const size = Math.abs(twist);
+  const size = Math.abs(twist), within = rangeLimit(def);
   return {
     points: [from.at.slice(), to.at.slice()], length, minBend: null, minBendAt: null, twist,
-    limits: cable.maxTwist == null ? [] : [{ what: "twist", value: size, limit: cable.maxTwist, unit: "°/m", ok: size <= cable.maxTwist * (1 + REL_TOL) }],
+    limits: [...(cable.maxTwist == null ? [] : [{ what: "twist", value: size, limit: cable.maxTwist, unit: "°/m", ok: size <= cable.maxTwist * (1 + REL_TOL) }]), within],
     report: {
       kind: "throughBore", length: r3(length), minBend: null,
       twist: r3(twist), over: { twist: r3(most) },
-      inside: def.angle >= lo && def.angle <= hi,
+      inside: within.ok,
     },
   };
 }

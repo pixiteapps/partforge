@@ -323,7 +323,6 @@ describe("lineLimits", () => {
   it("covers a rope's declared minimum ratio, at the pose and along a sweep", () => {
     expect(m.note({ lines: [{ name: "rope", bendRatio: 15, minBendRatio: 18 }] })).toBe('line "rope": bend ratio 15, limit 18');
     expect(m.extract({ lines: [{ name: "rope", bendRatio: 18, minBendRatio: 18 }] })).toBe(0);
-    expect(m.extract({ lines: [{ name: "rope", bendRatio: 15, minBendRatio: null }] })).toBe(0);
     const swept = { lines: [{ name: "rope", bendRatio: 20, minBendRatio: 18 }], sweeps: [{ name: "a", lines: [{ name: "rope", bendMin: 15, bendMinAt: 30, minBendRatio: 18 }] }] };
     expect(m.extract(swept)).toBe(1);
     expect(m.note(swept)).toBe('line "rope": bend ratio 15, limit 18 (at 30)');
@@ -332,6 +331,38 @@ describe("lineLimits", () => {
       return { ...info, lines: { rope: { ...info.lines.rope, minBendRatio: 18 } } };
     } } }) };
     expect(gateOf(run(gated(strict, view)), "lineLimits")).toMatchObject({ status: "fail", actual: 1, note: 'line "rope": bend ratio 10, limit 18' });
+  });
+  it("has no verdict when no line in the view has a limit", () => {
+    const access = { name: "boardAccess", mode: "slack", minBend: null, minBendLimit: null };
+    const free = { name: "rope", mode: "taut", bendRatio: 15, minBendRatio: null };
+    for (const lines of [[access], [free], [access, free]]) {
+      expect(m.extract({ lines })).toBe(null);
+      expect(m.withheld({ lines })).toBe("not evaluated — no line in this view has a limit to be held to");
+    }
+    // nor along a sweep; and one line that has a limit is enough, straight or not
+    const row = (l) => ({ lines: [free], sweeps: [{ name: "a", lines: [{ name: "bus", mode: "slack", ...l }] }] });
+    expect(m.extract(row({}))).toBe(null);
+    expect(m.extract(row({ minBendLimit: 12 }))).toBe(0);
+    expect(m.extract(row({ limits: [{ ...twist(100), at: 3 }] }))).toBe(0);
+    expect(m.extract({ lines: [access, { ...access, name: "bus", minBendLimit: 12 }] })).toBe(0);
+    expect(m.extract({ lines: [{ ...free, bendRatio: null, minBendRatio: 18 }] })).toBe(0);
+    const v = run(gated(concentricCapstan, view));
+    expect(gateOf(v, "lineLimits")).toMatchObject({ status: "skip", unevaluated: true });
+    expect(gateOf(v, "lineLimits").hint).toMatch(/minBendRatio/);
+    expect(v.ok).toBe(null);
+  });
+  it("a hidden access line beside a cable neither passes nor blocks it", () => {
+    const access = { ...cable({ minBend: null, minBendLimit: null }) };
+    expect(gateOf(run(cablePart(() => ({ bus: cable(), access }), { view })), "lineLimits")).toMatchObject({ status: "pass", actual: 0 });
+    expect(gateOf(run(cablePart(() => ({ access }), { view })), "lineLimits")).toMatchObject({ status: "skip", unevaluated: true });
+  });
+  it("judges a slack line on its bend and the least allowed when it gives no bend limit", () => {
+    const bare = (h) => ({ ...cable({ minBend: dip(h) }), limits: [] });
+    expect(gateOf(run(cablePart((h) => ({ bus: bare(h) }), { view })), "lineLimits")).toMatchObject({ status: "fail", actual: 1, note: 'line "bus": bend 9.8 mm, limit 12 mm (at 90)' });
+  });
+  it("words a joint past its range by the degrees it is outside", () => {
+    const range = { what: "range", value: 12.5, limit: 0, unit: "°", ok: false };
+    expect(m.note({ lines: [{ name: "bus", limits: [range] }] })).toBe('line "bus": 12.5° outside a joint\'s range');
   });
   it("a line's own bend limit stands in for the ratio, never beside it", () => {
     const own = (ok) => ({ what: "bend", value: ok ? 14 : 9, limit: 12, unit: "mm", ok });

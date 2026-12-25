@@ -1028,9 +1028,11 @@ the installed package, so let the publish finish before bumping the dep there.
   the right inertia, a second lopsided seed for the bow that stops being a minimum); `slackDistance`
   is the distance between two solutions' headings, which is how a snap-through is told from motion.
   It is stateless and has no "hold the last shape": a pose it cannot settle throws. A slack line
-  carries its own `limits` (`{ what, value, limit, unit, ok }`), which `read.js` validates, the sweep
+  carries its own `limits` (`{ what, value, limit, unit, ok }`, `what` one of bend, twist, kink, flip and
+  `range`: a pose past a crossing's `range`, where nothing was sized or looked for), which `read.js` validates, the sweep
   keeps the worst of, and the core gate `lineLimits` counts by (line, what); a rope's `minBendRatio`
-  counts there too. A malformed limit makes the line unreadable, never silently unlimited.
+  counts there too, and the gate is withheld when no line in the view has a limit (`hasLimit`). Lint `line-unchecked-limits` asks for that gate and the
+  wiring domain's `cable-unread` for the `lines` entry. A malformed limit makes the line unreadable, never silently unlimited.
   `lines.<name>.hidden` keeps a line out of the scene, the preview and the readout, never out of the oracle.
 - **`src/framework/solve/`** + **`src/framework/pose/`** - inverse kinematics
   outside the domain (spec `docs/superpowers/specs/2026-10-30-inverse-kinematics-design.md`).

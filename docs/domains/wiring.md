@@ -86,8 +86,11 @@ In a part, call it in `derive` and return the result under a key: `derive: (p) =
 ## Clips: hold the cable, or turn a corner
 
 - **With a `dir`, a clip holds the cable.** Put it on a straight part of the run. `dir` is the
-  way the cable goes through, either way round. If the cable meets it more than 5° off on
-  either side, its `kink` limit fails, so a holding clip at a corner always fails.
+  way the cable goes through, either way round while the clip has another point of its own piece beside
+  it in the path. A clip with nothing but crossings (or an end of the path) beside it has no such
+  leg to read: point its `dir` the way the cable travels, in the order of the path. If the cable
+  meets a `dir` more than 5° off on either side, the `kink` limit fails, so a holding clip at a
+  corner always fails.
 - **Without a `dir`, a clip is a bend point.** Put it at the corner. The cable rounds the corner
   on the inside at `minBend` and does not touch the point. The sharper the turn, the further it
   passes: at `minBend: 5` it misses by 2 mm at 90°, 8 mm at 135° and 52 mm at 170°. A handle on a
@@ -130,13 +133,21 @@ These rules hold for all three:
 - The loop is flat: both clips are in one plane square to the axis, and so are their `dir`s.
 - `bulge` is the side the loop hangs out to. Point it to the outside of the fold. In the example
   the arm folds toward +Y, so `bulge` is -Y.
-- Leave `length` out: the helper finds the shortest loop that keeps `minBendMoving` over the
-  whole range. Longer is not always gentler.
+- Leave `length` out: the helper takes the shortest loop it finds that keeps `minBendMoving` over the
+  whole range. When it finds none, you get a long loop whose `bend` limit fails: move or lean the clips.
+  Longer is not always gentler.
+- A `length` you give is the same at every angle, whatever the sign and `center`, so `lineDrift` cannot
+  catch a wrong one. Leave it out while you set the joint up, and give it only when a sweep passes.
 
-**Placing the clips.** Point both `dir`s along the arms or a little toward `bulge`, never away
-from it. A lean away makes the loop bend tighter, snap through to another shape part way
-(`flip`), or hang on the wrong side, which throws. To lean a clip, put a bend point before it,
-so that the cable arrives along the `dir`. Then try the distance from the hinge. For the example's cable:
+**Placing the clips.** Point both `dir`s along the arms, or lean them so that the cable leaves the
+first clip heading a little toward `bulge` and arrives at the second coming back from the `bulge`
+side. Both vectors point along the cable's travel, so the second leans the other way. With `bulge: [0, -1, 0]`,
+a 15° lean is `dir: [0.97, -0.26, 0]` on `a` and `dir: [0.97, 0.26, 0]` on `b`.
+
+The opposite lean makes the loop bend tighter, snap through to another shape part way
+(`flip`), or hang on the wrong side, which throws. To bring the cable to a leaning clip, put a bend
+point before the first clip, and one after the second. Then try the distance from the hinge. For the
+example's cable:
 
 | Clips from the hinge | `range` | Lean | Length found | Tightest bend (limit 20) |
 | --- | --- | --- | --- | --- |
@@ -150,6 +161,11 @@ Folded, the loop cuts across the corner between the two pieces. Keep their ends 
 the cable beside them: `lineContacts` along the sweep tells you.
 
 A length of more than about twice the gap between the clips is a sign to move or lean them.
+
+**A lid that closes over its base** brings both clips to the same side of the hinge, and the closed
+cable turns back on itself. Point `bulge` past the hinge, away from the clips. Keep the clips more
+than twice `minBendMoving` apart when it is closed: 40 mm out from a hinge midway between them and 50 mm
+apart, the example's cable needs 97 mm to open by 110°, and 194 mm when they are 16 mm apart.
 
 ### `throughBore({ angle, range })`
 
@@ -200,9 +216,9 @@ waist(0).report().runs.bus.segments[0].over;   // { minBend: 21.032, spacing: 13
   in line, 1 turn above bends to 7.4 mm at one end of the range, and `turns: 2` to 21.5 mm.
 - `spacing` is the gap between the centrelines of neighbouring turns, along a radius. Below the
   cable's `d`, the cable lies on itself. It is **reported and is not a limit**, so read
-  `over.spacing` yourself. Leave room: on a steep spiral, turns are up to about 7% closer.
+  `over.spacing` yourself. Leave room: the true gap is usually a few percent less, and more round a small `inner`.
 - Too little spacing needs a wider gap between `inner` and `outer`. At ±90°, radii 20 to 40 overlap a 4 mm
-  cable (at most 3.3 mm, whatever the turns) and 20 to 60 leave 9 to 23 mm, by where the clips sit.
+  cable (at most 3.3 mm, whatever the turns) and 20 to 60 leave 9 to 25 mm, by where the clips sit.
   At ±180°, radii 10 to 20 never leave more than about 0.7 mm.
 
 ## Reading the report
@@ -214,17 +230,19 @@ waist(0).report().runs.bus.segments[0].over;   // { minBend: 21.032, spacing: 13
 | `length` | the length to cut, mm, plus what goes into the connectors |
 | `segments` | the run in order: `fixed` stretches and crossings, each with `kind`, `from`, `to`, `length`, `minBend` |
 | `segments[i].over` | a crossing's worst over its whole `range`: `minBend` (`at` an angle for a loop), `twist`, `spacing` |
-| `segments[i].inside` | `false` when `angle` is outside `range`, where the numbers promise nothing |
+| `segments[i].inside` | `false` when `angle` is outside `range`: the `range` limit fails there |
 | `segments[i].spare` | a loop's length less the distance between its clips now |
 | `segments[i].flipAt` | the angle where a loop snaps through; `null` when it never does |
-| `minBend` | the tightest bend anywhere in the run now |
+| `minBend` | the bend nearest its own limit now, not always the smallest in the run |
 | `kink` | the point whose `dir` the cable meets worst, `{ at, angle }` |
-| `limits` | `bend`, `kink`, `flip`, `twist`: `{ what, value, limit, unit, ok }`, each held to the cable's own numbers |
+| `limits` | `bend`, `kink`, `flip`, `twist`, `range`: `{ what, value, limit, unit, ok }`, each held to the cable's own numbers |
 
 - **`minBend` is often a fixed corner.** A bend point is always rounded at exactly `minBend`, so the run,
   the CLI and the live drag readout can read `bend R12.0 (min 12.0)` at every pose, and pass. They
   show the segment nearest its own limit. For the bend that moves, read the crossings in `segments`.
-- `bend`, `kink` and `twist` are judged at this pose. Only a sweep finds the worst. `flip` is judged over the whole range at any pose.
+- `bend`, `kink` and `twist` are judged at this pose. Only a sweep finds the worst. `flip` is judged over the whole `range` at any pose.
+- `range` fails, by the degrees outside, at a pose past a crossing's `range`. The loop's length and
+  its `flip` are worked out over `range` alone, so make it as wide as the control and the sweep.
 
 ## Checking the cable over the motion
 
@@ -243,7 +261,8 @@ verify: {
 },
 ```
 
-- **`lineLimits: 0`**: no cable is past its bend, twist, kink or flip limit.
+- **`lineLimits: 0`**: no cable is past its bend, twist, kink or flip limit, and no joint past a `range`.
+  Lint warns `line-unchecked-limits` without this gate, and `cable-unread` for a run that no entry reads.
 - **`lineContacts: 0`**: no cable comes within its `clearance` of a piece. Make a saddle's hole wider than
   the cable plus twice the `clearance`, or list the saddle's piece in the line's `allow`, which leaves out the whole piece.
 - **`lineDrift: "<=0.01"`**: the length never changes (see the wrong signs above).
@@ -308,7 +327,7 @@ harness: runs.bus.path[1]: a 12 mm bend does not fit at clip "corner" (it needs 
 harness: runs.bus.path[1]: clip "corner" has no dir, so it is a bend point and does not hold the cable; a crossing must start and end at a clip with a dir
 harness: ports.spare.accessD: no run uses this port, so its access needs the plug's diameter here, mm
 harness: runs.bus.path[1].frame: the hinge is given in frame "other", but "a" is in part coordinates and "b" in frame "fore" — give center, axis and bulge in one of those two, and name it as serviceLoop's frame
-harness: runs.bus.path[1].bulge: "a" and "b" lean the loop to the side away from bulge at every angle of its range — lean their dirs toward bulge, or point bulge the other way
+harness: runs.bus.path[1].bulge: "a" and "b" send the loop to the side away from bulge at every angle of its range — point each dir the way the cable travels, heading toward bulge at "a" and coming back from it at "b", or point bulge the other way
 harness: runs.bus.path[1]: a 55 mm loop does not reach from "a" to "b" at 29.5° (it needs at least 62.1 mm)
 harness: runs.bus.path[1]: the clips "a" and "b" meet at 209.9° — a loop needs room between its ends; move one of them
 harness: runs.bus.path[1]: the two clips are 5 mm apart along the hinge axis — a service loop is flat; move one of them
@@ -320,8 +339,8 @@ serviceLoop: range: must be [least, most] of the joint's angle, degrees, least f
 
 - "Could not be calculated" means that the reading failed at that one pose, not that the cable
   is bad. It is rare. Do what the message says.
-- `cannot take up` at a pose outside the `range` means that the control goes further than the
-  `range` you gave.
+- `cannot take up`, or `does not reach`, at a pose outside the `range` means that the control goes
+  further than the `range` you gave.
 
 ## Limits
 
@@ -331,7 +350,9 @@ serviceLoop: range: must be [least, most] of the joint's angle, degrees, least f
   clip on a piece between them.
 - **Nothing checks a cable against itself or another cable.** The report's `spacing` is the only sign, and only for a wrap.
 - **A cable does not rest on a piece.** It passes through, and `lineContacts` says so. A drag does not stop at a cable.
-- **Readings are sampled.** A sweep reads a cable at 33 even places and closes in on its tightest bend. A contact between
-  two samples can be missed: leave a margin with `clearance`.
+- **Readings are sampled.** A sweep reads a cable at 33 even places and closes in on the bend nearest its limit. A rounded corner
+  is always at its limit and can hide a tighter moment between two samples, by 2.3% at most in our
+  tests: leave that much over `minBendMoving`. A contact between two samples can be missed too: leave a
+  margin with `clearance`.
 - **The harness builds nothing.** Model the saddles, sockets and strain relief yourself. The
   cable is drawn and checked, and is never in an export.

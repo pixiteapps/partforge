@@ -24,6 +24,7 @@ const hinged = ({ anchored = true, access = 20, angle = 0, on = {} } = {}) => ha
 }, { arm: { at: [0, 0, 0], rotate: { axis: "z", deg: angle } } });
 
 const READ = {
+  bus: { on: "wiring" },
   boardAccess: { on: "wiring", line: "access:board", hidden: true },
   motorAccess: { on: "wiring", line: "access:motor", hidden: true },
 };
@@ -148,7 +149,7 @@ test("flex-unanchored fires once per connector a crossing hangs from, and not on
 // --- connector-no-access ------------------------------------------------------------------
 
 test("connector-no-access: a port with no access, naming it and what the check would do", () => {
-  const f = findings(wired(hinged({ access: 0 }), null));
+  const f = findings(wired(hinged({ access: 0 }), null), "connector-no-access");
   expect(f.map((x) => x.rule)).toEqual(["connector-no-access", "connector-no-access"]);
   expect(f[0]).toMatchObject({ severity: "warning", pattern: "connector-no-access" });
   expect(f[0].message).toContain('port "board"');
@@ -160,7 +161,7 @@ test("connector-no-access: a port with no access, naming it and what the check w
 
 test("connector-no-access: an access no lines entry reads", () => {
   const { boardAccess, motorAccess } = READ;
-  const names = (lines) => findings(wired(hinged(), lines)).map((x) => [x.rule, /port "(\w+)"/.exec(x.message)[1]]);
+  const names = (lines) => findings(wired(hinged(), lines), "connector-no-access").map((x) => [x.rule, /port "(\w+)"/.exec(x.message)[1]]);
   expect(names(null)).toEqual([["connector-no-access", "board"], ["connector-no-access", "motor"]]);
   expect(names({ boardAccess })).toEqual([["connector-no-access", "motor"]]);
   // another source's line of that name is not this port's
@@ -169,18 +170,18 @@ test("connector-no-access: an access no lines entry reads", () => {
   expect(names({ boardAccess, "access:motor": { on: "wiring" } })).toEqual([]);
   expect(names({ boardAccess, motorAccess: { on: "wiring" } })).toEqual([["connector-no-access", "motor"]]);
   // the hint uses the key the harness is under
-  const f = findings(part(() => ({ cables: hinged() }), null));
+  const f = findings(part(() => ({ cables: hinged() }), null), "connector-no-access");
   expect(f[0].hint).toContain('boardAccess: { on: "cables", line: "access:board"');
 });
 
 test("one harness under two keys is judged once, and an entry on either key reads it", () => {
   const two = (lines) => findings(part(() => { const h = hinged(); return { wiring: h, alias: h }; }, lines));
-  expect(two(null)).toHaveLength(2);
-  expect(two({ boardAccess: { ...READ.boardAccess, on: "alias" }, motorAccess: READ.motorAccess })).toEqual([]);
+  expect(two(null).map((x) => x.rule)).toEqual(["connector-no-access", "connector-no-access", "cable-unread"]);
+  expect(two({ boardAccess: { ...READ.boardAccess, on: "alias" }, motorAccess: READ.motorAccess, bus: { on: "alias" } })).toEqual([]);
 });
 
 test("two harnesses with one port name are told two different keys", () => {
-  const f = findings(part(() => ({ leftArm: hinged(), rightArm: hinged() }), null));
+  const f = findings(part(() => ({ leftArm: hinged(), rightArm: hinged() }), null), "connector-no-access");
   const keys = f.map((x) => /lines: \{ (\w+): \{ on: "(\w+)", line: "(.+?)"/.exec(x.hint).slice(1));
   expect(keys).toEqual([
     ["leftArmBoardAccess", "leftArm", "access:board"], ["leftArmMotorAccess", "leftArm", "access:motor"],
@@ -198,6 +199,28 @@ test("a hint's key is quoted when the port's name is no identifier", () => {
   expect(findings(wired(h, null))[0].hint).toContain('lines: { "j-1Access": { on: "wiring", line: "access:j-1", hidden: true } }');
 });
 
+// --- cable-unread -------------------------------------------------------------------------
+
+test("cable-unread: a run no lines entry reads, naming it and what is not checked", () => {
+  const { bus, ...rest } = READ;
+  const f = findings(wired(hinged(), rest));
+  expect(f.map((x) => x.rule)).toEqual(["cable-unread"]);
+  expect(f[0]).toMatchObject({ severity: "warning", path: "lines", pattern: "cable-unread" });
+  expect(f[0].message).toBe('run "bus" is read by no lines entry, so its cable is not drawn and nothing checks its bend, its twist or what it touches');
+  expect(f[0].hint).toContain('lines: { bus: { on: "wiring" } }');
+  expect(f[0].hint).toContain("lineLimits: 0");
+  expect(findings(wired(hinged(), READ))).toEqual([]);
+  // an entry of another name names the run; one on another source, or of another line, is not it
+  expect(findings(wired(hinged(), { ...rest, cable: { on: "wiring", line: "bus" } }))).toEqual([]);
+  expect(findings(wired(hinged(), { ...rest, cable: bus }), "cable-unread")).toHaveLength(1);
+  expect(findings(wired(hinged(), { ...rest, bus: { on: "other" } }), "cable-unread")).toHaveLength(1);
+});
+
+test("cable-unread: two harnesses with one run name are told two different keys", () => {
+  const f = findings(part(() => ({ leftArm: hinged(), rightArm: hinged() }), null), "cable-unread");
+  expect(f.map((x) => /lines: \{ (.+?) \} \}/.exec(x.hint)[1])).toEqual(['leftArmBus: { on: "leftArm", line: "bus"', 'rightArmBus: { on: "rightArm", line: "bus"']);
+});
+
 // --- nothing to judge ---------------------------------------------------------------------
 
 test.each([
@@ -206,10 +229,10 @@ test.each([
   ["a harnessInfo() that throws", () => ({ wiring: { harnessInfo() { throw new Error("no"); } } })],
   ["another kind of info", () => ({ wiring: { harnessInfo: () => ({ kind: "other", ports: { a: {} } }) } })],
   ["malformed info", () => ({ a: { harnessInfo: () => null }, b: { harnessInfo: () => ({ kind: "partforge.harness" }) }, c: { harnessInfo: () => ({ kind: "partforge.harness", ports: { p: null }, runs: { r: null, s: { path: 3 }, t: { path: [null, 4] } } }) } })],
-])("neither rule fires, or throws, on %s", (name, derive) => {
+])("no rule fires, or throws, on %s", (name, derive) => {
   const r = lintPart(part(derive, null));
   const all = [...r.errors, ...r.warnings, ...r.notes];
-  // `c` above declares one port, if a broken one: it has no access
-  expect(all.filter((f) => WIRING_LINT_RULES.some((w) => w.id === f.rule))).toHaveLength(name === "malformed info" ? 1 : 0);
+  // `c` above declares one port and three runs, if broken ones
+  expect(all.filter((f) => WIRING_LINT_RULES.some((w) => w.id === f.rule))).toHaveLength(name === "malformed info" ? 4 : 0);
   expect(all.filter((f) => /lint rule/.test(f.message))).toEqual([]);
 });

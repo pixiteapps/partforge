@@ -84,7 +84,8 @@ const limit = (what, value, max, unit, ok) => ({ what, value, limit: max, unit, 
  *   the connector along its cable; `access` is the straight run a mating plug needs there, mm,
  *   and `accessD` the plug's diameter, by default that of the thickest cable on the port.
  * `clips`: `{ name: { frame?, at, dir? } }`. With `dir`, the way the cable goes through (either
- *   way round), a clip that holds the cable: put it on a straight part. Without, a bend point:
+ *   way round, but along its travel when only a crossing is beside the clip: crossingEnd), a clip
+ *   that holds the cable: put it on a straight part. Without, a bend point:
  *   put it at the corner, which the cable rounds on the inside.
  * `runs`: `{ name: { cable, path } }`, `path` naming ports and clips in order, with a crossing
  *   (`serviceLoop(…)`, `throughBore(…)`, `wrap(…)`) between two holding clips, or ports, that

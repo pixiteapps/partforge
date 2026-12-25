@@ -107,8 +107,8 @@ export function crankSlider(def: {
 
 /** One limit a line declares, judged by its source at the pose it was read. */
 export interface LineLimit {
-  /** "bend": a bend radius, worse when smaller. "twist", "kink", "flip": worse when larger. */
-  what: "bend" | "twist" | "kink" | "flip";
+  /** "bend": a bend radius, worse when smaller. "twist", "kink", "flip" and "range" (how far a joint is outside a crossing's `range`): worse when larger. */
+  what: "bend" | "twist" | "kink" | "flip" | "range";
   value: number;
   limit: number;
   /** The unit of `value` and `limit`: "mm", "°", "°/m". */
@@ -132,7 +132,7 @@ export interface MechanismLines {
     bendRatio?: number | null;
     /** The least bend ratio the line's material allows, or null. */
     minBendRatio?: number | null;
-    /** The limits the line declares. A malformed one (a value that is not finite, a missing field) makes the line unreadable. */
+    /** The limits the line declares. A slack line with both `minBend` and `minBendLimit` and no "bend" here is judged on those two. A malformed one (a value that is not finite, a missing field) makes the line unreadable. */
     limits?: LineLimit[];
     /** A slack line's smallest bend radius, mm; null when it is straight. Its `bendRatio` is `2 * minBend / d`. */
     minBend?: number | null;

@@ -1,10 +1,12 @@
 // partforge/wiring's serviceLoop(): a flat loop of cable beside a hinge, one length for the
 // joint's whole travel. The arrangement throughout: two arms about Z, a clip on each, off to
 // the side the loop bulges.
-import { expect, test, vi } from "vitest";
+import { beforeAll, describe, expect, test, vi } from "vitest";
 import { harness, serviceLoop } from "../src/framework/domains/wiring/index.js";
 import { limb } from "../src/framework/domains/kinematics/index.js";
 import { readLine } from "../src/framework/lines/read.js";
+import { bootManifoldKernel } from "../src/testing.js";
+import { verify } from "../src/framework/oracle/verify.js";
 import { cpuMs } from "./helpers/cpu-pace.js";
 
 const RAD = Math.PI / 180;
@@ -137,6 +139,10 @@ test("a wide range is scanned at least every 3°", () => {
 test("a pose outside the range is solved, marked, and refused when the loop does not reach", () => {
   const o = { loop: { range: [60, 90] } }, short = { loop: { range: [85, 90], length: 30 } };
   expect(loop(hinge(50, o))).toMatchObject({ inside: false, length: loop(hinge(75, o)).length });
+  expect(limitOf(hinge(50, o), "range")).toEqual({ what: "range", value: 10, limit: 0, unit: "°", ok: false });
+  expect(limitOf(hinge(75, o), "range")).toEqual({ what: "range", value: 0, limit: 0, unit: "°", ok: true });
+  // rounding at an end of the range is not outside it
+  expect([loop(hinge(60 - 1e-9, o)).inside, limitOf(hinge(60 - 1e-9, o), "range").ok]).toEqual([true, true]);
   expect(() => hinge(87, short)).not.toThrow();
   expect(thrown(() => hinge(-50, short)).message).toMatch(/does not reach from "c1" to "c2" at -50° \(it needs at least 55\.5 mm\)$/);
 });
@@ -170,7 +176,7 @@ test("a gentle lean against the bulge flips only a loop long enough to swing ove
 test("a loop that would hang on the far side at every angle is refused", () => {
   const e = thrown(() => hinge(0, { lean: -1.5, loop: { length: 58.8 } }));
   expect(e.field).toBe("runs.bus.path[1].bulge");
-  expect(e.message).toBe('harness: runs.bus.path[1].bulge: "c1" and "c2" lean the loop to the side away from bulge at every angle of its range — lean their dirs toward bulge, or point bulge the other way');
+  expect(e.message).toBe('harness: runs.bus.path[1].bulge: "c1" and "c2" send the loop to the side away from bulge at every angle of its range — point each dir the way the cable travels, heading toward bulge at "c1" and coming back from it at "c2", or point bulge the other way');
   // on the wrong side at only some angles, it is a flip
   expect(limitOf(hinge(0, { lean: -1.5, loop: { length: 90 } }), "flip").ok).toBe(false);
   // and an automatic length is refused only when none hangs right
@@ -439,7 +445,7 @@ test("fixed stretches and a crossing join into one line, no point twice", () => 
   expect(segments.map((s) => [s.kind, s.from, s.to])).toEqual([["fixed", "board", "c1"], ["serviceLoop", "c1", "c2"], ["fixed", "c2", "end"]]);
   expect(l.length).toBeCloseTo(segments.reduce((s, x) => s + x.length, 0), 2);
   for (let i = 1; i < l.points.length; i++) expect(gap(l.points[i], l.points[i - 1])).toBeGreaterThan(1e-6);
-  expect(l.limits.map((x) => x.what)).toEqual(["bend", "kink", "flip"]);
+  expect(l.limits.map((x) => x.what)).toEqual(["bend", "kink", "flip", "range"]);
   expect(limitOf(h, "kink")).toMatchObject({ value: 0, ok: true }); // the loop adds none
 });
 
@@ -462,7 +468,7 @@ test("two points on one frame may have a crossing between them, and a lone clip 
   two.runs.bus.path.push(serviceLoop({ frame: "arm", center: [50, 0, 0], axis: [0, 0, 1], angle: 0, range: [-40, 40], bulge: [0, 1, 0] }), "c3");
   const h = harness(two, frames(0));
   expect(h.report().runs.bus).toMatchObject({ kink: null, segments: [{ to: "c2" }, { from: "c2", to: "c3" }] });
-  expect(line(h).limits.map((l) => l.what)).toEqual(["bend", "flip"]);
+  expect(line(h).limits.map((l) => l.what)).toEqual(["bend", "flip", "range"]);
 });
 
 test("every info call is plain JSON with a loop in it, and the core reads the line", () => {
@@ -534,4 +540,51 @@ test("500 poses of one layout run in under a second", () => {
   const t0 = cpuMs();
   for (let i = 0; i < 500; i++) hinge(-90 + (180 * i) / 499, { lean: 0.55 });
   expect(cpuMs() - t0).toBeLessThan(1000);
+});
+
+// --- the joint goes further than the range says ---------------------------------------------
+
+describe("a control and a sweep wider than the loop's range", () => {
+  let k;
+  beforeAll(async () => { k = await bootManifoldKernel(); });
+  // This loop snaps over by 77° at 47.5°. `range` is what the author told serviceLoop.
+  const snapping = (range) => {
+    const la = -18.62 * RAD, lb = -59.05 * RAD;
+    const wiring = (q) => harness({
+      cables: { bus: { d: 4, minBend: 12 } },
+      clips: {
+        a: { at: [-25.435, -5.913, 0], dir: [Math.cos(la), -Math.sin(la), 0] },
+        b: { frame: "arm", at: [55.488, -8.1, 0], dir: [Math.cos(lb), Math.sin(lb), 0] },
+      },
+      runs: { bus: { cable: "bus", path: ["a", serviceLoop({ center: [0, 0, 0], axis: [0, 0, 1], angle: q, range, bulge: [0, -1, 0], length: 97.634 }), "b"] } },
+    }, { arm: { at: [0, 0, 0], rotate: { axis: "z", deg: q } } });
+    return {
+      meta: { title: "Hinge", units: "mm" },
+      parameters: [{ id: "pose", title: "Pose", description: "The hinge.", controls: [{ key: "q", label: "Elbow", unit: "°", min: 0, max: 120, step: 1, description: "The elbow's angle." }] }],
+      defaults: { q: 90 },
+      derive: (p) => ({ wiring: wiring(p.q) }),
+      parts: {
+        post: { label: "Post", build: (kk) => kk.box({ min: [-100, -60, -50], max: [-90, -50, -45] }), views: { assembly: (s) => s } },
+        arm: { label: "Arm", build: (kk) => kk.box({ min: [60, 20, 0], max: [65, 25, 5] }), views: { assembly: (s, p) => s.rotateZ(p.q) } },
+      },
+      views: { assembly: { label: "Assembly" } },
+      lines: { bus: { on: "wiring" } },
+      verify: { sweeps: { q: { param: "q" } }, expect: { _view: { lineLimits: 0, lineDrift: "<=0.01", lineContacts: 0, sweepContacts: 0 } } },
+    };
+  };
+  const verified = (range) => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    try { return verify(k, snapping(range), { view: "assembly", deadline: Infinity }); } finally { clock.mockRestore(); }
+  };
+
+  test("the flip the loop was never told about does not pass verify", () => {
+    // told the whole travel, the loop names the flip itself
+    const told = verified([0, 120]);
+    expect(told.cases[0].checks.find((c) => c.metric === "lineLimits").note).toMatch(/^line "bus": flip 77(\.\d)?°, limit 0°/);
+    // told less, it cannot, and says so
+    const untold = verified([62.5, 120]);
+    expect(untold.ok).toBe(false);
+    expect(untold.cases[0].checks.find((c) => c.metric === "lineLimits"))
+      .toMatchObject({ status: "fail", actual: 1, note: 'line "bus": 62.5° outside a joint\'s range (at 0)' });
+  });
 });

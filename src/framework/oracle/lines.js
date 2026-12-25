@@ -86,7 +86,8 @@ class LineTimeout extends Error {}
  * (`[{ what, value, limit, unit, ok, at }]`), the worst reading of each `what` over every
  * reading (read.js worseLimit) and the motion value of the first one that bad. A line with a
  * `minBendRatio` gets the one read where its bend is tightest: a row verify ran in another
- * view has no pose reading to take it from. A slack line's reading has `mode: "slack"`.
+ * view has no pose reading to take it from. A cable straight at every reading has `minBendLimit`
+ * for the same reason: it is held to a limit, though there is no bend to show for it. A slack line's reading has `mode: "slack"`.
  * The first reading that throws ends that line as `{ name, error, at }` (a derive that throws
  * ends every line still reading); it keeps the `limits` tallied before it stopped (and a
  * declared `minBendRatio` with its `bendMin`, `bendMinAt`), so a limit known to be passed
@@ -117,10 +118,10 @@ export function sweepLines(part, view, motion, decls = linesInView(part, view), 
     };
     const n = LINE_SWEEP_SAMPLES;
     const vs = Array.from({ length: n }, (_, i) => (i === n - 1 ? hi : lo + ((hi - lo) * i) / (n - 1)));
-    const st = decls.map((decl) => ({ decl, out: null, at: null, samples: 0, lens: [], bends: [], bendMin: null, bendMinAt: null, minBendRatio: null, limits: new Map(), slack: false }));
+    const st = decls.map((decl) => ({ decl, out: null, at: null, samples: 0, lens: [], bends: [], bendMin: null, bendMinAt: null, minBendRatio: null, minBendLimit: null, limits: new Map(), slack: false }));
     // keeps the tightest bend and the worst of each limit, over every reading of a line
     const tally = (x, r, v) => {
-      if (r.mode === "slack") x.slack = true;
+      if (r.mode === "slack") { x.slack = true; x.minBendLimit ??= r.minBendLimit; }
       if (r.bendRatio != null && (x.bendMin == null || r.bendRatio < x.bendMin)) { x.bendMin = r.bendRatio; x.bendMinAt = v; x.minBendRatio = r.minBendRatio; }
       for (const l of r.limits) if (!x.limits.has(l.what) || worseLimit(l, x.limits.get(l.what))) x.limits.set(l.what, { ...l, at: v });
     };
@@ -140,11 +141,14 @@ export function sweepLines(part, view, motion, decls = linesInView(part, view), 
 
 // A slack line's bend radius as a value to minimise: a straight one has none (Infinity), and
 // so has a taut line, whose bends are its drums' and are read at the even samples alone.
-const slackBend = (r) => (r.mode === "slack" ? r.minBend ?? Infinity : Infinity);
+// It is taken as a share of the least the cable allows there: the reading is the bend nearest
+// its own limit, so in mm a corner rounded to a small one would pass for the tightest.
+const slackBend = (r) => (r.mode === "slack" && r.minBend != null ? r.minBend / (r.minBendLimit || 1) : Infinity);
 
 // The keys a sweep reading has only for a line with something to judge it against.
 const limitKeys = (x) => ({
   ...(x.minBendRatio != null ? { minBendRatio: x.minBendRatio } : {}),
+  ...(x.minBendLimit != null && !x.limits.has("bend") ? { minBendLimit: x.minBendLimit } : {}),
   ...(x.limits.size ? { limits: [...x.limits.values()] } : {}),
 });
 

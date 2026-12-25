@@ -2,7 +2,7 @@
 // function so a test can hold its wording. A row's `ms` is never printed.
 import { pairKey, sweepContactBlocks } from "../src/framework/collide/pairs.js";
 import { TOUCH_TOL_MM } from "../src/framework/collide/depth.js";
-import { lineErrorWhy, limitNumbers } from "../src/framework/lines/read.js";
+import { lineErrorWhy, limitNumbers, rangeText } from "../src/framework/lines/read.js";
 
 const fmtV = (v) => (Number.isInteger(v) ? String(v) : v.toFixed(2));
 const mm = (d) => `${d.toFixed(2)}mm`;
@@ -15,7 +15,7 @@ const moreText = (n) => (n > 0 ? ` (+${n} more)` : "");
  * sweep) the contact-free range; or why it stopped short. Then each declared line's drift
  * along the motion (`, rope drift 0.03mm`, or `, rope unreadable`); a cable's length is
  * fixed, so a line with a bend limit gives its tightest bend instead (`, bus bend R9.8 at 90
- * (min 12.0)`), and a twist, kink or flip is named only when it is past its limit.
+ * (min 12.0)`), and any other limit is named only when it is past.
  */
 // The nearest piece a line touched along the motion (contacts are nearest first), with the motion
 // value where it came nearest: `, rope touches post at 41.5`.
@@ -23,10 +23,11 @@ const touchText = (l) => (l.contacts?.length ? `, ${l.name} touches ${l.contacts
 // A clearance walk that stopped short (its budget): `, rope clearance unread: timeout`.
 const unreadClearance = (l) => (l.clearanceError != null ? `, ${l.name} clearance unread: ${l.clearanceError}` : "");
 const radius = (value, min) => `bend R${value.toFixed(1)}${min}`;
-// A passed twist, kink or flip: `twist 400°/m at 41.5 (max 360°/m)`, no `at` at the pose.
+// A passed twist, kink or flip: `twist 400°/m at 41.5 (max 360°/m)`, no `at` at the pose. A joint
+// past its range: `62.5° outside a joint's range at 0`.
 const failedText = (l) => (l.limits ?? []).filter((x) => !x.ok && x.what !== "bend").map((x) => {
-  const [value, max] = limitNumbers(x);
-  return `${x.what} ${value}${x.at != null ? ` at ${+x.at.toFixed(2)}` : ""} (max ${max})`;
+  const [value, max] = limitNumbers(x), at = x.at != null ? ` at ${+x.at.toFixed(2)}` : "";
+  return x.what === "range" ? rangeText(x) + at : `${x.what} ${value}${at} (max ${max})`;
 });
 // A line along a motion: its tightest bend where it has a limit, else a rope's drift (a slack
 // line's length is fixed, so its drift says nothing); then the other limits it passed. A line
