@@ -68,7 +68,10 @@ export type MatchTarget =
   | { kind: "profile"; rings: Array<Array<[number, number]>> }
   | { kind: "image"; mask: { data: Uint8Array; width: number; height: number } };
 
-/** A job the worker loop accepts. */
+/**
+ * A job the worker loop accepts. The `ranges` job ignores `params`: the sweep always starts
+ * from the part's defaults.
+ */
 export interface WorkerJob {
   /** `export-bundle` builds the cut & print kit (a ZIP) from `parts`, as `exportParts({ format: "bundle" })` does. */
   type: "generate" | "export-stl" | "export-step" | "export-3mf" | "export-bundle" | "inspect" | "ranges";
@@ -113,9 +116,11 @@ export interface WorkerJob {
   /** `ranges`: the most poses with two controls at an end, and again with three and with four (default 12, at most 1000). */
   ends?: number;
   /**
-   * `ranges`: the sweep's time in ms (default 20000, held to 1000 to 120000). No build starts
-   * past it; the `ranges-report` then carries `stopped: "timeout"`. One slow build can overrun
-   * it, and a job run again after a core load gets a fresh budget.
+   * `ranges`: the sweep's time in ms (default 45000, held to 1000 to 120000). No build starts
+   * past it; the `ranges-report` then carries `stopped: "timeout"`. Such a report is not
+   * finished: the poses that were not built are unknown, and a sweep that timed out carries
+   * no `needs`. One slow build can overrun the budget, and a job run again after a core load
+   * gets a fresh one.
    */
   budgetMs?: number;
 }

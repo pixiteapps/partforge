@@ -159,7 +159,8 @@ random           23 of 24
 For a failing pose with two to eight changed controls, the report says which controls
 it needs. It rebuilds the pose with one changed control at a time put back to its
 default; a control whose return makes the pose build is needed. That is one build per
-changed control, and it runs for the first three such poses only. The line reads:
+changed control, and it runs for three such poses only: first the ones with no end that
+failed alone, then the rest. The line reads:
 
 ```
 ends 4 #3  headSize=3 faceWidth=3 ears=3 lips=-3  →  warning: … passes through itself
@@ -182,11 +183,12 @@ No new verify metric. `--ranges` stays a report.
 seconds and the head's sweep takes about 22. It is its own job. A host posts
 `{ type: "ranges", jobId, view, random, seed, ends, budgetMs }` to a part's worker and
 gets `{ type: "ranges-report", jobId, … }` with the sweep's result. The job turns on
-the `ends` poses and the reduction as the CLI does. `budgetMs` (default 20 s) is
+the `ends` poses and the reduction as the CLI does. `budgetMs` (default 45 s) is
 checked before each build: a sweep that runs out returns what it built, with
-`built` (the number of poses built) and `stopped: "timeout"`. The module loads lazily,
-so no other job pays for it. partforge-cloud offers it to its agent in a change of its
-own.
+`built` (the number of poses built) and `stopped: "timeout"`. At 20 s the default job
+timed out on the shipped cage-hand part at 80 of 85 poses and listed no failures. The
+module loads lazily, so no other job pays for it. partforge-cloud offers it to its agent
+in a change of its own.
 
 ### 2. The practice: a clamp on a group, with its readout
 

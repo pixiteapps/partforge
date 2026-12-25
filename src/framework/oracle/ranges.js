@@ -17,10 +17,11 @@
 // from buildView's per-sub-part `warnings` (the kernel's takeBuildWarnings channel). Any
 // other build warning is not a failure. Nothing here runs lint, verify or measure.
 //
-// The result counts the poses built and the clean ones by stratum. With `reduce`, the first
-// few failed poses are then built again with one changed control at a time back at its
-// default, to name the controls each failure needs. A `deadline` stops the sweep or the
-// reduction between two builds, and the result says so.
+// The result counts the poses built and the clean ones by stratum. With `reduce`, a few
+// failed poses are then built again with one changed control at a time back at its default,
+// to name the controls each failure needs. Poses that hold no end that failed alone go
+// first, since a single end already explains the others. A `deadline` stops the sweep or
+// the reduction between two builds, and the result says so.
 //
 // The backends also print each warning (`partforge: <message>`, console.warn). A warning
 // the sweep reports is in its result, so the sweep holds back its printed copy. Every other
@@ -188,8 +189,9 @@ const REDUCE_MAX_KEYS = 8;
  * Build `view` at every pose of rangePoses and report the ones that throw, or that warn
  * that a body passes through itself.
  * @param {object} [options] `random`, `seed` and `ends` are rangePoses's
- * @param {number} [options.reduce] how many failed poses to reduce: the first ones that change
- *   2 to 8 controls, each built once per changed control with that control at its default
+ * @param {number} [options.reduce] how many failed poses to reduce, of those that change 2 to
+ *   8 controls: first the ones with no end that failed alone, then the rest. Each is built
+ *   once per changed control with that control at its default
  * @param {number} [options.deadline] a time on `now`'s clock; no build starts at or past it
  * @param {() => number} [options.now] the clock, in ms
  * @param {(error: unknown) => boolean} [options.rethrow] true for a build error that
@@ -243,7 +245,12 @@ export function sweepRanges(kernel, part, view = Object.keys(part.views)[0], {
     const changed = Object.keys(params).length;
     return changed >= REDUCE_MIN_KEYS && changed <= REDUCE_MAX_KEYS;
   });
-  for (const entry of reducible.slice(0, reduce)) {
+  // A pose holding an end that fails alone has its explanation, so the others go first.
+  // (flatMap drops a "one" pose whose end is the default: it changes nothing.)
+  const failsAlone = failed.filter((f) => f.stratum === "one").flatMap((f) => Object.entries(f.params));
+  const explained = ({ params }) => failsAlone.some(([key, value]) => params[key] === value);
+  const order = [...reducible.filter((f) => !explained(f)), ...reducible.filter(explained)];
+  for (const entry of order.slice(0, reduce)) {
     const needs = neededKeys(entry.params);
     if (!needs) break;
     entry.needs = needs;

@@ -256,7 +256,8 @@ function printDrag(r, start) {
 // `measure --ranges`: oracle/ranges.js's sweepRanges, printed. A pose is listed when its
 // build throws ("error") or warns that the body passes through itself ("warning"). Exit 0
 // whenever the sweep ran: a pose that does not build is a fact about the part, not a
-// failure of the command.
+// failure of the command. A WebAssembly trap ends the command with an error: it leaves the
+// kernel corrupt, so every later pose would fail falsely.
 async function rangesCommand(part, view, flags, usage) {
   const count = (name, fallback) => {
     if (flags[name] === undefined) return fallback;
@@ -264,7 +265,8 @@ async function rangesCommand(part, view, flags, usage) {
     if (flags[name].trim() === "" || !Number.isInteger(n) || n < 0) die(`--${name} takes a whole number, 0 or more\n${usage}`);
     return n;
   };
-  const opts = { random: count("random", 24), seed: count("seed", 1), ends: count("ends", 12), reduce: 3 };
+  const opts = { random: count("random", 24), seed: count("seed", 1), ends: count("ends", 12), reduce: 3,
+    rethrow: (e) => e instanceof WebAssembly.RuntimeError };
   const views = Object.keys(part.views ?? {});
   if (view !== undefined && !views.includes(view)) die(`no view "${view}"; the part's views are ${views.join(", ")}\n${usage}`);
   const kernel = await bootKernel(part);
@@ -386,10 +388,10 @@ const commands = {
       const part = await loadPart(partPath, usage);
       // --drag: play one handle drag headlessly (derive only) and report it — no lint,
       // no kernel boot, no verify.
-      if (flags.drag !== undefined) return dragCommand(part, view, flags, usage);
+      if (flags.drag !== undefined) return await dragCommand(part, view, flags, usage);
       // --ranges: build the view at a list of poses and report the ones that throw — no
       // lint, no measure, no verify.
-      if (flags.ranges) return rangesCommand(part, view, flags, usage);
+      if (flags.ranges) return await rangesCommand(part, view, flags, usage);
       // Error-tier lint before the kernel boots: a statically broken part fails in
       // milliseconds with a precise message rather than after a WASM boot and a
       // downstream error that doesn't name the cause. Warnings never gate measure.

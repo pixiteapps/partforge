@@ -256,7 +256,10 @@ export interface RangePosesOptions {
 
 /** What `sweepRanges` takes besides the pose list's options. */
 export interface SweepRangesOptions extends RangePosesOptions {
-  /** How many failed poses to reduce to their `needs`: the first ones that change 2 to 8 controls (default 0; the CLI passes 3). */
+  /**
+   * How many failed poses to reduce to their `needs`, of those that change 2 to 8 controls
+   * (default 0; the CLI passes 3). Poses with no end that failed alone go first.
+   */
   reduce?: number;
   /** A time on `now`'s clock, in ms. No build starts at or past it (default: no deadline). */
   deadline?: number;

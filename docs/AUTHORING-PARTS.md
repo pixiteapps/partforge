@@ -1855,7 +1855,7 @@ values that build.
 
 Run `measure --ranges` (see "Which poses do not build" under Handles). Its table counts
 the clean builds by how many controls sit at an end. If "one at an end" is clean and the
-failures are in "three at an end" or beyond, limit the group.
+failures are in "two at an end" or beyond, limit the group.
 
 In `derive`, measure the group and scale it back:
 
@@ -1887,7 +1887,8 @@ A group that is held back must say so. Without the readout, a slider past the li
 and the part does not follow it.
 
 Choose `LIMIT` by trying two or three values and running `measure --ranges` again. Keep the
-largest one whose poses build.
+largest one whose poses build. `LIMIT` must be at least the largest reach of a single slider
+in the group, or one slider alone is held back.
 
 ### Ordering and naming
 
@@ -4294,6 +4295,7 @@ ends 2 #2  h=8 d=30  →  warning: subdiv: the body passes through itself: lid.s
            builds again if h goes back to its default
 ...
 random 2  w=49.1 h=7.8 d=9.9  →  error: subdiv: the body passes through itself between top and side.s1
+           no single control going back to its default fixes it
 one at an end    4 of 6 built cleanly
 two at an end    5 of 12
 three at an end  2 of 8
@@ -4308,9 +4310,10 @@ message. The kind is `error` when the build threw, and the message is the error'
 line. The kind is `warning` when the build only warned that a body passes through itself,
 and the message is that warning. Other build warnings are not failures.
 
-The first three failing poses that change 2 to 8 controls get a second line. It names each
-control that makes the pose build again when that control alone goes back to its default.
-When no control does, the line says so.
+Three of the failing poses that change 2 to 8 controls get a second line. Poses with no end
+that fails alone come first, then the rest in order. The line names each control that makes
+the pose build again when that control alone goes back to its default. When no control does,
+the line says so.
 
 Then the table: for each kind of pose, how many built cleanly. The defaults get a row only
 when they do not build, or when they are the only pose. Read the table from the top.

@@ -237,6 +237,18 @@ test("CLI measure --ranges --ends 0 gives the list without them", () => {
   expect(`${runFail(["measure", "test/fixtures/ranges-part.js", "--ends", "3"]).stderr}`).toMatch(/require --ranges/);
 });
 
+// A trap leaves the kernel corrupt, so the poses after it would fail falsely.
+test("CLI measure --ranges fails at a kernel trap instead of listing the pose", () => {
+  const args = ["measure", "test/fixtures/ranges-trap-part.js", "--ranges", "--random", "0"];
+  const err = runFail(args);
+  expect(err.status).toBe(1);
+  expect(`${err.stderr}`).toMatch(/^measure failed: memory access out of bounds$/m);
+  expect(`${err.stdout}`).not.toMatch(/poses did not build cleanly/);
+  const json = runFail([...args, "--json"]);
+  expect(json.status).toBe(1);
+  expect(JSON.parse(json.stdout)).toMatchObject({ ok: false, error: { message: "memory access out of bounds" } });
+});
+
 test("CLI measure --ranges refuses the flags that do not apply", () => {
   for (const extra of [["--process", "fdm-pla"], ["--no-verify"], ["--no-lint"], ["--drag", "x"]]) {
     const err = runFail(["measure", "test/fixtures/ranges-part.js", "--ranges", ...extra]);

@@ -77,7 +77,7 @@ describe("ranges job", () => {
   });
 
   it.each([
-    ["no budget", undefined, RANGES_BUDGET_MS],
+    ["no budget", undefined, 45000],
     ["a budget that is not a number", "5000", RANGES_BUDGET_MS],
     ["an infinite budget", Infinity, RANGES_BUDGET_MS],
     ["a budget past the most allowed", 1e9, RANGES_BUDGET_MAX_MS],

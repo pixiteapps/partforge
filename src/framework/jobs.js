@@ -53,7 +53,7 @@ const loadProfileDraw = () => import("./oracle/profile-draw/index.js");
 const loadRanges = () => import("./oracle/ranges.js");
 
 /** A `ranges` job's time when the message names none, in ms. */
-export const RANGES_BUDGET_MS = 20000;
+export const RANGES_BUDGET_MS = 45000;
 /** The most time a `ranges` job may ask for, in ms. */
 export const RANGES_BUDGET_MAX_MS = 120000;
 /** The most a `ranges` job's `random` and `ends` may be: the whole pose list is made before the first build. */

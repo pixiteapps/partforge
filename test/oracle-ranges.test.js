@@ -243,6 +243,26 @@ describe("sweepRanges", () => {
     for (const f of reduced) expect([...f.needs].sort()).toEqual(["a", "b", "c"]);
   });
 
+  it("reduces the poses no single end explains before the ones one does", () => {
+    // a at max fails alone. b at max with c at min fails only together.
+    const mixed = { ...four, parts: { x: { build: (k, p) => {
+      if (p.a > 8 || (p.b > 8 && p.c < 2)) throw new Error("boom");
+      return { toMesh: () => ({ positions: new Float32Array(0), indices: new Uint32Array(0) }) };
+    }, views: { main: true } } }, views: { main: {} } };
+    const sweep = (reduce) => sweepRanges({}, mixed, "main", { random: 0, ends: 12, seed: 1, reduce }).failed;
+    const reducible = sweep(0).filter((f) => Object.keys(f.params).length > 1);
+    const pair = reducible.filter((f) => f.params.a !== 10).map((f) => f.name);
+    const single = reducible.filter((f) => f.params.a === 10).map((f) => f.name);
+    expect(reducible[0].params.a).toBe(10); // the first failed pose is one a=max explains
+    expect(pair.length).toBeGreaterThan(0);
+    // Raising reduce by one adds the next pose of the order.
+    const names = (reduce) => sweep(reduce).filter((f) => f.needs).map((f) => f.name);
+    const order = [];
+    for (let n = 1; n <= reducible.length; n++) order.push(...names(n).filter((name) => !order.includes(name)));
+    expect(order).toEqual([...pair, ...single]);
+    expect(sweep(3).some((f) => f.needs && [...f.needs].sort().join() === "b,c")).toBe(true);
+  });
+
   it("reports an empty needs when no single control fixes the pose", () => {
     // Two separate faults: a high, or b high.
     const two = { ...three, parts: { x: { build: (k, p) => { if (p.a > 8 || p.b > 8) throw new Error("boom"); return { toMesh: () => ({ positions: new Float32Array(0), indices: new Uint32Array(0) }) }; }, views: { main: true } } } };

@@ -62,6 +62,7 @@ const JOBS = {
   "export-kit": [{ type: "export-kit", sections: { "3d": { parts: ["plate", "boss"], options: { format: "stl" } } }, view: "v", params: {}, name: "solid", jobId: "k1" }, "kit"],
   "export-bundle": [{ type: "export-bundle", jobId: "b1", parts: ["panel", "boss"], view: "v", params: {}, name: "solid", quality: "preview", options: { destination: "service", printFormat: "stl" } }, "download", withSheet],
   inspect: [{ type: "inspect", view: "v", params: {}, jobId: "i1" }, "report"],
+  ranges: [{ type: "ranges", view: "v", random: 0, ends: 0, jobId: "r1" }, "ranges-report"],
 };
 for (const [name, [msg, reply, partOf = withSolid]] of Object.entries(JOBS)) {
   test(`${name}: a part with a solid leaf loads the builder and the job runs again`, async () => {
