@@ -68,6 +68,18 @@ test("two corners sharing a leg share its length", () => {
   expect(thrown(() => u(8)).message).toBe('harness: runs.bus.path[1]: a 5 mm bend does not fit at clip "c1" (it needs 5 mm of straight on each side, and has 3)');
 });
 
+test("the corner at fault is the one named, whatever its neighbour takes", () => {
+  const c = (end) => () => through({ c0: [0, 30, 0], c1: [0, 0, 0], c2: [30, 0, 0], c3: end });
+  expect(thrown(c([5, 0, 0])).message).toBe('harness: runs.bus.path[2]: the run doubles back on itself at clip "c2"');
+  const needs = Math.round(5 * Math.tan((Math.PI - Math.atan2(4, 30)) / 2) * 1000) / 1000;
+  expect(thrown(c([0, 4, 0])).message).toBe(`harness: runs.bus.path[2]: a 5 mm bend does not fit at clip "c2" (it needs ${needs} mm of straight on each side, and has 30)`);
+});
+
+test("a turn of rounding size is not a bend", () => {
+  expect(line(through({ c0: [0, 0, 0], c1: [100, 0, 0], c2: [200, 0.005, 0] })).minBend).toBeNull();
+  expect(line(through({ c0: [0, 0, 0], c1: [100, 0, 0], c2: [200, 0.05, 0] })).minBend).toBe(5);
+});
+
 test("a run that doubles back, or stands still, throws", () => {
   expect(thrown(() => through({ c0: [0, 0, 0], c1: [30, 0, 0], c2: [10, 0, 0] })).message)
     .toBe('harness: runs.bus.path[1]: the run doubles back on itself at clip "c1"');
@@ -86,17 +98,35 @@ test("filletPolyline keeps its end points and gives null for a straight line", (
 
 // --- kink ---------------------------------------------------------------------------------
 
-test("a clip off the leg arriving at it is a kink: 20° fails, 3° is ok", () => {
-  const at = (deg) => through({ c0: [0, 0, 0], c1: { at: [30, 0, 0], dir: dirAt(deg) }, c2: [60, 0, 0] });
-  expect(limitOf(at(20), "kink")).toEqual({ what: "kink", value: 20, limit: 5, unit: "°", ok: false });
-  expect(limitOf(at(3), "kink")).toEqual({ what: "kink", value: 3, limit: 5, unit: "°", ok: true });
-  expect(limitOf(at(5), "kink").ok).toBe(true);
+/** The kink of a clip with `dir` between two legs, the path listed both ways round. */
+const kinkBothWays = (from, dir, to) => {
+  const clips = { c0: { at: from }, c1: { at: [30, 0, 0], dir }, c2: { at: to } };
+  return [["c0", "c1", "c2"], ["c2", "c1", "c0"]].map((path) =>
+    limitOf(harness({ cables: { bus: BUS }, clips, runs: { bus: { cable: "bus", path } } }), "kink"));
+};
+
+test("a holding clip off a straight cable is a kink, the same with the path reversed: 20° fails, 3° is ok", () => {
+  for (const flip of [0, 180]) { // a clip is a hole: its dir may point either way
+    for (const k of kinkBothWays([0, 0, 0], dirAt(20 + flip), [60, 0, 0])) expect(k).toEqual({ what: "kink", value: 20, limit: 5, unit: "°", ok: false });
+    for (const k of kinkBothWays([0, 0, 0], dirAt(3 + flip), [60, 0, 0])) expect(k).toEqual({ what: "kink", value: 3, limit: 5, unit: "°", ok: true });
+    for (const k of kinkBothWays([0, 0, 0], dirAt(5 + flip), [60, 0, 0])) expect(k.ok).toBe(true);
+  }
 });
 
-test("a clip is read reversed when that is the nearer fit; a clip with no dir has no kink", () => {
-  const h = through({ c0: [0, 0, 0], c1: { at: [30, 0, 0], dir: [-1, 0, 0] } });
-  expect(limitOf(h, "kink").value).toBe(0);
-  expect(limitOf(through({ c0: [0, 0, 0], c1: [30, 0, 0] }), "kink")).toBeUndefined();
+test("a holding clip at a corner reads the worse of its two legs, the same with the path reversed", () => {
+  for (const [dir, value] of [[X, 90], [Y, 90], [dirAt(45), 45], [dirAt(225), 45], [dirAt(20), 70]]) {
+    for (const k of kinkBothWays([0, 0, 0], dir, [30, 40, 0])) expect(k).toMatchObject({ value, ok: false });
+  }
+});
+
+test("a point with no dir is a bend point: no kink, and its handle is at the corner", () => {
+  const h = through({ c0: [0, 0, 0], c1: [30, 0, 0], c2: [30, 40, 0] });
+  expect(limitOf(h, "kink")).toBeUndefined();
+  expect(h.handleInfo().points.c1).toEqual([30, 0, 0]);
+  // the cable passes r (sec 45° - 1) inside the corner; the nearest sample is up to 5° round from there
+  const miss = Math.min(...line(h).points.map((q) => gap(q, [30, 0, 0])));
+  expect(miss).toBeGreaterThanOrEqual(5 * (Math.SQRT2 - 1) - 1e-9);
+  expect(miss).toBeLessThan(2.2);
 });
 
 test("a port's dir points out along its cable, at either end of a run, and is never read reversed", () => {
@@ -181,6 +211,11 @@ test.each([
   ["a bad at", (d) => { d.clips.c1.at = [1, 2]; }, "clips.c1.at"],
   ["a zero access", (d) => { d.ports.board.access = 0; }, "ports.board.access"],
   ["a port in the middle of a run", (d) => { d.clips.c0 = { at: [-9, 0, 0] }; d.runs.bus.path.unshift("c0"); }, "runs.bus.path[1]"],
+  ["a minBend tighter than the cable is thick", (d) => { d.cables.bus.minBend = 1.9; }, "cables.bus.minBend"],
+  ["a minBendMoving tighter than the cable is thick", (d) => { d.cables.bus.minBendMoving = 1.9; }, "cables.bus.minBendMoving"],
+  ["a run too long for numbers", (d) => { d.clips.c1.at = [1.7e308, 1.7e308, 0]; }, "runs.bus"],
+  ["a bend ratio too large for numbers", (d) => { d.cables.bus.d = 1e-320; d.clips.c2 = { at: [30, 40, 0] }; d.runs.bus.path.push("c2"); }, "runs.bus"],
+  ["a run called __proto__", (d) => { Object.defineProperty(d.runs, "__proto__", { value: d.runs.bus, enumerable: true }); }, "runs.__proto__"],
   ["no cables", (d) => { delete d.cables; }, "cables"],
   ["no runs", (d) => { delete d.runs; }, "runs"],
 ])("%s throws a SpecError naming the field", (_, edit, field) => {
@@ -198,6 +233,28 @@ test("a frame that does not resolve, or is not numbers, is refused as the harnes
   def.clips.c1.frame = "a";
   expect(thrown(() => harness(def, { a: { at: [0, NaN, 0] } })).message).toMatch(/^harness: clips\.c1\.frame: frame "a" /);
   expect(thrown(() => harness(good(), "arm")).field).toBe("frames");
+});
+
+test("a frame's own mistake is named by its frame", () => {
+  const e = (frames) => { const { message, field } = thrown(() => harness(good(), frames)); return { message, field }; };
+  expect(e({ a: { parent: "b", at: [0, 0, 0] } }).field).toBe("frames.a.parent");
+  expect(e({ ok: { at: [0, 0, 0] }, a: { at: [0, 0, 0], rotate: { axis: "q", deg: 5 } } })).toEqual({ message: 'harness: frames.a: unknown axis "q"', field: "frames.a" });
+  expect(e({ a: 5 })).toEqual({ message: "harness: frames.a: must be { parent?, at, rotate? }, got 5", field: "frames.a" });
+});
+
+test("a number that is not one is printed as it is", () => {
+  const def = good();
+  def.cables.bus.d = NaN;
+  expect(thrown(() => harness(def)).message).toBe("harness: cables.bus.d: must be a positive number, got NaN");
+  def.cables.bus.d = 4;
+  def.clips.c1.at = [1, NaN, -Infinity];
+  expect(thrown(() => harness(def)).message).toBe("harness: clips.c1.at: must be [x, y, z] numbers, got [1,NaN,-Infinity]");
+});
+
+test("a very long dir still has a direction", () => {
+  const def = good();
+  def.ports.board.dir = [1.7e308, 1.7e308, 0];
+  expect(harness(def).report().runs.bus.kink).toEqual({ at: "board", angle: 45 });
 });
 
 test("a port used by two runs is allowed", () => {
@@ -239,10 +296,10 @@ test("harnessInfo carries the ports and paths as declared, handleInfo each point
 });
 
 test("the report and the core's own line reader agree with lineInfo", () => {
-  const h = through({ c0: [0, 0, 0], c1: { at: [30, 0, 0], dir: X }, c2: [30, 40, 0] });
+  const h = through({ c0: [0, 0, 0], c1: { at: [10, 0, 0], dir: X }, c2: [30, 0, 0], c3: [30, 40, 0] });
   expect(h.report().runs.bus).toEqual({
     cable: "bus", length: 67.854, minBend: 5,
-    segments: [{ kind: "fixed", from: "c0", to: "c2", length: 67.854, minBend: 5 }],
+    segments: [{ kind: "fixed", from: "c0", to: "c3", length: 67.854, minBend: 5 }],
     kink: { at: "c1", angle: 0 },
     limits: line(h).limits,
   });

@@ -8,8 +8,14 @@
 // that piece's own coordinates and only then moved into the part's, so a joint that turns the
 // piece cannot change the run's length by even a bit of rounding. Between two pieces the cable
 // needs a crossing, which says how it takes up the motion.
+//
+// A clip does one of two jobs, told apart by `dir`. With one it HOLDS the cable, which has to
+// pass straight through it, so it belongs on a straight part of the run. Without one it is a
+// BEND POINT: the corner of the path, which the cable rounds on the inside at `minBend`. The
+// cable never reaches a corner (it passes r · (sec(turn / 2) - 1) inside it, millimetres), so
+// a holding clip placed at one would hold air: its kink says so.
 import { resolveFrames, xformPoint } from "../../geometry/xform.js";
-import { failer, isObj, vec3, unit, num } from "./check.js";
+import { failer, isObj, show, vec3, unit, num } from "./check.js";
 import { filletPolyline, legsOf, angleBetween } from "./fixed.js";
 
 /** How far a cable may meet a clip or a connector off its direction before it is a kink, degrees. */
@@ -25,11 +31,12 @@ const onto = (M, q) => { const o = [0, 0, 0]; xformPoint(o, M, q[0], q[1], q[2])
 
 /** The entries of a `{ name: … }` block, each name and entry checked. A name keys a line or a handle point, so it holds no ".". */
 function entries(block, field) {
-  if (!isObj(block)) fail(field, `must be a { name: … } object, got ${quote(block)}`);
+  if (!isObj(block)) fail(field, `must be a { name: … } object, got ${show(block)}`);
   return Object.entries(block).map(([name, e]) => {
     const at = `${field}.${name}`;
-    if (!name || name.includes(".")) fail(at, `a name must be non-empty with no ".", got ${quote(name)}`);
-    if (!isObj(e)) fail(at, `must be an object, got ${quote(e)}`);
+    if (name === "__proto__") fail(at, `${quote(name)} cannot be a name`); // an object keyed by it would lose the entry
+    if (!name || name.includes(".")) fail(at, `a name must be non-empty with no ".", got ${show(name)}`);
+    if (!isObj(e)) fail(at, `must be an object, got ${show(e)}`);
     return [name, e, at];
   });
 }
@@ -44,8 +51,17 @@ function framesOf(arg) {
 
 function resolve(arg) {
   const frames = framesOf(arg);
-  // its messages already start with the frame's own field ("frames.arm.elbow.parent: …")
-  try { return resolveFrames(frames); } catch (e) { return fail("", e.message); }
+  for (const [name, f] of Object.entries(frames)) if (!isObj(f)) fail(`frames.${name}`, `must be { parent?, at, rotate? }, got ${show(f)}`);
+  try { return resolveFrames(frames); } catch (e) {
+    // a bad parent already names its field ("frames.arm.elbow.parent: …"); a bad rotate names
+    // no frame at all, so find the one that fails on its own
+    const [, field, msg] = /^(frames\..*?): (.*)$/s.exec(e.message) ?? [];
+    if (field) fail(field, msg);
+    for (const [name, f] of Object.entries(frames)) {
+      try { resolveFrames({ [name]: { ...f, parent: null } }); } catch (own) { fail(`frames.${name}`, own.message); }
+    }
+    return fail("frames", e.message);
+  }
 }
 
 const limit = (what, value, max, unit, ok) => ({ what, value, limit: max, unit, ok });
@@ -56,7 +72,9 @@ const limit = (what, value, max, unit, ok) => ({ what, value, limit: max, unit, 
  *   (default `minBend`), and the most twist (degrees per metre).
  * `ports`: `{ name: { frame?, at, dir, access? } }`: connectors. `dir` points out of the
  *   connector along its cable; `access` is the straight run a mating plug needs there, mm.
- * `clips`: `{ name: { frame?, at, dir? } }`. `dir` is the way the cable goes through.
+ * `clips`: `{ name: { frame?, at, dir? } }`. With `dir`, the way the cable goes through (either
+ *   way round), a clip that holds the cable: put it on a straight part. Without, a bend point:
+ *   put it at the corner, which the cable rounds on the inside.
  * `runs`: `{ name: { cable, path } }`, `path` naming ports and clips in order.
  * `frames`: what the points' `frame` names: `{ name: frame }`, a posed limb, or a list of them.
  */
@@ -66,11 +84,16 @@ export function harness(def, frames) {
 
   const cables = new Map();
   for (const [name, c, at] of entries(def.cables, "cables")) {
-    const minBend = num(fail, `${at}.minBend`, c.minBend, { positive: true });
+    const d = num(fail, `${at}.d`, c.d, { positive: true });
+    const bend = (key) => {
+      const r = num(fail, `${at}.${key}`, c[key], { positive: true });
+      if (r < d / 2) fail(`${at}.${key}`, `must be at least half the cable's d (${show(d / 2)}), got ${show(r)}: the cable would fold through itself`);
+      return r;
+    };
+    const minBend = bend("minBend");
     cables.set(name, {
-      d: num(fail, `${at}.d`, c.d, { positive: true }),
-      minBend,
-      minBendMoving: c.minBendMoving == null ? minBend : num(fail, `${at}.minBendMoving`, c.minBendMoving, { positive: true }),
+      d, minBend,
+      minBendMoving: c.minBendMoving == null ? minBend : bend("minBendMoving"),
       maxTwist: c.maxTwist == null ? null : num(fail, `${at}.maxTwist`, c.maxTwist, { positive: true }),
     });
   }
@@ -82,7 +105,7 @@ export function harness(def, frames) {
     const frame = q.frame ?? null;
     let M = null;
     if (frame != null) {
-      if (typeof frame !== "string") fail(`${at}.frame`, `must be a frame's name, got ${quote(frame)}`);
+      if (typeof frame !== "string") fail(`${at}.frame`, `must be a frame's name, got ${show(frame)}`);
       if (!world.has(frame)) fail(`${at}.frame`, `unknown frame ${quote(frame)} (${world.size ? `there are: ${[...world.keys()].map(quote).join(", ")}` : "pass the frames, or the posed limb, as harness's second argument"})`);
       M = world.get(frame).world;
       if (!M.every(Number.isFinite)) fail(`${at}.frame`, `frame ${quote(frame)} is not placed by finite numbers`);
@@ -100,7 +123,7 @@ export function harness(def, frames) {
 
   const runs = new Map();
   for (const [name, r, at] of entries(def.runs, "runs")) {
-    if (typeof r.cable !== "string" || !cables.has(r.cable)) fail(`${at}.cable`, `no cable is named ${quote(r.cable)}`);
+    if (typeof r.cable !== "string" || !cables.has(r.cable)) fail(`${at}.cable`, `no cable is named ${show(r.cable)}`);
     runs.set(name, solveRun(r, at, cables.get(r.cable), points));
   }
 
@@ -111,7 +134,7 @@ export function harness(def, frames) {
       for (const [name, r] of runs) {
         lines[name] = {
           mode: "slack", d: r.cable.d, closed: false, length: r.length,
-          bendRatio: r.minBend == null ? null : (2 * r.minBend) / r.cable.d, minBendRatio: null,
+          bendRatio: r.bendRatio, minBendRatio: null,
           minBend: r.minBend, minBendLimit: r.cable.minBend,
           limits: r.limits.map((l) => ({ ...l })), points: r.points.map((q) => q.slice()),
         };
@@ -131,7 +154,7 @@ export function harness(def, frames) {
       }
       return { runs: out };
     },
-    /** A handle point per port and clip, in part coordinates. */
+    /** A handle point per port and clip, in part coordinates. A bend point's is at the corner, not on the cable. */
     handleInfo() {
       const pts = {};
       for (const p of points.values()) pts[p.name] = inPart(p, p.at);
@@ -149,17 +172,17 @@ export function harness(def, frames) {
 
 const inPart = (p, q) => (p.M ? onto(p.M, q) : q.slice());
 
-/** One run at this pose: `{ cable, cableName, path, segments, points, length, minBend, kink, limits }`. */
+/** One run at this pose: `{ cable, cableName, path, segments, points, length, minBend, bendRatio, kink, limits }`. */
 function solveRun(r, field, cable, points) {
   const { path } = r;
-  if (!Array.isArray(path) || path.length < 2) fail(`${field}.path`, `must list at least two ports or clips, got ${quote(path)}`);
+  if (!Array.isArray(path) || path.length < 2) fail(`${field}.path`, `must list at least two ports or clips, got ${show(path)}`);
   const at = (i) => `${field}.path[${i}]`;
   // By index and not by map: a hole in a sparse array must be refused too.
   const stops = [];
   for (let i = 0; i < path.length; i++) {
     const q = path[i];
     if (isObj(q) && typeof q.crossing === "string") fail(at(i), `unknown crossing ${quote(q.crossing)}`);
-    if (typeof q !== "string") fail(at(i), `must be the name of a port or clip, or a crossing, got ${quote(q)}`);
+    if (typeof q !== "string") fail(at(i), `must be the name of a port or clip, or a crossing, got ${show(q)}`);
     const p = points.get(q);
     if (!p) fail(at(i), `no port or clip is named ${quote(q)}`);
     if (p.kind === "port" && i > 0 && i < path.length - 1) fail(at(i), `${quote(q)} is a port, and a cable can only start or end at one; use a clip to hold it on its way`);
@@ -177,10 +200,14 @@ function solveRun(r, field, cable, points) {
   const fixed = solveFixed(stops, cable, at);
   const segments = [fixed];
   const { length, minBend, kink } = fixed;
+  const bendRatio = minBend == null ? null : (2 * minBend) / cable.d;
+  // numbers each fine by itself can still overflow together; JSON would write the result as null
+  const readings = [length, minBend ?? 0, bendRatio ?? 0, kink?.angle ?? 0, ...fixed.points.flat()];
+  if (!readings.every(Number.isFinite)) fail(field, "its points or its cable's numbers are too large to calculate with");
   const limits = [];
   if (minBend != null) limits.push(limit("bend", minBend, cable.minBend, "mm", minBend >= cable.minBend * (1 - REL_TOL)));
   if (kink) limits.push(limit("kink", kink.angle, KINK_LIMIT_DEG, "°", kink.angle <= KINK_LIMIT_DEG));
-  return { cable, cableName: r.cable, path: [...path], segments, points: fixed.points, length, minBend, kink, limits };
+  return { cable, cableName: r.cable, path: [...path], segments, points: fixed.points, length, minBend, bendRatio, kink, limits };
 }
 
 /** Consecutive points on one piece: legs and fillets in the piece's own coordinates, then placed. `at(i)` names stop i's field. */
@@ -199,17 +226,19 @@ function solveFixed(stops, cable, at) {
 
 /**
  * The point whose `dir` the cable meets worst, `{ at, angle }` (degrees, to 0.001), or null
- * when no point has one. The cable is read on the leg arriving at the point (leaving it, at the
- * first): a corner after the clip is a bend, which has its own limit. A clip is a hole, read
- * whichever way round is nearer; a port has one mouth, which its cable leaves along `dir` and
- * arrives at against it.
+ * when no point has one. A port is an end of the run and has one mouth, which its cable leaves
+ * along `dir` and arrives at against it. A holding clip needs the cable straight through it, so
+ * it is read against the legs on BOTH sides and the worse one counts; it is a hole, so `dir`
+ * may point either way, but one way for both legs. The same run listed backwards therefore
+ * reads the same.
  */
 function worstKink(stops, legs) {
   let worst = null;
   stops.forEach((p, i) => {
     if (!p.dir) return;
-    const off = (angleBetween(legs[Math.max(0, i - 1)].u, p.dir) * 180) / Math.PI;
-    const angle = r3(p.kind === "clip" ? Math.min(off, 180 - off) : i === 0 ? off : 180 - off);
+    const off = legs.slice(Math.max(0, i - 1), i + 1).map((l) => (angleBetween(l.u, p.dir) * 180) / Math.PI);
+    const along = Math.max(...off), against = 180 - Math.min(...off);
+    const angle = r3(p.kind === "clip" ? Math.min(along, against) : i === 0 ? along : against);
     if (!worst || angle > worst.angle) worst = { at: p.name, angle };
   });
   return worst;

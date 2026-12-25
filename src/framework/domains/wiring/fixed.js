@@ -3,7 +3,7 @@
 import { SpecError } from "../../geometry/errors.js";
 
 const ARC_STEP = Math.PI / 18; // 10°, the coarsest an arc is sampled
-const STRAIGHT = 1e-6; // rad: a turn this small is rounding, not a corner
+const STRAIGHT = 1e-4; // rad: a turn this small is a rounded coordinate, not a corner
 const SAME = 1e-9; // mm: two points this close are one
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -33,7 +33,7 @@ const refuse = (i, needs, has) => { throw new SpecError(`filletPolyline: the ben
  * The first and last points are kept exactly. A corner without room for its arc calls
  * `tight(index, needs, has)`, which throws: `needs` and `has` are mm of straight on each
  * side (`needs` is Infinity where the path doubles back). Corners that share a leg share its
- * length, so `has` is what the neighbour's arc leaves.
+ * length, so there `has` is what the neighbour's arc leaves.
  */
 export function filletPolyline(points, radius, tight = refuse) {
   const legs = legsOf(points);
@@ -41,10 +41,14 @@ export function filletPolyline(points, radius, tight = refuse) {
   // how much of the leg on each side a corner's arc takes, r · tan(turn / 2)
   const turns = points.map((_, i) => (i === 0 || i === last ? 0 : angleBetween(legs[i - 1].u, legs[i].u)));
   const takes = turns.map((t) => (t < STRAIGHT ? 0 : t > Math.PI - STRAIGHT ? Infinity : radius * Math.tan(t / 2)));
-  for (let i = 1; i < last; i++) {
-    if (!takes[i]) continue;
-    const has = Math.min(legs[i - 1].length - takes[i - 1], legs[i].length - takes[i + 1]);
-    if (takes[i] > has + SAME) tight(i, takes[i], Math.max(0, has));
+  // Every corner against its own whole legs first, and only then against its neighbours: a
+  // corner that could never fit takes all of a shared leg, and would have its neighbour blamed.
+  for (const shared of [false, true]) {
+    for (let i = 1; i < last; i++) {
+      if (!takes[i]) continue;
+      const has = Math.min(legs[i - 1].length - (shared ? takes[i - 1] : 0), legs[i].length - (shared ? takes[i + 1] : 0));
+      if (takes[i] > has + SAME) tight(i, takes[i], Math.max(0, has));
+    }
   }
 
   const out = [points[0].slice()];

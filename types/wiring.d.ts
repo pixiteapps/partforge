@@ -23,9 +23,9 @@ export type HarnessFrames =
 export interface HarnessCable {
   /** Diameter, mm. */
   d: number;
-  /** The least bend radius at rest, mm, to the centreline. Corners of a run are rounded to it. */
+  /** The least bend radius at rest, mm, to the centreline; at least `d / 2`. Corners of a run are rounded to it. */
   minBend: number;
-  /** The least bend radius where the cable flexes, mm. Default `minBend`. */
+  /** The least bend radius where the cable flexes, mm; at least `d / 2`. Default `minBend`. */
   minBendMoving?: number;
   /** The most twist, degrees per metre. */
   maxTwist?: number;
@@ -42,12 +42,19 @@ export interface HarnessPort {
   access?: number;
 }
 
-/** A point that holds a cable on its way. */
+/**
+ * A point on a cable's way. With a `dir` it holds the cable: put it on a straight part of the
+ * run. Without one it is a bend point: put it at the corner, which the cable rounds on the
+ * inside at `minBend` without touching the point.
+ */
 export interface HarnessClip {
   /** The frame the clip rides on; absent for part coordinates. */
   frame?: string;
   at: Point3;
-  /** The way the cable goes through; read reversed when that is the nearer fit. */
+  /**
+   * The way the cable goes through, either way round. The clip's kink is the worse of its
+   * angles to the cable on both sides, so a clip with a `dir` at a corner fails "kink".
+   */
   dir?: Point3;
 }
 
@@ -103,7 +110,7 @@ export interface Harness {
   lineInfo(): MechanismLines;
   /** What each cable is doing at this pose; a probe can return it unchanged. */
   report(): HarnessReport;
-  /** A point per port and clip, in part coordinates. */
+  /** A point per port and clip, in part coordinates. A bend point's is at the corner, not on the cable. */
   handleInfo(): MechanismPoints;
   harnessInfo(): HarnessInfo;
 }
