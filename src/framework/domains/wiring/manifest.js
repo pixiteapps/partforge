@@ -1,0 +1,13 @@
+export default {
+  id: "wiring",
+  title: "Wiring",
+  when: "electrical cables and wires routed through a part: clips, connectors, service loops across hinges, cables through a rotating joint; bend radius and twist over a motion",
+  subpath: "partforge/wiring",
+  guide: "docs/domains/wiring.md",
+  referenceParts: [],
+  kernelOps: [],
+  lintRules: [],
+  oracle: { facts: null, metrics: {}, checks: [] },
+  processes: [],
+  workerSafe: true,
+};

@@ -49,6 +49,7 @@ description, read that guide first.
 | Kinematics | jointed limbs, fingers, arms, robot hands; posing links about joints; reach and grip | `import { … } from "partforge/kinematics"` | [`docs/domains/kinematics.md`](domains/kinematics.md) |
 | Mechanisms | gears, gear trains, pulleys and belts, capstan rope drives, racks, cranks and sliders; parts that move together | `import { … } from "partforge/mechanisms"` | [`docs/domains/mechanisms.md`](domains/mechanisms.md) |
 | Organic | smooth organic bodies: hands, paws, creatures, blobby or sculpted forms; blended signed-distance shapes with surface detail; one smooth skin box-modelled from a subdivision cage (k.cage, k.subdiv) | `import { … } from "partforge/organic"` | [`docs/domains/organic.md`](domains/organic.md) |
+| Wiring | electrical cables and wires routed through a part: clips, connectors, service loops across hinges, cables through a rotating joint; bend radius and twist over a motion | `import { … } from "partforge/wiring"` | [`docs/domains/wiring.md`](domains/wiring.md) |
 <!-- end generated -->
 
 ---

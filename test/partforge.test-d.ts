@@ -39,6 +39,7 @@ import { lintPart, RULES } from "partforge/lint";
 import { runWorker } from "partforge/worker";
 import { encodePreviewGlb, PREVIEW_ENCODER_VERSION } from "partforge/gltf";
 import { limb } from "partforge/kinematics";
+import { harness } from "partforge/wiring";
 import {
   assemblyOverlaps,
   bootManifoldKernel,
@@ -771,5 +772,19 @@ const thumbFromPoints = limb("thumb", {
   r: [26, 26, 19, 18, 18],
 });
 void thumbFromPoints;
+
+// A harness takes a posed limb as itself, frames by name, a list of both, or nothing.
+const wiringDef = {
+  cables: { bus: { d: 4, minBend: 12 } },
+  clips: { c1: { frame: "thumb.mcp", at: [0, 0, 5] as [number, number, number] } },
+  runs: {},
+};
+const wrist = { wrist: { at: [0, 0, 1] as [number, number, number] } };
+harness(wiringDef, thumbFromPoints.pose({}));
+harness(wiringDef, wrist);
+harness(wiringDef, [wrist, thumbFromPoints.pose({}, wrist)]);
+const wired = harness(wiringDef);
+const busBend: number | null = wired.report().runs.bus.minBend;
+void busBend;
 
 export { singlePhase, steppedSpec, withCue, withCueList, bothForms, neitherForm, badCue };
