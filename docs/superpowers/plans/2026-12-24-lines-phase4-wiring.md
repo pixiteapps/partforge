@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Branch `claude/lines-phase4`, from `main` at 0.234.1. Version to **0.235.0** (`package.json` and `package-lock.json`); re-check `npm view partforge version` before the PR.
+- Branch `claude/lines-phase4`, from `main` at 0.236.0. Version to **0.237.0** (`package.json` and `package-lock.json`); re-check `npm view partforge version` before the PR.
 - `src/framework/lines/` stays pure and worker-safe: no DOM, three, kernel, BVH or domain import. `slack.js` imports nothing.
 - `domains/wiring/` imports `lines/`, `geometry/xform.js`, `geometry/errors.js` and its own files; never another domain. Its lint rules import `lint/finding.js` only.
 - Limbs, harnesses and lines are recognised by plain data (`.frames`, `harnessInfo().kind`, `lineInfo().kind`), never `instanceof`.
@@ -343,9 +343,9 @@ interface Harness {
 - Test: `test/wiring-lint.test.js`
 
 **Interfaces:**
-- A port's `access` (mm) is how far a mating connector needs in a straight line out of the port, against its `dir`. `lineInfo().lines["access:<port>"]` is that straight line: `d` the port's `accessD` (default the largest cable on the port), `limits: []`, length `access`. It starts 0.1 mm off the port, so it does not touch the piece the port sits in.
+- A port's `access` (mm) is how far a mating connector needs in a straight line out of the port, along its `dir` (the way a plug is pushed on and pulled off, and the way its cable leaves). `lineInfo().lines["access:<port>"]` is that straight line: `d` the port's `accessD` (default the largest cable on the port), `limits: []`, length `access`. It starts 0.1 mm off the port, so it does not touch the piece the port sits in.
 - Rules, both warnings, reading `d[key].harnessInfo()`:
-  - `flex-unanchored`: a crossing's end is a port, or a clip more than 8 cable diameters from the crossing's end along the cable. (In this API a crossing always ends at a named point, so in practice: the end is a port and carries the flexing.) Hint: add a clip on the port's own frame next to it.
+  - `flex-unanchored`: a crossing in a run's path starts or ends at a port, so the connector itself takes the flexing. (A crossing always ends at a named point, so a clip end is anchored by construction.) Hint: add a clip on the port's own frame next to it.
   - `connector-no-access`: a port has no `access`, or has one and no `lines` entry reads `access:<port>`. Hint: `lines: { boardAccess: { on: "wiring", line: "access:board", hidden: true } }` with `lineContacts: 0`.
 - Core `line-unswept` already covers a cable that moves with a param no sweep moves; its hint gains `lineLimits: 0` for a slack line.
 
@@ -389,8 +389,8 @@ interface Harness {
 
 - [ ] **Step 1: Write the failing test,** on the pattern of `test/kinematics-docs.test.js`: every runnable `js` block in the guide runs, every message in its Errors block is produced verbatim by a real call, and the worked example's lines are in `src/parts/cable-arm.js`.
 - [ ] **Step 2: Write the guide:** when to use it; the harness in one example; picking each crossing (a table: hinge, twist along the cable, turn about a hub); which way to lean the clips; reading the report; checking the motion (`lineLimits`, `lineContacts`, sweeps); connector access; errors; limits (flat loops, no gravity, a cable may cross itself, readings are sampled).
-- [ ] **Step 3: Run** `npm run docs:domains`, bump to 0.235.0, then in parallel `npm run typecheck`, `npm run build` and `npx vitest run --shard=1/2` and `--shard=2/2`. Expected: all pass, `verify-golden` unchanged.
+- [ ] **Step 3: Run** `npm run docs:domains`, bump to 0.237.0, then in parallel `npm run typecheck`, `npm run build` and `npx vitest run --shard=1/2` and `--shard=2/2`. Expected: all pass, `verify-golden` unchanged.
 - [ ] **Step 4: Run** `node scripts/check-app.mjs cable-arm.html` and `npm run bench:pose`. Record the cable-arm frame time in the spec; robot-arm and hand must match `main`.
-- [ ] **Step 5: Commit** `Wiring: guide, spec notes, 0.235.0`
+- [ ] **Step 5: Commit** `Wiring: guide, spec notes, 0.237.0`
 
 After the merge, in partforge-cloud: `partforge/wiring` joins `PARTFORGE_SUBPATHS`, with `src/sandbox/wiring-module.js`, a loader entry and a smoke test. Its `DOMAINS` test fails until that is done, so the gap cannot pass unnoticed.
