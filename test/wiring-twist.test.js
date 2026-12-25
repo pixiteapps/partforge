@@ -78,13 +78,25 @@ const wrapDef = (q, { cable, wrap: opts, hub, box, back = false } = {}) => {
 };
 const hubAt = (q) => ({ hub: { at: [0, 0, 0], rotate: { axis: "z", deg: q } } });
 const wound = (q, o) => harness(wrapDef(q, o), hubAt(q));
+/** The length of the slackest (`b` 1) or tightest (0) spiral of `turns`, by 4 times the steps the wrap itself uses. */
+const spiralLength = (inner, outer, turns, b, n = 1024) => {
+  const f = (t) => t ** 6 * (7 - 6 * t), slope = (t) => 42 * t ** 5 * (1 - t);
+  let sum = 0;
+  for (let k = 0; k <= n; k++) {
+    const t = k / n, r = b ? 1 - f(1 - t) : f(t), dr = slope(b ? 1 - t : t);
+    sum += (k % n ? (k % 2 ? 4 : 2) : 1) * Math.hypot((outer - inner) * dr, 2 * Math.PI * turns * (inner + (outer - inner) * r));
+  }
+  return sum / (3 * n);
+};
 const POSES = [-180, -133.7, -90, 0, 12.3, 90, 179, 180];
 
 test("three turns, picked by itself, and one length for every angle", () => {
   const { length } = line(wound(0));
   // the middle of the window between the slackest and the tightest spiral
-  expect(length).toBeGreaterThan(275.1);
-  expect(length).toBeLessThan(275.4);
+  const [least, most] = [spiralLength(10, 20, 3.5, 0), spiralLength(10, 20, 2.5, 1)];
+  expect(least).toBeCloseTo(275.196, 3);
+  expect(most).toBeCloseTo(275.356, 3);
+  expect(Math.abs(length - (least + most) / 2)).toBeLessThan(1e-6);
   for (const q of POSES) {
     const l = line(wound(q)), s = seg(wound(q));
     expect(Math.abs(l.length - length)).toBeLessThan(1e-6);
@@ -118,7 +130,7 @@ test("either listing is the same cable, with the angle's sign turned and the tur
     line(b).points.toReversed().forEach((p, i) => expect(gap(p, line(a).points[i])).toBeLessThan(1e-9));
     expect(seg(b).turns).toBe(seg(a).turns);
     expect(seg(b).over).toEqual(seg(a).over);
-    expect(b.report().runs.bus.kink.angle).toBeCloseTo(a.report().runs.bus.kink.angle, 3);
+    expect([a, b].map((h) => h.report().runs.bus.kink)).toEqual([null, null]);
   }
 });
 
@@ -150,15 +162,16 @@ test("the clips' own places decide the fraction of a turn", () => {
 });
 
 test("a wrap's bend is held to minBendMoving, and read over the range", () => {
-  const cable = { minBendMoving: 9.8 };
+  const cable = { minBendMoving: 10.2 };
   const s = seg(wound(0, { cable }));
   const all = Array.from({ length: 73 }, (_, i) => line(wound(-180 + 5 * i, { cable })).minBend);
   expect(s.over.minBend).toBeCloseTo(Math.min(...all), 2);
-  // tightest right at the hub's clip, where the spiral has unwound the most
-  expect(limitOf(wound(180, { cable }), "bend")).toMatchObject({ limit: 9.8, ok: false });
-  expect(s.over.minBend).toBeCloseTo(9.617, 2);
-  expect(limitOf(wound(-180, { cable }), "bend")).toMatchObject({ limit: 9.8, ok: true });
-  expect(line(wound(0, { cable })).limits.map((l) => l.what)).toEqual(["bend", "kink"]);
+  // wound up the most, the cable lies round the hub: tightest right at its clip, at the hub's
+  // own radius. Unwound, it is lifting away from there already.
+  expect(limitOf(wound(-180, { cable }), "bend")).toMatchObject({ limit: 10.2, ok: false });
+  expect(s.over.minBend).toBeCloseTo(10, 2);
+  expect(limitOf(wound(180, { cable }), "bend")).toMatchObject({ limit: 10.2, ok: true });
+  expect(line(wound(0, { cable })).limits.map((l) => l.what)).toEqual(["bend"]);
 });
 
 test("the bend reported is that of the curve drawn", () => {
@@ -170,21 +183,26 @@ test("the bend reported is that of the curve drawn", () => {
     const { points, minBend } = line(wound(q));
     const circles = points.slice(2).map((_, i) => radius(points.slice(i, i + 3)));
     expect(Math.min(...circles) / minBend, String(q)).toBeGreaterThan(0.998);
-    expect(Math.min(...circles) / minBend, String(q)).toBeLessThan(1.05);
+    expect(Math.min(...circles) / minBend, String(q)).toBeLessThan(1.01);
   }
 });
 
-test("a clip that does not follow the spiral is a kink", () => {
-  // the spiral leaves the hub nearly along the tangent, and further off it as it unwinds
-  expect(limitOf(wound(0), "kink")).toMatchObject({ limit: 5, ok: true });
-  const end = wound(180).report().runs.bus.kink;
-  expect(end.at).toBe("hub");
-  expect(end.angle).toBeCloseTo(Math.atan(30 / (10 * 5 * Math.PI)) / RAD, 1);
-  // a clip pointing outward is most of a right angle off
+test("tangential clips have no kink at any angle, and any other clip has its own", () => {
+  for (const turns of [undefined, 4, 6]) for (const q of POSES) {
+    expect(wound(q, { wrap: { turns } }).report().runs.bus.kink).toBeNull();
+    // and what is drawn does leave each clip along the tangent, to half a sample's turn
+    const { points } = line(wound(q, { wrap: { turns } }));
+    const off = (u, v) => Math.acos((u[0] * v[0] + u[1] * v[1]) / (Math.hypot(...u) * Math.hypot(...v))) / RAD;
+    const leg = (i) => [points.at(i)[0] - points.at(i - 1)[0], points.at(i)[1] - points.at(i - 1)[1]];
+    expect(off(leg(1), [-points[0][1], points[0][0]])).toBeLessThan(4.6);
+    expect(off(leg(-1), [0, 1])).toBeLessThan(4.6);
+  }
+  expect(wound(0, { hub: { dir: [Math.sin(0.05), Math.cos(0.05), 0] } }).report().runs.bus.kink).toEqual({ at: "hub", angle: 2.865 });
+  // a clip pointing outward is a right angle off
   const h = wound(0, { hub: { dir: [1, 0, 0] } });
   expect(limitOf(h, "kink")).toMatchObject({ ok: false });
   expect(h.report().runs.bus.kink.at).toBe("hub");
-  expect(h.report().runs.bus.kink.angle).toBeGreaterThan(80);
+  expect(h.report().runs.bus.kink.angle).toBe(90);
   // and so is one tilted out of the plane
   expect(wound(0, { box: { dir: [0, Math.cos(0.5), Math.sin(0.5)] } }).report().runs.bus.kink).toMatchObject({ at: "box" });
 });

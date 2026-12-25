@@ -8,8 +8,8 @@
 // that piece's own coordinates and only then moved into the part's, so a joint that turns the
 // piece cannot change the run's length by even a bit of rounding. Between two pieces the cable
 // needs a CROSSING (crossing.js), which says how it takes up the motion. A crossing leaves one
-// holding clip and arrives at the next along their directions; a wrap, whose spiral only comes
-// near them, reports what is left as a kink.
+// holding clip and arrives at the next along their directions; a wrap, whose spiral can only
+// arrive along the tangent, reports a clip that points another way as a kink.
 //
 // A clip does one of two jobs, told apart by `dir`. With one it HOLDS the cable, which has to
 // pass straight through it, so it belongs on a straight part of the run. Without one it is a

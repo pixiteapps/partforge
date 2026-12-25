@@ -15,9 +15,9 @@
 // number of them.
 //
 // Everything is worked out as if the spiral wound counterclockwise from the inner clip to the
-// outer one, and mirrored for one that winds the other way. A real cable's end lies along its
-// clip's dir; these spirals meet the inner clip off the tangent (13° with two turns) when b is
-// near 1, and the outer one when b is near 0. That is reported as the clip's kink.
+// outer one, and mirrored for one that winds the other way. Both ends of every spiral run along
+// the tangent, whatever b is: a clip holds the cable's end along its dir, and that dir cannot
+// turn as the joint does. A clip whose dir is not the tangent is reported as a kink.
 import { xformPoint, xformDir } from "../../geometry/xform.js";
 import { vec3, unit, num, travel, show } from "./check.js";
 import { angleBetween } from "./fixed.js";
@@ -27,8 +27,9 @@ const OFF = 0.01; // mm: a clip this far off its radius or the plane is rounding
 // 10° chords come out 0.13% short of the length they stand for; these, 0.08%.
 const STEP = 8 * RAD;
 const LEAST_STEPS = 24; // for a spiral of a fraction of a turn, which bends unevenly
-const PANELS = 64; // Simpson's rule: within 1e-7 mm on every spiral worth drawing
-const HALVINGS = 45;
+const PANELS = 256; // Simpson's rule: within 1e-6 mm from a turn and a half up, 20 to 40 mm
+const TRIES = 60;
+const ROOT = 1e-13; // of b
 const SCAN = 64; // steps over the range
 const MOST_TURNS = 100;
 const TIE = 1e-6; // of a turn: over the layout's rounding, so an exact tie always falls one way
@@ -130,10 +131,16 @@ export function solveWrap(def, { from, to, resolve, fail }) {
 }
 
 // The spiral's radius goes from 0 to 1 of the way out as `t` goes from 0 to 1, its angle being
-// linear in t: this blend of a curve that lingers at the hub and its mirror image, by `b`.
-const out = (t, b) => (1 - b) * t ** 3 + b * (1 - (1 - t) ** 3);
-const outSlope = (t, b) => 3 * ((1 - b) * t * t + b * (1 - t) ** 2);
-const outCurve = (t, b) => 6 * ((1 - b) * t - b * (1 - t));
+// linear in t: this blend, by `b`, of a curve that lingers at the hub and its mirror image.
+// `near` is flat at BOTH ends (its slope is 42 t⁵(1 - t)), which keeps the ends tangential; the
+// 6th power leaves its mean at 1/4, so the two extremes are far enough apart in length to
+// take up a joint's travel in few turns.
+const near = (t) => t ** 6 * (7 - 6 * t);
+const nearSlope = (t) => 42 * t ** 5 * (1 - t);
+const nearCurve = (t) => 42 * t ** 4 * (5 - 6 * t);
+const out = (t, b) => (1 - b) * near(t) + b * (1 - near(1 - t));
+const outSlope = (t, b) => (1 - b) * nearSlope(t) + b * nearSlope(1 - t);
+const outCurve = (t, b) => (1 - b) * nearCurve(t) - b * nearCurve(1 - t);
 
 /** The true length of a spiral of `turns`. */
 function lengthOf(inner, outer, turns, b) {
@@ -153,18 +160,14 @@ function lengthOf(inner, outer, turns, b) {
  */
 function spiral(inner, outer, turns, length) {
   if (!(turns > 0) || !(lengthOf(inner, outer, turns, 0) <= length * (1 + REL_TOL)) || !(lengthOf(inner, outer, turns, 1) >= length * (1 - REL_TOL))) return null;
-  let b = 0, above = 1;
-  for (let i = 0; i < HALVINGS; i++) {
-    const m = (b + above) / 2;
-    if (lengthOf(inner, outer, turns, m) < length) b = m; else above = m;
-  }
+  const b = blend((m) => lengthOf(inner, outer, turns, m) - length);
   const gap = outer - inner, sweep = TAU * turns, n = Math.max(LEAST_STEPS, Math.ceil(sweep / STEP - 1e-9));
   const points = Array.from({ length: n + 1 }, (_, k) => {
     const r = inner + gap * out(k / n, b), q = (sweep * k) / n;
     return [r * Math.cos(q), r * Math.sin(q)];
   });
   // The bend by the curve's own curvature and not by circles through neighbouring points: a
-  // spiral is often tightest right at a clip, where there is no neighbour on one side.
+  // spiral wound near the hub is tightest right at its clip, with no neighbour on one side.
   let minBend = Infinity, at = 0, run = 0;
   for (let k = 0; k <= n; k++) {
     const t = k / n, r = inner + gap * out(t, b), d1 = (gap * outSlope(t, b)) / sweep, d2 = (gap * outCurve(t, b)) / sweep ** 2;
@@ -177,6 +180,24 @@ function spiral(inner, outer, turns, length) {
     return [dr * c - rq * s, dr * s + rq * c];
   };
   return { points, leave: tangent(0), arrive: tangent(1), minBend, at };
+}
+
+/**
+ * The b in 0..1 where `spare` (the length too much, rising with b) is 0. Regula falsi: the
+ * length is nearly straight in b, so this takes a handful of tries where halving takes 45. An
+ * end that stays put twice has its value halved, or the other would creep.
+ */
+function blend(spare) {
+  let a = 0, z = 1, fa = spare(0), fz = spare(1), kept = 0;
+  if (fa >= 0) return 0; // the window's own edges, to rounding
+  if (fz <= 0) return 1;
+  for (let i = 0; i < TRIES && z - a > ROOT; i++) {
+    const m = (a * fz - z * fa) / (fz - fa), f = spare(m);
+    if (Math.abs(f) < 1e-10) return m;
+    if (f < 0) { a = m; fa = f; if (kept === 1) fz /= 2; kept = 1; }
+    else { z = m; fz = f; if (kept === -1) fa /= 2; kept = -1; }
+  }
+  return (a + z) / 2;
 }
 
 const cache = new Map();

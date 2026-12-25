@@ -34,8 +34,8 @@ export function checkCrossing(def, fail) {
  *
  * Returns `{ points, length, minBend, minBendAt, twist, kink?, limits, report }`: `points` start and
  * end exactly on the two clips, `minBend` is null when straight and `minBendAt` the arc length
- * to it. `kink` is the clip the cable meets worst, `{ at, angle }`, from a crossing that does
- * not arrive exactly along the dirs. `limits` holds every limit but the bend and the kink,
+ * to it. `kink` is the clip the cable meets worst, `{ at, angle }`, from a crossing
+ * whose ends cannot turn to follow the dirs. `limits` holds every limit but the bend and the kink,
  * which the run judges over all its segments.
  */
 export const solveCrossing = (def, ctx) => KINDS[def.crossing].solve(def, ctx);

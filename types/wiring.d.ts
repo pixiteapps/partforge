@@ -286,8 +286,8 @@ export function throughBore(opts: ThroughBoreOptions): ThroughBore;
 
 /**
  * A flat clock-spring of cable between a clip on a turning hub and one on the housing round it,
- * for a run's `path`. Give both ends a `dir` along the tangent, the way the cable winds; how
- * far the spiral is off them is the run's "kink", which more `turns` makes smaller. Throws a
- * SpecError starting `wrap:` for a bad field.
+ * for a run's `path`. The cable leaves and arrives along the tangent at every angle of the
+ * joint, so give both ends a `dir` along it, the way the cable winds; a `dir` that points
+ * another way is the run's "kink". Throws a SpecError starting `wrap:` for a bad field.
  */
 export function wrap(opts: WrapOptions): Wrap;
