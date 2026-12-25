@@ -32,7 +32,7 @@ import type {
   SubPartDefinition,
   SelectionRuntime,
 } from "partforge";
-import { circleProfile, circlePolygon, ringSectorProfile, offsetPolygon, pathProfile, roundedProfile, roundedRectPolygon, circularPattern, fingerBox, sheetHole, sheetPart, worldToSheet } from "partforge/geometry";
+import { circleProfile, circlePolygon, ringSectorProfile, offsetPolygon, pathProfile, roundedProfile, roundedRectPolygon, scatterPoints, voronoiHoles, circularPattern, fingerBox, sheetHole, sheetPart, worldToSheet } from "partforge/geometry";
 import type { ArcContour, Region2D, SheetPose } from "partforge/geometry";
 import { resolveDerived } from "partforge/derive";
 import { lintPart, RULES } from "partforge/lint";
@@ -509,6 +509,11 @@ expectType<ArcContour>(pathProfile([5, 0]).spiralTo([0, 0], { sweep: 720, pitch:
 pathProfile([5, 0]).spiralTo([0, 0], { pitch: 2 });
 expectType<number[][]>(offsetPolygon(roundedRectPolygon(20, 10, 2), -1, { corners: "sharp" }));
 expectType<Region2D>(offsetPolygon({ outer: roundedRectPolygon(20, 10, 2), holes: [circleProfile(2)] }, 0.2));
+expectType<[number, number][]>(scatterPoints(circleProfile(20), { spacing: 5, seed: 2 }));
+expectType<ArcContour[]>(voronoiHoles(roundedRectPolygon(20, 10, 2), { spacing: 5, rib: 1 }));
+expectType<ArcContour[]>(voronoiHoles(circleProfile(20), { points: [[0, 0], [5, 5]], rib: 1, round: 0 }));
+// @ts-expect-error - a web needs its rib width
+voronoiHoles(circleProfile(20), { spacing: 5 });
 expectType<Solid[]>(circularPattern(k.sphere({ r: 1 }), 8, { axis: "Z", angle: 180 }));
 
 // @ts-expect-error - `close()` needs at least one segment, and the builder is not itself a contour

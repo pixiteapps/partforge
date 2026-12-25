@@ -95,7 +95,7 @@ export const SOLID_CACHE_BYTES = Object.freeze({ perTri: BYTES_PER_TRI, perVert:
 // `meshFieldBudget` (bytes) bounds the mesh field memo; tests set a small one.
 // `rimStitch: false` turns off the stitched rim round (rimRoundFast below) for the
 // whole kernel, so a test can read the swept mesh fillet's own answer.
-export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudget = MESH_FIELD_BYTES, rimStitch = true } = {}) {
+export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudget = MESH_FIELD_BYTES, rimStitch = true, fieldCache = false } = {}) {
   const { Manifold, CrossSection } = wasm;
   const segs = SEGS[quality], tube = TUBE[quality];
   // Per-radius count for every site that facets a circle it knows the radius of; the
@@ -411,7 +411,7 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
   // k.implicit's leaf samples across builds (implicit/sample-cache.js): a preview build
   // anchors its grid to the world lattice and reuses the samples a pose change did not
   // reach — the same bytes as a cold build. Bounded (SAMPLE_CACHE_BYTES); never used at print.
-  const sampleCache = createSampleCache();
+  const sampleCache = createSampleCache({ fieldCache: quality === "preview" && fieldCache });
   // The preview k.implicit CALLS of the open sub-part bracket, in call order (the pose
   // bindings, mesh-bindings.js): `{ id, frames, shape }`, a call's slot being its index.
   // Reset when the outermost bracket opens and closes (brackets nest, as the solid

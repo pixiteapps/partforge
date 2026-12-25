@@ -257,6 +257,12 @@ export class NativeSession {
       }
     }
     const puts = keys ? keys.some((key, k) => key !== null && !(skip && skip[k])) : false;
+    let preloadFields;
+    if (puts && plan.fieldLayout && cache.fields && base && !owned) {
+      skip ??= new Uint8Array(count);
+      preloadFields = this.#call(() => cache.fields.preload(this, plan, keys, skip));
+      if (!preloadFields && !preVals) skip = null;
+    }
     let rc = 0;
     const out = this.#call(() => {
       let pl = 0, po = 0, pn = 0, pb = 0, ps = 0, pv = 0, pw = 0;
@@ -265,7 +271,13 @@ export class NativeSession {
         po = c.copyIn(Float64Array.from(origin));
         pn = c.copyIn(Int32Array.from(n));
         if (base !== null) pb = c.copyIn(Int32Array.from(base));
-        if (skip) { ps = c.copyIn(skip); pv = c.copyIn(preVals); if (preOwners) pw = c.copyIn(preOwners); }
+        if (skip) {
+          ps = c.copyIn(skip);
+          // With no whole-leaf hits, native blending writes this buffer directly.
+          pv = preVals ? c.copyIn(preVals) : c.alloc(count * LEAF_SAMPLES * 4);
+          if (preOwners) pw = c.copyIn(preOwners);
+        }
+        preloadFields?.(pl, pb, ps, pv);
         rc = c.x.ip_sample_cached(this.id, pl, count, po, edge, pn, ownerK, pb, ps, pv, pw);
       } finally {
         for (const p of [pl, po, pn, pb, ps, pv, pw]) if (p) c.x.free(p);
@@ -636,9 +648,10 @@ function acceptsPlan(plan) {
  * on the session (NativeSession.sample): `result.stats.cacheHits` counts the leaves it served.
  */
 export function meshImplicitCore(compiled, edge, plan, opts = CLEANUP, { owners = true, cache = null } = {}) {
-  const c = fullCore();
+  const fields = plan.fieldLayout ? cache?.fields : null;
+  const c = fullCore(fields);
   if (!c) return null;
-  if (!acceptsPlan(plan)) { countRefusedMesh(); return null; }
+  if (!acceptsPlan(plan)) { fields?.clear(); countRefusedMesh(); return null; }
   const flat = compiled.detail.length ? flattenDetail(compiled) : null;
   const ownerPath = owners && compiled.ownerRoot >= 0;
   let s = null, mesh, clipped, cacheHits = 0, triOwner = null, sharp = null, marks = null;
@@ -677,6 +690,7 @@ export function meshImplicitCore(compiled, edge, plan, opts = CLEANUP, { owners 
     return null;
   } finally {
     s?.destroy();
+    fields?.finish();
   }
   // Outside the try: pure JS, so a throw here can never poison the core.
   const result = implicitResult(compiled, edge, plan, mesh, clipped, sharp);

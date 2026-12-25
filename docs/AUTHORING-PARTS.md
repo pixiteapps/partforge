@@ -961,7 +961,7 @@ stroke with a hole — a closed loop — does not work in those three: the whole
 throws, and `region.outer` alone fills the hole in. Build it with `k.shape2d` or
 `k.extrude` instead.
 
-**`pathProfile` or an authored vector file?** Reach for `pathProfile` (and the polygon helpers above) when the geometry is **computed from parameters** — a profile whose dimensions come from `p`/`d`, which a JSON file cannot see. Reach for an authored `partforge-vector` document (`k.vector2d`, see "Vector geometry" below) when the geometry is **drawn** — a logo, a faceplate outline, a decorative cutout, where each number means one thing and gets edited on its own. The two are freely composable: both produce ordinary 2-D geometry that the same booleans and editing ops accept.
+**`pathProfile` or an authored vector file?** Reach for `pathProfile` (and the polygon helpers above) when the geometry is **computed from parameters** — a profile whose dimensions come from `p`/`d`, which a JSON file cannot see. Reach for an authored `partforge-vector` document (`k.vector2d`, see "Vector geometry" below) when the geometry is **drawn** — a logo, a faceplate outline, a decorative cutout, where each number means one thing and gets edited on its own. The two are freely composable: both produce ordinary 2-D geometry that the same booleans and editing ops accept. When the geometry is a **photo or a painted image**, do neither: never write its outlines by hand, trace it (`partforge trace`, see "Tracing a photo into colour regions").
 **Import geometry helpers from `partforge/geometry`, never from `partforge`** — the main
 entry pulls in the DOM viewer/controls, and your build functions run in a Web Worker
 (importing the main entry there throws `document is not defined`).
@@ -2123,6 +2123,70 @@ probes: {
 },
 verify: { process: "fdm-pla", expect: { flexure: { watertight: true }, _probes: { "armGap.distance": ">=0.3", "armGap.overlap": false } } },
 ```
+
+### Flat patterns: Voronoi and honeycomb
+
+For a vent, a grille, a lightened plate or a decorative screen, `voronoiHoles` fills an
+outline with rounded holes and leaves a web of ribs between them. The ribs have a set
+width, so the web can be sized for the printer or the laser. The result is a list of
+contours: put them in the extrude's `holes`.
+
+```js
+import { circleProfile, roundedRectProfile, voronoiHoles } from "partforge/geometry";
+
+build: (k, p) => {
+  const plate = { outer: roundedRectProfile(p.width, p.height, 6), holes: [circleProfile(1.7, [0, 0])] };
+  const web = voronoiHoles(plate, { spacing: 12, rib: 1.8, rim: 3, seed: p.seed });
+  return k.extrude({ profile: { outer: plate.outer, holes: [...plate.holes, ...web] }, h: 3 });
+},
+```
+
+The outline is a profile: a point list, a path contour, `{ outer, holes }` or a list of
+regions. It is not a `Shape2D`.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `spacing` | required, or `points` | Average distance between neighbouring cells, mm |
+| `randomness` | `0.8` | `0` is a regular **honeycomb**, `1` the most irregular |
+| `seed` | `1` | An integer. Each gives a different pattern, the same one every time |
+| `points` | | Your own cell centres, `[[x, y], …]`, instead of `spacing` |
+| `rib` | required | Material between neighbouring holes |
+| `rim` | `rib` | Material inside every edge of the outline, its own holes included |
+| `round` | `rib / 2` | Radius of each hole's convex corners; `0` leaves them sharp |
+| `minWidth` | twice the larger of `rib` and `round` | Holes no wider than this anywhere are left out |
+
+- **Never use `Math.random` for a pattern.** Make `seed` a parameter instead. The build
+  must give the same geometry each time (see "Gotchas").
+- **Every rib is at least `rib` wide.** A place where several cells meet is thicker. A hole
+  that is too narrow is left out, and its place stays solid.
+- **A screw hole keeps its boss.** Put it in the outline's `holes`, as above. The web then
+  stays `rim` away from it. A cell that would surround it, and cut the boss loose, stays
+  solid.
+- **Give the holes to `extrude`, do not cut them.** One extrusion with many holes is much
+  faster than a cut per hole or a `Shape2D.cut` of the whole web.
+- **Watch the cell count.** It grows with the square of `1 / spacing`. About 100 holes
+  preview in under a second, and about 300 in one to three. Give the `spacing` control a
+  minimum that keeps the largest panel near 200. More than 5,000 points is an error.
+- **On a sheet part**, return the whole region from `profile`:
+  `k.shape2d({ outer, holes: [...holes, ...web] })`. A `rib` under half the sheet's
+  thickness, or under 0.5 mm, gets the `sheetBridge` warning.
+
+`scatterPoints(outline, { spacing, randomness, seed })` returns only the points: use it for
+scattered round holes, bumps or studs, or to edit the points before you pass them to
+`voronoiHoles` as `points`. A larger outline adds points and moves none, so a size slider
+does not reshuffle the pattern.
+
+```js
+const inner = roundedRectProfile(p.width - 12, p.height - 12, 3);
+const holes = scatterPoints(inner, { spacing: 8, randomness: 0 }).map((c) => circleProfile(2, c));
+```
+
+`scatterPoints` does not promise a minimum distance: at a `randomness` near `1` two points
+can nearly touch. For round holes that must not merge, keep `spacing * (1 - randomness)`
+larger than the hole's diameter plus a rib.
+
+[`src/parts/voronoi-panel.js`](../src/parts/voronoi-panel.js) is the worked example: a
+screw-down panel with every option on a control.
 
 ## 2-D booleans
 
@@ -3774,6 +3838,128 @@ real `<canvas>` to encode through, and happy-dom implements no canvas raster
 backend at all — there's no stub for a missing pixel pipeline the way there is
 for missing DOM structure. Convert those in a browser (drop the file onto the
 app's Image control) or with your own tooling before ingesting.
+
+### Tracing a photo into colour regions
+
+**Never write the outlines of a photo by hand; trace it.** Outlines typed from a look at
+an image come out as rough blobs that overlap each other and miss the picture.
+`partforge trace` reads the pixels: it reduces an image to the few colours you choose and
+writes a `partforge-vector` file with one named shape per colour, which `k.vector2d`
+reads. Colours that touch share their boundary points, so their extruded bodies neither
+overlap nor leave a gap — what a multi-colour print needs.
+
+You make the choices (which colours, how much detail, where the subject is, what to
+fix). The tool does the pixels. It reads PNG; convert a JPEG or WebP first.
+
+```bash
+npx partforge trace wings.png --out src/parts/assets/wings \
+  --colors orange=#d9692a,cream=#f3e2a8,black=#17120f \
+  --subject 0.1,0.0:0.96,0.0:0.96,0.75:0.1,0.75 \
+  --width 80 --min-feature 0.8
+```
+
+It writes three files and prints the palette, the regions and any warnings:
+
+| File | What it is |
+|---|---|
+| `wings.vector.json` | The document the part reads. Shapes `orange`, `cream`, `black`, and `silhouette` (all of them as one). |
+| `wings.trace.json` | The recipe: every option above and the list of edits. The source of truth; commit it beside the image. |
+| `wings.trace.png` | The outlines filled in flat colour. **Look at it** before you use the shapes. |
+
+`npx partforge trace --recipe src/parts/assets/wings.trace.json` makes the files again,
+and takes any option to change it (`--width 60`, `--min-feature 1.2`, new `--colors`).
+Running the first command again over an existing trace keeps its edits too (`--reset`
+drops them); with a different image it is refused until you pass `--reset` or
+`--accept-source`, since an edit names a place in the image it was made on.
+
+**Choosing the options.**
+
+- `--colors`: 2 to 8, as `name=#rrggbb`. A name becomes the shape's name. Pick each
+  colour from the image (a pixel of it, not the filament's colour): a pixel goes to the
+  nearest one. `auto:N` picks N for you; use it to look, then name them.
+- `--subject`: what is traced. `all` (the default) is the whole image; a PNG with
+  transparency is already cut out. For a photo, give a rough outline round the subject
+  as `x,y:x,y:…` in fractions of the image (`0,0` top left, `1,1` bottom right). It only
+  has to contain the subject, with some room: a plain box is enough, and the tool
+  removes the background inside it. `--no-refine` uses the outline as drawn;
+  `mask:<file.png>` uses a mask image's white pixels.
+- `--width`: the width of the **whole image** in millimetres (default 100). The subject
+  is the same fraction of it as in the picture.
+- `--min-feature`: nothing narrower is kept (default 1% of the width, and never under a
+  pixel of the image). For a print, two
+  nozzle widths: `0.8` for a 0.4 mm nozzle. Smaller keeps more detail and makes more
+  regions.
+- `--smooth`: how far an outline may move to lose points (default half of
+  `--min-feature`). Outlines are polygons; a smaller value follows curves more closely
+  with more points.
+
+**Reading the result.** The region list gives each region's colour, area, width and a
+place inside it (`at`, in image fractions). `--json` prints everything as data. Warnings
+name a colour that matched nothing (with the nearest colour the subject does have), a
+colour that only narrow parts had, a subject that hugs its outline (the outline is too
+tight), and more than 2,000 outlines (a STEP export of that many takes seconds).
+`--preview-overlay` also writes the regions' edges over the faded source, and later edits
+keep that picture up to date.
+
+**Changing it.** `partforge trace-edit <base> <op> …` adds one edit to the recipe and
+makes the files again. A place is `--at x,y` (the region under that point) or
+`--within x,y:x,y:x,y` (the pixels inside an outline), in image fractions:
+
+| Op | Options | What it does |
+|---|---|---|
+| `recolor` | `--at` or `--within`, `--to <colour>` | Gives that region, or those pixels, another colour. |
+| `erase` | `--at` or `--within` | Removes it from the subject. |
+| `fill` | `--at` or `--within`, `--to <colour>` | Colours what is empty: a hole (`--at`), or more subject (`--within`). |
+| `despeckle` | `--below <mm>`, `--color <colour>`? | Gives every region narrower than that to its neighbour. |
+| `smooth` | `--by <mm>`, `--within`? | Straightens ragged edges between colours. Its reach stops at 15 pixels of the traced image, however large `--by` is. |
+| `merge` | `--from <colour> --to <colour>` | Makes two colours one. `from` leaves the document. |
+| `undo` | | Takes the last edit off. |
+
+```bash
+npx partforge trace-edit src/parts/assets/wings recolor --at 0.42,0.31 --to black
+npx partforge trace-edit src/parts/assets/wings erase --within 0.1,0.2:0.3,0.2:0.3,0.4:0.1,0.4
+```
+
+An edit that changes nothing is refused and the files stay as they were. Edits take
+places, not region ids, so they still apply after `--recipe` runs the trace again at
+another size or detail; one that no longer changes anything is reported as skipped.
+
+**Using the shapes.** One sub-part per colour, and the base from `silhouette`:
+
+```js
+vectors: { wings: new URL("./assets/wings.vector.json", import.meta.url) },
+derive: (p) => ({ s: p.size / 80 }),            // 80 = the trace's --width
+parts: {
+  base:   { build: (k, p, d) => k.vector2d("wings", { shape: "silhouette" }).scale(d.s).extrude({ h: p.base_t }) },
+  orange: { display: { color: 0xd9692a },
+            build: (k, p, d) => k.vector2d("wings", { shape: "orange" }).scale(d.s).extrude({ h: p.color_t }).translate([0, 0, p.base_t]) },
+  // cream, black: the same
+},
+verify: { expect: { _view: { overlaps: 0 } } },
+```
+
+- **No size on any call.** The document is in millimetres; a `width` on one shape
+  scales it against its own bounds and the colours no longer fit
+  ([vector-mm-shapes-misscaled](ERROR-PATTERNS.md#vector-mm-shapes-misscaled)). Scale
+  every shape by the same factor.
+- **The base is `{ shape: "silhouette" }`,** not `k.vector2d("wings")` with no shape.
+  That call unions every shape, and a 2-D union of shapes that share whole edges is
+  slow and not exact. For the same reason, do not union or intersect two colours as
+  `Shape2D`s; extrude them and work on the solids.
+- A colour the trace left out (no regions) has no shape: `{ shape: "<name>" }` throws
+  ([vector-unknown-shape](ERROR-PATTERNS.md#vector-unknown-shape)). The trace warned.
+
+`src/parts/traced-badge.js` is the reference part. A host calls the same tracer as a
+function: `traceImage(pixels, recipe)` from `partforge/trace` (pure JS, no DOM).
+
+**Limits.** Outlines are polygons, not curves. The image is traced at 1024 px on its
+long side at most, so at 80 mm a pixel is 0.08 mm. The background remover works from
+colour and sharpness; a subject the same colour as its background, in the same focus,
+needs a closer outline, `--no-refine` or a mask. It keeps a second piece of the subject
+and a real opening in it, but drops a piece under a tenth of the largest and fills a
+hole under 2% of the subject, and a ground that changes strongly across the picture
+can be taken for subject. Semi-transparent pixels count as
+subject at half opacity or more.
 
 ## Host jobs: extending the worker
 

@@ -40,7 +40,7 @@ export function sampleField(compiled, edge, opts) {
  * plan is exactly the unanchored one (origin `bounds.min − 2·edge`, positions
  * `origin[a] + i·edge`): exact builds never anchor.
  */
-export function planLeaves(compiled, edge, { cull = true, inherit = true, anchor = false } = {}) {
+export function planLeaves(compiled, edge, { cull = true, inherit = true, anchor = false, fields = false } = {}) {
   const { bounds } = compiled;
   const pad = 2 * edge;
   const base = anchor ? bounds.min.map((v) => Math.floor((v - pad) / (TOP * edge)) * TOP) : null;
@@ -53,6 +53,7 @@ export function planLeaves(compiled, edge, { cull = true, inherit = true, anchor
   const snap = SNAP_CELLS * edge;
   const at = base ? (a, i) => (base[a] + i) * edge : (a, i) => origin[a] + i * edge;
   const S = LEAF + 1, S3 = S * S * S;
+  const blends = fields ? [] : null;
   const progIndex = new Map(), programs = [], leaves = [];
   const fullDec = cull ? null : fullDecision(compiled);
   // `samples` counts shared-face samples once per leaf (a conservative cap, not unique grid points).
@@ -81,14 +82,23 @@ export function planLeaves(compiled, edge, { cull = true, inherit = true, anchor
     }
     const key = decisionKey(dec);
     let pi = progIndex.get(key);
-    if (pi === undefined) { pi = programs.length; programs.push(emitProgram(compiled, dec)); progIndex.set(key, pi); }
+    if (pi === undefined) {
+      pi = programs.length;
+      programs.push(emitProgram(compiled, dec));
+      if (blends) {
+        const inputs = [];
+        const code = emitProgram(compiled, dec, inputs);
+        blends.push(inputs.length ? { code, inputs } : null);
+      }
+      progIndex.set(key, pi);
+    }
     samples += S3;
     if (samples > MAX_SAMPLES) throw new ImplicitSizeError(`the surface needs more than ${MAX_SAMPLES} samples at a ${edge} mm grid — raise \`resolution\`/\`preview\` or split the part`);
     leaves.push({ i0, j0, l0, progIndex: pi });
   };
 
   for (let l = 0; l < n[2] - 1; l += TOP) for (let j = 0; j < n[1] - 1; j += TOP) for (let i = 0; i < n[0] - 1; i += TOP) visit(i, j, l, TOP, undefined);
-  return { origin, base, edge, n, snap, leaves, programs, textures: compiled.textures, samples, clipped: false, ownerRoot: compiled.ownerRoot ?? -1, ownerK: compiled.ownerK ?? 0 };
+  return { origin, base, edge, n, snap, leaves, programs, blends, textures: compiled.textures, samples, clipped: false, ownerRoot: compiled.ownerRoot ?? -1, ownerK: compiled.ownerK ?? 0 };
 }
 
 /** A sample's owner where the stored value is ≥ 0 (outside every piece). */
@@ -225,6 +235,10 @@ function programId(plan, i) {
   return id;
 }
 
+export function interior({ i0, j0, l0 }, n) {
+  return i0 >= 1 && j0 >= 1 && l0 >= 1 && i0 + LEAF <= n[0] - 2 && j0 + LEAF <= n[1] - 2 && l0 + LEAF <= n[2] - 2;
+}
+
 /**
  * Each plan leaf's sample-cache key, in plan-leaf order: null for an unanchored plan, and for
  * a leaf touching the grid's outer layer (the samples evaluateLeaves clamps, which depend on
@@ -235,8 +249,9 @@ function programId(plan, i) {
 export function leafKeys(plan) {
   const { base, n, edge, leaves } = plan;
   if (!base) return leaves.map(() => null);
-  return leaves.map(({ i0, j0, l0, progIndex }) => {
-    if (i0 < 1 || j0 < 1 || l0 < 1 || i0 + LEAF > n[0] - 2 || j0 + LEAF > n[1] - 2 || l0 + LEAF > n[2] - 2) return null;
+  return leaves.map(leaf => {
+    if (!interior(leaf, n)) return null;
+    const { i0, j0, l0, progIndex } = leaf;
     return `leaf|${programId(plan, progIndex)}|${base[0] + i0},${base[1] + j0},${base[2] + l0}|${edge}|${plan.ownerK}`;
   });
 }

@@ -205,6 +205,47 @@ export function offsetPolygon(
   opts?: { corners?: OffsetCorners; segs?: number },
 ): Region2D;
 
+// ── Flat patterns ────────────────────────────────────────────────────────────
+
+/** How `scatterPoints` (and `voronoiHoles` without `points`) places its points. */
+export interface ScatterOptions {
+  /** Average distance between neighbouring points, mm (> 0). */
+  spacing: number;
+  /** 0 is a regular triangular lattice (a honeycomb's centres), 1 the most irregular. Default 0.8. */
+  randomness?: number;
+  /** An integer; each gives a different pattern, the same one every time. Default 1. */
+  seed?: number;
+}
+
+/**
+ * Points spread over `outline` (holes left empty), about `spacing` mm apart. Repeatable:
+ * a point depends only on the seed and its own place, so a larger outline adds points
+ * and moves none. At most 5,000 points.
+ */
+export function scatterPoints(outline: PointsContour | ArcContour | Region2D | Region2D[], opts: ScatterOptions): [number, number][];
+
+export interface VoronoiWebOptions {
+  /** Material between neighbouring holes, mm (> 0). */
+  rib: number;
+  /** Material inside every edge of the outline, its own holes included. Default `rib`. */
+  rim?: number;
+  /** Radius of every convex hole corner. Default `rib / 2`; 0 leaves them sharp. */
+  round?: number;
+  /** Holes no wider than this anywhere are left out. Default twice the larger of `rib` and `round`. */
+  minWidth?: number;
+}
+
+/**
+ * The holes of a Voronoi web over `outline`: one rounded hole per point, as contours to
+ * use as an extrude's `holes`. Give the points, or `spacing` (with `randomness` and
+ * `seed`) to scatter them. A cell that would cut the material around one of the outline's
+ * own holes loose is left solid. No room gives `[]`.
+ */
+export function voronoiHoles(
+  outline: PointsContour | ArcContour | Region2D | Region2D[],
+  opts: VoronoiWebOptions & (ScatterOptions | { points: readonly Point2[]; spacing?: undefined }),
+): ArcContour[];
+
 /** `count` copies of `solid` translated by `i * step`. Feed to `k.union` / `s.cutAll`. */
 export function linearPattern(solid: Solid, count: number, step: Point3): Solid[];
 
