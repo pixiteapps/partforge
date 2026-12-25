@@ -24,8 +24,8 @@
 //
 // The backends also print each warning (`partforge: <message>`, console.warn). A warning
 // the sweep reports is in its result, so the sweep holds back its printed copy. Every other
-// printed line from a pose in the list goes through unchanged. A reduction build prints
-// nothing.
+// printed line from a pose in the list goes through unchanged. Every warning from a
+// reduction build is dropped.
 //
 // DOM-free, three-free and node:-free like the rest of the oracle.
 
@@ -153,7 +153,7 @@ function facesNamed(message) {
 
 // Build `view` once at `params`: null when the build is clean, else what went wrong and the
 // cage faces the message names. An error `rethrow` claims is thrown on. `quiet` drops
-// everything the build prints.
+// every warning.
 function buildPose(kernel, part, view, params, rethrow, { quiet = false } = {}) {
   const printed = [];
   const warn = console.warn;

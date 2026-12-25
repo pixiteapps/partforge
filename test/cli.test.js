@@ -202,6 +202,10 @@ test("CLI measure --ranges repeats with one seed and says so when every pose bui
   expect(run(["measure", "test/fixtures/ranges-part.js", "--ranges", "--seed", "5", "--json"])).toBe(a);
   const ok = run(["measure", "src/parts/demo.js", "--ranges", "--random", "2"]);
   expect(ok).toMatch(/0 of \d+ poses did not build cleanly \(view spacer\): 0 threw, 0 passed through themselves/);
+  // Clean counts of one and two digits: they are right-aligned, so "of" is in one column.
+  const rows = ok.split("\n").filter((l) => / at an end +\d+ of \d+|^random +\d+ of \d+/.test(l));
+  expect(new Set(rows.map((l) => l.match(/\d+(?= of )/)[0].length))).toEqual(new Set([1, 2]));
+  expect(new Set(rows.map((l) => l.indexOf(" of "))).size).toBe(1);
 });
 
 test("CLI measure --ranges adds poses with a few controls at an end, a table by kind and what a failing pose needs", () => {
@@ -209,10 +213,21 @@ test("CLI measure --ranges adds poses with a few controls at an end, a table by 
   expect(r.strata.map((s) => s.stratum)).toEqual(["defaults", "one", "two", "three", "all"]);
   expect(r.failed.some((f) => f.stratum === "two" && f.needs)).toBe(true);
   const human = run(["measure", "test/fixtures/ranges-part.js", "--ranges", "--random", "0"]);
-  expect(human).toMatch(/^one at an end {4}\d+ of 6 built cleanly$/m);
-  expect(human).toMatch(/^two at an end {4}\d+ of \d+$/m);
+  expect(human).toMatch(/^one at an end +\d+ of 6 built cleanly$/m);
+  expect(human).toMatch(/^two at an end +\d+ of \d+$/m);
   expect(human).toMatch(/^ {11}builds again if .+ goes back to its default$/m);
+  expect(human).toMatch(/^ {11}no single control going back to its default fixes it$/m);
+  // The clean counts are right-aligned, so "of" is in one column.
+  const rows = human.split("\n").filter((l) => /^(one|two|three|all) at an end /.test(l));
+  expect(rows).toHaveLength(4);
+  expect(new Set(rows.map((l) => l.indexOf(" of "))).size).toBe(1);
   expect(human).toMatch(/poses did not build cleanly \(view main\): \d+ threw, \d+ passed through themselves/);
+});
+
+test("CLI measure --ranges gives the defaults a row when they do not build", () => {
+  const human = run(["measure", "test/fixtures/ranges-broken-defaults-part.js", "--ranges", "--random", "0"]);
+  expect(human).toMatch(/^defaults +0 of 1 built cleanly$/m);
+  expect(human).toMatch(/^one at an end +1 of 2$/m);
 });
 
 test("CLI measure --ranges --ends 0 gives the list without them", () => {

@@ -301,8 +301,9 @@ function printRanges(r) {
   }
   // The defaults get a row only when they fail to build, or are the only poses built.
   const rows = r.strata.filter((s) => s.stratum !== "defaults" || s.clean < s.poses || r.strata.length === 1);
+  const width = Math.max(0, ...rows.map((s) => String(s.clean).length));
   rows.forEach((s, i) => {
-    console.log(`${RANGES_STRATUM_LABELS[s.stratum].padEnd(17)}${s.clean} of ${s.poses}${i ? "" : " built cleanly"}`);
+    console.log(`${RANGES_STRATUM_LABELS[s.stratum].padEnd(17)}${String(s.clean).padStart(width)} of ${s.poses}${i ? "" : " built cleanly"}`);
   });
   const threw = r.failed.filter((f) => f.kind === "error").length;
   console.log(`${r.failed.length} of ${r.poses} poses did not build cleanly (view ${r.view}): ${threw} threw, ${r.failed.length - threw} passed through themselves`);
@@ -311,7 +312,6 @@ function printRanges(r) {
     const more = r.faces.length > RANGES_FACES_SHOWN ? `, and ${r.faces.length - RANGES_FACES_SHOWN} more` : "";
     console.log(`faces  ${shown}${more}`);
   }
-  if (r.stopped) console.log(`stopped at the time limit: ${r.built} of ${r.poses} poses built`);
 }
 
 const commands = {
