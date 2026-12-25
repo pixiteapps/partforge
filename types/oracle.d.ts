@@ -208,32 +208,79 @@ export function dragHandle(part: PartDefinition, request: DragRequest): DragResu
 export interface RangePose {
   name: string;
   params: Record<string, ParamValue>;
+  /** The kind of pose: the defaults, one to four controls at an end, all at an end, or random. */
+  stratum: "defaults" | "one" | "two" | "three" | "four" | "all" | "random";
 }
 
-/** What `sweepRanges` found: the poses that threw, and the cage faces their errors name. */
+/** What `sweepRanges` found: the poses that did not build cleanly, and the cage faces their messages name. */
 export interface RangesResult {
   view: string;
+  /** How many poses are in the list. */
   poses: number;
+  /** How many of them were built: all of them, unless the deadline came first. */
+  built: number;
   /**
    * `kind: "error"`: the build threw, and `error` is its first line. `kind: "warning"`: the
    * build warned that a body passes through itself, and `error` is that warning.
    */
-  failed: Array<{ name: string; params: Record<string, ParamValue>; kind: "error" | "warning"; error: string }>;
+  failed: Array<{
+    name: string;
+    params: Record<string, ParamValue>;
+    kind: "error" | "warning";
+    error: string;
+    /** The kind of pose that failed. */
+    stratum: RangePose["stratum"];
+    /**
+     * The changed controls that each make the pose build cleanly when that one alone goes back
+     * to its default. Empty when none does. Absent on a pose that was not reduced.
+     */
+    needs?: string[];
+  }>;
   /** The faces either kind names, most often first; each counted once per pose. */
   faces: Array<{ id: string; count: number }>;
+  /** Poses built, and how many were clean, per kind in pose order. A kind with no built pose is left out. */
+  strata: Array<{ stratum: RangePose["stratum"]; poses: number; clean: number }>;
+  /** Present only when the deadline cut the sweep or the reduction short. */
+  stopped?: "timeout";
+}
+
+/** Which poses `rangePoses` lists. */
+export interface RangePosesOptions {
+  /** How many random poses (default 24). */
+  random?: number;
+  /** The seed of the random and `ends` poses (default 1). */
+  seed?: number;
+  /** The most poses with two controls at an end, and again with three and with four (default 0; the CLI passes 12). */
+  ends?: number;
+}
+
+/** What `sweepRanges` takes besides the pose list's options. */
+export interface SweepRangesOptions extends RangePosesOptions {
+  /**
+   * How many failed poses to reduce to their `needs`, of those that change 2 to 8 controls
+   * (default 0; the CLI passes 3). Poses with no end that failed alone go first.
+   */
+  reduce?: number;
+  /** A time on `now`'s clock, in ms. No build starts at or past it (default: no deadline). */
+  deadline?: number;
+  /** The clock `deadline` is read on, in ms (default `Date.now`). */
+  now?: () => number;
+  /** Return true for a build error that `sweepRanges` must throw instead of listing the pose (default: never). */
+  rethrow?: (error: unknown) => boolean;
 }
 
 /**
  * The poses `measure --ranges` builds: the defaults, each ranged control at its min and max,
- * all at min, all at max, then `random` seeded random poses (default 24, seed 1).
+ * up to `ends` poses each with two, three and four controls at an end, all at min, all at max,
+ * then `random` seeded random poses.
  */
-export function rangePoses(part: PartDefinition, opts?: { random?: number; seed?: number }): RangePose[];
+export function rangePoses(part: PartDefinition, opts?: RangePosesOptions): RangePose[];
 
 /**
  * Build `view` at every pose of `rangePoses` and list the ones that throw, or that warn that
  * a body passes through itself. Other build warnings are not failures.
  */
-export function sweepRanges(kernel: GeometryKernel, part: PartDefinition, view?: string, opts?: { random?: number; seed?: number }): RangesResult;
+export function sweepRanges(kernel: GeometryKernel, part: PartDefinition, view?: string, opts?: SweepRangesOptions): RangesResult;
 
 /** One joint of a posed limb in the measure report's `limbs`. */
 export interface LimbJointFacts {

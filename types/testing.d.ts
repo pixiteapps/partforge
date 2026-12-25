@@ -20,6 +20,7 @@ export {
   type NormalizedAnimationStep, type NormalizedAnimationCue,
   dragHandle, type DragRequest, type DragResult,
   rangePoses, sweepRanges, type RangePose, type RangesResult,
+  type RangePosesOptions, type SweepRangesOptions,
   limbFacts, sectionAt, type LimbFacts, type LimbJointFacts, type SectionFrame,
 } from "./oracle.js";
 
@@ -67,10 +68,14 @@ export type MatchTarget =
   | { kind: "profile"; rings: Array<Array<[number, number]>> }
   | { kind: "image"; mask: { data: Uint8Array; width: number; height: number } };
 
-/** A job the worker loop accepts. */
+/**
+ * A job the worker loop accepts. The `ranges` job ignores `params`: the sweep always starts
+ * from the part's defaults, and its fonts, images, vectors and data are the ones the
+ * defaults declare (a pose that would declare another asset still builds with those).
+ */
 export interface WorkerJob {
   /** `export-bundle` builds the cut & print kit (a ZIP) from `parts`, as `exportParts({ format: "bundle" })` does. */
-  type: "generate" | "export-stl" | "export-step" | "export-3mf" | "export-bundle" | "inspect";
+  type: "generate" | "export-stl" | "export-step" | "export-3mf" | "export-bundle" | "inspect" | "ranges";
   view?: string;
   params?: ResolvedParams;
   /** `generate`: which sub-parts to build. */
@@ -105,6 +110,20 @@ export interface WorkerJob {
    * `report.changesSkipped` are added; absent, the report is unchanged.
    */
   changesKey?: string;
+  /** `ranges`: how many random poses to build (default 24, at most 1000). */
+  random?: number;
+  /** `ranges`: the seed of the random and `ends` poses (default 1). */
+  seed?: number;
+  /** `ranges`: the most poses with two controls at an end, and again with three and with four (default 12, at most 1000). */
+  ends?: number;
+  /**
+   * `ranges`: the sweep's time in ms (default 45000, held to 1000 to 120000). No build starts
+   * past it; the `ranges-report` then carries `stopped: "timeout"`. Such a report is not
+   * finished: the poses that were not built are unknown, and a failed pose may be
+   * without the `needs` it would have had. One slow build can overrun the budget. A job run
+   * again after a core load keeps the budget it started with.
+   */
+  budgetMs?: number;
 }
 
 /**

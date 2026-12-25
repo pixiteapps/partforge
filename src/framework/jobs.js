@@ -31,7 +31,7 @@ export const FONT_SOURCE_CACHE_MAX = 4;
 
 // The oracle loads LAZILY, per job family, never at worker boot. It is the largest
 // JS payload in the worker's graph (measure/verify/build and silhouette/match), and
-// only the `inspect` job runs any of it — the generate/export hot path touches none.
+// only the `inspect` and `ranges` jobs run any of it — the generate/export hot path touches none.
 // Each family below is a literal dynamic import(), which Vite splits into its own
 // chunk under `worker.format: "es"` (this repo's config and partforge-cloud's both),
 // so a user who never runs an oracle job never downloads or parses one. The module
@@ -48,6 +48,23 @@ const loadInspect = () => Promise.all([
 // The profile drawer loads the same way, on the first inspect that asks for drawings
 // (`profileDrawings: true`): an inspect without the option never pays for it.
 const loadProfileDraw = () => import("./oracle/profile-draw/index.js");
+
+// The slider-range sweep loads the same way, on the first `ranges` job.
+const loadRanges = () => import("./oracle/ranges.js");
+
+/** A `ranges` job's time when the message names none, in ms. */
+export const RANGES_BUDGET_MS = 45000;
+/** The most time a `ranges` job may ask for, in ms. */
+export const RANGES_BUDGET_MAX_MS = 120000;
+/** The most a `ranges` job's `random` and `ends` may be: the whole pose list is made before the first build. */
+export const RANGES_COUNT_MAX = 1000;
+const RANGES_BUDGET_MIN_MS = 1000;
+const rangesBudget = (ms) => (Number.isFinite(ms)
+  ? Math.min(RANGES_BUDGET_MAX_MS, Math.max(RANGES_BUDGET_MIN_MS, ms))
+  : RANGES_BUDGET_MS);
+// The codes runJob's catch answers with `needs-occt` / `needs-import-mesh`.
+const REROUTE_CODES = new Set(["NEEDS_OCCT", "NEEDS_IMPORT_MESH"]);
+const countOr = (n, fallback) => (Number.isInteger(n) && n >= 0 ? n : fallback);
 
 // `profileDrawings: true` on an inspect: measure() captured the profile probes as sheets
 // (`profileSheets`); draw them and ship the drawings in their place, in the measure block
@@ -106,6 +123,9 @@ const loadKit = () => import("./export/kit/build.js");
 //                                               → { type:"download", data, filename, mime }  (the cut & print kit, a ZIP)
 //   { type:"export-kit", view, params, sections, sets, name, quality }
 //                                               → { type:"kit", name, entries: [{ path, kind, data }] }  (each data transferred)
+//   { type:"ranges", view?, random?, seed?, ends?, budgetMs? }
+//                                               → { type:"ranges-report", view, poses, built, failed, faces, strata, stopped? }
+//                                                 (the poses that do not build; `partforge measure --ranges`)
 // A generate also accepts `opts.isStale` — a caller-supplied predicate checked at each
 // sub-part boundary — and answers { type:"superseded" } instead of `meshes` when it
 // stops early (a build that ended without meshes, not an error; see KERNEL-CONTRACT.md).
@@ -242,8 +262,9 @@ export async function handle(kernel, part, msg, post, opts = {}) {
   part = withNamedDisplay(part); // export colours and the kit's material column read the merged look
   const was = setFullCoreRequired(true);
   const retryable = new Set(Object.keys(LOADERS));
+  const startedAt = Date.now(); // a ranges job's budget runs from here, across its reruns
   try {
-    let code = await runJob(kernel, part, msg, post, opts, retryable);
+    let code = await runJob(kernel, part, msg, post, opts, retryable, startedAt);
     while (code !== undefined) {
       retryable.delete(code);
       if (code === NEEDS_MESH_FIELD) {
@@ -253,14 +274,14 @@ export async function handle(kernel, part, msg, post, opts = {}) {
           return;
         }
       } else await LOADERS[code]();
-      code = await runJob(kernel, part, msg, post, opts, retryable);
+      code = await runJob(kernel, part, msg, post, opts, retryable, startedAt);
     }
   } finally {
     setFullCoreRequired(was);
   }
 }
 
-async function runJob(kernel, part, msg, post, opts, retryable) {
+async function runJob(kernel, part, msg, post, opts, retryable, startedAt) {
   const isStale = opts.isStale ?? (() => false);
   const onProgress = (phase) => post({ type: "progress", phase, jobId: msg.jobId });
   const label = (name) => part.parts[name].label ?? name;
@@ -283,7 +304,7 @@ async function runJob(kernel, part, msg, post, opts, retryable) {
     // rewriting p[key] afterwards would leave derive() — and therefore `d`, and
     // therefore the geometry — holding the refused value while build() saw the
     // default.
-    const { p, d, attribution } = resolveParamsAttributed(part, msg.params, (params) => {
+    const sanitize = (params) => {
       // A param bound to a `type: "font"` control is user input — on a shared
       // link a STRING value is arbitrary attacker-supplied text that
       // `fonts: (p) => …` would turn into a fetch URL. A BYTE value
@@ -343,7 +364,17 @@ async function runJob(kernel, part, msg, post, opts, retryable) {
         jobWarnings.push({ part: null, message });
         params[key] = part.defaults?.[key];
       }
-    });
+    };
+    // A ranges job sweeps from the part's defaults, so its assets are the defaults' too,
+    // whatever `params` the message carries. A derive that throws at the defaults is the
+    // sweep's first finding, not the job's error: the assets are then declared from the
+    // defaults alone.
+    const resolved = () => {
+      if (msg.type !== "ranges") return resolveParamsAttributed(part, msg.params, sanitize);
+      try { return resolveParamsAttributed(part, undefined, sanitize); }
+      catch { return { p: { ...part.defaults }, d: {}, attribution: undefined }; }
+    };
+    const { p, d, attribution } = resolved();
     // Params the ASSET declarations read (fonts/images/vectors may be functions
     // of p). A build names an asset, never the param that chose it, so these are
     // attributed to every sub-part this job builds — coarse, sound (spec §1).
@@ -845,6 +876,27 @@ async function runJob(kernel, part, msg, post, opts, retryable) {
       if (match) report.match = match;
       if (drawProfiles) await attachProfileDrawings(report);
       post({ type: "report", ...report, ...changeFields }, match?.map((m) => m.delta.data.buffer) ?? []);
+    } else if (msg.type === "ranges") {
+      // The sweep `partforge measure --ranges` runs, with the CLI's defaults, on this
+      // worker's live kernel. It is not part of `inspect` because it takes far longer than
+      // a report may: it has a budget of its own, and answers with what it built by then.
+      const views = Object.keys(part.views);
+      const view = msg.view ?? views[0];
+      if (!views.includes(view)) throw new Error(`no view "${view}"; the part's views are ${views.join(", ")}`);
+      const { sweepRanges } = await loadRanges();
+      const result = sweepRanges(kernel, part, view, {
+        random: Math.min(RANGES_COUNT_MAX, countOr(msg.random, 24)),
+        seed: countOr(msg.seed, 1),
+        ends: Math.min(RANGES_COUNT_MAX, countOr(msg.ends, 12)),
+        reduce: 3,
+        deadline: startedAt + rangesBudget(msg.budgetMs),
+        // The codes say what the kernel lacks, not that the pose is bad. A WebAssembly trap
+        // leaves the kernel corrupt, so every later pose would fail falsely. The catch below
+        // answers each as it does for every job: a rerun, a reroute reply or an `error`
+        // (a loader's code a second time is the job's error, never a failed pose).
+        rethrow: (e) => Object.hasOwn(LOADERS, e?.code) || REROUTE_CODES.has(e?.code) || e instanceof WebAssembly.RuntimeError,
+      });
+      post({ type: "ranges-report", jobId: msg.jobId, ...result });
     } else if (opts.jobs && Object.hasOwn(opts.jobs, msg.type)) {
       await opts.jobs[msg.type](kernel, part, msg, post, { isStale: opts.isStale });
     }
