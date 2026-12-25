@@ -61,6 +61,7 @@ const RUNTIME = {
   "./oracle": () => import("../src/oracle.js"),
   "./testing": () => import("../src/testing.js"),
   "./ingest": () => import("../src/ingest.js"),
+  "./trace": () => import("../src/trace.js"),
   "./panel-values": () => import("../src/panel-values.js"),
   "./gltf": () => import("../src/gltf.js"),
   "./kinematics": () => import("../src/framework/domains/kinematics/index.js"),
