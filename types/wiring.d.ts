@@ -85,8 +85,61 @@ export interface ServiceLoop extends ServiceLoopOptions {
   crossing: "serviceLoop";
 }
 
+/** What a cable through a twisting joint is given; see `throughBore`. */
+export interface ThroughBoreOptions {
+  /**
+   * The joint's angle now, degrees: how far the path's next point has turned against the point
+   * before the bore, positive about the direction the cable travels (right-hand rule). Listed
+   * the other way round, a run keeps the same angle: both the turn and the direction reverse.
+   */
+  angle: number;
+  /** The joint's whole travel, degrees, least first. The twist is 0 at angle 0. */
+  range: [number, number];
+}
+
+/** A cable through a bore in a run's path, plain data. */
+export interface ThroughBore extends ThroughBoreOptions {
+  crossing: "throughBore";
+}
+
+/** What a flat clock-spring of cable round a hub is given; see `wrap`. */
+export interface WrapOptions {
+  /** The frame `center` and `axis` are in; absent for part coordinates. */
+  frame?: string;
+  /** The hub's centre, in the plane the wrap lies in: both clips are in it. */
+  center: Point3;
+  /** The axis the hub turns about, square to the wrap. */
+  axis: Point3;
+  /**
+   * The joint's angle now, degrees: how far the path's next point has turned about `axis`
+   * against the point before the wrap. With the housing listed first that is the hub's own
+   * turn. With the hub listed first it is the housing's turn as the hub sees it, so negate the
+   * hub's angle and its range.
+   */
+  angle: number;
+  /** The joint's whole travel, degrees, least first. The length is made to serve all of it. */
+  range: [number, number];
+  /** How far from the axis the hub's clip is, mm. */
+  inner: number;
+  /** How far from the axis the housing's clip is, mm. */
+  outer: number;
+  /**
+   * The turns wound at joint angle 0, up to 100: positive when the cable goes counterclockwise
+   * about `axis` from the inner clip out to the outer one, negative for clockwise, whichever
+   * is listed first. The clips' places fix the fraction of a turn, so the nearest count that
+   * ends on them is used. Absent: the fewest that can take up `range`, counterclockwise.
+   * Nothing checks that this many turns of the cable fit side by side between the radii.
+   */
+  turns?: number;
+}
+
+/** A wrap in a run's path, plain data. */
+export interface Wrap extends WrapOptions {
+  crossing: "wrap";
+}
+
 /** How a cable gets from one piece to another that moves against it: an entry in a run's path, between two points that have a `dir`. */
-export type Crossing = ServiceLoop;
+export type Crossing = ServiceLoop | ThroughBore | Wrap;
 
 export interface HarnessRun {
   /** A key of `cables`. */
@@ -126,7 +179,43 @@ export interface ServiceLoopSegment {
   inside: boolean;
 }
 
-export type HarnessSegment = FixedSegment | ServiceLoopSegment;
+/** A cable through a twisting joint's bore at this pose. */
+export interface ThroughBoreSegment {
+  kind: "throughBore";
+  from: string;
+  to: string;
+  /** mm. */
+  length: number;
+  /** It is straight. */
+  minBend: null;
+  /** Degrees per metre now, signed as `angle` is. */
+  twist: number;
+  /** The largest twist over the range, unsigned. */
+  over: { twist: number };
+  /** Whether `angle` lies in `range`. */
+  inside: boolean;
+}
+
+/** A wrap at this pose, and what it does over the joint's range. */
+export interface WrapSegment {
+  kind: "wrap";
+  from: string;
+  to: string;
+  /** mm, the same at every angle. */
+  length: number;
+  /** The turns wound now, signed as the option `turns` is. */
+  turns: number;
+  /** The number of turns was worked out, not given. */
+  auto: boolean;
+  /** The smallest bend radius now, mm. */
+  minBend: number;
+  /** The smallest bend radius found over the range. */
+  over: { minBend: number };
+  /** Whether `angle` lies in `range`. */
+  inside: boolean;
+}
+
+export type HarnessSegment = FixedSegment | ServiceLoopSegment | ThroughBoreSegment | WrapSegment;
 
 export interface HarnessRunReport {
   cable: string;
@@ -141,6 +230,7 @@ export interface HarnessRunReport {
    * At most one of each `what`. "bend" is the segment's nearest its own limit: `minBend` where
    * the run is fixed, `minBendMoving` in a crossing; a straight run has none. "flip" is there
    * when the run has a service loop: how far the cable's direction jumps, degrees, limit 0.
+   * "twist" is there when the run has a bore and its cable a `maxTwist`: degrees per metre, unsigned.
    */
   limits: LineLimit[];
 }
@@ -186,3 +276,18 @@ export function harness(def: {
  * `serviceLoop:` for a bad field.
  */
 export function serviceLoop(opts: ServiceLoopOptions): ServiceLoop;
+
+/**
+ * A cable straight along a twisting joint's axis, for a run's `path`. The axis is the line
+ * between its two ends, and both `dir`s must follow it within 1°. Throws a SpecError starting
+ * `throughBore:` for a bad field.
+ */
+export function throughBore(opts: ThroughBoreOptions): ThroughBore;
+
+/**
+ * A flat clock-spring of cable between a clip on a turning hub and one on the housing round it,
+ * for a run's `path`. Give both ends a `dir` along the tangent, the way the cable winds; how
+ * far the spiral is off them is the run's "kink", which more `turns` makes smaller. Throws a
+ * SpecError starting `wrap:` for a bad field.
+ */
+export function wrap(opts: WrapOptions): Wrap;

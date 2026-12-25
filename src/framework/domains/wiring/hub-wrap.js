@@ -1,0 +1,227 @@
+// wrap: a cable crossing a twisting joint as a flat clock-spring, from a clip on the hub to one
+// on the housing round it. Turning the joint winds the spiral up or lets it out, so the cable
+// bends a little everywhere and does not twist at all.
+//
+// It is a SHAPE and not a mechanics solve: a family of spirals between the two radii, one
+// number `b` choosing among them. Raising b from 0 to 1 moves cable from the hub out to the
+// housing, which makes a spiral of the same turns longer; at each angle of the joint, b is the
+// one that keeps the cable's length. How far b can go is what a wrap has to give, so a length
+// serves the whole travel when it is
+//
+//   at least   the most turns wound as near the hub as they go (b = 0), and
+//   at most    the fewest turns wound as near the housing as they go (b = 1).
+//
+// The middle of that window is the length. More turns widen it, which is why there is a least
+// number of them.
+//
+// Everything is worked out as if the spiral wound counterclockwise from the inner clip to the
+// outer one, and mirrored for one that winds the other way. A real cable's end lies along its
+// clip's dir; these spirals meet the inner clip off the tangent (13° with two turns) when b is
+// near 1, and the outer one when b is near 0. That is reported as the clip's kink.
+import { xformPoint, xformDir } from "../../geometry/xform.js";
+import { vec3, unit, num, travel, show } from "./check.js";
+import { angleBetween } from "./fixed.js";
+
+const RAD = Math.PI / 180, TAU = 2 * Math.PI;
+const OFF = 0.01; // mm: a clip this far off its radius or the plane is rounding
+// 10° chords come out 0.13% short of the length they stand for; these, 0.08%.
+const STEP = 8 * RAD;
+const LEAST_STEPS = 24; // for a spiral of a fraction of a turn, which bends unevenly
+const PANELS = 64; // Simpson's rule: within 1e-7 mm on every spiral worth drawing
+const HALVINGS = 45;
+const SCAN = 64; // steps over the range
+const MOST_TURNS = 100;
+const TIE = 1e-6; // of a turn: over the layout's rounding, so an exact tie always falls one way
+const REL_TOL = 1e-9;
+const CACHE = 64;
+
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const r1 = (v) => Math.round(v * 10) / 10 + 0;
+const r3 = (v) => Math.round(v * 1000) / 1000 + 0;
+const r9 = (v) => Math.round(v * 1e9) / 1e9 + 0;
+
+export function checkWrap(def, fail) {
+  const out = { crossing: "wrap" };
+  if (def.frame != null) {
+    if (typeof def.frame !== "string") fail("frame", `must be a frame's name, got ${show(def.frame)}`);
+    out.frame = def.frame;
+  }
+  out.center = vec3(fail, "center", def.center);
+  unit(fail, "axis", def.axis);
+  out.axis = vec3(fail, "axis", def.axis);
+  Object.assign(out, travel(fail, def));
+  out.inner = num(fail, "inner", def.inner, { positive: true });
+  out.outer = num(fail, "outer", def.outer, { positive: true });
+  if (!(out.outer > out.inner)) fail("outer", `must be more than inner (${show(out.inner)}), got ${show(out.outer)}`);
+  if (def.turns != null) {
+    out.turns = num(fail, "turns", def.turns);
+    if (!out.turns || Math.abs(out.turns) > MOST_TURNS) fail("turns", `must be a number of turns up to ${MOST_TURNS}, negative to wind the other way about axis, and not 0, got ${show(def.turns)}`);
+  }
+  return out;
+}
+
+export function solveWrap(def, { from, to, resolve, fail }) {
+  const { inner, outer, angle } = def;
+  const M = resolve(def.frame ?? null);
+  const place = (f, v) => { if (!M) return v; const o = [0, 0, 0]; f(o, M, v[0], v[1], v[2]); return o; };
+  const center = place(xformPoint, def.center);
+  const axis = place(xformDir, unit(fail, "axis", def.axis));
+
+  // Each clip from the centre: `r` its radius, `x` the way to it in the plane.
+  const [a, z] = [from, to].map((p) => {
+    const v = p.at.map((c, i) => c - center[i]), up = dot(axis, v);
+    if (Math.abs(up) > OFF) fail("", `${show(p.name)} is ${r3(Math.abs(up))} mm out of the hub's plane (through center, square to axis) — a wrap is flat; move the clip or center`);
+    const flat = v.map((c, i) => c - up * axis[i]), r = Math.hypot(...flat);
+    return { p, r, x: flat.map((c) => c / r) };
+  });
+  const isAt = (c, radius) => Math.abs(c.r - radius) <= OFF;
+  // Which end is the hub's is read off the first clip, or off the second when the first is at neither.
+  const hubFirst = isAt(a, inner) || (!isAt(a, outer) && isAt(z, outer));
+  const [hub, box] = hubFirst ? [a, z] : [z, a];
+  if (!isAt(hub, inner) || !isAt(box, outer)) {
+    const [bad, other, key] = isAt(hub, inner) ? [box, hub, "outer"] : [hub, box, "inner"];
+    const [is, otherKey] = [`${show(bad.p.name)} is ${r3(bad.r)} mm from the axis`, key === "inner" ? "outer" : "inner"];
+    if (!isAt(other, def[otherKey])) fail("", `${show(a.p.name)} is ${r3(a.r)} mm from the axis — it must be at inner (${r3(inner)} mm) or outer (${r3(outer)} mm)`);
+    fail("", `${is} — it must be at ${key} (${r3(def[key])} mm), ${show(other.p.name)} being at ${otherKey}`);
+  }
+
+  // How far round the outer clip stands from the inner one, in turns and the way the spiral
+  // winds, taken back to joint angle 0. The joint turns `to`; when that is the hub's clip,
+  // turning it on brings the two closer.
+  const way = def.turns < 0 ? -1 : 1;
+  const perDeg = (way * (hubFirst ? 1 : -1)) / 360;
+  const Y = cross(axis, hub.x);
+  const apart = (way * Math.atan2(dot(Y, box.x), dot(hub.x, box.x))) / TAU - perDeg * angle;
+  const [lo, hi] = def.range, over = lo === -hi ? `±${r1(hi)}°` : `${r1(lo)}° to ${r1(hi)}°`;
+  const fit = fitted([inner, outer, apart - Math.floor(apart), perDeg < 0 ? -1 : 1, lo, hi, Math.abs(def.turns ?? 0)].map(r9));
+  if (fit.length == null) {
+    const { least } = fit, between = `between radius ${r3(inner)} and ${r3(outer)}`;
+    if (least == null) fail("", `no wrap of up to ${MOST_TURNS} turns ${between} can take up ${over} — make the gap wider or the range smaller`);
+    fail("", `${r3(def.turns)} turn${Math.abs(def.turns) === 1 ? "" : "s"} ${between} cannot take up ${over} — use at least ${least}${way < 0 ? `, wound the same way (-${least})` : ""}`);
+  }
+
+  const { length } = fit, turns = fit.turns + perDeg * angle;
+  const s = spiral(inner, outer, turns, length);
+  if (!s) fail("", `the ${r3(length)} mm wrap from ${show(from.name)} to ${show(to.name)} cannot take up ${r1(angle)}° — it is as long as its range (${over}) needs`);
+
+  const lift = ([x, y]) => hub.x.map((c, i) => x * c + way * y * Y[i]);
+  const points = s.points.map((q) => lift(q).map((c, i) => center[i] + c));
+  points[0] = hub.p.at.slice();
+  points[points.length - 1] = box.p.at.slice();
+  if (!hubFirst) points.reverse();
+
+  // The clip the spiral's end follows worst, by its true tangent and not the first chord.
+  let kink = null;
+  for (const [c, tangent] of [[hub, s.leave], [box, s.arrive]]) {
+    const t = lift(tangent), l = Math.hypot(...t) * (hubFirst ? 1 : -1);
+    const off = r3(angleBetween(t.map((v) => v / l), c.p.dir) / RAD);
+    if (off > 0 && (!kink || off > kink.angle)) kink = { at: c.p.name, angle: off };
+  }
+
+  return {
+    points, length, minBend: s.minBend, minBendAt: hubFirst ? s.at : length - s.at, twist: null, kink, limits: [],
+    report: {
+      kind: "wrap", length: r3(length), turns: r3(way * turns), auto: def.turns == null,
+      minBend: r3(s.minBend), over: { minBend: r3(fit.minBend) },
+      inside: angle >= lo && angle <= hi,
+    },
+  };
+}
+
+// The spiral's radius goes from 0 to 1 of the way out as `t` goes from 0 to 1, its angle being
+// linear in t: this blend of a curve that lingers at the hub and its mirror image, by `b`.
+const out = (t, b) => (1 - b) * t ** 3 + b * (1 - (1 - t) ** 3);
+const outSlope = (t, b) => 3 * ((1 - b) * t * t + b * (1 - t) ** 2);
+const outCurve = (t, b) => 6 * ((1 - b) * t - b * (1 - t));
+
+/** The true length of a spiral of `turns`. */
+function lengthOf(inner, outer, turns, b) {
+  const gap = outer - inner, sweep = TAU * turns;
+  let sum = 0;
+  for (let k = 0; k <= PANELS; k++) {
+    const t = k / PANELS, w = k === 0 || k === PANELS ? 1 : k % 2 ? 4 : 2;
+    sum += w * Math.hypot(gap * outSlope(t, b), sweep * (inner + gap * out(t, b)));
+  }
+  return sum / (3 * PANELS);
+}
+
+/**
+ * The spiral of `turns` that is `length` long, or null when none is: `points` in the plane, x
+ * toward the inner clip, `leave` and `arrive` the directions at its ends, `minBend` the
+ * tightest bend at any of the points and `at` the length along to it.
+ */
+function spiral(inner, outer, turns, length) {
+  if (!(turns > 0) || !(lengthOf(inner, outer, turns, 0) <= length * (1 + REL_TOL)) || !(lengthOf(inner, outer, turns, 1) >= length * (1 - REL_TOL))) return null;
+  let b = 0, above = 1;
+  for (let i = 0; i < HALVINGS; i++) {
+    const m = (b + above) / 2;
+    if (lengthOf(inner, outer, turns, m) < length) b = m; else above = m;
+  }
+  const gap = outer - inner, sweep = TAU * turns, n = Math.max(LEAST_STEPS, Math.ceil(sweep / STEP - 1e-9));
+  const points = Array.from({ length: n + 1 }, (_, k) => {
+    const r = inner + gap * out(k / n, b), q = (sweep * k) / n;
+    return [r * Math.cos(q), r * Math.sin(q)];
+  });
+  // The bend by the curve's own curvature and not by circles through neighbouring points: a
+  // spiral is often tightest right at a clip, where there is no neighbour on one side.
+  let minBend = Infinity, at = 0, run = 0;
+  for (let k = 0; k <= n; k++) {
+    const t = k / n, r = inner + gap * out(t, b), d1 = (gap * outSlope(t, b)) / sweep, d2 = (gap * outCurve(t, b)) / sweep ** 2;
+    const bend = Math.hypot(r, d1) ** 3 / Math.abs(r * r + 2 * d1 * d1 - r * d2);
+    if (k) run += Math.hypot(points[k][0] - points[k - 1][0], points[k][1] - points[k - 1][1]);
+    if (bend < minBend) { minBend = bend; at = run; }
+  }
+  const tangent = (t) => {
+    const dr = gap * outSlope(t, b), rq = sweep * (inner + gap * out(t, b)), c = Math.cos(sweep * t), s = Math.sin(sweep * t);
+    return [dr * c - rq * s, dr * s + rq * c];
+  };
+  return { points, leave: tangent(0), arrive: tangent(1), minBend, at };
+}
+
+const cache = new Map();
+
+/**
+ * The wrap over the joint's whole travel, remembered. `layout` is a list of rounded numbers and
+ * all this reads (it is the cache's key), so a pose gives the same bits whether or not another
+ * was solved before it.
+ */
+function fitted(layout) {
+  const key = layout.join(" ");
+  let f = cache.get(key);
+  if (!f) {
+    f = fitRange(layout);
+    if (cache.size >= CACHE) cache.delete(cache.keys().next().value);
+    cache.set(key, f);
+  }
+  return f;
+}
+
+/**
+ * `{ turns, length, minBend }`: the turns at joint angle 0, the one length for the range, and
+ * the tightest bend in it; or `{ least }`, the fewest whole turns that would do (null when none
+ * would). `apart` is the fraction of a turn between the clips at angle 0, `asked` 0 for automatic.
+ */
+function fitRange([inner, outer, apart, sign, lo, hi, asked]) {
+  // The spiral has to end on its clips, so its turns are a whole number and `apart`: the
+  // nearest such count to the one asked for. Clips opposite each other are a tie, which goes up.
+  const nearest = (n) => apart + Math.floor(n - apart + 0.5 + TIE);
+  const at = (turns, q) => turns + (sign * q) / 360;
+  const middle = (turns) => {
+    const [few, many] = [at(turns, lo), at(turns, hi)].sort((a, b) => a - b);
+    if (!(few > 0)) return null;
+    const least = lengthOf(inner, outer, many, 0), most = lengthOf(inner, outer, few, 1);
+    return least <= most ? (least + most) / 2 : null;
+  };
+  let turns = asked && nearest(asked), length = asked ? middle(turns) : null;
+  if (length == null) {
+    let n = 1;
+    while (n <= MOST_TURNS && middle(nearest(n)) == null) n++;
+    if (asked || n > MOST_TURNS) return { least: n > MOST_TURNS ? null : n };
+    turns = nearest(n);
+    length = middle(turns);
+  }
+  let minBend = Infinity;
+  for (let i = 0; i <= SCAN; i++) minBend = Math.min(minBend, spiral(inner, outer, at(turns, lo + ((hi - lo) * i) / SCAN), length)?.minBend ?? Infinity);
+  return { turns, length, minBend };
+}

@@ -8,7 +8,8 @@
 // that piece's own coordinates and only then moved into the part's, so a joint that turns the
 // piece cannot change the run's length by even a bit of rounding. Between two pieces the cable
 // needs a CROSSING (crossing.js), which says how it takes up the motion. A crossing leaves one
-// holding clip and arrives at the next exactly along their directions, so it never adds a kink.
+// holding clip and arrives at the next along their directions; a wrap, whose spiral only comes
+// near them, reports what is left as a kink.
 //
 // A clip does one of two jobs, told apart by `dir`. With one it HOLDS the cable, which has to
 // pass straight through it, so it belongs on a straight part of the run. Without one it is a
@@ -79,7 +80,8 @@ const limit = (what, value, max, unit, ok) => ({ what, value, limit: max, unit, 
  *   way round), a clip that holds the cable: put it on a straight part. Without, a bend point:
  *   put it at the corner, which the cable rounds on the inside.
  * `runs`: `{ name: { cable, path } }`, `path` naming ports and clips in order, with a crossing
- *   (`serviceLoop(…)`) between two holding clips, or ports, that move against each other.
+ *   (`serviceLoop(…)`, `throughBore(…)`, `wrap(…)`) between two holding clips, or ports, that
+ *   move against each other.
  * `frames`: what the points' `frame` names: `{ name: frame }`, a posed limb, or a list of them.
  */
 export function harness(def, frames) {

@@ -15,7 +15,7 @@
 // neighbouring angles that does not shrink as the angles close in on each other.
 import { xformPoint, xformDir } from "../../geometry/xform.js";
 import { solveSlack, slackDistance } from "../../lines/slack.js";
-import { vec3, unit, num, show } from "./check.js";
+import { vec3, unit, num, travel, show } from "./check.js";
 
 const RAD = Math.PI / 180, TAU = 2 * Math.PI;
 const SCAN = 64; // steps over the range
@@ -56,12 +56,7 @@ export function checkServiceLoop(def, fail) {
   }
   out.center = vec3(fail, "center", def.center);
   for (const key of ["axis", "bulge"]) { unit(fail, key, def[key]); out[key] = vec3(fail, key, def[key]); }
-  out.angle = num(fail, "angle", def.angle) + 0;
-  const { range } = def;
-  if (!Array.isArray(range) || range.length !== 2 || !range.every(Number.isFinite) || !(range[0] < range[1])) {
-    fail("range", `must be [least, most] of the joint's angle, degrees, least first, got ${show(range)}`);
-  }
-  out.range = [range[0] + 0, range[1] + 0];
+  Object.assign(out, travel(fail, def));
   if (def.length != null) out.length = num(fail, "length", def.length, { positive: true });
   return out;
 }

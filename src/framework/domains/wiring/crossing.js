@@ -7,9 +7,13 @@
 //   solve(def, ctx)   the cable's way across at this pose
 import { failer, isObj, show } from "./check.js";
 import { checkServiceLoop, solveServiceLoop } from "./service-loop.js";
+import { checkThroughBore, solveThroughBore } from "./through-bore.js";
+import { checkWrap, solveWrap } from "./hub-wrap.js";
 
 const KINDS = {
   serviceLoop: { check: checkServiceLoop, solve: solveServiceLoop },
+  throughBore: { check: checkThroughBore, solve: solveThroughBore },
+  wrap: { check: checkWrap, solve: solveWrap },
 };
 
 /**
@@ -28,9 +32,11 @@ export function checkCrossing(def, fail) {
  * and `frame` the name of the frame the point rides on. `resolve(frame)` gives a frame's
  * transform into the part (null for the part itself), or throws.
  *
- * Returns `{ points, length, minBend, minBendAt, twist, limits, report }`: `points` start and
+ * Returns `{ points, length, minBend, minBendAt, twist, kink?, limits, report }`: `points` start and
  * end exactly on the two clips, `minBend` is null when straight and `minBendAt` the arc length
- * to it. `limits` holds every limit but the bend, which the run judges over all its segments.
+ * to it. `kink` is the clip the cable meets worst, `{ at, angle }`, from a crossing that does
+ * not arrive exactly along the dirs. `limits` holds every limit but the bend and the kink,
+ * which the run judges over all its segments.
  */
 export const solveCrossing = (def, ctx) => KINDS[def.crossing].solve(def, ctx);
 
