@@ -3,7 +3,6 @@
 // the side the loop bulges.
 import { expect, test, vi } from "vitest";
 import { harness, serviceLoop } from "../src/framework/domains/wiring/index.js";
-import { pieceOf } from "../src/framework/domains/wiring/frame-tree.js";
 import { limb } from "../src/framework/domains/kinematics/index.js";
 import { readLine } from "../src/framework/lines/read.js";
 import { cpuMs } from "./helpers/cpu-pace.js";
@@ -75,11 +74,13 @@ test("a loop is judged by minBendMoving", () => {
 });
 
 test("a short loop that meets the limit is found though the longest tried does not", () => {
-  const o = { arm: 29.13, off: -3.7, lean: -0.374, arm2: 34.11, off2: -2.2, lean2: -0.577, cable: { minBend: 18 }, loop: { range: [-9, 53], bulge: [0, -1, 0] } };
+  const o = { arm: 29.13, off: -3.7, lean: -0.374, arm2: 34.11, off2: -2.2, lean2: -0.577, cable: { minBend: 20 }, loop: { range: [-9, 53], bulge: [0, -1, 0] } };
   const s = loop(hinge(0, o));
   expect(s.length).toBeLessThan(68);
-  expect(s.over.minBend).toBeGreaterThanOrEqual(18);
-  expect(loop(hinge(0, { ...o, loop: { ...o.loop, length: 190.6 } })).over.minBend).toBeLessThan(18);
+  expect(s.over.minBend).toBeGreaterThanOrEqual(20);
+  expect(loop(hinge(0, { ...o, loop: { ...o.loop, length: 190.6 } })).over.minBend).toBeLessThan(20);
+  // only lengths from about 67 to 73 mm do, so the lengths tried must be closer than that
+  for (const length of [65.5, 75]) expect(loop(hinge(0, { ...o, loop: { ...o.loop, length } })).over.minBend).toBeLessThan(20);
 });
 
 test("half a percent less cable would miss the limit", () => {
@@ -92,6 +93,9 @@ test("half a percent less cable would miss the limit", () => {
 
 test("a pose the solver cannot read at its exact length is read a hair longer", () => {
   const o = { arm: 32.5, arm2: 23.3, off: 1.9, off2: 6.8, lean: -0.1, lean2: -1, loop: { length: 102 } };
+  // this one is read a millionth longer, the next only a ten-thousandth
+  const slow = { arm: 23.5, arm2: 31.8, off: 10.5, off2: 21.4, lean: -0.9, lean2: -0.1, loop: { length: 102 } };
+  expect(line(hinge(6, slow)).minBend).toBeCloseTo((line(hinge(5.9, slow)).minBend + line(hinge(6.1, slow)).minBend) / 2, 1);
   expect(line(hinge(32, o)).minBend).toBeCloseTo((line(hinge(31.9, o)).minBend + line(hinge(32.1, o)).minBend) / 2, 1);
 });
 
@@ -122,9 +126,12 @@ test("a length that does not reach is refused at the angle the clips are farthes
 });
 
 test("a wide range is scanned at least every 3°", () => {
-  // the angle named is the scanned one nearest the farthest, -46.20°, so at most half a step off
-  const { message } = thrown(() => hinge(0, { arm2: 32, loop: { length: 40, range: [-205, 180] } }));
-  expect(Math.abs(Number(/at (-?[\d.]+)°/.exec(message)[1]) + 46.2)).toBeLessThan(1.56);
+  // The angle named is the scanned one nearest the farthest, -46.20°, so at most half a step off.
+  // The range holds that angle once: a second turn's readings would fall between the first's.
+  for (let k = 0; k < 6; k++) {
+    const { message } = thrown(() => hinge(0, { arm2: 32, loop: { length: 40, range: [-404 + k, 309] } }));
+    expect(Math.abs(Number(/at (-?[\d.]+)°/.exec(message)[1]) + 46.2), message).toBeLessThan(1.56);
+  }
 });
 
 test("a pose outside the range is solved, marked, and refused when the loop does not reach", () => {
@@ -160,12 +167,36 @@ test("a gentle lean against the bulge flips only a loop long enough to swing ove
   expect(loop(hinge(0, { lean: -0.6, loop: { length: 130 } })).flipAt).toBeCloseTo(88.75, 1);
 });
 
-test("clips that hang the loop on the far side at every angle are refused", () => {
-  const e = thrown(() => hinge(0, { lean: -1.5 }));
+test("a loop that would hang on the far side at every angle is refused", () => {
+  const e = thrown(() => hinge(0, { lean: -1.5, loop: { length: 58.8 } }));
   expect(e.field).toBe("runs.bus.path[1].bulge");
   expect(e.message).toBe('harness: runs.bus.path[1].bulge: "c1" and "c2" lean the loop to the side away from bulge at every angle of its range — lean their dirs toward bulge, or point bulge the other way');
   // on the wrong side at only some angles, it is a flip
   expect(limitOf(hinge(0, { lean: -1.5, loop: { length: 90 } }), "flip").ok).toBe(false);
+  // and an automatic length is refused only when none hangs right
+  expect(thrown(() => hinge(0, { lean: -1.5, loop: { range: [70, 90] } })).field).toBe("runs.bus.path[1].bulge");
+});
+
+test("an automatic length passes over the ones that hang on the far side", () => {
+  // 58.8 mm meets the bend limit, but on the wrong side at every angle
+  const { length, over } = loop(hinge(0, { lean: -1.5 }));
+  expect(length).toBeGreaterThan(58.9);
+  expect(length).toBeLessThan(62);
+  expect(over.minBend).toBeGreaterThanOrEqual(5);
+});
+
+test("when no length meets the limit, one that hangs right is kept over a longer one that does not", () => {
+  const o = { arm: 21.3, arm2: 18.6, off: 12.2, off2: 23.6, lean: 1, lean2: -1.4, cable: { minBend: 40 }, loop: { range: [52.4, 97.9] } };
+  const h = hinge(60, o);
+  expect(limitOf(h, "bend").ok).toBe(false);
+  // the longest tried, 3 times the reach, hangs on the far side throughout
+  expect(thrown(() => hinge(60, { ...o, loop: { ...o.loop, length: 120 } })).field).toBe("runs.bus.path[1].bulge");
+});
+
+test("ends that both point straight away from each other turn the way the bulge says", () => {
+  const mid = (y) => line(hinge(0, { arm: 20, arm2: 20, off: 0, off2: 0, lean: Math.PI, loop: { range: [-40, 40], bulge: [0, y, 0] } })).points[24];
+  expect(mid(1)[1]).toBeCloseTo(20.53, 1);
+  expect(mid(-1)[1]).toBeCloseTo(-20.53, 1);
 });
 
 test("clips leaning with the bulge do not flip, and the limit says so", () => {
@@ -264,16 +295,12 @@ const poses = ([lo, hi]) => Array.from({ length: 21 }, (_, i) => lo + ((hi - lo)
 
 test.each([[[-120, 120]], [[-130, 40]], [[-20, 110]]])("the loop is the same from every pose, whichever piece the path starts on: %j", (range) => {
   const want = loop(listed(0, { range }));
-  const child = (q) => ({ arm: { at: [0, 0, 0], rotate: { axis: "z", deg: q } }, plate: { parent: "arm", at: [0, 0, 0] } });
   for (const q of poses(range)) for (const [name, o] of Object.entries({
     "fixed first, no frame": {},
     "moving first, no frame": { back: true },
     "moving first, fixed on a base, the hinge on it too": { back: true, fixed: "base", hingeOn: "base" },
     "hinge in the arm's frame": { hingeOn: "arm" },
     "moving first, hinge in the arm's frame": { back: true, hingeOn: "arm" },
-    "clip on a child of the hinge's frame": { moving: "plate", hingeOn: "arm", tree: child(q) },
-    "hinge on a child of the clip's frame": { moving: "arm", hingeOn: "plate", tree: child(q) },
-    "moving first, clip on a child": { back: true, moving: "plate", hingeOn: "arm", tree: child(q) },
   })) {
     // written in the arm's frame, bulge is +Y of the arm at the middle of the range
     const bulge = o.hingeOn && o.hingeOn !== "base" ? undefined : [0, 1, 0], mid = ((range[0] + range[1]) / 2) * RAD;
@@ -284,47 +311,96 @@ test.each([[[-120, 120]], [[-130, 40]], [[-20, 110]]])("the loop is the same fro
   }
 });
 
-test("a hinge above both pieces is on the one whose frame the other hangs from", () => {
-  const tree = (q) => ({ base: { at: [0, 0, 0] }, arm: { parent: "base", at: [0, 0, 0], rotate: { axis: "z", deg: q } } });
-  const want = loop(listed(0)).length;
-  for (const q of poses([-120, 120])) for (const back of [false, true]) expect(loop(listed(q, { back, fixed: "base", tree: tree(q) })).length).toBeCloseTo(want, 6);
+// Where a frame hangs does not say what turns: both of these have the arm turning against the
+// base, and in one the frame between them stands still while in the other the base turns too.
+const turnZ = (deg) => ({ at: [0, 0, 0], rotate: { axis: "z", deg } });
+const TREES = {
+  "a still pivot between base and arm": (q) => ({ base: { at: [0, 0, 0] }, pivot: { parent: "base", at: [0, 0, 0] }, arm: { parent: "pivot", ...turnZ(q) } }),
+  "a base that turns as well": (q) => ({ pivot: turnZ(-0.7 * q), base: turnZ(1.3 * q + 20), arm: { parent: "base", ...turnZ(q) } }),
+};
+
+test.each(Object.entries(TREES))("%s: the hinge is right on either clip's frame and refused on any other", (_, tree) => {
+  const range = [-120, 120], want = loop(listed(0, { range }));
+  for (const back of [false, true]) {
+    for (const q of poses(range)) for (const hingeOn of ["base", "arm"]) {
+      const got = loop(listed(q, { back, fixed: "base", hingeOn, range, tree: tree(q) }));
+      expect(got.length, `${hingeOn} ${q}`).toBeCloseTo(want.length, 6);
+      expect(back ? -got.flipAt : got.flipAt).toBeCloseTo(want.flipAt, 3);
+    }
+    for (const [hingeOn, where] of [["pivot", 'frame "pivot"'], [undefined, "part coordinates"]]) {
+      const e = thrown(() => listed(30, { back, fixed: "base", hingeOn, range, tree: tree(30) }));
+      expect(e.field).toBe("runs.bus.path[1].frame");
+      const clips = back ? '"turns" is in frame "arm" and "still" in frame "base"' : '"still" is in frame "base" and "turns" in frame "arm"';
+      expect(e.message).toBe(`harness: runs.bus.path[1].frame: the hinge is given in ${where}, but ${clips} — give center, axis and bulge in one of those two, and name it as serviceLoop's frame`);
+    }
+  }
 });
 
-test("which piece a frame is on is read from the tree", () => {
-  // the part ← base ← arm ← plate, base ← lid ← knob
-  const parentOf = (f) => ({ arm: "base", plate: "arm", lid: "base", knob: "lid" })[f];
-  for (const [frame, a, b, want] of [
-    ["arm", "arm", "base", 0], ["base", "arm", "base", 1], [null, "arm", "base", 1], [null, "arm", null, 1], [null, null, "arm", 0],
-    ["arm", "plate", "base", 0], ["plate", "base", "arm", 1], ["arm", null, "plate", 1], // on a branch, above its clip or below
-    ["base", "arm", "lid", null], [null, "arm", "lid", null], // neither piece is what they both hang from
-    ["knob", "arm", "lid", 1], ["knob", "arm", "base", null], ["lid", "plate", "arm", null], // a third branch
-    ["base", "arm", "arm", 0],
-  ]) expect(pieceOf(parentOf, frame, a, b), JSON.stringify([frame, a, b])).toBe(want);
+test("part coordinates are the hinge's only when a clip is in them", () => {
+  const tree = { lid: { at: [0, 0, 0] }, arm: turnZ(0) };
+  expect(() => listed(0)).not.toThrow();
+  expect(thrown(() => listed(0, { hingeOn: "lid", tree })).message).toContain('"still" is in part coordinates and "turns" in frame "arm" — ');
+  expect(() => listed(0, { fixed: "arm", hingeOn: "arm" })).not.toThrow(); // both clips on one frame
 });
 
-test("a limb's own frames say which piece the hinge is on", () => {
+test("a limb's own frames serve, the hinge on either segment", () => {
   const L = limb("arm", { toward: [1, 0, 0], bendToward: [0, 1, 0], joints: [{ name: "a", axis: "bend" }, { name: "b", axis: "bend" }], lengths: [30, 40] });
   // a joint's own frame has +Y along its segment and bends toward -Z
   const at = (bend, extra) => harness({
     cables: { bus: { d: 4, minBend: 5 } },
     clips: { c1: { frame: "arm.a", at: [0, 5, -12], dir: [0, Math.cos(0.6), -Math.sin(0.6)] }, c2: { frame: "arm.b", at: [0, 32, -12], dir: [0, Math.cos(0.6), Math.sin(0.6)] } },
-    runs: { bus: { cable: "bus", path: ["c1", serviceLoop({ center: [0, 30, 0], axis: [-1, 0, 0], angle: bend, range: [0, 60], bulge: [0, 0, -1], ...extra }), "c2"] } },
-  }, L.pose({ bend: [20, bend] }));
-  // arm.b hangs from arm.a, and a hinge written in arm.a's frame is on arm.a
-  const sizes = [0, 20, 33, 60].map((b) => loop(at(b, { frame: "arm.a" })).length);
-  for (const mm of sizes) expect(mm).toBeCloseTo(sizes[0], 6);
+    runs: { bus: { cable: "bus", path: ["c1", serviceLoop({ frame: "arm.a", center: [0, 30, 0], axis: [-1, 0, 0], angle: bend, range: [0, 60], bulge: [0, 0, -1], ...extra }), "c2"] } },
+  }, L.pose({ bend: [20 + bend / 3, bend] }));
+  const { length } = loop(at(0));
+  for (const b of [0, 20, 33, 60]) for (const extra of [{}, { frame: "arm.b", center: [0, 0, 0] }]) expect(loop(at(b, extra)).length).toBeCloseTo(length, 6);
+  expect(thrown(() => at(20, { frame: undefined })).field).toBe("runs.bus.path[1].frame");
 });
 
-test("a hinge on neither piece is refused, asking for a frame", () => {
-  for (const back of [false, true]) {
-    const e = thrown(() => listed(10, { back, fixed: "base" })); // base and arm both hang from the part
-    expect(e.field).toBe("runs.bus.path[1].frame");
-    expect(e.message).toContain('must be on one of the two pieces it joins, and the part itself is neither "');
-    expect(e.message).toContain("give serviceLoop a frame");
+// --- one cable, whichever end is listed first -----------------------------------------------
+
+/** What a hinge gives, listed one way or the other: its loop, or the kind of refusal, with angles as the first listing has them. */
+const outcome = (q, o, back) => {
+  const d = def(q, o);
+  if (back) {
+    d.runs.bus.path.reverse();
+    const x = d.runs.bus.path[1];
+    d.runs.bus.path[1] = { ...x, angle: -x.angle, range: [-x.range[1], -x.range[0]] };
+    for (const c of Object.values(d.clips)) c.dir = c.dir.map((v) => -v);
   }
-  const tree = { base: { at: [0, 0, 0] }, arm: { at: [0, 0, 0] }, lid: { at: [0, 0, 0] } };
-  expect(thrown(() => listed(0, { fixed: "base", hingeOn: "lid", tree })).message).toContain('frame "lid" is neither');
-  expect(thrown(() => listed(0, { hingeOn: "lid", tree })).field).toBe("runs.bus.path[1].frame"); // the part is one piece, a third branch another
+  try {
+    const h = harness(d, frames(q)), s = loop(h), sign = back ? -1 : 1, { points } = line(h);
+    return { length: line(h).length, minBend: line(h).minBend, over: s.over.minBend, overAt: sign * s.over.at, flipAt: s.flipAt == null ? 1e3 : sign * s.flipAt, middle: points[24] };
+  } catch (e) { return `${e.field} ${e.message.replace(/"c[12]"/g, "c").replace(/-?[\d.]+°/g, (a) => `${Math.abs(parseFloat(a))}°`)}`; }
+};
+const sameCable = (q, o, why) => {
+  const [a, b] = [outcome(q, o, false), outcome(q, o, true)];
+  if (typeof a === "string" || typeof b === "string") return void expect(b, why).toBe(a);
+  for (const k of ["length", "minBend"]) expect(b[k], `${why} ${k}`).toBeCloseTo(a[k], 6);
+  expect(Math.abs(b.over - a.over), `${why} over`).toBeLessThan(0.0015); // the report rounds it to 0.001
+  for (const k of ["overAt", "flipAt"]) expect(Math.abs(b[k] - a[k]), `${why} ${k}`).toBeLessThan(0.0015);
+  expect(gap(a.middle, b.middle), why).toBeLessThan(1e-6);
+};
+
+test("ends turned far from the chord give one loop from either end", () => {
+  const o = { arm: 21.58, arm2: 11.14, off: -3.72, off2: 11.39, lean: 1.193, lean2: 1.128, cable: { minBend: 4.885 }, loop: { range: [-197.2, -129.5] } };
+  expect(outcome(-150, o, false).length).toBeCloseTo(48.66, 1);
+  sameCable(-150, o, "reviewer");
+});
+
+test("random hinges give one loop, or one refusal, from either end", () => {
+  let seed = 20261225;
+  const u = (a, b) => { seed = (seed * 16807) % 2147483647; return a + (seed / 2147483647) * (b - a); };
+  for (let i = 0; i < 60; i++) {
+    const lo = u(-200, 60), hi = lo + u(30, 220);
+    const o = { arm: u(10, 40), arm2: u(10, 40), off: u(-15, 25), off2: u(-15, 25), lean: u(-1.5, 1.5), lean2: u(-1.5, 1.5), cable: { minBend: u(2, 14) }, loop: { range: [lo, hi], bulge: [0, i % 2 ? 1 : -1, 0], ...(i % 3 ? {} : { length: u(60, 200) }) } };
+    sameCable(u(lo, hi), o, `${i} ${JSON.stringify(o)}`);
+  }
+});
+
+test("a hinge with two arms alike, crossed by its own turn, is one loop from either end", () => {
+  for (const q of [95, 113, 113.5, 114, 140]) for (const lean of [0, 0.8]) for (const length of [72, 120]) {
+    sameCable(q, { off: 20, lean, loop: { length, range: [90, 150] } }, `${q} ${lean} ${length}`);
+  }
 });
 
 test("a range past half a turn keeps one length, and the cable turns with the joint", () => {
@@ -428,6 +504,12 @@ test.each([
   const d = def(0);
   d.runs.bus.path[1] = { crossing: "serviceLoop", ...good, [field]: value };
   expect(thrown(() => harness(d, frames(0))).field).toBe(`runs.bus.path[1].${field}`);
+});
+
+test("a range wider than two turns is refused", () => {
+  const e = thrown(() => serviceLoop({ center: [0, 0, 0], axis: [0, 0, 1], angle: 0, range: [-400, 321], bulge: [0, 1, 0] }));
+  expect(e.message).toBe("serviceLoop: range: must span at most 720°, got [-400,321]");
+  expect(() => serviceLoop({ center: [0, 0, 0], axis: [0, 0, 1], angle: 0, range: [-400, 320], bulge: [0, 1, 0] })).not.toThrow();
 });
 
 test("a bulge along the chord or the axis picks no side", () => {

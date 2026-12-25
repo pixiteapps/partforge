@@ -29,9 +29,8 @@ export function checkCrossing(def, fail) {
 /**
  * Solve a checked crossing at this pose. `from` and `to` are `{ name, frame, at, dir }` in part
  * coordinates, `dir` a unit vector along the cable's travel (away from `from`, on past `to`)
- * and `frame` the name of the frame the point rides on. `resolve(frame)` gives a frame's
- * transform into the part (null for the part itself), or throws. `pieceOf(frame)` says which of
- * the two pieces a frame is on, 0 for `from`'s, 1 for `to`'s and null for neither (frame-tree.js).
+ * and `frame` the name of the frame the point rides on, null for the part itself.
+ * `resolve(frame)` gives a frame's transform into the part (null for the part itself), or throws.
  *
  * Returns `{ points, length, minBend, minBendAt, twist, kink?, limits, report }`: `points` start and
  * end exactly on the two clips, `minBend` is null when straight and `minBendAt` the arc length

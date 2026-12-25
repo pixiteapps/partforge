@@ -24,7 +24,6 @@ import { resolveFrames, xformPoint, xformDir } from "../../geometry/xform.js";
 import { worseLimit } from "../../lines/read.js";
 import { failer, isObj, show, vec3, unit, num } from "./check.js";
 import { checkCrossing, solveCrossing } from "./crossing.js";
-import { pieceOf } from "./frame-tree.js";
 import { filletPolyline, legsOf, angleBetween } from "./fixed.js";
 
 /** How far a cable may meet a clip or a connector off its direction before it is a kink, degrees. */
@@ -94,7 +93,7 @@ const limit = (what, value, max, unit, ok) => ({ what, value, limit: max, unit, 
  */
 export function harness(def, frames) {
   if (!isObj(def)) fail("", "takes { cables, ports, clips, runs }");
-  const tree = framesOf(frames), world = resolve(tree);
+  const world = resolve(framesOf(frames));
 
   const cables = new Map();
   for (const [name, c, at] of entries(def.cables, "cables")) {
@@ -143,7 +142,7 @@ export function harness(def, frames) {
   for (const [name, r, at] of entries(def.runs, "runs")) {
     if (name.includes(":")) fail(at, `a run's name may not contain ":", got ${show(name)}: "access:<port>" names a port's access line`);
     if (typeof r.cable !== "string" || !cables.has(r.cable)) fail(`${at}.cable`, `no cable is named ${show(r.cable)}`);
-    runs.set(name, solveRun(r, at, cables.get(r.cable), points, placeOf, (frame) => tree[frame].parent));
+    runs.set(name, solveRun(r, at, cables.get(r.cable), points, placeOf));
   }
 
   const accesses = new Map();
@@ -217,7 +216,7 @@ function accessLine(p, runs) {
  * segment nearest its own limit (or furthest past it): a crossing flexes, so it is held to
  * `minBendMoving` where a fixed stretch is held to `minBend`.
  */
-function solveRun(r, field, cable, points, placeOf, parentOf) {
+function solveRun(r, field, cable, points, placeOf) {
   if (!Array.isArray(r.path) || r.path.length < 2) fail(`${field}.path`, `must list at least two ports or clips, got ${show(r.path)}`);
   const at = (i) => `${field}.path[${i}]`;
   const last = r.path.length - 1;
@@ -260,7 +259,7 @@ function solveRun(r, field, cable, points, placeOf, parentOf) {
       const { def, fail: failAt } = crossings[k - 1];
       const before = stretches[k - 1];
       const from = crossingEnd(before.stops, true, at(first - 2)), to = crossingEnd(stops, false, at(first));
-      const s = solveCrossing(def, { from, to, cable, resolve: (frame) => placeOf(frame, `${at(first - 1)}.frame`), pieceOf: (frame) => pieceOf(parentOf, frame, from.frame, to.frame), fail: failAt });
+      const s = solveCrossing(def, { from, to, cable, resolve: (frame) => placeOf(frame, `${at(first - 1)}.frame`), fail: failAt });
       segments.push({ ...s, from: from.name, to: to.name, limit: cable.minBendMoving });
     }
     if (stops.length > 1) segments.push({ ...solveFixed(stops, cable, (i) => at(first + i)), limit: cable.minBend });

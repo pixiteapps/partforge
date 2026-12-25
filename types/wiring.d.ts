@@ -66,8 +66,9 @@ export interface HarnessClip {
 /** What a loop of cable beside a hinge is given; see `serviceLoop`. */
 export interface ServiceLoopOptions {
   /**
-   * The frame `center`, `axis` and `bulge` are in; absent for part coordinates. It must be on
-   * one of the two pieces the hinge joins: the frame either clip rides on is always right.
+   * The frame `center`, `axis` and `bulge` are in. It must be the frame one of the loop's two
+   * clips rides on; any other is refused, even one fixed to the same piece. Absent means part
+   * coordinates, right only when one of the two clips has no frame either.
    */
   frame?: string;
   /** A point on the hinge's axis. */
@@ -80,11 +81,11 @@ export interface ServiceLoopOptions {
    * fixed one, negate the angle and the range, or point `axis` the other way.
    */
   angle: number;
-  /** The joint's whole travel, degrees, least first. The loop is sized over it. */
+  /** The joint's whole travel, degrees, least first, at most 720° wide. The loop is sized over it. */
   range: [number, number];
   /** The side the loop hangs out to, judged at the middle of `range`. */
   bulge: Point3;
-  /** mm. Absent: the shortest it finds that keeps the cable's `minBendMoving` over the whole range, at most 3 times the farthest the clips get apart. */
+  /** mm. Absent: the shortest it finds that keeps the cable's `minBendMoving` over the whole range without hanging on the wrong side throughout, at most 3 times the farthest the clips get apart. */
   length?: number;
 }
 

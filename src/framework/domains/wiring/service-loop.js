@@ -36,8 +36,9 @@ const FLAT_MM = 0.01; // out of the plane by this is rounding
 const FLAT_DEG = 1;
 const MEET = 1e-6; // mm: clips this close have no line between them (slack.js's own limit)
 const TIE = 1e-6; // rad: over the layout's rounding, so an exact tie always falls one way
+const WIDEST = 720; // degrees: the time to scan grows with the range, and two turns take about 0.3 s
 const REACH_TOL = 1e-9;
-const RETRY = 1 + 1e-6;
+const RETRIES = [1 + 1e-6, 1 + 1e-4];
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -55,16 +56,21 @@ export function checkServiceLoop(def, fail) {
   out.center = vec3(fail, "center", def.center);
   for (const key of ["axis", "bulge"]) { unit(fail, key, def[key]); out[key] = vec3(fail, key, def[key]); }
   Object.assign(out, travel(fail, def));
+  if (out.range[1] - out.range[0] > WIDEST) fail("range", `must span at most ${WIDEST}°, got ${show(def.range)}`);
   if (def.length != null) out.length = num(fail, "length", def.length, { positive: true });
   return out;
 }
 
-export function solveServiceLoop(def, { from, to, cable, resolve, pieceOf, fail }) {
+export function solveServiceLoop(def, { from, to, cable, resolve, fail }) {
   const place = placer(resolve(def.frame ?? null));
   const center = place(xformPoint, def.center);
-  const rides = pieceOf(def.frame ?? null);
-  if (rides == null) {
-    fail("frame", `the hinge (center, axis, bulge) must be on one of the two pieces it joins, and ${def.frame == null ? "the part itself" : `frame ${show(def.frame)}`} is neither ${show(from.name)}'s nor ${show(to.name)}'s — give serviceLoop a frame, the one either clip rides on`);
+  // Which piece the hinge turns with has to be known, since a bulge on the moving one turns too.
+  // Only a clip's own frame says so: where another frame hangs in the tree does not tell which
+  // of the links between the two clips is the one that turns.
+  const frame = def.frame ?? null, onFrom = frame === from.frame;
+  if (!onFrom && frame !== to.frame) {
+    const inFrame = (f) => (f == null ? "part coordinates" : `frame ${show(f)}`);
+    fail("frame", `the hinge is given in ${inFrame(frame)}, but ${show(from.name)} is in ${inFrame(from.frame)} and ${show(to.name)} in ${inFrame(to.frame)} — give center, axis and bulge in one of those two, and name it as serviceLoop's frame`);
   }
   const axis = place(xformDir, unit(fail, "axis", def.axis));
   const bulge = place(xformDir, unit(fail, "bulge", def.bulge));
@@ -91,7 +97,7 @@ export function solveServiceLoop(def, { from, to, cable, resolve, pieceOf, fail 
   // `bulge` is judged at the middle of the travel. Given on the `to` piece it turns with the
   // joint, so there it is where that piece will have carried it.
   const mid = ((lo + hi) / 2) * RAD;
-  const lean = rides === 1 ? turned(inPlane(bulge), mid - now) : inPlane(bulge);
+  const lean = onFrom ? inPlane(bulge) : turned(inPlane(bulge), mid - now);
   const at = turned(to0, mid), chord = [at[0] - rf, at[1]];
   const across = Math.hypot(...chord), square = (lean[1] * chord[0] - lean[0] * chord[1]) / across; // bulge · (axis × chord)
   // clips that meet there have no line to be on a side of, and the scan says so
@@ -136,11 +142,13 @@ export function solveServiceLoop(def, { from, to, cable, resolve, pieceOf, fail 
   };
 }
 
-// "unstable" means the solver could not read this very pose, about 1 in 50,000: one a
-// millionth longer nearly always reads.
+// "unstable" means the solver could not read this very pose, about 1 in 50,000. A cable a hair
+// longer has the same shape to any accuracy that matters. A millionth is tried first; that reads
+// only some of them, and a ten-thousandth read every one seen.
 function solve(input) {
-  const r = solveSlack(input);
-  return r.reason === "unstable" ? solveSlack({ ...input, length: input.length * RETRY }) : r;
+  let r = solveSlack(input);
+  for (const k of RETRIES) if (r.reason === "unstable") r = solveSlack({ ...input, length: input.length * k });
+  return r;
 }
 
 /** The scan of a layout, remembered. `layout` is a list of rounded numbers and all the scan reads. */
@@ -163,12 +171,9 @@ function scanRange([rf, lx, ly, tx, ty, ax, ay, lo, hi, side, limit, given]) {
     if (meet <= hi + 1e-6) return { meet };
   }
 
-  // The end headings: the start within half a turn of the chord, the arrival nearest the
-  // start's mirror image about it. That is the plain bow; any other turn would add a curl. A
-  // tie goes the way the bow on this side turns.
   const mid = (lo + hi) / 2, c = endAt(mid), psi = Math.atan2(c[1], c[0]);
-  const theta0 = near(Math.atan2(ly, lx), psi + side * TIE);
-  const theta1 = near(Math.atan2(ay, ax) + mid * RAD, 2 * psi - theta0 - side * TIE) - mid * RAD;
+  const [a, b] = endTurns(Math.atan2(ly, lx) - psi, psi - Math.atan2(ay, ax) - mid * RAD, side);
+  const theta0 = psi + a, theta1 = psi - b - mid * RAD;
   const shapeAt = (q, length) => solve({ end: endAt(q), theta0, theta1: theta1 + q * RAD, length, side });
 
   const steps = Math.max(SCAN, Math.ceil((hi - lo) / STEP));
@@ -180,7 +185,8 @@ function scanRange([rf, lx, ly, tx, ty, ax, ay, lo, hi, side, limit, given]) {
     // a loop is often at its tightest just before it flips, which following it has read
     const over = [...kept, ...flips.flatMap((f) => f.sides)]
       .reduce((w, { q, r }) => (w && w.minBend <= r.minRadius ? w : { minBend: r.minRadius, at: q }), null);
-    return { length, all, kept, flips, over };
+    const away = kept.length > 0 && kept.every(({ r }) => side * bowOf(r.points) < 0);
+    return { length, all, kept, flips, over, away };
   };
 
   let best;
@@ -191,12 +197,18 @@ function scanRange([rf, lx, ly, tx, ty, ax, ay, lo, hi, side, limit, given]) {
   } else {
     // Longer is not always easier on the cable: a loop can meet the limit at one length and be
     // past it again at three times that. So the lengths are tried from the shortest up, and
-    // only the gap below the first that does is searched for a shorter one.
-    const meets = (s) => !s.over || s.over.minBend >= limit * AIM;
+    // only the gap below the first that does is searched for a shorter one. One that hangs on
+    // the wrong side throughout is passed over however gently it bends: a longer loop can have
+    // the slack to hang on the right one. When no length meets the limit the longest that
+    // hangs right is kept, for the run to report its bend.
+    const meets = (s) => !s.away && (!s.over || s.over.minBend >= limit * AIM);
     const rung = (k) => reach * LEAST * (MOST / LEAST) ** (k / (RUNGS - 1));
     let k = 0;
     best = read(rung(0));
-    while (!meets(best) && ++k < RUNGS) best = read(rung(k));
+    while (!meets(best) && ++k < RUNGS) {
+      const s = read(rung(k));
+      if (!s.away || best.away) best = s;
+    }
     if (k > 0 && k < RUNGS) {
       let under = rung(k - 1);
       for (let i = 0; i < HALVINGS; i++) {
@@ -205,8 +217,26 @@ function scanRange([rf, lx, ly, tx, ty, ax, ay, lo, hi, side, limit, given]) {
       }
     }
   }
-  const away = best.kept.length > 0 && best.kept.every(({ r }) => side * bowOf(r.points) < 0);
-  return { length: best.length, side, theta0, theta1, over: best.over, away, flip: best.flips.reduce((w, f) => (w && w.jump >= f.jump ? w : f), null) };
+  return { length: best.length, side, theta0, theta1, over: best.over, away: best.away, flip: best.flips.reduce((w, f) => (w && w.jump >= f.jump ? w : f), null) };
+}
+
+/**
+ * How far the cable turns from the chord at its two ends, radians: `a` as it leaves, `b` as it
+ * arrives, both positive for a bow to the left. Each is known only to a whole turn. The plain bow
+ * is the pair most alike, and of those the one that turns least; any other would add a curl. A
+ * tie goes the way the bow on `side` turns.
+ *
+ * Listing the path from its other end swaps the two, negates them and changes `side`. The
+ * rule reads the same either way, so one cable has one shape whichever end comes first.
+ */
+function endTurns(a, b, side) {
+  const turns = [-2, -1, 0, 1, 2].map((k) => k * TAU);
+  let pairs = turns.flatMap((i) => turns.map((j) => [near(a, 0) + i, near(b, 0) + j]));
+  for (const cost of [([p, q]) => Math.abs(p - q), ([p, q]) => Math.abs(p) + Math.abs(q), ([p, q]) => -side * (p + q)]) {
+    const least = Math.min(...pairs.map(cost));
+    pairs = pairs.filter((p) => cost(p) <= least + TIE);
+  }
+  return pairs[0];
 }
 
 /** The area between a cable and its chord, positive with the cable on the left of the way from start to end. */
