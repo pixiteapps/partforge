@@ -141,6 +141,37 @@ test("3MF keeps touching pieces of different colours together, as one object", a
   expect(xml).toContain('<build><item objectid="4"/><item objectid="3"/></build>');
 });
 
+// A part can name the print each piece belongs to. A box and its lid are both built
+// over the origin, so nothing but the declaration tells the lid's colours from the body's.
+const liddedPart = {
+  meta: { title: "Lidded" },
+  defaults: {},
+  parts: {
+    body: { display: { color: 0x2b1a10 }, export: { group: "Box" }, views: { all: true }, build: (kk) => kk.box({ min: [0, 0, 0], max: [20, 20, 10] }) },
+    bodyTrim: { display: { color: 0xe8590c }, export: { group: "Box" }, views: { all: true }, build: (kk) => kk.box({ min: [0, 0, 10], max: [20, 20, 11] }) },
+    lid: { display: { color: 0x2b1a10 }, export: { group: "Lid" }, views: { all: true }, build: (kk) => kk.box({ min: [0, 0, 0], max: [20, 20, 3] }) },
+    lidTrim: { display: { color: 0xe8590c }, export: { group: "Lid" }, views: { all: true }, build: (kk) => kk.box({ min: [2, 2, 3.2], max: [18, 18, 4] }) },
+  },
+  views: { all: { label: "All" } },
+};
+
+test("3MF writes the pieces that declare one export.group as one object, under that name", async () => {
+  const kk = await bootManifoldKernel();
+  const posts = [];
+  await handle(kk, liddedPart, { type: "export-3mf", parts: ["body", "bodyTrim", "lid", "lidTrim"], params: {}, jobId: 1, view: "all" }, (m) => posts.push(m));
+  const data = posts.find((m) => m.type === "download").data;
+  const xml = strFromU8(unzipSync(new Uint8Array(data))["3D/3dmodel.model"]);
+  expect(xml).toContain('<object id="5" type="model" name="Box"><components><component objectid="1"/><component objectid="2"/></components></object>');
+  expect(xml).toContain('<object id="6" type="model" name="Lid"><components><component objectid="3"/><component objectid="4"/></components></object>');
+  expect(xml).toContain('<build><item objectid="5"/><item objectid="6"/></build>');
+  const { body, lid, lidTrim } = objectBoxes(data);
+  // The lid's trim does not touch the lid (a 0.2 mm gap), and still keeps its place over it.
+  expect(lidTrim.min[0] - lid.min[0]).toBeCloseTo(2, 4);
+  expect(lidTrim.min[2] - lid.min[2]).toBeCloseTo(3.2, 4);
+  // The two prints are laid out apart.
+  expect(body.max[0] <= lid.min[0] || lid.max[0] <= body.min[0] || body.max[1] <= lid.min[1] || lid.max[1] <= body.min[1]).toBe(true);
+});
+
 test("STL is never laid out", async () => {
   const spy = vi.spyOn(bedLayoutModule, "layoutExportPieces");
   const posts = [];

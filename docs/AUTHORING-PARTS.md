@@ -47,7 +47,7 @@ description, read that guide first.
 | Domain | Use it for | Import | Guide |
 |---|---|---|---|
 | Kinematics | jointed limbs, fingers, arms, robot hands; posing links about joints; reach and grip | `import { … } from "partforge/kinematics"` | [`docs/domains/kinematics.md`](domains/kinematics.md) |
-| Mechanisms | gears, gear trains, pulleys and belts, racks, cranks and sliders; parts that move together | `import { … } from "partforge/mechanisms"` | [`docs/domains/mechanisms.md`](domains/mechanisms.md) |
+| Mechanisms | gears, gear trains, pulleys and belts, capstan rope drives, racks, cranks and sliders; parts that move together | `import { … } from "partforge/mechanisms"` | [`docs/domains/mechanisms.md`](domains/mechanisms.md) |
 | Organic | smooth organic bodies: hands, paws, creatures, blobby or sculpted forms; blended signed-distance shapes with surface detail; one smooth skin box-modelled from a subdivision cage (k.cage, k.subdiv) | `import { … } from "partforge/organic"` | [`docs/domains/organic.md`](domains/organic.md) |
 <!-- end generated -->
 
@@ -92,6 +92,7 @@ export default {
   fonts?,                                  // { name: source } — or (p) => ({ name: source }) when a control drives the typeface
   imports?,                                // { name: source } — STEP/STL/3MF files a part's k.import() needs; same preload timing as fonts (see below)
   vectors?,                                // { name: source } — declared vector files k.vector2d() places: authored partforge-vector JSON or ingested SVG; same source grammar and preload timing as fonts
+  data?,                                   // { name: source } — numeric data files k.data() reads as typed arrays (see "Numeric data" below)
   derive?,                                 // (p) => d, or { group: (p, d) => {…}, … } — dependent values computed once per build
   parts: {                                 // named sub-parts; each builds ONE solid
     <name>: {
@@ -100,11 +101,14 @@ export default {
       views: { <view>: true | (s, p, d) => s },  // each view the piece appears in: true = as built, or a rigid pose — see Rules
       enabled?: (p) => boolean,            // optional — gate a conditional sub-part
       display?: { color?, opacity?, material?, …overrides }, // viewer-only appearance — see "Materials and appearance"
-      export?: { name },                   // filename/object name on export; defaults to the key
+      export?: { name?, group? },          // name: filename/object name on export, defaults to the key.
+                                           // group: the multi-colour print this piece is one colour of — see "Printing in several colours"
       reference?: string,                  // name of another sub-part (e.g. one that imports a scan) — measure() computes a deviation fact against it (see below)
     },
   },
   views: { <name>: { label, default?, animations? } },  // view tabs; a view may own animations (below)
+  display?: { <sub-part name>: { material?, color?, …overrides } },  // a look by sub-part name, over that sub-part's own
+                                           // `display` — see "Materials and appearance"
   probes?,                                 // { name: (k, p, d) => Solid | Shape2D | plain JSON } — measurements reported by
                                            // measure/inspect, never rendered or exported (see "Probes" below)
   handles?,                                // { name: { on | point, at?, drag?, params, ... } } — draggable points on a
@@ -136,11 +140,13 @@ export default {
   stay out of `print` — they are cut, not printed, and export assembled.
 - Exports write the checked pieces as built. STL is one file per piece; a 3MF or STEP of
   several printed (non-sheet) pieces lays them out on the bed automatically, 10 mm apart.
-  In a 3MF, the colours of one multi-colour print stay together (see "3MF and STEP export").
+  In a 3MF, sub-parts that share an `export.group` are one multi-colour print and stay
+  together (see "Printing in several colours").
   In a STEP, a piece whose build calls `k.implicit` is a tessellated (mesh) solid beside
   the others' exact B-rep. A piece that calls `k.subdiv` and not `k.implicit` is exact
   B-rep too, or its mesh with a note when the exact build fails
-  ([`docs/domains/organic.md`](domains/organic.md), "Backend").
+  ([`docs/domains/organic.md`](domains/organic.md), "Backend"). A piece whose build reads
+  `k.data` is tessellated unless the part is pinned to OCCT (see "Numeric data").
 
 The Lattice Box's `lid` shows all of it (helpers elided — see `src/parts/lattice-box.js` for the whole part, whose `swing` is `(s, p, d) => s.rotate(-p.lidAngle, d.hinge, [1, 0, 0])`):
 
@@ -185,6 +191,9 @@ lid: {
   rather than bytes or a URL pointing at it — which is the form to use when the artwork
   lives beside the part and is meant to stay hand-editable.
   See "Vector geometry" below for the full contract.
+- `data` declares the numeric data files a part's `k.data()` calls read, same preload
+  timing as `fonts` above. A plain map only, never a function of the params. See "Numeric
+  data" below.
 
 ### Legacy: views arrays and place()
 
@@ -469,6 +478,24 @@ meta: { title: "…", units: "mm", environment: "studio" },
 - **One material per sub-part.** Something that needs two finishes (a knurled
   grip in rubber on an aluminium body) is two sub-parts.
 
+**A look by name.** The part's top-level `display` is a map from sub-part name
+to the same block, laid over that sub-part's own `display`:
+
+```js
+parts: buildLinks(),                        // link0, link1, … made in a loop, all the same grey
+display: { link3: { color: 0xb3261e } },    // link3 is red; the others are untouched
+```
+
+A key written here wins over the same key on the sub-part; keys it does not name
+keep the sub-part's value. It takes `material`, `color` and the six overrides,
+not `opacity`. A `material` here whose colour is its own (brass, oak) and no
+`color` beside it drops the sub-part's own `color`, as a pick in the viewer
+does. The merged look is the sub-part's look everywhere: both view modes, the
+parts list, export colours, the kit and `renderViews`. Write a look on the
+sub-part itself when you can; the map is for a sub-part whose block is built by
+code, and it is where a host saves a look the user picked for one. A name that
+is not a sub-part draws nothing (lint: `display-unknown-sub-part`).
+
 **Sheet parts default to their stock.** A laser `sheetPart` or a `routedPart` that names no material (or
 one the library does not know) is not drawn as a PLA print: realistic mode shows it as the
 sheet its stock label names — the first row with a stem that starts a word of the label,
@@ -550,25 +577,23 @@ each STEP body opens in a CAD tool in its own colour. A part with no `color` or
 blue-grey.
 
 In a 3MF, each distinct colour is one filament slot, numbered from 1 in the
-order the sub-parts first use it. Bambu Studio, OrcaSlicer and PrusaSlicer each
-open the file with every piece already on its slot. The colour a slicer shows
-for a slot is the filament loaded there, not the part's `color` (Bambu Studio
-can also take the colours from the file). Two things follow:
+order the sub-parts first use it. OrcaSlicer and PrusaSlicer open the file with
+every piece already on its slot, shown in the colour of the filament loaded
+there, not the part's `color`. Bambu Studio instead opens its "Import Model"
+colour dialog: it shows the part's colours, matches each to the nearest loaded
+filament, and the user confirms (or picks a filament for a colour with no near
+match) before the pieces land on their filaments. Two things follow:
 
 - Colours that differ at all are different slots, so give pieces meant for one
   filament exactly the same `color`.
 - A sub-part with no colour, beside others that have one, prints from slot 1.
 
-**One print in several colours** is one sub-part per colour, each built where it
-prints: the base with a pocket cut for each inlay (`base.cut(inlay)`), the inlay
-filling that pocket, lettering resting on the plate it sits on. Sub-parts of
-different colours that touch as built, without overlapping, are exported to 3MF as
-one print: they keep their places against each other on the bed, and Bambu Studio
-and OrcaSlicer open them as one object with a part per colour (PrusaSlicer opens
-them as separate objects, in place). Pieces that overlap as built — a box and a
-lid both modelled at the origin — are separate prints, laid out apart, as are
-touching pieces of one colour. Cut the pocket with the inlay's own shape: a gap
-between the two, or an inlay pushed into an uncut base, is not touching.
+**One print in several colours** is one sub-part per colour, grouped with
+`export.group` ("Printing in several colours" has the rules). Bambu Studio and
+OrcaSlicer open each group as one object with a part per colour; PrusaSlicer asks
+whether to load one object with several parts, or separate objects in place.
+Sub-parts in no group are separate prints, laid out apart — except that sub-parts of
+different colours that touch as built, without overlapping, are still exported as one.
 
 | Preset | Name | Tintable | Use |
 | --- | --- | --- | --- |
@@ -621,7 +646,7 @@ nothing to author and it needs no assets.
 section lets a user pick a material and colour per sub-part, fade it, or hide
 it, live and without a rebuild (`runtime.setSubPartDisplay` below). Material
 and colour draw exactly as if authored, and a host may write them back into
-`display`; hiding and see-through are only ever how the screen looks — exports,
+`display` (the sub-part's own, or the top-level map by name); hiding and see-through are only ever how the screen looks — exports,
 `captureViews` and `renderViews` never see them.
 
 ---
@@ -665,8 +690,9 @@ and the detection rule.
 | `k.revolve({ profile, degrees? })` | revolve a lathe profile in `[r, z]` (r ≥ 0) around the Z axis (full or partial): a point list, a `{start, segments}` path contour (its arcs stay exact), an `{outer, holes}` region, or a `Shape2D`. A partial sweep spends the circle count in proportion to its angle |
 | `k.helixSweptTube({ pathR, profileR, pitch, turns, z0, lefthand })` | circle swept along a helix (e.g. a rope groove). **Not for threads** — the profile is always circular and rides a frenet frame that rolls with the helix, tilting a tooth off-axis. For threads use `k.screwSweep` |
 | `k.screwSweep({ profile, pitch, turns, lefthand? })` | screw-motion sweep of an **axial** lathe profile `[[r, z], …]` (same convention as `k.revolve`) — threads, worms, helical ridges. `h = pitch · turns`. The profile's axial extent must not exceed `pitch`; a profile spanning exactly `pitch` must be **periodic** (first radius == last radius) and yields a complete threaded body with no boolean (both backends) |
-| `k.loftSmooth({ sections, stations?, samples?, shading?, closed? })` | smooth organic loft: ≥2 sparse control sections — point rings, `sides`+`radius`, curve contours, or `Shape2D`, vertex/corner counts may differ per section — interpolated with splines on both backends — the "here are 5 airfoil sections, make it smooth" op. The surface passes through every section exactly. A point section may tag `sharp: [indices]` to keep those vertices true corners instead of letting the spline round them off; a curve/`Shape2D` section gets its corners implicitly from its own non-smooth joints. All sections need the same corner count. `closed: true` closes the loft into a loop (Manifold-only, like `k.loft`). See the propeller reference part (`sharpTE` toggle) |
+| `k.loftSmooth({ sections, startTangent?, endTangent?, guides?, stations?, samples?, shading?, closed? })` | smooth organic loft: ≥2 sparse control sections — point rings, `sides`+`radius`, curve contours, or `Shape2D`, vertex/corner counts may differ per section — interpolated with splines on both backends — the "here are 5 airfoil sections, make it smooth" op. The surface passes through every section exactly. A point section may tag `sharp: [indices]` to keep those vertices true corners instead of letting the spline round them off; a curve/`Shape2D` section gets its corners implicitly from its own non-smooth joints. All sections need the same corner count. `closed: true` closes the loft into a loop (Manifold-only, like `k.loft`). See the propeller reference part (`sharpTE` toggle) |
 | `k.union(solids[])` | boolean union |
+| `k.data(name)` | not a solid: the arrays of a declared data file, `{ [arrayName]: { data, shape, dtype } }`, fresh copies on every call (see "Numeric data") |
 
 **`loft` rings** — each ring is `{ polygon:[[x,y],…] | sides+radius | {start,segments} | Shape2D, z, rotate?, scale? }`
 (`rotate` is degrees about Z, `scale` is a number or `[sx,sy]`). A ring's `polygon` may be:
@@ -732,6 +758,47 @@ joint, say), so it needs no `sharp` of its own (and rejects one if given):
 const D = { start: [0, -8], segments: [{ to: [0, 8] }, { to: [0, -8], via: [8, 0] }] };
 k.loftSmooth({ sections: [{ polygon: D, z: 0 }, { polygon: D, z: 10 }] });
 ```
+
+**An arm that grows out of a wall.** `startTangent: "wall"` spreads the first section
+flat into its own plane, like a cast fillet, so a bracket arm, hook, handle or spout
+flows out of its plate; `endTangent: "wall"` does the same where it lands. Make the wall
+section larger than the next one all the way round (the flare fills the gap between
+them; a section that is not larger undercuts, and the build warns), put it on the wall's
+face, and union the two:
+
+```js
+const arm = k.loftSmooth({
+  sections: [
+    { polygon: roundedRectProfile(30, 40, 14), z: 0 },   // the flare's outline on the wall
+    { polygon: roundedRectProfile(18, 22, 8), z: 18 },   // the arm proper starts here
+    { polygon: roundedRectProfile(14, 14, 6.5), z: 50 },
+  ],
+  startTangent: "wall",
+});
+return plate.union(arm);                          // the plate's face is at z = 0
+```
+
+Either end also takes a direction `[dx, dy, dz]`, pointing the way the loft runs:
+`[0, 0, 1]` leaves square to the section, `[1, 0, 1]` leans out at 45°.
+
+**A silhouette you can draw.** `guides` are 3-D curves, each `[[x, y, z], …]`, that the
+surface runs along between sections. Each one starts on the first section's outline,
+ends on the last one's, and touches every section between:
+
+```js
+const grip = k.loftSmooth({
+  sections: [{ sides: 48, radius: 10, z: 0 }, { sides: 48, radius: 10, z: 60 }],
+  guides: [[[10, 0, 0], [18, 0, 30], [10, 0, 60]],        // bulges on +x …
+           [[-10, 0, 0], [-13, 0, 30], [-10, 0, 60]]],    // … and less on -x
+});
+```
+
+One guide moves its side and leaves the far side about where it was; two opposite guides
+set a width; four set width and depth. The curve passes through every point you give and
+never swings past them, so the widest point you draw is the widest the guide gets. A few
+points are enough: it is smooth between them. Straight sides stay straight and circles stretch
+to ellipses. Guides already fix how the surface leaves each end, so they do not combine
+with `startTangent`/`endTangent`, and none of the three combines with `closed`.
 
 Pass `closed: true` to close the loft into a loop instead of capping both
 ends (Manifold-only, same restriction as `k.loft`'s `closed`; a part that
@@ -808,8 +875,92 @@ an offset whose true result would collapse or split into multiple contours (e.g.
 dumbbell past its waist) **throws** a greppable error rather than returning degenerate
 geometry. Being pure, it works in `derive()` as well as `build()` — the natural home for
 clearance math.
-`pathProfile(start)` is a fluent builder for a curve-native path contour (`lineTo` / `arcTo` / `cubicTo` / `close`); cubic segments become exact B-rep spline edges on the OCCT/STEP backend and facet at the mesh LOD on Manifold — the same exact-vs-faceted split as `roundedProfile` arcs.
+`pathProfile(start)` is a fluent builder for a curve-native path contour (`lineTo` / `arcTo` / `cubicTo` / `smoothTo` / `spiralTo`, then `close()` for an outline, or `stroke(width)` for a band along an open path, below); cubic segments become exact B-rep spline edges on the OCCT/STEP backend and facet at the mesh LOD on Manifold — the same exact-vs-faceted split as `roundedProfile` arcs.
 `arcTo(to, via)` is a **three-point arc**: `via` is any point on the arc between the current point and `to` (its midpoint is the natural choice), and the sweep is whichever direction passes through it — so an arc's direction is a property of a point you can see, never of a sign. `arcTo(to, { r, sweep?, large? })` is the **radius form** for when you know the radius, not a point on the arc: it computes `via` from the current point, `to`, and `r`, emitting the exact same `{to, via}` segment the three-point form does. `sweep` names the direction the arc itself is traversed (default `"ccw"`), so on a counter-clockwise outline `"ccw"` bulges OUTWARD (a convex bump), and inward on a clockwise hole; `"cw"` is the reverse. `large` (default `false`) picks the major arc over the minor one when both are possible. A radius shorter than half the distance between the current point and `to` throws rather than being silently scaled up (the way SVG's arc command does) — the smallest circle joining the two points is a semicircle at `r = d/2`. Build the symmetric half of a profile once and `mirrorProfile` it (see "Editing profiles") rather than writing the mirrored arcs by hand. `loft` accepts these contours as rings (every ring with the same segment signature lofts curve-to-curve).
+
+Three more builder methods draw curves you would otherwise sample into points by hand.
+Never write a `Math.cos` loop or evaluate a spline into a point list: the points are
+built and exported as written, facets included (lint notes it as
+`sampled-curve-profile`).
+
+`smoothTo(points, { startTangent?, endTangent? })` draws a **smooth curve through
+`points`**, starting from the current point: one cubic per point (centripetal
+Catmull-Rom), with no kink at any point it passes through. It leaves the current point in
+the direction the path was already going (so `lineTo` then `smoothTo` joins without a
+corner), or along `startTangent` if given, and arrives along `endTangent` if given. A
+point equal to the one before it throws. Use it for a free-form edge whose shape you know
+by a few points it must pass through.
+
+```js
+// A cam: a straight base, then a smooth lobe through three points back to the start.
+const cam = pathProfile([-10, 0]).lineTo([10, 0])
+  .smoothTo([[14, 12], [0, 20], [-14, 12], [-10, 0]], { endTangent: [0, -1] })
+  .close();
+k.extrude({ profile: cam, h: 5 });
+```
+
+`spiralTo(center, { sweep, pitch })` (or `{ sweep, endRadius }`) draws an **Archimedean
+spiral** around `center`, starting from the current point, so the start radius is the
+current point's distance from `center`. `sweep` is in degrees, positive counter-clockwise,
+at most 36000. `pitch` is the radius gained per full turn (negative winds inward);
+`endRadius` sets the final radius instead — give exactly one. It is drawn as cubics
+within 0.001 mm of the true spiral, and its end tangent is the spiral's own, so the next
+segment continues from it without a kink. It throws if the radius would reach 0, and
+refuses a spiral it cannot hold to 0.001 mm or that would need more than 20000 cubics
+(a pitch huge beside the start radius, or a long sweep at a large pitch).
+
+```js
+// Two and a half turns outward from radius 4, 3 mm further out per turn.
+const coil = pathProfile([4, 0]).spiralTo([0, 0], { sweep: 900, pitch: 3 });
+```
+
+`stroke(width, { cap?, join? })` **finishes the path as a band `width` mm wide**,
+centred on it, and returns the filled outline as ONE region `{ outer, holes }` — not
+the builder, so it ends the chain the way `close()` does. Use it on an open path: the
+path is the centreline of a flat feature (a spring arm, a bent wire, a groove), and the
+stroke is the feature. `cap` shapes the two ends: `"round"` (default), `"butt"` (cut
+square at the end point) or `"square"` (cut square half a width past it). `join` shapes
+the outside of each corner: `"round"` (default), `"sharp"` (mitred) or `"chamfer"`. Arcs
+in the path stay arcs in the outline. A path that ends where it started is a closed
+loop, and its stroke is a ring: one region with one hole. Its two ends are still
+capped, not joined: started at a corner, the ring is slightly short there (a butt cap
+leaves a square notch). Start a closed loop partway along a straight side or a smooth
+stretch, where the two caps meet flush. A path that folds back over itself neither
+throws nor warns; the overlap is simply merged.
+
+```js
+// A hook: a straight shank, then a half-circle, 3 mm wide with square-cut ends.
+const hook = pathProfile([0, 0]).lineTo([0, 30])
+  .arcTo([12, 30], { r: 6, sweep: "cw" })
+  .stroke(3, { cap: "butt" });
+k.extrude({ profile: hook, h: 4 });
+
+// A spiral strip: the coil above, 1.2 mm wide.
+k.extrude({ profile: pathProfile([4, 0]).spiralTo([0, 0], { sweep: 900, pitch: 3 }).stroke(1.2), h: 2 });
+```
+
+For a **width that changes along the path**, pass a list of `[t, width]` stops instead
+of a number: `t` runs 0 to 1 along the path's length, at least two stops, `t` strictly
+increasing. The width eases smoothly between stops and stays constant before the first
+and after the last; each end cap takes the width at its own end. A tapered stroke's
+edges are cubics within 0.001 mm of the true outline, not exact arcs, even along an arc.
+An outline that would need more than 100000 cubics (tens of thousands of segments) is
+refused by name.
+
+```js
+// A leaf: 0.5 mm at each tip, 4 mm across the middle.
+const leaf = pathProfile([0, 0]).smoothTo([[20, 6], [40, 0]]).stroke([[0, 0.5], [0.5, 4], [1, 0.5]]);
+```
+
+**Where a stroke goes.** The region goes anywhere a region does: `k.shape2d(region)`,
+`k.extrude({ profile: region, h })`, `k.revolve({ profile: region })`, any `Shape2D`
+boolean as an operand, and the profile functions (`filletProfile`, `profileArea`,
+`translateProfile`, …). `k.prism`, `k.sweep` and `k.loft` take ONE ring, not a region:
+give them `region.outer`, and only when `region.holes` is empty (an open path). A
+stroke with a hole — a closed loop — does not work in those three: the whole region
+throws, and `region.outer` alone fills the hole in. Build it with `k.shape2d` or
+`k.extrude` instead.
+
 **`pathProfile` or an authored vector file?** Reach for `pathProfile` (and the polygon helpers above) when the geometry is **computed from parameters** — a profile whose dimensions come from `p`/`d`, which a JSON file cannot see. Reach for an authored `partforge-vector` document (`k.vector2d`, see "Vector geometry" below) when the geometry is **drawn** — a logo, a faceplate outline, a decorative cutout, where each number means one thing and gets edited on its own. The two are freely composable: both produce ordinary 2-D geometry that the same booleans and editing ops accept. When the geometry is a **photo or a painted image**, do neither: never write its outlines by hand, trace it (`partforge trace`, see "Tracing a photo into colour regions").
 **Import geometry helpers from `partforge/geometry`, never from `partforge`** — the main
 entry pulls in the DOM viewer/controls, and your build functions run in a Web Worker
@@ -1865,6 +2016,69 @@ want and hard to find, and because the remap must be densified (see
 `geometry/screw-profile.js`) or the chords between profile points cut deep into
 the tooth.
 
+### A centreline with a width
+
+A flat feature of one width — a spring arm, a flexure, a bent wire, a groove, a scroll
+— is a `Shape2D`. **Draw its centreline with `pathProfile` and give it its width with
+`stroke`:** `lineTo` and `arcTo` for straight runs and bends, `smoothTo` for a free
+curve, `spiralTo` for a spiral, then `.stroke(width)`. Combine the strokes with the rest
+of the outline with `union`, then `fillet` the joins. Never offset a sampled polyline by
+hand: the facets are built and exported as written, and the two offset sides cross
+each other at every tight turn.
+
+[`src/parts/spiral-flexure.js`](../src/parts/spiral-flexure.js) is the worked example: a
+hub held in a square frame by two interleaved spiral arms.
+
+```js
+// One arm: a straight run out of the hub, a spiral, then a straight run into the frame.
+const arm = (k, p, d, phaseDeg) => {
+  const end = (d.sweep * Math.PI) / 180;
+  const c = Math.cos(end), s = Math.sin(end);
+  const reach = (d.h + p.wall / 2) / Math.max(Math.abs(c), Math.abs(s));
+  const region = pathProfile([p.hubR / 2, 0])
+    .lineTo([d.r0, 0])
+    .spiralTo([0, 0], { sweep: d.sweep, pitch: d.pitch })
+    .lineTo([reach * c, reach * s])
+    .stroke(p.armW);
+  return k.shape2d(region).rotate(phaseDeg);
+};
+
+build: (k, p, d) => {
+  const flat = frameShape(k, p, d)
+    .union(hubShape(k, p))
+    .union(arm(k, p, d, 0))
+    .union(arm(k, p, d, 180));
+  // Round the joins: every corner on the hub's edge and on the frame's opening, which
+  // takes the opening's own four corners too.
+  const joins = flat.corners().filter(({ point: [x, y] }) =>
+    Math.abs(Math.hypot(x, y) - p.hubR) < 1e-3 || Math.abs(Math.max(Math.abs(x), Math.abs(y)) - d.h) < 1e-3);
+  return flat.fillet(d.filletR, { corners: { indices: joins.map((c) => c.position) } }).extrude({ h: p.t });
+},
+```
+
+Three things in it are worth copying:
+
+- **Leave a shape square, not at a glancing angle.** A spiral that grew straight out of
+  the hub's edge would leave it at the spiral's shallow lead angle, a sliver no fillet
+  fits. Each arm leaves the hub along a radius (`lineTo`) and turns onto the spiral
+  there.
+- **Fillet the joins you mean.** A union of strokes has corners on the inside of every
+  bend too; a fillet that must fit inside a narrow gap is clamped and warned about.
+  Select the joins by position (`corners: { indices }`, from `corners()`), as above.
+  That selection takes every corner on the frame's opening, so the opening's own four
+  corners are rounded along with the arm joins.
+- **Check the gap the shape is for.** The arms must stay apart to flex. A probe measures
+  it with `distanceTo` (see "2-D booleans") and a `_probes` gate holds it (see "Probes"),
+  and a probe that returns the flat shapes gets a drawing of them:
+
+```js
+probes: {
+  arms: (k, p, d) => ({ a: arm(k, p, d, 0), b: arm(k, p, d, 180), frame: frameShape(k, p, d) }),
+  armGap: (k, p, d) => arm(k, p, d, 0).distanceTo(arm(k, p, d, 180)),
+},
+verify: { process: "fdm-pla", expect: { flexure: { watertight: true }, _probes: { "armGap.distance": ">=0.3", "armGap.overlap": false } } },
+```
+
 ## 2-D booleans
 
 `k.shape2d(profile)` lifts a point list, arc profile, or region into a `Shape2D` — an opaque 2-D boolean value. You can then compose booleans, and feed the result directly to `extrude` or `revolve` without materializing intermediate regions. The same `content-hash caching` discipline applies: identical arguments produce identical geometry.
@@ -1895,6 +2109,23 @@ const wall  = k.shape2d(outer).offset(-2, { corners: "sharp" });  // inset, mite
 (This achieves the same geometry as building the profiles separately and using `k.extrude({ profile: { outer, holes }, h })`, but the Shape2D path is more idiomatic for complex 2-D operations.)
 
 `Shape2D.offset(delta, { corners: "round" | "chamfer" | "sharp" })` grows (`delta>0`) or insets (`delta<0`) a shape. It runs backend-independently on the shared contour engine — lines and arcs offset exactly (arcs stay arcs), so results are backend-identical by construction, like every other `Shape2D` op; it throws if the offset collapses the shape. A region with holes offsets material-wise: the outer grows/shrinks by `delta`, holes by `-delta`, so a positive `delta` always adds material. (For `derive()`/main-thread clearance math on plain point lists, use the pure `offsetPolygon` helper instead.) The 3-D counterpart is `Solid.offset(d)` — a ball offset of a whole solid (see [`offset(d)`](#offsetd--grow-or-shrink-a-solid)).
+
+**Measuring a clearance: `distanceTo`.** `shape.distanceTo(other)` returns the gap
+between two flat shapes, `{ distance, a, b, overlap }`: `distance` in mm, `a` the closest
+point on `shape` and `b` the closest point on `other` (`other` may be a `Shape2D` or any
+raw profile). It reads the real curves, not a tessellation, and rounds every number to 4
+decimals. Shapes that share any area report `overlap: true`, `distance: 0`, and `a = b`,
+a point inside both; shapes that only touch report `distance: 0` with `overlap: false`.
+A shape sitting in the other's hole reads to the hole's edge. It throws
+`Shape2D: distanceTo needs two non-empty shapes` if either shape is empty. Use it to
+check a gap that the part depends on — two spring arms that must not touch, a slot's
+clearance around a pin — in a probe, and gate it with `_probes` (see "Probes").
+
+```js
+const disc = k.shape2d(circleProfile(5));
+disc.distanceTo(circleProfile(3, [10, 0]));   // { distance: 2, a: [5, 0], b: [7, 0], overlap: false }
+disc.distanceTo(circleProfile(3, [6, 0]));    // { distance: 0, a: [4, 0], b: [4, 0], overlap: true }
+```
 
 ## Editing profiles
 
@@ -2036,8 +2267,9 @@ New, all delegating to the pure functions above over the shape's stored contours
 `translate([dx,dy])`, `rotate(deg, center?)`, `scale(s | [sx,sy], center?)`,
 `mirror(axis)`, `toContours()` (the stored contour IR, deep-copied — the one readback
 that tessellates nothing, unlike `toRegions()`), `fillet(r, opts?)`, `chamfer(dist,
-opts?)`, `simplify(tolerance)`, `corners()`, `contains([x,y])`, `isEmpty()` (no
-regions left — see the vanishing-features rule above).
+opts?)`, `simplify(tolerance)`, `corners()`, `contains([x,y])`, `distanceTo(other)` (the
+gap to another shape — see "2-D booleans"), `isEmpty()` (no regions left — see the
+vanishing-features rule above).
 
 ## Printed parts
 
@@ -2223,6 +2455,46 @@ z = 0. A piece resting on a point, a line or a curve is reported as a footprint 
 ([piece-stands-on-nothing](ERROR-PATTERNS.md#piece-stands-on-nothing)): lay it on a
 flat face, add a pad, or record the user's brim with `accept: ["footprint"]`. Never
 emboss text on the underside; deboss it, or put it on a side or the top.
+
+### Printing in several colours
+
+For a printer that changes filament (a tool changer, an AMS, an MMU), one printed
+object in several colours is **one sub-part per colour**, and the 3MF is the file
+that carries them as one object:
+
+- Give each colour's sub-part a `display.color`. Each distinct colour is one filament,
+  so sub-parts meant for the same filament get exactly the same `color`.
+- Build every colour where it prints, and never let two share space. Cut the base with
+  the inlay's own shape (`base.cut(inlay)`) so the two meet face to face, with no gap
+  and no overlap. One colour's sub-part may be many separate islands (every red panel
+  on a box is one sub-part); they are held by the colour they sit on.
+- Name the print each sub-part belongs to: `export: { group: "lid" }`. Sub-parts that
+  share a group export to 3MF as ONE object with that name and a part per colour,
+  kept in place against each other. A slicer puts each part on its own filament.
+- Separate prints get separate groups. A box and its lid in three colours is six
+  sub-parts in two groups (`"box"`, `"lid"`); the two objects are laid out apart on
+  the bed like any two pieces. A single-colour piece needs no group.
+
+```js
+parts: {
+  body:      { display: { color: 0x9aa7ad }, export: { group: "box" }, views: { assembly: true, print: true }, build: (k, p) => bodyBase(k, p).cut(bodyPanels(k, p)) },
+  bodyRed:   { display: { color: 0xe53935 }, export: { group: "box" }, views: { assembly: true, print: true }, build: (k, p) => bodyPanels(k, p) },
+  lid:       { display: { color: 0x9aa7ad }, export: { group: "lid" }, views: { assembly: lidPose, print: lidOnBed }, build: (k, p) => lidBase(k, p).cut(lidPanels(k, p)) },
+  lidRed:    { display: { color: 0xe53935 }, export: { group: "lid" }, views: { assembly: lidPose, print: lidOnBed }, build: (k, p) => lidPanels(k, p) },
+},
+```
+
+Every sub-part of a group needs the same pose in each view, so the colours stay
+together on screen as they do in the file.
+
+Tell the user to download the **3MF**: it opens as one object per group, each colour
+already a separate part to assign a filament to ("3MF and STEP export" says what each
+slicer shows). STL is one file per sub-part, so a colour arrives as loose islands that
+must be loaded together and lined up by hand; a STEP lays every sub-part out on its own.
+
+Sub-parts that name no group are still grouped when they have different colours and
+touch as built without overlapping. Declare the group instead of relying on that: it
+reads the meshes, and pieces that only nearly meet are laid out apart.
 
 ## Sheet parts
 
@@ -2929,6 +3201,138 @@ the CLI and both backends.
 
 ---
 
+## Numeric data
+
+`k.data(name)` returns the arrays of a declared data file as typed arrays. Use it for
+numbers too many to write into the part's source: a cage of 2,000 points, a table of
+per-point offsets, a measured curve. It returns numbers, not geometry: your build turns
+them into points, rings or a cage with the ordinary ops.
+
+```js
+/** A two-dimensional array as a list of plain rows, the form k.cage takes. */
+const rows = ({ data, shape: [count, width] }) =>
+  Array.from({ length: count }, (_, i) => Array.from(data.subarray(i * width, (i + 1) * width)));
+
+export default {
+  meta: { title: "Head", units: "mm" },
+  data: { face: new URL("./assets/face.safetensors", import.meta.url) },
+  parameters: [{ id: "shape", title: "Shape", controls: [
+    { key: "smile", type: "slider", label: "Smile", min: 0, max: 1, step: 0.05 },
+  ] }],
+  defaults: { smile: 0 },
+  parts: {
+    head: {
+      views: { head: true },
+      build(k, p) {
+        const { points, faces, smile } = k.data("face");
+        // points: { data: Float32Array, shape: [1910, 3], dtype: "F32" }, in mm
+        // smile:  { data: Int16Array,   shape: [1910, 3], dtype: "I16" }, in 0.001 mm
+        for (let i = 0; i < points.data.length; i++) points.data[i] += p.smile * smile.data[i] * 0.001;
+        return k.subdiv(k.cage({ mesh: { points: rows(points), faces: rows(faces) } }));
+      },
+    },
+  },
+  views: { head: { label: "Head" } },
+};
+```
+
+**Declaring data (the `data` field).** A plain `{ name: source }` map. A source is a
+`URL`, a URL string, bytes (an `ArrayBuffer` or typed array), or a thunk returning one of
+those. There is no function-of-params form and no control for data: a part's files are
+fixed, and parameters change what the build does with them. A source left empty is skipped
+with a progress note. A file is read once per session.
+
+**What `k.data(name)` returns.** An object keyed by the array names in the file. Each entry
+is `{ data, shape, dtype }`:
+
+- `data`: a typed array, row by row. Entry `[i, j]` of a `[1910, 3]` array is `data[i * 3 + j]`.
+- `shape`: the sizes, a list of whole numbers.
+- `dtype`: the number type as the file spells it, `"F32"` and so on.
+
+Every call returns fresh copies, so a build may write into them, as above. Call it once per
+build and keep the result. A name the `data` field lacks throws
+([ERROR-PATTERNS.md#data-unknown-name](ERROR-PATTERNS.md#data-unknown-name)). Call it in
+`build` or in a declared probe; `derive`, `views` poses, `handles` and `verify` have no
+kernel, so they cannot read data.
+
+**The file.** [safetensors](https://github.com/huggingface/safetensors), a small format for
+named arrays. From Python:
+
+```python
+import numpy as np
+from safetensors.numpy import save_file
+
+save_file({
+    "points": points.astype(np.float32),                  # (1910, 3)
+    "faces": faces.astype(np.uint16),                     # (1908, 4)
+    "smile": np.round(smile * 1000).astype(np.int16),     # mm to 0.001 mm
+}, "face.safetensors")
+```
+
+partforge reads a subset of the format and refuses the rest, naming the array and the
+reason ([ERROR-PATTERNS.md#data-file-refused](ERROR-PATTERNS.md#data-file-refused)):
+
+| | Limit |
+|---|---|
+| Number types | `F32`, `F64`, `I8`, `U8`, `I16`, `U16`, `I32`, `U32` |
+| Header | at most 65,536 bytes |
+| Arrays in a file | at most 256 |
+| Array name | 1 to 64 characters, never `__proto__`, `constructor` or `prototype` |
+| Shape | at most 4 dimensions, each from 0 to 4,294,967,295 |
+
+NumPy's default whole number is 64-bit, which is not on the list, so convert with `astype`.
+Offsets stored as `I16` with a fixed scale take half the space of `F32`. To check a file in
+a script, call `parseDataFile(bytes)` from `partforge/geometry`: it returns the same object
+`k.data` does, or throws the refusal.
+
+### What a part that reads data gives up
+
+partforge runs each `build` without geometry first, to learn what it will do. That dry run
+has no data files, so `k.data` refuses there (code `DATA_IN_DRY_RUN`, "data is read only in
+a real build"). This is expected: lint does not report it, and the real build is not
+affected. Do not catch it. But partforge then cannot predict that sub-part, which costs it
+the following. Sub-parts that read no data keep their own behaviour except where a line
+says the whole view.
+
+- **Every change its build reads is a full rebuild.** That includes a transform at the end
+  of `build`, and a drag on a `k.subdiv` or `k.implicit` body, which does not follow the
+  pointer in place. A parameter read only in a `views` pose still moves the piece with no
+  rebuild, so put motion there. With a one-function `derive`, a build that reads any `d`
+  value counts every parameter `derive` reads as its own, so such a pose parameter can
+  still rebuild the piece. Split `derive` into named groups to keep them apart.
+- **The cached preview offers no handles** in a view that shows the piece, and it stands
+  still when its animation drives a parameter the piece's build reads, directly or through
+  `derive`. An animation that only moves pieces in `views` poses still plays.
+- **A handle may show in the wrong view, or go missing from the right one.** The test that
+  hides a handle where its source is not drawn is skipped for a view that shows the piece,
+  so extra handles may show there. Every other view keeps the test, even when no view reads
+  the source: a handle on `d.indexLimb` hides in a view whose placements read the same limb
+  as `d.poses.index` ("When a handle shows"). Lint's `handle-source-unread` is silent.
+  Declare `views` on the handle.
+- **Sweeps are slower and coarser.** Every sweep in a view that shows the piece rebuilds it
+  on 24 steps ("How a sweep steps"), and lint's `sweep-rebuilds` does not mention it.
+  Contact is checked at those steps only, so a brief contact between two steps can be missed
+  and `sweepContacts: 0` can pass.
+- **Lint checks less.** Rules that need a whole dry-run build skip the sub-part, so an
+  unknown op after `k.data` first shows up in the real build.
+- **Nothing reports a missing sweep.** In a view that shows the piece, neither lint's
+  `motion-unswept` nor `verify`'s sweep-coverage check (`sweepCoverage`) looks for unswept
+  motions. `verify.ok` can be `true` with a motion there that nothing checked, so
+  declare the sweep yourself in `verify.sweeps`.
+- **Backend.** A `shell` after `k.data` is not seen in advance. The sub-part starts on
+  Manifold and moves to OCCT when the build fails there.
+- **STEP is faceted.** The sub-part is written as a mesh (a tessellated solid), even when
+  its shape could be exact. STL and 3MF are the same as for any part.
+
+**When the part needs OCCT, set `meta.backend: "occt"`.** That covers a `shell`, and a
+fillet or chamfer the mesh backend cannot blend. Without the pin, the STEP export of such a
+part fails with `needs OCCT backend`
+([ERROR-PATTERNS.md#data-step-needs-occt](ERROR-PATTERNS.md#data-step-needs-occt)). With it,
+the STEP is exact. The pin covers the whole part: a pinned part cannot call `k.subdiv` or
+`k.implicit`, which OCCT does not build.
+
+---
+
 ## Importing geometry (STEP/STL/3MF)
 
 `k.import(name)` returns a previously-registered imported file as an ordinary `Solid` — the same handle a `k.box()` or `k.loft()` call would give you. It exists for two uses: a **reference** the agent workflow measures and rebuilds a parametric part around (with a verify-time deviation gate holding the rebuild to it), or a **component** — a real body that participates in booleans, scaling, and export like any other solid. `src/parts/import-demo.js` is the worked example for both; read it alongside this section.
@@ -2951,7 +3355,7 @@ The framework resolves these — fetch/read bytes, detect the format (filename e
 
 - **STEP on OCCT** — native: `replicad.importSTEP` builds a real B-rep, exact into STEP export.
 - **STEP on Manifold** — tessellated transparently: the framework routes an OCCT-worker tessellation pass behind the scenes (the "crossover" — see caching, below) and hands Manifold the resulting triangle mesh. Exactness is lost on this path; the STEP curves become facets at print quality, same as any other mesh geometry.
-- **STL/3MF on Manifold** — native: parsed, repaired (vertex merge + winding/orientation fix), and handed to `Manifold.ofMesh`. A mesh still non-manifold after repair throws loudly with the open-edge count — see [ERROR-PATTERNS.md#import-mesh-not-solid](ERROR-PATTERNS.md#import-mesh-not-solid).
+- **STL/3MF on Manifold** — native: parsed, repaired (vertex merge + winding/orientation fix), and handed to `new Manifold(mesh)`. A mesh still non-manifold after repair throws loudly with the open-edge count — see [ERROR-PATTERNS.md#import-mesh-not-solid](ERROR-PATTERNS.md#import-mesh-not-solid).
 - **STL/3MF on OCCT** — never attempted: mesh-to-B-rep conversion isn't in scope for v1. Declaring a mesh import on a part (or sub-part, under per-sub-part routing) that routes to OCCT is an error — see [ERROR-PATTERNS.md#import-mesh-on-occt](ERROR-PATTERNS.md#import-mesh-on-occt).
 
 `import` is not in `OCCT_ONLY_OPS` — a STEP import does not by itself force OCCT routing (the crossover exists precisely so it doesn't have to); backend selection is still driven by `shell` on a `Solid` or `meta.backend` (`fillet`/`chamfer` run on Manifold and send a sub-part to OCCT only when an edge they select is one the mesh fillet cannot blend).
@@ -3209,7 +3613,8 @@ picked (a native file-input dialog behind a click, for a mouse/keyboard user
 with no drag-and-drop) lands in the same param a URL or a picker selection
 would. There is no drop target for `imports` (STEP/STL/3MF) — those are
 reference geometry, checked in or fetched, not something a panel field takes a
-file for. `src/framework/panel/widgets/file-drop.js` is the shared
+file for. There is none for `data` either: a numeric data file is fixed in the part's
+source (see "Numeric data", above). `src/framework/panel/widgets/file-drop.js` is the shared
 implementation behind all three; this section documents its contract, not its
 code.
 
@@ -3384,7 +3789,8 @@ place inside it (`at`, in image fractions). `--json` prints everything as data. 
 name a colour that matched nothing (with the nearest colour the subject does have), a
 colour that only narrow parts had, a subject that hugs its outline (the outline is too
 tight), and more than 2,000 outlines (a STEP export of that many takes seconds).
-`--preview-overlay` also writes the regions' edges over the faded source.
+`--preview-overlay` also writes the regions' edges over the faded source, and later edits
+keep that picture up to date.
 
 **Changing it.** `partforge trace-edit <base> <op> …` adds one edit to the recipe and
 makes the files again. A place is `--at x,y` (the region under that point) or
@@ -3396,7 +3802,7 @@ makes the files again. A place is `--at x,y` (the region under that point) or
 | `erase` | `--at` or `--within` | Removes it from the subject. |
 | `fill` | `--at` or `--within`, `--to <colour>` | Colours what is empty: a hole (`--at`), or more subject (`--within`). |
 | `despeckle` | `--below <mm>`, `--color <colour>`? | Gives every region narrower than that to its neighbour. |
-| `smooth` | `--by <mm>`, `--within`? | Straightens ragged edges between colours. |
+| `smooth` | `--by <mm>`, `--within`? | Straightens ragged edges between colours. Its reach stops at 15 pixels of the traced image, however large `--by` is. |
 | `merge` | `--from <colour> --to <colour>` | Makes two colours one. `from` leaves the document. |
 | `undo` | | Takes the last edit off. |
 
@@ -3655,15 +4061,17 @@ handle without it belongs to every view that passes three tests:
    sits on (`on`, or what a `point` function reads of `d`), in its build or its placement
    there. A print view that lays the pieces flat by fixed offsets reads no limb, so a
    finger's handle stays out of it. When no view reads that source at all, this test is
-   skipped;
+   skipped. A view showing a sub-part whose build reads `k.data` ("Numeric data") may read
+   the source, but partforge cannot tell: the test is skipped for that view, and every
+   other view keeps it;
 3. when its `showOn` names sub-parts, at least one of them is in the view.
 
 The second test matters because relevance alone is generous: when `derive` is one
 function, a layout that reads any derived value counts as reading every parameter derive
 uses, the pose parameters included.
 
-**If no view reads the source, the second test is skipped**, and that is easy to do by
-accident. Name each posed limb once, and read it under the name the handle uses:
+**If no view reads the source, the second test is skipped** (unless some view shows a
+sub-part that reads `k.data`; see below), and that is easy to do by accident. Name each posed limb once, and read it under the name the handle uses:
 
 ```js
 derive: (p) => {
@@ -3689,7 +4097,13 @@ the posed position over a flat hand. Lint warns (`handle-source-unread`). Either
 `on: "index"` with `index` returned from `derive` and read as `d.index` in the placement, or
 say where it belongs with `views: ["posed"]`. A part with a posed view beside unposed ones
 (assembly, print layout) is better off declaring `views` on its handles anyway: the choice
-is then in the source, not inferred. The viewer, `npx partforge measure`'s handle
+is then in the source, not inferred.
+
+Add a view that shows a sub-part reading `k.data`, and the same alias does the opposite: the
+handle hides in both `assembly` and `posed`, the view that draws the finger included, and
+lint does not warn. Declare `views` on the handle there too.
+
+The viewer, `npx partforge measure`'s handle
 list and the `handles` of an inspect report all use this rule. A view switch drops the old
 view's hover, pointer cursor and readout; pins on a handle the new view hides are kept, but
 are not drawn and hold nothing until a view shows it again.
@@ -4186,10 +4600,12 @@ object, or names no motion), `sweep-goal-handle` (a warning: a goal handle is ne
 swept), `sweep-bad-clearance` (a warning: a `clearance` that is present but no finite
 number, which the sweep would replace with the declared default —
 [sweep-bad-clearance](ERROR-PATTERNS.md#sweep-bad-clearance)), `sweep-rebuilds` (a warning: a
-build changes along the motion, so the sweep rebuilds geometry at every step) and `motion-unswept` (a warning: a param moves one piece
+build changes along the motion, so the sweep rebuilds geometry at every step; not raised for
+a build that rebuilds only because it reads `k.data`) and `motion-unswept` (a warning: a param moves one piece
 against another in some view and no sweep moves it there; the hint gives the sweep to add,
 always with `clearance: 0` —
-[motion-unswept](ERROR-PATTERNS.md#motion-unswept)).
+[motion-unswept](ERROR-PATTERNS.md#motion-unswept)). The lint rules for declared `lines`
+are in [Lines](#lines-ropes-read-along-a-motion).
 
 ### How a sweep steps
 
@@ -4206,7 +4622,8 @@ always with `clearance: 0` —
 - **Rebuild** (a param the motion moves changes some build): those sub-parts are rebuilt on
   24 evenly spaced steps (`SWEEP_REBUILD_STEPS`) and checked at the steps only, since a
   rebuilt mesh has no placement to bound its motion by. Slower and coarser; the row says
-  `rebuilds: true`, and lint's `sweep-rebuilds` warns. A build that queries its own solid
+  `rebuilds: true`, and lint's `sweep-rebuilds` warns (but not for a build that only reads
+  `k.data`, "Numeric data"). A build that queries its own solid
   (`volume()`, `boundingBox()`) cannot be compared step to step without building it, so it
   is judged by what it reads: one that never reads a param the motion moves is moved
   rigidly; one that reads one, or throws, is rebuilt.
@@ -4466,6 +4883,206 @@ sweep's. Depth is read as the distance to the other piece's surface, so it is at
 half the thinner wall: keep a detent's allowance well under half the thinnest moving wall,
 and keep the `travel` sweep's allowance tight.
 
+## Lines: ropes read along a motion
+
+A rope drive works only if the rope keeps its length as the joint turns: a rope that grows
+goes slack, and one that shrinks pulls itself tight. A top-level `lines` block names the
+ropes so measure reads them at the pose and along every declared sweep. Each entry names a
+key of `derive`'s output that is a line source (anything with a plain-data `lineInfo()`,
+a `capstan` from `partforge/mechanisms`, [docs/domains/mechanisms.md](domains/mechanisms.md), or a `line()` from `partforge/lines`, below):
+
+```js
+derive: (p) => ({ drive: capstan({ rope: { d: 1.2, material: "uhmwpe" }, … , drive: { member: "drum", angle: p.motorAngle } }) }),
+lines: { rope: { on: "drive" } },      // line: "<name>" picks one of the source's lines (default: the entry's name)
+verify: {
+  sweeps: { drive: { param: "motorAngle" } },
+  expect: { _view: { lineDrift: "<=0.2", sweepContacts: 0 } },
+},
+```
+
+`views: [...]` limits an entry to those views; without it the line is read in every view.
+The reference part is `src/parts/capstan-joint.js`.
+
+**At the pose.** `measure().lines` has one entry per line in the view: `{ name, on, mode,
+length, bendRatio, minBendRatio }` (mm; the bend ratio is the smallest drum diameter over
+the rope diameter), or `{ name, on, error }` when the source cannot be read. The CLI prints
+`lines: rope 286.51mm, bend 10.0`.
+
+**Along a sweep.** Each sweep row gains `lines`, one reading per line: `{ name, lengthMin,
+lengthMinAt, lengthMax, lengthMaxAt, drift, bendMin, bendMinAt, samples }`, where `drift` is
+`lengthMax − lengthMin` over the motion and each `…At` is the swept value where it happens;
+or `{ name, error, at }` at the first value where the source throws. The row says
+`linesSampled: true`: a line is read at 33 even samples (each interior extreme then refined),
+not proved between them. Readings call `derive` only, never the kernel: one `derive` per even
+sample serves every line in the view. They have their own time budget, 2000 ms per measure
+(`LINE_SWEEP_BUDGET_MS`), apart from the sweeps' deadline, so a sweep the deadline stops (or
+whose contact pass throws) still gets its lines, but never past the deadline plus 1000 ms
+(`LINE_GRACE_MS`), so an inspect report still finishes in time; a reading the budget stops is
+`{ name, error: "timeout", at }`. Only length readings spend this budget: the clearance readings
+below have their own. A row's `ms` leaves the line pass out. The CLI adds them to the sweep's
+line: `sweeps: drive clear (min 1.00mm drum×pulley), rope drift 0.03mm`.
+
+A sweep that moves no piece in the view has no sweep row (there is nothing to collide), but a
+rope can still change length through `derive` alone — a pulley centre that moves in `derive`
+while the wheels' placements stay fixed. Such a sweep is still read for the view's lines, in
+`measure().lineSweeps` (`{ name, lines, linesSampled }` each, present only when there is one;
+the CLI prints `line sweeps: drive skipped (moves no piece), rope drift 20.17mm`). The line
+gates read it with the rows; `sweepContacts` never does.
+
+Two view gates read them:
+
+- **`lineDrift`**: the largest `drift` over the declared sweeps, mm. `"<=0.2"` is the capstan
+  gate ([line-drift](ERROR-PATTERNS.md#line-drift)). A skip with no line in the view or no
+  declared sweep; 0 when no declared sweep runs in the view at all (each one's `views` leaves
+  it out); withheld when a line could not be read along a sweep (its budget ran out included),
+  and on a quick lap (which never sweeps).
+- **`lineBend`**: the smallest bend ratio, at the pose and along the sweeps. Gate it against
+  the rope maker's minimum (`lineBend: ">=12"`, [line-bend](ERROR-PATTERNS.md#line-bend)).
+  Withheld when any declared line could not be read. A quick lap (no sweeps) reads it at the
+  pose alone, so a bend that tightens elsewhere along the motion fails only the full verify.
+- **`lineContacts`**: the number of (line, piece) pairs where a line comes within its `clearance`
+  of a piece it does not `allow` (`lineContacts: 0`, [line-contacts](ERROR-PATTERNS.md#line-contacts)).
+  A quick lap reads it at the pose alone. Withheld when a clearance could not be read, unless a
+  contact is already known.
+
+Lint adds `line-bad-source` (an error: an entry whose `on`, `line` or `views` cannot be read,
+or whose `views: []` shows it in no view —
+[line-bad-source](ERROR-PATTERNS.md#line-bad-source)) and `line-unswept` (a warning: a line
+moves with a slider or number param and no sweep moves it in a view the line shows in; the
+hint gives the sweep and a `lineDrift` gate —
+[line-unswept](ERROR-PATTERNS.md#line-unswept)). An unswept line is only a warning: it never
+withholds `verify.ok`. A line may also name `clearance` (mm, at least 0) and `allow` (the
+sub-parts it runs on, keys of `parts`), which `line-bad-source` checks too, and `line-unchecked-contacts`
+(a warning: the line shows among other pieces, the part declares sweeps and no
+`verify.expect._view.lineContacts` gates them —
+[line-unchecked-contacts](ERROR-PATTERNS.md#line-unchecked-contacts)) points at the gate.
+
+**Where a line may touch.** An entry may also say how close its tube may come to the part's
+other pieces:
+
+```js
+lines: { rope: { on: "drive", clearance: 1, allow: ["drum", "pulley"] } },
+verify: { sweeps: { drive: { param: "motorAngle" } }, expect: { _view: { lineContacts: 0 } } },
+```
+
+- `allow`: the sub-parts the line runs on (its drums and termination blocks), keys of `parts`.
+  Each is left out of the check. A drum or pulley the rope sits in is inside the tube by
+  construction, so a wheel left out of `allow` reads as a contact; the gate's hint says to list it.
+- `clearance` (mm, at least 0, default 0): the line is in contact with a piece when the tube's
+  surface comes within `clearance` of it. At 0 that means touching (the distance is under
+  0.001 mm).
+- Every other sub-part of the view that has a mesh is checked, `reference` and
+  `exportable: false` ones included. Leave one out with `allow`.
+
+At the pose, a line with something to check gains `clearance: { b, distance, at }` (the nearest
+piece, the gap in mm between the tube and it, and the nearest point on the piece; `null` when
+`allow` covers every piece) and `contact: true | false`. The CLI prints `lines: rope 286.51mm,
+bend 10.0, clear 3.20mm of post` (`touches post` for a contact). If the query throws, the entry
+has `clearanceError` in its place (`"timeout"` when the pose reading's own budget,
+`LINE_CLEARANCE_BUDGET_MS`, ran out; the CLI prints `clearance unread: timeout`). The quick
+lap reads no pose clearance at all: the entry has neither, and `lineContacts` reads `not
+measured (quick check)`. On a sweep row each line gains `minClearance` (`{ distance, b, at, value }`: the nearest
+approach and the swept value where it happens), `contacts` (one entry per piece in contact, at
+the value where it came nearest, nearest first; at most 8, then `contactsCapped: true`),
+`clearanceSamples`, and `clearanceError` (`"timeout"` when the clearance budget ran out; what was
+read before stays). A sweep that rebuilds geometry checks the line against the rebuilt pieces at
+its rebuild steps only. These clearance readings run after every sweep's length readings, on
+their own budget, 2000 ms per measure (`LINE_CLEARANCE_BUDGET_MS`), with the same end as the
+length budget, so clearance work never times a length reading out; a clearance the budget
+stops can only withhold `lineContacts`.
+
+`lineContacts` counts the (line, piece) pairs in contact, at the pose and at any sampled value.
+A line the source cannot read, or a reading with `clearanceError`, withholds the gate, unless a
+contact is already known, in which case it fails. What it does not see: the pose reading keeps
+only the nearest piece; a tube wholly inside a piece reads a positive gap (the distance is
+between surfaces), so it is not a contact; and nothing is read between the 33 samples. A drag
+in Pose mode does not stop at a line, and the viewer draws no contact tint.
+
+**`line()`: a rope over any drums.** `capstan` is one rope on parallel axes. For any other
+layout, `line()` from `partforge/lines` lays a taut rope over named anchors and drums, in
+order, whatever their axes, and is a line source like `capstan`. The rope sits in each drum's
+groove, so a span leaves a drum tangent to its circle as seen along that drum's own axis, and may lean
+out of the drum's plane (the span's `fleet` at each end):
+
+```js
+import { line } from "partforge/lines";
+
+derive: () => ({
+  rope: line({
+    rope: { d: 1.2, material: "uhmwpe" },
+    name: "rope",
+    through: [
+      { kind: "anchor", at: [-40, -10, 0] },
+      { kind: "drum", name: "spool", center: [0, 0, 0], axis: [0, 0, 1], radius: 8, side: "ccw" },
+      { kind: "drum", name: "idler", center: [30, 20, 15], axis: [1, 0, 0], radius: 6, side: "cw" },
+      { kind: "anchor", at: [30, 60, 40] },
+    ],
+  }),
+}),
+lines: { rope: { on: "rope", allow: ["spool", "idler"] } },
+```
+
+Here the idler's axis is at right angles to the spool's. `through` takes anchors
+(`{ kind: "anchor", at }`) and drums (`{ kind: "drum", name, center, axis, radius, side, turns?,
+lead?, w?, fixed? }`, radii are groove radii; `closed: true` makes a loop of drums). `line()`
+returns `{ lineInfo, report, handleInfo }`. Its one line is named `name` (default `"line"`),
+and a `lines` entry reads the line named after the entry, so give `name` the entry's name (as
+above), or set the entry's `line: "line"`. An element's `name` keys its handle points
+(`<drum>.center`, `<anchor>`) and a drum's axis: it may not contain `"."`, and no two elements
+share one (`line()` throws a `line:` SpecError on `through[i].name`); unnamed elements are fine.
+`report()` has `length`, `spans`
+(`from`, `to`, `length`, `fleet`, `fleetFrom`, `fleetTo`), `wraps` and `bend`, as plain JSON a
+probe can return. It places nothing and drives nothing: the pieces it lies over move by their
+own `place`. The solver throws a `line:` error naming the pair when no span can sit in both
+grooves (one drum inside the other's shadow along its axis, an anchor inside a drum's circle).
+
+How a skew line is solved, and what to expect from it:
+
+- On a line with any non-parallel pair, a drum's `w` is measured along its own axis (along the
+  first drum's otherwise). Axes within about 4.5e-5 rad of parallel are solved as parallel.
+- A pair of drums can have several groove-tangent spans. The solver keeps the combination whose whole line, spans and wraps together,
+  is shortest, as a taut rope would settle. That choice is not continuous: the length can jump
+  where a pair's spans are born (a fold), where a window of reachable angles opens, and where
+  a wrap passes a whole turn. A sweep across one reads as `lineDrift` the size of the jump; that
+  is the rope changing which way round it lies, not noise.
+- An explicit `w` on a drum whose axis is reversed (pointing against the first drum's) changes
+  meaning across the parallel threshold: on the parallel path it is along the first drum's
+  axis, on the skew path along the drum's own, so as such a drum tilts through about 4.5e-5 rad
+  the rope moves to the other side of its centre and the length jumps. Give an explicit `w`
+  only with axes pointing the same way, or keep such drums clearly skew.
+- A very narrow window of reachable exit angles can be missed (the solver says the pair has no span), and
+  the search over combinations grows with the number of multi-root spans. A skew solve costs
+  about a millisecond a span (1–1.5 ms for a two-drum line, a few ms for a leaded or closed line
+  of three or four drums); a sweep samples each line 33 times.
+- `capstan()` still requires parallel axes.
+
+**Drawing.** A readable line is drawn as a tube: 12 sides, the rope's diameter. Set its colour
+with `display: { color: 0xc8a96e }` on the entry (a 0xRRGGBB integer, the same as a sub-part's
+`display.color`; the default is a pale rope colour). The tube is redrawn on every param change:
+a slider, a pose drag or a playing animation. It follows the live params at once, so it can
+move before the pieces that must rebuild catch up. It hides while a view waits for its builds.
+It shows in captures, in `runtime.captureView` thumbnails and in `partforge render`, and the
+framing counts it. The cutaway clips it, with no cap on the cut. In CAD and realistic it has
+CAD's plain material (realistic lights it like a matte plastic, and it casts no contact
+shadow); in cel it has cel's band shading and an ink outline. It is never exported: the STL,
+STEP, 3MF and the kit do not hold it. It cannot be picked: hover, measure and select see the
+piece behind it.
+
+The cached preview carries it too. `runtime.exportPreview()` writes each line of the view at
+the file's params. `mountPreview` without the part shows that tube as it is. With `part`, it
+solves the rope again from `derive` at the preview's params. The rope then follows each
+drag and each frame of the baked animation, as in the editor, with the same drag readout
+and tints.
+
+A line with no `views` is drawn in every view, at `derive`'s frame: the frame where `derive`
+places the pieces, normally the assembly. If another view lays the pieces out differently
+(a print layout, an exploded view), give the line `views`, or the rope floats where the
+pieces are not.
+During a pose drag the readout adds one item for each line, such as `rope 286.51 (+0.03)`: the
+length, and how far it moved since the press. A line shows in a red tint when its bend ratio is
+under its minimum, or, during a drag, when its drift passes the view's `lineDrift` bound. The
+tint clears when the drag ends.
+
 ## Probes: measuring geometry into the report
 
 A `probes` block turns the measure report into an instrument panel. Each probe is
@@ -4508,7 +5125,8 @@ the "wrong" tab was measured.
 the pipeline meant authoring throwaway `exportable: false` sub-parts and fishing
 their facts out of the sub-part list — polluting views, the control panel's
 mental model, and the overlap check. Probes are invisible to the viewer, the
-exporter, the assembly checks, and `verify` gates; they exist only in the report.
+exporter and the assembly checks; they exist in the report, and `verify` reads one
+only where a `_probes` gate names it (below).
 
 **Failure is contained.** A probe that throws reports `{ error: "…" }` in its
 own slot — it never crashes the measurement and never flips the report's `ok`.
@@ -4569,11 +5187,58 @@ a corner. The summary lists at most 64 arcs and 64 corners **in total**, across
 every ring — not 64 each per ring — and says `truncated` when it had to cut, so
 keep the probe to the region in question.
 
+**Gating a probe value: `_probes`.** A probe gets a number into the report; to make
+`verify` hold it, name it in `verify.expect._probes`. Each key is a declared probe's
+name, then dotted keys into its value; each value is an assertion in the same DSL as
+every other gate (see "Self-verification"):
+
+```js
+probes: { armGap: (k, p, d) => arm(k, p, d, 0).distanceTo(arm(k, p, d, 180)) },
+verify: { expect: { _probes: { "armGap.distance": ">=0.3", "armGap.overlap": false } } },
+```
+
+The path must land on one number or on `true`/`false`. A number takes a comparison:
+`">=0.3"`, `"<=2"`, a range `"0.3..0.8"`, or a bare value for equality (`"4"`, never
+`"==4"`). A boolean takes `true` or `false`, unquoted, as `watertight: true` is written:
+`"armGap.overlap": false` holds two shapes apart. A comparison on a boolean, `true`/`false`
+on a number, a path that lands on text, an object or a list, and a vector comparison
+(`"<=[x,y,z]"`) all throw, naming the path. A probe gate is a gate like any
+other: it fails `verify.ok` and the exit code, and its row in the report has
+`scope: "probe"` and the path as its `metric`. A probe that threw, or a path that lands
+on no value, leaves the gate unevaluated (`pass: null`), and `verify.ok` is withheld
+(`null`) rather than passed. A path naming a probe the part does not declare is a lint error
+(`verify-unknown-metric`), and `verify` throws on it. Use it for a measurement no built-in metric
+covers: the gap between two flat shapes, a clearance read off a cross-section slab, an
+arc's radius.
+
+**Drawing flat shapes.** A probe that returns a `Shape2D`, or a plain object with
+`Shape2D`s among its top-level values, is also a **profile drawing**: a picture of the
+shapes on one sheet over a millimetre grid, each in its own colour with its corners
+dotted; between every pair that does not overlap, a red line across the gap labelled
+with its distance; and any area two shapes share filled red. Return the flat
+shapes you are reasoning about to get one — the strokes of a flexure and its frame, a
+slot and the pin it clears:
+
+```js
+probes: { arms: (k, p, d) => ({ a: arm(k, p, d, 0), b: arm(k, p, d, 180), frame: frameShape(k, p, d) }) },
+```
+
+When the host asks for drawings, they come back with the report, one per such probe.
+At most two probes are drawn per report; any others are named as skipped. A drawing
+shows the first six non-empty shapes of its probe, in the value's key order; the rest,
+and any empty shape, are left out and counted in a caption ("1 shape(s) not drawn").
+Measuring the pairs shares a time budget, a pair of very dense shapes (over four million
+segment pairs) is not measured, and pairs left unmeasured are counted the
+same way ("2 pair(s) not measured"). Overlaps are red, and an overlap you intended — an arm running into the
+frame it joins — is red too; that is expected. `npx partforge measure` prints these
+probes' summaries, not drawings.
+
 **Cost.** Probes run on every `measure`/`inspect` (including quick checks — the
 agent loop is exactly who reads them), so keep them proportionate: a handful of
 thin-slab booleans is cheap; a dense sweep of whole-part XORs is not. `verify`'s
-per-case re-measures skip probes entirely (no gate reads them). The reference
-part for probes is [`src/parts/import-demo.js`](../src/parts/import-demo.js).
+per-case re-measures run only the probes a `_probes` gate reads, and skip the rest.
+The reference part for probes is [`src/parts/import-demo.js`](../src/parts/import-demo.js);
+for `_probes` and profile drawings, [`src/parts/spiral-flexure.js`](../src/parts/spiral-flexure.js).
 
 ## Wiring a part into a runnable app
 
@@ -4872,7 +5537,9 @@ pane's pixel size:
   just part of the rendered frame. With the cutaway on, the capture shows the section
   the way the user sees it — the part clipped, its cut faces hatched — but never the
   cutaway's translucent plane or its handles, which are controls, not the part (the
-  same holds for `captureViews` and the view style popover's thumbnails).
+  same holds for the view style popover's thumbnails). A plane the user left past
+  the part hides all of it, and the capture is then empty, as their view is;
+  `cutaway: false` draws the whole part instead, and leaves the live view as it was.
   `recenter: true` centres the part: the capture becomes the largest centred
   sub-window of the current framing that still holds every visible vertex (equal
   margins on both axes, rendered at the full `size` resolution through a view
@@ -4887,6 +5554,15 @@ pane's pixel size:
   counterpart (fixed view directions, each fitted so the visible assembly's projected
   geometry fills 90% of the frame and sits centred in it; 1024², grid hidden). Sized
   for feeding a vision model, not for display; use `captureCurrent` for showcase images.
+  `runtime.captureViews(viewNames, { cutaway })` chooses what the user's cutaway does
+  to these renders, per call. `cutaway: false` (the default) draws the whole part:
+  no clipping, no section caps, whatever plane the user has on, so an agent's render
+  is never empty because of where that plane sits. `cutaway: true` keeps the section
+  as the live view shows it, for a question about what the cut shows. The live view
+  is the same before and after either one. Each entry also carries `cutaway` (the
+  user's cutaway is drawn in this image) and `cutawayHidesPart` (it is, and it leaves
+  none of the part, so the image shows no part). To know whether a cutaway is on
+  before asking, read `runtime.getViewerState().cutaway?.enabled`.
 
 ### `runtime.projection`
 
@@ -4966,7 +5642,8 @@ addition to) the generated view style button above:
   for the capture — waiting on the chosen environment's assets — **without**
   switching the live view. Rejects if the realistic assets fail to load.
   `{ renderMode: "cel" }` borrows the cel look the same way and never rejects
-  for assets.
+  for assets. It takes `captureViews`' `cutaway` option with the same default
+  (the whole part) and returns the same entries.
 
 Both preferences round-trip through `mount()`'s `viewerState`: a previous
 mount's `runtime.getViewerState()` carries `viewerState.renderMode` (`"cad"`,
@@ -4996,7 +5673,8 @@ drive the same state:
   preset (brass, oak, …) with no override `color` beside it drops the authored
   `color` from the effective look — picking brass means brass, not red brass —
   while a tintable pick keeps the authored colour; a host saving the pick into
-  source should remove `color` alongside writing `material`. Appearance keys (`material`, `color`, `roughness`,
+  source should remove `color` alongside writing `material` (the top-level
+  `display` map needs no removal: it drops the tint by the same rule). Appearance keys (`material`, `color`, `roughness`,
   `metalness`, `clearcoat`, `clearcoatRoughness`, `anisotropy`, `textureScale`)
   merge over the authored `display` for every render — CAD, realistic and the
   `captureView` thumbnail — so a tile picked here is drawn exactly as if it had
@@ -5014,7 +5692,8 @@ drive the same state:
 - `runtime.onSubPartDisplayChange(cb)` — `cb({ name, override })` after a
   change, `cb(null)` after a clear; returns the unsubscribe. A host that
   persists overrides into source (partforge-cloud writes the sub-part's
-  `display` literal) listens here.
+  `display` literal, or the top-level `display` map when that block is built
+  by code) listens here.
 - `runtime.listSubParts({ view? })` — every sub-part as `{ name, label, inView,
   hidden, opacity, effective, color, materialLabel, tintable, overridden }`, in
   definition order, for the active view unless `view` names another.
@@ -5216,6 +5895,9 @@ const k = await bootManifoldKernel();
 const solid = part.parts.<name>.build(k, part.defaults, resolveDerived(part, part.defaults));
 expect(solid.toMesh().triangles).toBeGreaterThan(0);
 ```
+
+A part with a `data` field needs its files registered: `bootManifoldKernel({ data: part.data })`.
+Without them `k.data` throws `unknown data`.
 
 **Collision check (assemblies).** `assemblyOverlaps` builds every sub-part of a view in
 its assembly pose and returns any interpenetrating pair with its overlap volume —
@@ -5498,12 +6180,24 @@ ribs finds none and throws its own guard — so that throw is reported as a
 `build-throws` **note** naming the queries it read ("could not be evaluated
 geometry-free"), never an error: it does not block loading, `measure`, or
 `--strict`. A throw with no query read before it is the build's own logic and
-stays an error. Lint cannot tell which throws depended on the placeholder, so any
+stays an error. A build or probe that stops at `k.data` is not reported at all: the
+dry run has no data files ("Numeric data"). Lint cannot tell which throws depended on the placeholder, so any
 throw after a query is a note; a real fault still surfaces when the real build
 runs. The ops the build would have called after the throw were never run, so lint
 did not check them (unknown ops, option keys, the Manifold pin, determinism). A
 declared probe that throws stays a `probe-throws` error whatever it read — at
 runtime a throwing probe only degrades quietly to `{ error }`.
+
+The same probe run reads the point lists the build hands to `k.prism`,
+`k.extrude` and `k.shape2d`: a list of 48 or more points that turns gently
+almost everywhere (at least 80 percent of its turns under 15°; a turn under 0.5° is a
+straight continuation and is not counted, so a straight side split into many points
+stays quiet) is a curve sampled by hand, reported as a `sampled-curve-profile`
+**note** — at most one per sub-part — pointing at `pathProfile`'s `arcTo`, `smoothTo`
+and `spiralTo` and at `stroke(width)`. Lists returned by partforge's own point helpers
+(`circlePolygon`, `offsetPolygon`, …), and those lists moved by `translateProfile`,
+`rotateProfile`, `scaleProfile` or `mirrorProfile`, are not reported. See
+[ERROR-PATTERNS.md](ERROR-PATTERNS.md#sampled-curve-profile).
 
 **Verify block** — `verify-unknown-metric`, `verify-unknown-subpart`,
 `verify-bad-expr`, `verify-bad-pair-check`, `verify-unknown-process`,
@@ -5553,7 +6247,10 @@ or one of the six overrides; ignored), `material-override-clamped` (an override
 outside its range, or not a number; clamped), `material-tint-textured` (a
 `display.color` on a textured preset that is not tintable — `oak`, `walnut`,
 `plywood`, `pine-plywood`: the colour multiplies the scanned wood and dulls its
-grain; drop it unless a stain is intended).
+grain; drop it unless a stain is intended), `display-unknown-sub-part` (the
+top-level `display` map names something that is not a sub-part, or is not a map
+of display blocks; ignored). The four value rules read the top-level map's
+entries too, with `display.<name>` paths; `opacity` there is an unknown key.
 
 **Geometry imports** — `import-unknown-name` (a build calls `k.import` with a
 name the part's `imports` field doesn't declare — this throws at build time;
@@ -5859,12 +6556,13 @@ verify: {
   orientation: "print",          // optional; declares build() is the print pose (Z up, bed at
                                   // the lowest Z) — with no profile it arms bed contact
   cases: ["defaults", "M3"],     // optional; default = defaults + every preset
-  expect: {                      // design intent, by sub-part name (+ "_view")
+  expect: {                      // design intent, by sub-part name (+ "_view", "_probes")
     spacer: { holes: 1, bbox: "<=[60,60,60]", volume: "0.4..0.6cm3" },
     _view:  { overlaps: 0,
               contacts:  [["drum", "flange"]],       // these pairs must touch
               clearance: { "lid×body": ">=0.3" },    // intended free fits
               held: true },                          // every printed piece reaches the base
+    _probes: { "armGap.distance": ">=0.3" },         // a declared probe's value (see "Probes")
   },
 }
 ```
@@ -6010,9 +6708,12 @@ assertions on the facts `measure` already reports — `holes` (through-bores / g
 `overhangArea`, `bedContactPct`, `footprintPct`, `flexRoot`, `flexStrain`, `flexTilt`, `wall` (a range — see below), `bounds` (the axis-aligned corner
 positions, written in the same `{ min, max }` shape `measure` reports them — where
 the geometry sits, vs `bbox` which is only its size) and `centerOfMass` (`[x,y,z]`, the volume-weighted
-centroid; `null` for a degenerate/zero-volume sub-part); and `_view` assertions `bbox`,
+centroid; `null` for a degenerate/zero-volume sub-part); `_view` assertions `bbox`,
 `volume`, `overlaps`, `centerOfMass`, `bounds`, plus the pair-wise
-`contacts` / `clearance` and the graph check `held` below.
+`contacts` / `clearance` and the graph check `held` below; and `_probes` assertions on
+the values your own `probes` return, keyed `"<probe>.<key>"` — one number each, for a
+measurement no metric covers, such as the gap between two flat shapes (see "Probes:
+measuring geometry into the report").
 
 Passing these checks does **not** prove structural strength, fatigue life, stability,
 manufacturing tolerance stack-up, regulatory compliance, or safe real-world use.

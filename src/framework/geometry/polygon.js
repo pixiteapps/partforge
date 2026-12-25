@@ -1,5 +1,8 @@
 // 2-D polygon helpers shared by parts that call kernel.prism().
-import { isPathContour, contourToPoints } from "./profile.js";
+import { isPathContour, contourToPoints, OFFSET_TOL } from "./profile.js";
+import { strokeRegions } from "./stroke-outline.js";
+import { profileArea } from "./contour-ops.js";
+import { markHelperPoints } from "./helper-points.js";
 
 // CCW polygon points for a circular-sector "pie" from the origin, radius tipR.
 export function piePolygon(tipR, arcDeg, segs = 32) {
@@ -10,7 +13,7 @@ export function piePolygon(tipR, arcDeg, segs = 32) {
     const t = (a * i) / steps;
     pts.push([tipR * Math.cos(t), tipR * Math.sin(t)]);
   }
-  return pts;
+  return markHelperPoints(pts);
 }
 
 // Vertex-up regular hexagon, circumradius r (flats facing ±X).
@@ -20,14 +23,14 @@ export function hexPolygon(r) {
     const a = Math.PI / 2 + (i * Math.PI) / 3;
     pts.push([r * Math.cos(a), r * Math.sin(a)]);
   }
-  return pts;
+  return markHelperPoints(pts);
 }
 
 // Rectangle w×h centred at the origin with radius-r corners (r clamped to min(w,h)/2).
 export function roundedRectPolygon(w, h, r, segs = 8) {
   r = Math.min(r, Math.min(w, h) / 2);
   const hw = w / 2, hh = h / 2;
-  if (r <= 0) return [[hw, -hh], [hw, hh], [-hw, hh], [-hw, -hh]];
+  if (r <= 0) return markHelperPoints([[hw, -hh], [hw, hh], [-hw, hh], [-hw, -hh]]);
   const corners = [
     [hw - r, hh - r, 0],                 // top-right
     [-(hw - r), hh - r, Math.PI / 2],    // top-left
@@ -40,7 +43,7 @@ export function roundedRectPolygon(w, h, r, segs = 8) {
       const a = a0 + (Math.PI / 2) * (i / segs);
       pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
     }
-  return pts;
+  return markHelperPoints(pts);
 }
 
 // Regular n-gon, circumradius r. Vertex up by default; flat:true puts a flat edge up.
@@ -51,7 +54,7 @@ export function regularPolygon(n, r, { flat = false } = {}) {
     const a = base + (2 * Math.PI * i) / n;
     pts.push([r * Math.cos(a), r * Math.sin(a)]);
   }
-  return pts;
+  return markHelperPoints(pts);
 }
 
 // Ellipse with semi-axes rx, ry.
@@ -61,7 +64,7 @@ export function ellipsePolygon(rx, ry, segs = 48) {
     const a = (2 * Math.PI * i) / segs;
     pts.push([rx * Math.cos(a), ry * Math.sin(a)]);
   }
-  return pts;
+  return markHelperPoints(pts);
 }
 
 // Stadium/obround slot: two r-radius semicircles whose centres are `length` apart
@@ -71,7 +74,7 @@ export function slotPolygon(length, r, segs = 16) {
   const pts = [];
   for (let i = 0; i <= segs; i++) { const a = -Math.PI / 2 + Math.PI * (i / segs); pts.push([hl + r * Math.cos(a), r * Math.sin(a)]); }
   for (let i = 0; i <= segs; i++) { const a = Math.PI / 2 + Math.PI * (i / segs); pts.push([-hl + r * Math.cos(a), r * Math.sin(a)]); }
-  return pts;
+  return markHelperPoints(pts);
 }
 
 // Star with `points` tips, alternating outer/inner radius. First tip points up.
@@ -82,7 +85,7 @@ export function starPolygon(points, outerR, innerR) {
     const rr = i % 2 === 0 ? outerR : innerR;
     pts.push([rr * Math.cos(a), rr * Math.sin(a)]);
   }
-  return pts;
+  return markHelperPoints(pts);
 }
 
 // Annular sector as a single closed contour (outer arc, then inner arc back).
@@ -95,7 +98,7 @@ export function ringSectorPolygon(innerR, outerR, arcDeg, segs = 32) {
   const pts = [];
   for (let i = 0; i <= steps; i++) { const t = (a * i) / steps; pts.push([outerR * Math.cos(t), outerR * Math.sin(t)]); }
   for (let i = steps; i >= 0; i--) { const t = (a * i) / steps; pts.push([innerR * Math.cos(t), innerR * Math.sin(t)]); }
-  return pts;
+  return markHelperPoints(pts);
 }
 
 // Per-corner rounding geometry, shared verbatim by filletPolygon (which tessellates it)
@@ -154,8 +157,38 @@ export function filletPolygon(points, r, { segs = 8 } = {}) {
       out.push([c[0] + rr * Math.cos(ang), c[1] + rr * Math.sin(ang)]);
     }
   }
-  return out;
+  return markHelperPoints(out);
 }
+
+// Unit direction a path is heading at its current end, from the segments so far
+// (line: its direction; arc: perpendicular to the radius, in the sweep direction;
+// cubic: to - c2). null with no segments or a zero-length final step.
+function pathEndTangent(start, segments) {
+  const n = segments.length;
+  if (n === 0) return null;
+  const seg = segments[n - 1];
+  const prev = n > 1 ? segments[n - 2].to : start;
+  let d;
+  if (seg.c2) d = [seg.to[0] - seg.c2[0], seg.to[1] - seg.c2[1]];
+  else if (seg.via) {
+    const [ax, ay] = prev, [bx, by] = seg.via, [cx, cy] = seg.to;
+    const det = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+    if (Math.abs(det) < 1e-12) d = [cx - bx, cy - by]; // collinear: a straight run
+    else {
+      const a2 = ax * ax + ay * ay, b2 = bx * bx + by * by, c2 = cx * cx + cy * cy;
+      const ox = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / det;
+      const oy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / det;
+      const ccw = (bx - ax) * (cy - by) - (by - ay) * (cx - bx) > 0;
+      const rx = cx - ox, ry = cy - oy;
+      d = ccw ? [-ry, rx] : [ry, -rx];
+    }
+  } else d = [seg.to[0] - prev[0], seg.to[1] - prev[1]];
+  const len = Math.hypot(d[0], d[1]);
+  return len > 0 ? [d[0] / len, d[1] / len] : null;
+}
+
+const SPIRAL_MAX_DEPTH = 12;          // halvings of one 45-degree span
+const MAX_SPIRAL_SEGMENTS = 20000;     // cubics one spiralTo may emit
 
 // Fluent builder for a curve-native path contour { start, segments }. Segment kinds:
 // lineTo → {to}, arcTo → {to,via} (three-point arc) or {to,via} computed from a radius
@@ -237,9 +270,156 @@ export function pathProfile(start) {
       cur = p;
       return api;
     },
+    // smoothTo(points, { startTangent?, endTangent? }): a smooth curve through `points`,
+    // one cubic per point (centripetal Catmull-Rom, alpha 0.5, as Béziers). It leaves the
+    // current point along startTangent, else the previous segment's end direction, else
+    // the natural end condition; it arrives along endTangent, else the natural one.
+    smoothTo(points, opts) {
+      opts = opts ?? {};
+      if (!Array.isArray(points) || points.length < 1)
+        throw new Error("pathProfile: smoothTo needs at least one point");
+      const pts = points.map((q, i) => fin2(q, `smoothTo point ${i}`));
+      let before = cur;
+      pts.forEach((q, i) => {
+        if (q[0] === before[0] && q[1] === before[1])
+          throw new Error(`pathProfile: smoothTo point ${i} repeats the point before it`);
+        before = q;
+      });
+      const dir = (v, what) => {
+        const f = fin2(v, what), l = Math.hypot(f[0], f[1]);
+        if (!(l > 0)) throw new Error(`pathProfile: ${what} must not be zero`);
+        return [f[0] / l, f[1] / l];
+      };
+      const t0 = opts.startTangent ? dir(opts.startTangent, "smoothTo startTangent") : pathEndTangent(s, segments);
+      const t1 = opts.endTangent ? dir(opts.endTangent, "smoothTo endTangent") : null;
+      const P = [cur, ...pts];
+      const n = P.length;
+      const ph0 = [2 * P[0][0] - P[1][0], 2 * P[0][1] - P[1][1]];
+      const phN = [2 * P[n - 1][0] - P[n - 2][0], 2 * P[n - 1][1] - P[n - 2][1]];
+      const at = (i) => (i < 0 ? ph0 : i >= n ? phN : P[i]);
+      const dist = (a, b) => Math.sqrt(Math.hypot(b[0] - a[0], b[1] - a[1]));
+      for (let i = 0; i < n - 1; i++) {
+        const p0 = at(i - 1), p1 = P[i], p2 = P[i + 1], p3 = at(i + 2);
+        const d1 = dist(p0, p1), d2 = dist(p1, p2), d3 = dist(p2, p3);
+        const chord = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
+        const comb = (a, b, c, ka, kb, kc, k) => [
+          (ka * a[0] + kb * b[0] + kc * c[0]) / k, (ka * a[1] + kb * b[1] + kc * c[1]) / k];
+        let c1, c2;
+        if (i === 0 && t0) c1 = [p1[0] + t0[0] * chord / 3, p1[1] + t0[1] * chord / 3];
+        else c1 = comb(p2, p0, p1, d1 * d1, -d2 * d2, 2 * d1 * d1 + 3 * d1 * d2 + d2 * d2, 3 * d1 * (d1 + d2));
+        if (i === n - 2 && t1) c2 = [p2[0] - t1[0] * chord / 3, p2[1] - t1[1] * chord / 3];
+        else c2 = comb(p1, p3, p2, d3 * d3, -d2 * d2, 2 * d3 * d3 + 3 * d3 * d2 + d2 * d2, 3 * d3 * (d3 + d2));
+        segments.push({ to: [p2[0], p2[1]], c1, c2 });
+      }
+      cur = P[n - 1];
+      return api;
+    },
+    // spiralTo(center, { sweep, pitch? | endRadius? }): an Archimedean spiral about `center`,
+    // from the current point. `sweep` is degrees, positive counter-clockwise; the radius grows
+    // by `pitch` per full turn (or reaches `endRadius` at the end). Emitted as cubic segments
+    // whose end tangents are the spiral's own, split until the radius error is within OFFSET_TOL.
+    // A span still off tolerance after SPIRAL_MAX_DEPTH halvings, or a spiral needing more
+    // than MAX_SPIRAL_SEGMENTS cubics, is refused by name — never returned off tolerance.
+    spiralTo(center, opts) {
+      opts = opts ?? {};
+      const c = fin2(center, "spiralTo center");
+      const { sweep, pitch, endRadius } = opts;
+      if (typeof sweep !== "number" || !Number.isFinite(sweep) || sweep === 0)
+        throw new Error("pathProfile: spiralTo sweep must be a non-zero finite number of degrees");
+      if (Math.abs(sweep) > 36000)
+        throw new Error("pathProfile: spiralTo sweep must be at most 36000 degrees");
+      if ((pitch === undefined) === (endRadius === undefined))
+        throw new Error("pathProfile: spiralTo needs exactly one of pitch, endRadius");
+      const r0 = Math.hypot(cur[0] - c[0], cur[1] - c[1]);
+      if (!(r0 > 0)) throw new Error("pathProfile: spiralTo start radius is 0 (the centre is the current point)");
+      const total = Math.abs(sweep) * Math.PI / 180, dir = sweep > 0 ? 1 : -1;
+      const perTurn = pitch !== undefined ? pitch : (endRadius - r0) / (Math.abs(sweep) / 360);
+      if (!Number.isFinite(perTurn)) throw new Error("pathProfile: spiralTo pitch or endRadius must be a finite number");
+      const k = perTurn / (2 * Math.PI); // radius gained per radian turned
+      if (!(r0 + k * total > 0)) throw new Error("pathProfile: spiralTo radius reaches 0 before the sweep ends");
+      const a0 = Math.atan2(cur[1] - c[1], cur[0] - c[0]);
+      const rAt = (f) => r0 + k * f;
+      const pt = (f) => [c[0] + rAt(f) * Math.cos(a0 + dir * f), c[1] + rAt(f) * Math.sin(a0 + dir * f)];
+      const vel = (f) => { // d point / d f
+        const a = a0 + dir * f, r = rAt(f);
+        return [k * Math.cos(a) - dir * r * Math.sin(a), k * Math.sin(a) + dir * r * Math.cos(a)];
+      };
+      const fit = (fa, fb, depth) => {
+        const h = fb - fa, p0 = pt(fa), p1 = pt(fb), v0 = vel(fa), v1 = vel(fb);
+        const c1 = [p0[0] + v0[0] * h / 3, p0[1] + v0[1] * h / 3];
+        const c2 = [p1[0] - v1[0] * h / 3, p1[1] - v1[1] * h / 3];
+        let worst = 0;
+        for (let i = 1; i < 16; i++) {
+          const t = i / 16, u = 1 - t;
+          const x = u * u * u * p0[0] + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t * t * t * p1[0];
+          const y = u * u * u * p0[1] + 3 * u * u * t * c1[1] + 3 * u * t * t * c2[1] + t * t * t * p1[1];
+          let da = dir * (Math.atan2(y - c[1], x - c[0]) - a0) - fa; // turned since fa, folded near the span
+          da = ((da % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI) - Math.PI;
+          worst = Math.max(worst, Math.abs(Math.hypot(x - c[0], y - c[1]) - rAt(fa + da)));
+        }
+        if (worst > OFFSET_TOL) {
+          if (depth >= SPIRAL_MAX_DEPTH)
+            throw new Error("pathProfile: spiralTo cannot hold 0.001 mm on this spiral — reduce pitch or sweep");
+          const m = (fa + fb) / 2;
+          fit(fa, m, depth + 1);
+          fit(m, fb, depth + 1);
+          return;
+        }
+        if (out.length >= MAX_SPIRAL_SEGMENTS)
+          throw new Error(`pathProfile: spiralTo needs more than ${MAX_SPIRAL_SEGMENTS} segments — reduce pitch or sweep`);
+        out.push({ to: p1, c1, c2 });
+      };
+      // Built aside and appended only once whole, so a refused spiral leaves the path as it was.
+      const out = [];
+      const spans = Math.ceil(total / (Math.PI / 4) - 1e-9);
+      for (let i = 0; i < spans; i++) fit(total * i / spans, total * (i + 1) / spans, 0);
+      segments.push(...out);
+      cur = segments[segments.length - 1].to;
+      return api;
+    },
     close() {
       if (segments.length < 1) throw new Error("pathProfile: need ≥1 segment before close()");
       return { start: [s[0], s[1]], segments: segments.slice() }; // snapshot — chaining after close() must not mutate the returned contour
+    },
+    // stroke(width, { cap?, join? }): the path as an open centre line `width` wide, returned
+    // as its finished filled outline — ONE region { outer, holes } (holes [] when none),
+    // usable anywhere a profile is (k.shape2d, k.extrude, the *Profile helpers). A path
+    // whose end meets its start is still stroked as an open path with two caps; a path that
+    // closes on itself encloses a hole. `width` may instead be a list of [t, width] stops,
+    // t running 0 to 1 along the path's length: the width eases smoothly between stops and
+    // is constant outside them. A variable-width outline is cubics within OFFSET_TOL of the
+    // true offset, never exact arcs.
+    stroke(width, opts) {
+      if (segments.length < 1) throw new Error("pathProfile: need ≥1 segment before stroke()");
+      const badWidth = (w) => typeof w !== "number" || !(w > 0) || !Number.isFinite(w);
+      if (Array.isArray(width)) {
+        if (width.length < 2) throw new Error("pathProfile: stroke needs at least two width stops");
+        let prev = -Infinity;
+        for (const stop of width) {
+          if (!Array.isArray(stop) || stop.length !== 2) throw new Error("pathProfile: stroke stop must be a [t, width] pair");
+          const [t, w] = stop;
+          if (typeof t !== "number" || !(t >= 0 && t <= 1)) throw new Error("pathProfile: stroke stop positions must be within 0 to 1");
+          if (!(t > prev)) throw new Error("pathProfile: stroke stop positions must increase");
+          if (badWidth(w)) throw new Error("pathProfile: stroke width must be > 0 and finite");
+          prev = t;
+        }
+      } else if (badWidth(width)) throw new Error("pathProfile: stroke width must be > 0 and finite");
+      opts = opts ?? {};
+      if (typeof opts !== "object" || Array.isArray(opts)) throw new Error("pathProfile: stroke options must be an object");
+      for (const key of Object.keys(opts))
+        if (key !== "cap" && key !== "join") throw new Error(`pathProfile: stroke has unknown key ${JSON.stringify(key)} — the keys are cap, join`);
+      const { cap = "round", join = "round" } = opts;
+      if (cap !== "round" && cap !== "butt" && cap !== "square")
+        throw new Error(`pathProfile: stroke cap must be "round", "butt" or "square", got ${JSON.stringify(cap)}`);
+      if (join !== "round" && join !== "sharp" && join !== "chamfer")
+        throw new Error(`pathProfile: stroke join must be "round", "sharp" or "chamfer", got ${JSON.stringify(join)}`);
+      const regions = strokeRegions({ start: [s[0], s[1]], segments: segments.slice() }, { width, cap, join });
+      if (regions.length === 0) throw new Error("pathProfile: stroke path has no length to outline");
+      // A stroke of a connected path is one connected area, so resolution yields one region.
+      // Should the resolver ever return more (a numerical sliver split off), keep the one
+      // with the largest area — the stroke itself — rather than hand back a list.
+      return regions.length === 1 ? regions[0]
+        : regions.reduce((best, rg) => (profileArea(rg) > profileArea(best) ? rg : best));
     },
   };
   return api;
@@ -409,7 +589,7 @@ export function circlePolygon(r, center = [0, 0], segs = 48) {
     const a = (2 * Math.PI * i) / segs;
     pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
   }
-  return pts;
+  return markHelperPoints(pts);
 }
 
 // An exact circle of radius r centred at [cx, cy]: a path contour of two three-point
@@ -538,7 +718,7 @@ export function offsetPolygon(profile, delta, opts = {}) {
   if (pts.length < 3) throw new Error("offsetPolygon: need at least 3 points");
   if (polySignedArea(pts) < 0) pts.reverse();                     // work in CCW
   if (!isSimplePolygon(pts)) throw new Error("offsetPolygon: input polygon self-intersects");
-  if (delta === 0) return pts;
+  if (delta === 0) return markHelperPoints(pts);
 
   // Each edge i (pts[i] → pts[i+1]): unit direction and endpoints displaced
   // along the outward normal (CCW ⇒ outward = (dy, −dx)).
@@ -610,7 +790,7 @@ export function offsetPolygon(profile, delta, opts = {}) {
     throw new Error("offsetPolygon: offset collapses the polygon");
   if (!isSimplePolygon(cleaned))
     throw new Error("offsetPolygon: offset result self-intersects (reduce |delta| or simplify the profile)");
-  return cleaned;
+  return markHelperPoints(cleaned);
 }
 
 // The 2-D editing surface (transforms, corner ops, queries, cleanup, validation) lives in
@@ -628,6 +808,10 @@ export { sheetPart } from "../sheet/part.js";
 export { routedPart } from "../sheet/routed.js";
 export { fingers, tabs, tSlots, sheetPanel, matchingSlots, fingerBox, printedTab, sheetHole, JOINERY_SCREWS } from "../sheet/joinery.js";
 export { sheetToWorld, worldToSheet } from "../sheet/pose.js";
+
+// Reads a numeric data file, the source behind `k.data`. Pure, no kernel: a script or a
+// host checks a file with it before a part declares it.
+export { parseDataFile } from "./data-format.js";
 
 // Rotation converters: degrees/radians, Euler angles <-> frame-style rotate steps, and
 // applying steps to a Solid. Plain JS (the Solid's `rotate` is the only op they call).

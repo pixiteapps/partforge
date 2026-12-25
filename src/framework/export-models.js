@@ -236,12 +236,19 @@ export async function buildStepFile(ctx, names, { sizes = false } = {}) {
   return { data, ...(sizes ? { sizes: extents } : {}), notes };
 }
 
+// The print a sub-part says it belongs to (`export.group`), as a slicer will list it.
+const declaredGroup = (part, name) => {
+  const group = part.parts[name]?.export?.group;
+  return typeof group === "string" && group.trim() ? group.trim() : null;
+};
+
 // Every part in one 3MF file. One piece in the kernel at a time, as STL: build, read the
 // bounds the bed layout needs, mesh into JS-owned arrays, free — then lay out from the
 // bounds and shift the meshes (translation only, so this is the layout
 // layoutExportPieces makes, but for one thing: differently coloured pieces that touch
 // as built are one multi-colour print — print-groups.js — and are laid out and written
-// as ONE object). Returns { data, sizes? } — sizes keyed by part.
+// as ONE object; so are the pieces that share a declared `export.group`, under that
+// name). Returns { data, sizes? } — sizes keyed by part.
 export async function build3mfFile(ctx, names, { sizes = false } = {}) {
   const { kernel, part, posed, label, exportName, onProgress, quality } = ctx;
   const { laidOutOnBed, exportLayoutOffsets, printGroups, groupName } = await loadBedLayout();
@@ -252,7 +259,7 @@ export async function build3mfFile(ctx, names, { sizes = false } = {}) {
       const solid = posed(name, "export", onProgress);
       const box = laidOutOnBed(part, name) ? solid.boundingBox() : null;
       const { positions, indices } = solid.toIndexedMesh({ quality });
-      built.push({ name, box, positions, indices, color: printColor(part.parts[name]?.display) });
+      built.push({ name, box, positions, indices, color: printColor(part.parts[name]?.display), group: declaredGroup(part, name) });
     } catch (thrown) {
       throw exportPieceError(thrown, { kernel, piece: label(name), index: i, count: names.length });
     }
@@ -264,7 +271,7 @@ export async function build3mfFile(ctx, names, { sizes = false } = {}) {
   const groupOf = new Map();
   const taken = new Set();
   for (const group of groups) {
-    const base = groupName(group.map(exportName));
+    const base = declaredGroup(part, group[0]) ?? groupName(group.map(exportName));
     let title = base;
     for (let n = 2; taken.has(title); n++) title = `${base} ${n}`;
     taken.add(title);

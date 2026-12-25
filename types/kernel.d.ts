@@ -222,6 +222,13 @@ export interface Shape2D {
   corners(): Corner2D[];
   /** Is `[x, y]` inside the shape (inside an outer, not inside a hole)? */
   contains(p: Point2): boolean;
+  /**
+   * The gap to another shape, on the real curves: `distance` in mm and the closest points
+   * `a` (on this shape) and `b` (on `other`), all rounded to 4 decimals. Shapes that share
+   * any area report `overlap: true`, `distance: 0` and `a = b`, a point inside both. A shape
+   * sitting in the other's hole reads to that hole's edge. Throws if either shape is empty.
+   */
+  distanceTo(other: Shape2D | ProfileInput): { distance: number; a: Point2; b: Point2; overlap: boolean };
   /** No regions left (a cut/intersect removed everything)? Guard before `extrude`/`revolve`, which throw on an empty shape. */
   isEmpty(): boolean;
   /** Sugar for `k.extrude({ profile: this, ... })`. Throws if the shape is empty — guard with `isEmpty()`. */
@@ -463,7 +470,15 @@ export interface LoftSmoothSection {
 export interface LoftSmoothOptions {
   /** Sparse control sections; vertex counts may differ between sections. */
   sections: LoftSmoothSection[];
-  /** Output ring count along the spine (default 8 per span + 1; closed: 8 per section; capped at 1024). */
+  /** How the surface leaves the first section: `"wall"` spreads it flat into the plane of
+   *  that section, like a fillet; `[dx, dy, dz]` is a direction, pointing the way the loft runs. */
+  startTangent?: "wall" | Point3;
+  /** How the surface arrives at the last section; same values as `startTangent`. */
+  endTangent?: "wall" | Point3;
+  /** 3-D curves the surface runs along, each `[[x,y,z],…]` touching every section's outline. */
+  guides?: Point3[][];
+  /** Output ring count along the spine (default 8 per span + 1; closed: 8 per section; capped at 1024).
+   *  A steered loft raises a lower value to what its bends need. */
   stations?: number;
   /** Output vertex count around each ring (default max(64, largest section), capped at 2048). */
   samples?: number;
@@ -552,12 +567,27 @@ export interface HeightfieldGrid {
   data: Uint16Array;
 }
 
+/** One array of a data file, as `k.data(name)` hands it out. */
+export interface DataArray {
+  /** The numbers, in row-major order. */
+  data:
+    | Float32Array | Float64Array
+    | Int8Array | Uint8Array
+    | Int16Array | Uint16Array
+    | Int32Array | Uint32Array;
+  shape: number[];
+  /** The file format's own spelling of the number type. */
+  dtype: "F32" | "F64" | "I8" | "U8" | "I16" | "U16" | "I32" | "U32";
+}
+
 /**
  * k.implicit — a signed-distance element tree meshed into a solid (docs/domains/organic.md).
  * Deliberately loose: one shape for every node kind, its other fields `unknown`. The engine
  * validates a spec at runtime (`validateImplicit` from `partforge/organic`, and lint's
  * `implicit-spec-invalid`) with messages naming the field, which a union of node types
  * would only partly repeat. A per-kind union may come later as an additive narrowing.
+ * So every kind fits it as is, `{ kind: "triangle", a, b, c, r }` and a blend's
+ * `damped: true` (on `union`, `intersect`, `subtract`) included.
  */
 export interface ImplicitNode { kind: string; frame?: string; at?: [number, number, number]; label?: string; [field: string]: unknown; }
 export interface ImplicitFrame { parent?: string; at?: [number, number, number]; rotate?: { axis: "x" | "y" | "z" | [number, number, number]; deg: number } | Array<{ axis: "x" | "y" | "z" | [number, number, number]; deg: number }>; }
@@ -573,11 +603,29 @@ export interface ImplicitOptions {
 
 /** One axis of a cage box's split: a count of even segments, or a list of widths (mm) that add up to the box's size on that axis. */
 export type CageSegs = number | number[];
-/** k.cage's start: a box, optionally split into segments and mirrored across a plane through its center. */
-export interface CageOptions {
-  box: { size: [number, number, number]; center?: [number, number, number]; segs?: [CageSegs, CageSegs, CageSegs] };
-  mirror?: "yz" | "xz" | "xy";
+/** One station of a cage spine: its centre, and the body's [width, height] there (mm). */
+export interface CageStation { at: [number, number, number]; size: [number, number] }
+/**
+ * A cage as data, the shape Cage.snapshot() returns: points in mm, faces of four point
+ * indices each (counter-clockwise seen from outside), the faces' ids in order (default
+ * `f0`, `f1`, …) and the creased edges as point pairs. It must be one closed surface.
+ */
+export interface CageMesh {
+  points: number[][];
+  faces: number[][];
+  ids?: string[];
+  creases?: number[][];
 }
+/**
+ * k.cage's start, one of three: a box, optionally split into segments; a spine of two or
+ * more stations along a path (one oval ring a station, eight faces a span); or a finished
+ * quad mesh. `mirror` reflects across a plane through the box's center, or the plane the
+ * spine's stations lie on. A mesh takes no mirror: give both halves.
+ */
+export type CageOptions =
+  | { box: { size: [number, number, number]; center?: [number, number, number]; segs?: [CageSegs, CageSegs, CageSegs] }; mirror?: "yz" | "xz" | "xy"; spine?: never; mesh?: never }
+  | { spine: [CageStation, CageStation, ...CageStation[]]; mirror?: "yz" | "xz" | "xy"; box?: never; mesh?: never }
+  | { mesh: CageMesh; box?: never; spine?: never; mirror?: never };
 /** A face by id, or a region of faces by their ids. */
 export type CageFaces = string | string[];
 /** Cage.extrude's options. `by` is required: a distance along the faces' normal, or an [x, y, z] offset. */
@@ -749,6 +797,11 @@ export interface GeometryKernel {
    * a part author's calling surface).
    */
   heightfield(nameOrGrid: string | HeightfieldGrid, opts: HeightfieldOptions): Solid;
+  /**
+   * The numeric arrays of a data file declared in the part's `data` field, keyed by
+   * array name. Every call returns fresh copies. An undeclared name throws.
+   */
+  data(name: string): Record<string, DataArray>;
   implicit(o: ImplicitOptions): Solid;
   /** Where a k.implicit spec's frames and labelled nodes end up. Meshes nothing; return it from a probe. */
   implicitFrames(o: ImplicitOptions): ImplicitFrameSet;

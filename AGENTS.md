@@ -15,7 +15,7 @@ import handling.
 
 This directory is its **own git repo** (`pixiteapps/partforge`), independent of
 the surrounding Robot KB wiki. The retired `drum.js` example now lives in the
-separate Drum-Machine repo; `src/parts/` now has thirty: `demo.js` (minimal
+separate Drum-Machine repo; `src/parts/` now has thirty-four: `demo.js` (minimal
 spacer), `planter.js` (rich - facets/taper/twist/verify block), `filleted-box.js`
 (fillet/chamfer dress-ups, mesh-native since contract v3), `bracket.js` (Shape2D union/intersect/cut toolkit),
 `gasket.js` (the profile-editing reference part - curve-native `pathProfile`,
@@ -74,17 +74,29 @@ organic domain's `k.subdiv` reference part and the worked example of the cage se
 of `docs/domains/organic.md` - one mirrored `k.cage` box-modelled into body, tail stock,
 flukes, dorsal and pectoral fins, smoothed by `k.subdiv`, with a flat cut under the belly;
 `length` and `tailLift` controls; the guide shows `whaleCage` verbatim and
-`test/organic-docs.test.js` holds the two equal; no demo page), `cage-hand.js` (the reference part for Pose mode on a `k.subdiv` body and the worked hand of the cage section of `docs/domains/organic.md`, which shows its code from the kinematics import to the end of `poseDigits` verbatim (`test/organic-docs.test.js` holds the two equal) - the cage is built straight and posed by one `cage.skin` call from a `limb` per digit posed in `derive`: a palm seven columns across (a finger, a strip, a finger, …) whose top three rings are the base knuckles, the fingers' `mcp` joints inside the palm, and the thumb's limb from the wrist with `abduct` and `oppose` joints; one angles-mode handle per digit on `<f>Knuckle`/`<f>Curl` (the thumb's on `thumbCurl`, with `abduct`/`oppose` rings); a pose moves cage points, never faces; neighbouring base knuckles more than about 70° apart fold the strip between them, and an opposed thumb can meet closed fingers; `cage-hand.html`), `gearbox.js` (the rotary-handle reference part and the
+`test/organic-docs.test.js` holds the two equal; no demo page), `cage-hand.js` (the reference part for Pose mode on a `k.subdiv` body and the worked hand of the cage section of `docs/domains/organic.md`, which shows its code from the kinematics import to the end of `poseDigits` verbatim (`test/organic-docs.test.js` holds the two equal) - the cage is built straight and posed by one `cage.skin` call from a `limb` per digit posed in `derive`: a palm seven columns across (a finger, a strip, a finger, …) whose top three rings are the base knuckles, the fingers' `mcp` joints inside the palm, and the thumb's limb from the wrist with `abduct` and `oppose` joints; one angles-mode handle per digit on `<f>Knuckle`/`<f>Curl` (the thumb's on `thumbCurl`, with `abduct`/`oppose` rings); a pose moves cage points, never faces; neighbouring base knuckles more than about 70° apart fold the strip between them, and an opposed thumb can meet closed fingers; `cage-hand.html`), `slime-stand.js` (the goo reference part - a stand-in gamepad held about 80 mm above the desk on forking strands of goo, built from the `partforge/organic` goo helpers (`gooWeb`, `gooSection`, `gooPuddle`, `gooDrip`, `goo`, `onSurface`) as one `k.implicit` tree, its seat and ground cut as mesh booleans after meshing; `slime-stand.html`), `gearbox.js` (the rotary-handle reference part and the
 worked example of `docs/domains/mechanisms.md` - three spur gears placed by one
 `gearTrain` from `partforge/mechanisms` in `derive`, a rotary handle on every gear and a
 crank, all writing one `wrap: true` `driveAngle`, and a `spin` animation that never
 rebuilds, swept for contact and gated, its meshing and bearing pairs in `collisions.allow`; `gearbox.html`), `drawer-box.js` (shape and motion handles on one part - a
 corner `plane` handle writing width and depth, which rebuilds, and an `axis` handle per
 drawer, which only re-places it - each opening a percentage of its `depth - 10` travel, so
-no value of it is dead, and each drawer's handle swept and gated; `drawer-box.html`, dev-only and not in `rollupOptions.input`), and `material-swatches.js` (not a reference part: the dev-only
+no value of it is dead, and each drawer's handle swept and gated; `drawer-box.html`, dev-only and not in `rollupOptions.input`), `capstan-joint.js` (the lines reference part and the
+worked example of the capstan section of `docs/domains/mechanisms.md` - a motor drum and an
+output pulley placed by one `capstan` in `derive`, the rope declared in `lines`, a
+`motorAngle` sweep gated by `lineDrift` and `sweepContacts`, a rotary handle on the drum,
+the rope report in a `rope` probe; the dev-only `capstan-joint.html`, not in `rollupOptions.input`), `spiral-flexure.js` (the stroked-profiles
+reference part and the worked example of the guide's "A centreline with a width" - a hub
+held in a square frame by two interleaved `pathProfile` spirals given their width with
+`stroke`, unioned and filleted at the joins; an `armGap` probe (`Shape2D.distanceTo`)
+held by a `verify.expect._probes` gate, and an `arms` probe returning the flat shapes for
+a profile drawing; no demo page), and `material-swatches.js` (not a reference part: the dev-only
 contact sheet of material presets behind `materials.html`), and `offset-demo.js`
 (not a reference part either: the dev-only `Solid.offset` skin/cage viewer behind
-`offset-demo.html`).
+`offset-demo.html`), `lattice-box.js` (the guide's worked example for the views map - a
+lidded box built as it prints, each view entry only moving the pieces), and
+`solid-leaf-demo.js` (dev-only: the `k.implicit` `solid` leaf and `offset` node; not a
+reference part).
 
 ## Node version
 
@@ -265,6 +277,7 @@ the installed package, so let the publish finish before bumping the dep there.
   zero and resize/collapse are refused — including keyboard seam resize, which
   `rail.js` now also refuses below the breakpoint (previously reachable only
   with custom host CSS, since the seam is `display: none` there).
+- **`src/framework/materials/named-display.js`** - the part's top-level `display` map (a look by sub-part name). `withNamedDisplay(part)` merges it into each named sub-part's own block with `effectiveDisplay`, once, at the four entries that take a part (`mount`, `jobs.js` `handle`, `encodePreviewGlb`, `renderViewImages`); everything inside keeps reading `part.parts[name].display`. A new entry that takes a part and reads a look must call it. Lint reads the raw part, so its paths name where a value is written.
 - **`src/framework/materials/overrides.js`** (the per-sub-part display override model), **`sub-part-list.js`**, **`parts-list.js`**, **`appearance-card.js`** - the Parts section and appearance card inside the View style popover (spec 2026-10-13); viewing keys never reach exports or agent captures.
   The selection popover (`selection-popover.js`) also has a controls region: up to three sliders for the clicked face's params, resolved by the pure `selection/spot-keys.js` (face keys, else the piece's reads; a key a pose handle drags is offered like any other; capped, "More in the panel" when cut) from per-face provenance the worker records (`geometry/provenance.js` wraps the kernel at each author op boundary, `geometry/run-lineage.js` keys face runs; Manifold only, OCCT falls back to piece reads) and `derive-nudge.js` (nudge-sampled derive attribution, ranking only - never gates a rebuild). `selectionPopover: { controls: false }` opts out; `runtime.selection.onReveal` reports the "More" press when the host holds the pane lease.
 - **`src/framework/materials/`** - the material library and realistic-mode
@@ -375,7 +388,9 @@ the installed package, so let the publish finish before bumping the dep there.
   them would get their own vertex array back. Empty or absent `edges` writes none
   and decodes to an EMPTY array, never undefined, which would make the viewer
   derive lines by angle. Materials from `cadAppearance`, the sub-part's `display`
-  block in node extras). Since version 7 a k.subdiv body's `ties` ride along: two
+  block in node extras). Since version 8 a declared line's tube is a `line:<name>` node
+  with extras `partforgeLine` (and its own `partforgeDisplay`), decoded into `lines`, never a
+  sub-part, and never animated. Since version 7 a k.subdiv body's `ties` ride along: two
   application attributes (`_PARTFORGE_TIE_TRI`, two u16 halves of the limit triangle;
   `_PARTFORGE_TIE_W`, two normalized u16 weights) in the file's own vertex order, mapped
   after weld + reorder and added after quantize like the lines, plus the node extra
@@ -593,10 +608,46 @@ the installed package, so let the publish finish before bumping the dep there.
   (`test/worker-layering.test.js`): a build reads the traced file, it never traces. PNG
   decoding and files are `bin/trace-cli.js`'s (the `trace` and `trace-edit` verbs).
   `scripts/make-trace-fixtures.mjs` draws the test images (outputs committed).
+- **Numeric data** (`data: { name: source }`, `k.data(name)`; spec
+  `docs/superpowers/specs/2026-12-24-data-assets-design.md`). `src/framework/data.js` is
+  the family's resolver on `asset-resolve.js` (`resolveData`, `ensureData`, and
+  `setDataSources`, the one filter for unset sources; a function-form `data` is refused).
+  `geometry/data-format.js` (`parseDataFile`, on `partforge/geometry`) reads a safetensors
+  subset, pure and importing the error type alone, and refuses the rest with code
+  `BAD_DATA_FILE`. `geometry/data-store.js` is the store behind the op on both backends:
+  every read copies, since the registered arrays are shared with the resolver's cache.
+  `jobs.js` prunes the store on every job, for a part with no `data` too. A dry run has
+  no files, so `k.data` refuses in BOTH geometry-free kernels, `geometry/probe.js` and
+  `pose-probe-core.js`, with code `DATA_IN_DRY_RUN`, and each records the refusal
+  (`dataRefused`) before it throws, so a build that swallows it is still untrusted. A new
+  dry-run caller must treat a refused build as unknown: rebuild it, and never take its
+  reads, ops or throw as the real build's. Recognise the refusal by `dataRefused` or
+  `.code`, never `instanceof`. Both kernels accept an optional `data` map, but no caller
+  in `src/` or `bin/` passes one, and none may start alone: the realms would disagree
+  about which builds are trusted. `backend-select.js` treats a refused sub-part as organic
+  and not exact (meshed for STEP), except under `meta.backend: "occt"`. Fixture:
+  `test/fixtures/data-cage-part.js`.
+- **Stroked profiles and the 2-D gap** (`src/framework/geometry/`). `pathProfile`'s
+  `smoothTo`/`spiralTo`/`stroke` live in `polygon.js`; `stroke()` returns ONE finished
+  region `{ outer, holes }`, never stroke data. Behind it: `stroke-outline.js` (a
+  constant width, offset by `contour-offset.js`), `stroke-taper.js` (a width easing
+  between `[t, width]` stops, fitted as cubics within `OFFSET_TOL`) and `stroke-join.js`,
+  the caps, corner joins and ring resolver (`resolveStrokeRing`) both share (neither
+  imports the other). `contour-distance.js`
+  is `Shape2D.distanceTo`'s boundary distance on the stored curves (closed-form for lines
+  and arcs, subdivision for cubics), a paper-free leaf; the overlap test before it is an
+  ordinary `intersect`. `helper-points.js` is a
+  no-import leaf: the `Symbol.for` mark partforge's point helpers (and the profile
+  transforms, on a marked input) put on the arrays they return, so lint's
+  `sampled-curve-profile` note skips them. The mark is a `Symbol.for` OWN property of
+  the array, never a module-scoped `Symbol()`, `WeakSet` or other module state:
+  partforge-cloud's worker holds two instances of this code, and a mark made by one must
+  read in the other.
 - **`src/framework/oracle/`** - the geometric oracle: `measure.js`, `verify.js`,
   `build.js`, `gaps.js`, `min-wall.js`, `overhang.js`, `bed-contact.js` (bed contact, and
   the posed `base` extent and `lowestAt` that `measure.js` turns into `footprintPct`), `bvh.js`, `mesh.js`, `assert-dsl.js`,
-  `dfm-profiles.js`, `cases.js`. Despite reading like test code this is shared
+  `dfm-profiles.js`, `cases.js`, `profile-sheets.js` and `profile-draw/` (the profile
+  drawings, below). Despite reading like test code this is shared
   runtime: the browser worker runs it for the `inspect` job, and `lint` reads its
   DFM profiles and assertion grammar. It is therefore DOM-free, `three`-free and
   `node:`-free, same as the rest of the worker graph
@@ -610,6 +661,28 @@ the installed package, so let the publish finish before bumping the dep there.
   its worker job through the generic seam `runWorker(part, { jobs })` (jobs.js's
   HOST JOBS comment). Never add anything oracle-shaped here — no package name, no
   message types, no error codes: apps without it must keep building.
+- **Profile probes in the oracle.** `verify.expect._probes` gates a declared probe's
+  value (`oracle/verify.js`'s `probeChecks`; paths resolve through
+  `verify-metrics.js`'s `resolveProbePath`, shared with lint): rows have `scope: "probe"`,
+  and verify's per-case re-measures run only the probes a gate reads. With
+  `measure(…, { profileSheets: true })`, `oracle/profile-sheets.js` keeps the flat shapes a
+  probe returned (a `Shape2D`, or an object holding some) as plain drawing data — two
+  sheets, six shapes each, pair measurements on a 1.5 s budget — and
+  `oracle/profile-draw/` (`index.js` the layout; `raster.js`, `font.js` and `png.js` a
+  small rasterizer, bitmap text and PNG encoder; all DOM-free and paper-free) draws them as PNG data
+  URLs: `drawProfileSheets` on `partforge/oracle`, and the `inspect` job's
+  `profileDrawings: true`, which loads it lazily and never ships the raw sheets — it
+  returns `report.measure.profileDrawings: [{ probe, image }]` beside
+  `profileDrawingsSkipped` (the probes past the two-sheet cap, all-empty, unreadable, or
+  with bounds that are not finite). The drawer's grid and loops are bounded by the image,
+  never by the coordinates.
+  A sheet names the shapes it left out (empty, or past the sixth) in `dropped` and the
+  pairs the budget or the per-pair work cap (`MAX_SHEET_PAIR_WORK`, 4 million segment pairs)
+  left unmeasured in `unmeasured`; the drawing captions both. This host
+  wiring is deliberately NOT in docs/AUTHORING-PARTS.md, which is agent-facing: the guide
+  says only what a part author sees. A view
+  with neither a profile probe nor a `_probes` gate reports byte-identically
+  (`test/verify-golden.test.js`).
 - **Sheet parts in the oracle.** `measure()` stamps every sub-part row with
   `sheet` — the process's 2-D facts for a `sheetPart()` sub-part (recognised by the
   plain-data `sp.sheet` alone, `isSheetPart`, on both sides), else `null` — and, in a
@@ -798,7 +871,8 @@ the installed package, so let the publish finish before bumping the dep there.
   registry before it exists. `DOMAINS` lists three domains. Kinematics
   (`domains/kinematics/`, `partforge/kinematics`) and mechanisms
   (`domains/mechanisms/`, `partforge/mechanisms`: gear trains, belts, racks and
-  crank-sliders as derive-time point sources that also place sub-parts) tag no kernel
+  crank-sliders as derive-time point sources that also place sub-parts; `capstan`, a rope
+  drive, also returns its rope's path as `lineInfo()` and a `report()`) tag no kernel
   op. Organic (`domains/organic/`, `partforge/organic`) is registered IN PLACE: it tags
   `implicit`, `implicitFrames`, `subdiv` and `cage`, but the engines stay in
   `geometry/implicit/` and `geometry/subdiv/`, since both backends (and, for implicit,
@@ -814,6 +888,83 @@ the installed package, so let the publish finish before bumping the dep there.
   tagged op; prose, string literals and dynamic `import()` never count). Sheet, print,
   text, vector, image and import are NOT domains yet; they migrate one design at a
   time.
+- **`src/framework/lines/`** - the lines core (spec
+  `docs/superpowers/specs/2026-11-20-lines-rope-and-cable-design.md`): flexible lines
+  routed over elements, shared by domains because a domain may not import another.
+  `taut.js` (`solveTaut`: a rope pulled tight over anchors and drums, open or `closed`,
+  closed form for parallel axes and, since 0.225.0, `solveSkew` for any other; lengths, wraps, fleet angles and the sampled centreline)
+  and `materials.js` (rope presets, every value sourced in a comment; explicit numbers
+  win and an unknown material throws). Pure and worker-safe: it imports `geometry/errors.js`
+  and nothing else, never a domain (`test/lines-taut.test.js`). Its callers are
+  `domains/mechanisms/capstan.js` (parallel axes only) and `line.js` (`line()`, published as
+  `partforge/lines` from `src/lines.js`: a core entry, not a domain; it imports only `taut.js`,
+  `materials.js` and `geometry/errors.js`). A line is recognised by plain data,
+  `lineInfo().kind === "partforge.lines"`. Phase 2 reads it: `read.js` (`normalizeLines`,
+  `linesInView`, `readLine`; pure, imports only the error type) reads a part's top-level
+  `lines` block (`{ <name>: { on, line?, views? } }`, `on` a derive key), and
+  `oracle/lines.js` reads each declared line derive-only - at the pose for `measure().lines`
+  (the CLI's `lines:` line, `bin/sweep-text.js`'s `lineText`), and at `LINE_SWEEP_SAMPLES` (33)
+  values along each sweep, each interior extreme refined, for the row's `lines` (`lengthMin`/
+  `lengthMinAt`, `lengthMax`/`lengthMaxAt`, `drift`, `bendMin`; `linesSampled: true`). The
+  readings ignore the sweep deadline. Two core `VIEW_METRICS` gate them: `lineDrift` (the
+  largest drift; withheld when a line cannot be read along a sweep, and on a quick lap) and
+  `lineBend` (the smallest bend ratio; withheld when any line cannot be read). Lint:
+  `line-bad-source` (an error) and `line-unswept` (a warning only - an unswept line never
+  withholds `verify.ok`), in `lint/rules-lines.js`. Phase 3a (0.225.0) draws a readable line as a tube:
+  `tube.js` (`tubeMesh`, `LINE_COLOR`, `LINE_TUBE_SIDES` 12) and `meshes.js` (`lineMeshes`,
+  `lineReadings`, `lineDriftBound`; it imports the import-free `oracle/assert-dsl.js` for the
+  `lineDrift` bound) are pure and three-free. A line's `display: { color }` is a 0xRRGGBB
+  integer, like a sub-part's (lint `line-bad-source`). The live scene is `src/framework/line-scene.js`
+  (main thread, three.js, so NOT under `lines/`; `LINE_LIMIT_COLOR`): mount re-meshes every line
+  on each param change (slider, pose drag, animation) from the derive it already resolves, hides
+  them while a view waits for its builds, shows them in captures and clips them with the cutaway.
+  A view with no sub-part still draws its lines. While `mount({ preview })`'s file is on screen
+  mount draws the file's own tubes (its meshes sit at the file's params), and solves again when
+  the live build lands or a param changes.
+  The material is the CAD one in CAD and realistic modes; in cel it is a cel band material on the ink layer. `src/testing/render.js` draws them in
+  `partforge render` (they count toward framing and the contact shadow). A pose drag adds
+  one readout item per line (length and drift since the press); a line is tinted when its bend
+  ratio is under its minimum, or during a drag when its drift passes the view's `lineDrift`
+  bound; the tints clear when the drag ends or the hold is released. Phase 3b (0.225.0) puts
+  the tube in the cached preview: `exportPreview` writes each line at the file's params as a
+  `line:<name>` node (encoder version 8, extras `partforgeLine`), the decoder returns it in
+  `lines`, never as a sub-part, and `mountPreview` draws the file's still tube without the part
+  and, with it, re-solves every line from derive at its params on each write and each frame of
+  the baked animation (the player's `onApply`), with the drag readout and tints. Phase 3c (0.225.0): drums on any axes.
+  `solveSkew` (in `taut.js`; the parallel closed form is untouched, bit for bit) solves each
+  drum-to-drum span on its own by scanning the angle it leaves the first drum and bisecting
+  sign changes (plus dips and nearly-reachable windows), keeps the combination of a pair's
+  groove-tangent spans whose WHOLE line is shortest, and is stateless; a `lead` is swept for
+  a loop at most `TAUT_MAX_ITER` times. That choice jumps where spans are born or a wrap
+  passes a whole turn (the header comment lists the limits), and a `w` is along each drum's own
+  axis. `tube.js` spreads a closed loop's holonomy over its rings, so the seam has no twist
+  (`seamTwist`). A `lines` entry also takes `clearance` and `allow` (`normalizeLines`);
+  `oracle/line-contacts.js` reads the tube against the view's pieces (every in-view sub-part
+  with a mesh, `reference` and `exportable: false` included, less `allow`) through
+  `collide/world.js`, at the pose (`measure().lines[i].clearance`, `contact`) and at the 33
+  sweep samples (`minClearance`, `contacts`, `clearanceSamples`; `runSweeps` runs these
+  clearance walks after every row's length readings, on their own `LINE_CLEARANCE_BUDGET_MS`
+  with the length budget's end, so they never starve a length reading, and frees the pieces
+  kept for them in its `finally`); it is imported only from
+  `oracle/measure.js` and `oracle/sweep.js`, never from lint or the worker's eager closure.
+  The core `lineContacts` gate counts the (line, piece) pairs in contact (`lineContacts: 0`,
+  a bare value: the assertion DSL has no `"==0"`); a `clearanceError` withholds it unless a
+  contact is already known. A line with no centreline to draw a tube around is a `clearanceError`
+  too, and a sweep that is `skipped: "unreadable"` stamps each line of its row with an error
+  (`SWEEP_UNREADABLE`), so the three line gates are withheld. The pose reading is skipped on the quick lap (`gaps: false`: the
+  line keeps no `clearance` and no `clearanceError`, and the gate is withheld) and otherwise
+  runs on its own `LINE_CLEARANCE_BUDGET_MS` on measure's clock, each piece indexed once per
+  call (JS BVHs) and freed on every path; a spent budget is `clearanceError: "timeout"`. The
+  budget is checked between samples and between pieces, so one heavy sample can overrun it,
+  and a `lineContacts` verdict near the budget can differ with machine load (withheld, never
+  wrongly passed). Lint `line-unchecked-contacts` warns when the part declares `verify.sweeps`,
+  a line shares a view with a piece it does not `allow`, and no `verify.expect._view.lineContacts`
+  (function-form `expect` resolved) gates it. The contact tube is the
+  12-flat tube at `contactRadius(d)`, its flats on the rope's surface, so a gap reads at most
+  3.5% of the rope's radius too small and never too large. Known limits: the pose reading keeps the nearest
+  piece only, a tube wholly inside a piece reads a positive gap, nothing is read between
+  samples, a drag does not stop at a line and the viewer draws no contact tint. Still to
+  come: phase 4 (`partforge/wiring`, slack lines) and phase 5.
 - **`src/framework/solve/`** + **`src/framework/pose/`** - inverse kinematics
   outside the domain (spec `docs/superpowers/specs/2026-10-30-inverse-kinematics-design.md`).
   `solve/dls.js` is the pure damped-least-squares core, shared by the kinematics
@@ -1197,6 +1348,17 @@ statement of this rule.
 - **replicad (OCCT) transforms consume their operand** -
   `translate`/`rotate`/`cut`/etc. delete the input and return a new solid. Never
   reuse a solid after transforming it; use `.clone()`.
+- **manifold-3d is 4.x, and `manifold-backend.js` keeps four of 3.5's behaviours by
+  hand.** Break one and labels, shading or fillets fail far from the edit:
+  a primitive gets an id only through `fresh()` (4 leaves it at originalID 0);
+  every boolean goes through `level()`, which raises its operands to the coarsest
+  precision among them (4 uses the finest, and the mesh fillet's tools leave
+  handles at it); a bad size throws in 4, so `fresh()` returns an error-state
+  stand-in that `judged` names at the first boolean and `readable()` reads as
+  empty; a partial revolve asks for its count through `wasm.forDivisions`. A mesh
+  import (`mesh-build.js`) must carry a run id of its own, and `mesh.merge()`
+  returns the welded copy. `test/mesh-roundtrip-volume.test.js` holds the reason
+  for the upgrade: 3.5 lost volume rebuilding a valid mesh.
 - **OCCT and Manifold must not boot in the same process.** Keep OCCT-booting
   tests in their own files (vitest isolates per file); boot OCCT via
   `bootOcctKernel()`.
@@ -1240,6 +1402,22 @@ statement of this rule.
   site that can leave the loop idle**, or a waiter hangs until dispose. The
   host's picking switch is the `pickingOn` flag in mount.js, read per click by
   the picker's `suppressed` gate and by the hover label's hint.
+- **Captures and the cutaway (0.221.0)**: the canonical captures (`captureViews`,
+  `renderViews`: the agent's renders) draw the WHOLE part unless called with
+  `{ cutaway: true }`; `captureCurrent`/`renderCurrent` (the user's view) keep the
+  cutaway unless called with `{ cutaway: false }`. A whole-part pass runs inside
+  `withCutaway` (viewer.js), which borrows `cutaway.lift()`: the renderer's local
+  clipping goes off (three then ignores every material's `clippingPlanes`, so no
+  material is reassigned), the caps, stencil passes and outlines hide, and
+  `getPlane()` answers null so the contact shadow and cel's ink and ground shadow
+  draw whole too; all of it is put back in a `finally`, and no change listener
+  fires. A pass that draws the LIVE realistic scene re-renders the baked contact
+  shadow whole, then clipped again. Anything new that clips by the cutaway must
+  read `cutaway.getPlane()` (or a registered material), or a lifted capture will
+  still be cut. Each canonical entry reports `cutaway` and `cutawayHidesPart`.
+  `cutaway.setState` slides a restored plane that would hide the whole of the
+  new bounds to their centre (the pose is world-space and each mount centres the
+  part's box on the origin, so an edit that shrinks the part moved the plane off it).
 - `type: "custom"` controls (`panel/widgets/custom.js`, `panel/scoped-params.js`,
   `panel/json-value.js`) run PART-AUTHORED functions in the panel's realm. The value
   contract is `isJsonValue`, shared with hosts through `partforge/panel-values`; a

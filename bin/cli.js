@@ -14,6 +14,7 @@ import { SHEET_DOC_ID, fmtMm } from "../src/framework/sheet/constants.js";
 import { fontsFor } from "../src/framework/fonts.js";
 import { imagesFor } from "../src/framework/images.js";
 import { isNoImageSource } from "../src/framework/image-source.js";
+import { dataFor, setDataSources } from "../src/framework/data.js";
 import { viewAnimations, evaluate, cueAt } from "../src/framework/animation.js";
 import { renderViews } from "../src/testing/render.js";
 import {
@@ -24,7 +25,7 @@ import { savePickToken, loadPickToken, clearPickToken, pickTokenPath } from "../
 import { matchPattern } from "../src/testing/error-patterns.js";
 import { lintPart } from "../src/lint.js";
 import { parseSweepBudget } from "./sweep-budget.js";
-import { sweepText } from "./sweep-text.js";
+import { sweepText, lineText, lineSweepText } from "./sweep-text.js";
 import { sniffMediaType } from "../src/framework/ingest/sniff.js";
 import { ASSET_KINDS, rowFor, convertFor } from "../src/framework/ingest/registry.js";
 import { installNodeDom } from "../src/framework/ingest/node-dom.js";
@@ -170,14 +171,15 @@ const importOracle = () => Promise.all([
 // `type: "image"` control drive the source). An unset control (isNoImageSource)
 // is dropped rather than handed to ensureImages, mirroring jobs.js's own filter —
 // `k.heightfield` throws unknown-image for a name never registered; a part
-// that wants to build with no image branches around the call itself.
+// that wants to build with no image branches around the call itself. `data` drops its
+// unset sources the same way.
 const bootKernel = async (part, params = {}) => {
   const p = { ...(part.defaults ?? {}), ...params };
   const imagesDecl = part.images ? (imagesFor(part, p) ?? {}) : undefined;
   const images = imagesDecl &&
     Object.fromEntries(Object.entries(imagesDecl).filter(([, src]) => !isNoImageSource(src)));
   const { vectorsFor } = await importVectors();
-  const opts = { fonts: fontsFor(part, p), imports: part.imports, images, vectors: vectorsFor(part, p) };
+  const opts = { fonts: fontsFor(part, p), imports: part.imports, images, data: setDataSources(dataFor(part)), vectors: vectorsFor(part, p) };
   const backend = process.env.PARTFORGE_BACKEND || detectBackend(part); // env: crash()'s NEEDS_OCCT retry
   // A k.implicit `solid` leaf (and k.implicitFrames on either backend) needs the mesh
   // field builder, which loads on demand. Every command that builds boots here.
@@ -730,6 +732,8 @@ function printMeasure(r) {
     for (const w of r.warnings) console.log(`    ${w.part}: ${w.message}`);
   }
   if (r.sweeps) console.log(`  sweeps: ${r.sweeps.length ? r.sweeps.map(sweepText).join("; ") : "none move anything in this view"}`);
+  if (r.lineSweeps) console.log(`  line sweeps: ${r.lineSweeps.map(lineSweepText).join("; ")}`);
+  if (r.lines) console.log(`  lines: ${r.lines.map(lineText).join("; ")}`);
   if (r.handles) {
     console.log(`  handles:`);
     for (const h of r.handles) {
@@ -779,7 +783,8 @@ function printVerify(v) {
       // A cost has a price (supports, a brim), so it gets `$`, not a warning sign.
       const icon = ch.status === "pass" ? "✓" : ch.status === "fail" ? "✗" : ch.status === "warn" ? "⚠"
         : ch.status === "cost" ? "$" : "·";
-      console.log(`    ${icon} ${ch.subpart ?? "_view"} ${ch.metric} ${ch.expr}  (${ch.message})${ch.accepted ? " (accepted)" : ""}`);
+      // A row is named by where it was declared: its sub-part, else `_probes` or `_view`.
+      console.log(`    ${icon} ${ch.subpart ?? (ch.scope === "probe" ? "_probes" : "_view")} ${ch.metric} ${ch.expr}  (${ch.message})${ch.accepted ? " (accepted)" : ""}`);
       // A measurement caveat prints whatever the verdict — "passed, but sampled"
       // is precisely the line a reader must not miss.
       if (ch.note) console.log(`        note: ${ch.note}`);

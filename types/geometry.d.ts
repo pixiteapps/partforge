@@ -6,8 +6,10 @@
 import type {
   ArcContour,
   Contour,
+  ContourRegion,
   Corner2D,
   CornerSelector,
+  DataArray,
   GeometryKernel,
   ImplicitNode,
   MirrorAxis2,
@@ -145,8 +147,34 @@ export interface PathProfileBuilder {
   arcTo(to: Point2, arc: { r: number; sweep?: "ccw" | "cw"; large?: boolean }): PathProfileBuilder;
   /** A cubic Bézier to `to` with control points `c1`/`c2`. */
   cubicTo(to: Point2, c1: Point2, c2: Point2): PathProfileBuilder;
+  /**
+   * A smooth curve through `points` (at least one; none may repeat the point before it),
+   * one cubic per point. It leaves the current point along `startTangent`, else the
+   * previous segment's end direction; it arrives along `endTangent`, else the natural one.
+   * Tangents are directions (any non-zero length).
+   */
+  smoothTo(points: Point2[], opts?: { startTangent?: Point2; endTangent?: Point2 }): PathProfileBuilder;
+  /**
+   * An Archimedean spiral about `center` from the current point: `sweep` degrees
+   * (non-zero, at most 36000; positive is counter-clockwise), the radius growing by
+   * `pitch` mm per full turn or reaching `endRadius` at the end — exactly one of the two.
+   * Emitted as cubics within 0.001 mm of the true spiral.
+   */
+  spiralTo(center: Point2, opts: { sweep: number; pitch: number } | { sweep: number; endRadius: number }): PathProfileBuilder;
   /** Close the contour and return it. Needs at least one segment. */
   close(): ArcContour;
+  /**
+   * The path as an open centre line `width` mm wide (> 0, finite), returned as its
+   * finished filled outline: ONE region (`holes` is `[]` when there are none; a path that
+   * closes on itself encloses one). Arcs stay arcs. Caps default to "round", joins to
+   * "round". Needs at least one segment.
+   *
+   * `width` may instead be a list of `[t, width]` stops (at least two, `t` from 0 to 1
+   * along the path's length, strictly increasing): the width eases smoothly between stops
+   * and is constant outside them, and each cap takes its own end's width. A variable-width
+   * outline is not exact arcs: its edges are cubics within 0.001 mm of the true offset.
+   */
+  stroke(width: number | [number, number][], opts?: { cap?: "round" | "butt" | "square"; join?: "round" | "sharp" | "chamfer" }): ContourRegion;
 }
 
 /**
@@ -443,6 +471,14 @@ export function sheetToWorld(pose: SheetPose | null, uv: Point2, depth?: number,
 
 /** A world point → where it lands on a posed sheet's drawing, [u, v]. `pose` null is the canonical frame. */
 export function worldToSheet(pose: SheetPose | null, xyz: Point3): [number, number];
+
+// --- Numeric data ----------------------------------------------------------------------
+
+/**
+ * Read a numeric data file (safetensors): its arrays by name, as `k.data(name)` returns
+ * them. A file outside the subset partforge reads throws an error with code `BAD_DATA_FILE`.
+ */
+export function parseDataFile(bytes: ArrayBuffer | ArrayBufferView): Record<string, DataArray>;
 
 // --- Rotation converters ---------------------------------------------------------------
 

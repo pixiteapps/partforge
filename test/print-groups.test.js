@@ -75,6 +75,33 @@ test("a piece with no layout box is never grouped", () => {
   expect(printGroups([a, piece("b", box([10, 0, 0], [20, 10, 5]), ORANGE)])).toEqual([]);
 });
 
+// Feedback #309: the overlap test looks at a point 0.02 mm beneath a face. Where the
+// piece is thinner than that, the point is out of its far side and inside whatever
+// the piece rests on, which is contact, not overlap.
+test("a piece thinner than the sample depth does not overlap the slot it fills", () => {
+  const fin = box([10, 0, 0], [10.01, 20, 5]);
+  const plate = box([0, 0, 0], [20, 20, 5]).cut(fin);
+  expect(printGroups([piece("plate", plate, DARK), piece("fin", fin, ORANGE)])).toEqual([["plate", "fin"]]);
+});
+
+// A part can say which pieces are one print (`export.group`). Those pieces are one
+// group whatever their colours and wherever they sit; the automatic rule is left
+// to the pieces that name no group.
+test("pieces that declare one group are one print, and are left out of the automatic rule", () => {
+  const body = piece("body", box([0, 0, 0], [20, 20, 10]), DARK);
+  const bodyTrim = piece("bodyTrim", box([0, 0, 10], [20, 20, 11]), ORANGE);
+  // The lid is modelled over the body, so it overlaps it; its trim is the body's colour.
+  const lid = { ...piece("lid", box([0, 0, 0], [20, 20, 3]), DARK), group: "lid" };
+  const lidTrim = { ...piece("lidTrim", box([0, 0, 3], [20, 20, 4]), ORANGE), group: "lid" };
+  const lidBadge = { ...piece("lidBadge", box([30, 30, 0], [34, 34, 1]), DARK), group: "lid" };
+  expect(printGroups([body, bodyTrim, lid, lidTrim, lidBadge])).toEqual([["body", "bodyTrim"], ["lid", "lidTrim", "lidBadge"]]);
+  // A declared piece joins no automatic group, even one it touches.
+  const cap = { ...piece("cap", box([0, 0, 11], [20, 20, 12]), CREAM), group: "cap" };
+  expect(printGroups([body, bodyTrim, cap])).toEqual([["body", "bodyTrim"]]);
+  // A piece the bed layout leaves alone (no box) is in no group.
+  expect(printGroups([{ ...lid, box: null }, lidTrim, lidBadge])).toEqual([["lidTrim", "lidBadge"]]);
+});
+
 test("a group is named by what its pieces' names share, cut back to a whole word", () => {
   expect(groupName(["wingR_base", "wingR_orange", "wingR_cream"])).toBe("wingR");
   expect(groupName(["lid_top", "lid_text"])).toBe("lid");

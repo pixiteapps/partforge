@@ -19,6 +19,8 @@ import {
 } from "./kernel.js";
 import { KERNEL_OP_SPECS, SOLID_OP_SPECS, isPlainOptions } from "./op-options.js";
 import { createCage, isCage } from "./subdiv/cage.js";
+import { isHelperPoints } from "./helper-points.js";
+import { createDryRunData } from "./data-store.js";
 
 // The probe hands out TWO chainable handles: k.shape2d()/k.text2d() yield a Shape2D
 // handle (whose extrude/revolve yield the Solid handle), everything else yields the
@@ -36,6 +38,30 @@ const SHAPE2D_YIELDING_KERNEL_OPS = new Set(["shape2d", "text2d", "vector2d"]);
 const SOLID_YIELDING_SHAPE2D_OPS = new Set(["extrude", "revolve"]);
 
 export const MAX_PROBE_OPS = 100000;
+
+// Kernel ops that take a profile, and where a point list sits in their argument:
+// options form `{ points }` / `{ profile }`, or the first positional argument (k.shape2d
+// has only that). Lint's sampled-curve-profile note reads the point rings found there.
+const PROFILE_OPTION = { prism: "points", extrude: "profile", shape2d: null };
+
+// The point rings in a profile argument: a point list, or the outer and hole rings of
+// an {outer, holes} region or an array of them. A path contour, a Shape2D or a ring a
+// partforge helper marked (helper-points.js) is not one. Never throws: the argument is
+// the author's data, and a throwing getter only means nothing is recorded.
+const isPointRing = (r) => Array.isArray(r) && Array.isArray(r[0]) && typeof r[0][0] === "number" && !isHelperPoints(r);
+function pointRings(x, skip) {
+  try {
+    if (x === null || typeof x !== "object" || skip(x)) return [];
+    if (Array.isArray(x) && isPointRing(x)) return [x];
+    const out = [];
+    for (const rg of Array.isArray(x) ? x : [x]) {
+      if (rg === null || typeof rg !== "object" || Array.isArray(rg) || skip(rg)) continue;
+      if (isPointRing(rg.outer)) out.push(rg.outer);
+      if (Array.isArray(rg.holes)) for (const h of rg.holes) if (isPointRing(h)) out.push(h);
+    }
+    return out;
+  } catch { return []; }
+}
 
 // The probe's solid handle answers `_hash` with this string (every other `_` key stays
 // undefined), so a solid-shaped check such as the implicit grammar's `solidRef` accepts
@@ -57,8 +83,10 @@ export class ProbeRunawayError extends Error {
 // return realistic dummy values the build may read, and `onQuery(scope, op)` hears
 // each one — every answer in the three query tables below is FABRICATED (a unit
 // box, area 1, contains() always false, …), so a build that read one and then threw
-// may only have believed the placeholder (lint's build-throws reads this).
-function makeProbe(onCall, onQuery = () => {}) {
+// may only have believed the placeholder (lint's build-throws reads this). `data` (the Map
+// resolveData returns) is what k.data reads; without it k.data refuses (DATA_IN_DRY_RUN),
+// and onQuery hears the refusal, since a build that swallows it goes on without its data.
+function makeProbe(onCall, onQuery = () => {}, data = undefined) {
   const solidQueries = {
     boundingBox: () => ({ min: [0, 0, 0], max: [1, 1, 1], center: [0.5, 0.5, 0.5], size: [1, 1, 1] }),
     volume: () => 1,
@@ -87,6 +115,7 @@ function makeProbe(onCall, onQuery = () => {}) {
       index: i, position: i, point: [...square[i]], interiorAngleDeg: 90, convex: true, segTypes: ["line", "line"],
     })),
     contains: () => false,
+    distanceTo: () => ({ distance: 1, a: [0, 0], b: [1, 0], overlap: false }),
     regions: () => [shape2d],
   };
   const kernelQueries = {
@@ -96,9 +125,11 @@ function makeProbe(onCall, onQuery = () => {}) {
     // (c.centroid(…), c.faces(…)) and get the numbers the real build will. k.subdiv then
     // chains to the solid handle like any factory op.
     cage: (opts) => createCage(opts),
+    data: createDryRunData(data, () => onQuery("kernel", "data")),
   };
-  // Not fabricated: cleanup answers nothing a build could act on, and cage answers for real.
-  const NOT_FABRICATED = new Set(["cleanup", "cage"]);
+  // Not fabricated: cleanup answers nothing a build could act on, cage answers for real, and
+  // data either answers for real or refuses (and reports that itself, above).
+  const NOT_FABRICATED = new Set(["cleanup", "cage", "data"]);
 
   // `ignore` keeps the proxy from masquerading as a thenable/internal/serializable
   // handle: symbols, `then` (so it's never await-unwrapped), `_`-prefixed internals,
@@ -143,35 +174,39 @@ function makeProbe(onCall, onQuery = () => {}) {
 
 const CAD_OPS = new Set(ROUTED_CAD_OPS);
 
-export function createProbeKernel() {
+export function createProbeKernel({ data } = {}) {
   const used = new Set();       // every op name, any handle kind
   const solidUsed = new Set();  // ops recorded on kernel/Solid handles only — the
                                 // routing set: Shape2D.fillet must not look like Solid.fillet
   const cadCalls = [];          // Probe-routed Solid ops WITH args (currently shell).
+  let refused = false;          // k.data refused a read, whether or not the build let the error out
+  const onQuery = (scope, op) => { if (scope === "kernel" && op === "data") refused = true; };
   const { kernel } = makeProbe((scope, key, args) => {
     used.add(key);
     if (scope !== "shape2d") {
       solidUsed.add(key);
       if (CAD_OPS.has(key)) cadCalls.push({ op: key, args });
     }
-  });
-  return { kernel, used, solidUsed, cadCalls };
+  }, onQuery, data);
+  return { kernel, used, solidUsed, cadCalls, dataRefused: () => refused };
 }
 
-export function createValidatingProbe({ maxOps = MAX_PROBE_OPS } = {}) {
+export function createValidatingProbe({ maxOps = MAX_PROBE_OPS, data } = {}) {
   const calls = [];
   const issues = [];
   const used = new Set();
   const solidUsed = new Set();  // same split as createProbeKernel: non-Shape2D-handle ops
-  const queried = [];           // fabricated data queries read, as "scope.op", first-read order;
+  const queried = [];           // fabricated data queries read (and k.data refusals), as "scope.op", first-read order;
                                 // runValidatingProbe empties it before each build/probe call
+  const profiles = [];          // { op, ring }: point rings handed to a profile op, by reference
+                                // (runValidatingProbe moves them out per sub-part build)
   let count = 0;
   let solidProxy = null;
   let shape2dProxy = null;
   // Whether some op was handed a FUNCTION (an edge selector, a per-point callback),
   // directly or inside a plain options object or array. The probe never calls one, so
   // whatever it reads is invisible to the read recorder (collide/untrusted-reads.js).
-  const seen = { fnArg: false };
+  const seen = { fnArg: false, dataRefused: false };
   const hasFn = (a, depth = 0) => {
     if (typeof a === "function") return true;
     if (isCage(a)) return false; // a frozen object of methods, but data: its state is recorded
@@ -228,18 +263,25 @@ export function createValidatingProbe({ maxOps = MAX_PROBE_OPS } = {}) {
     // so `args` alone cannot tell `fillet({ r, edges: fn })` from `fillet({ r })`).
     const fn = args.some((a) => hasFn(a));
     if (fn) seen.fnArg = true;
+    if (scope === "kernel" && op in PROFILE_OPTION && args.length > 0) {
+      const key = PROFILE_OPTION[op];
+      const isHandle = (a) => a === solidProxy || a === shape2dProxy;
+      const arg = key && args.length === 1 && isPlainOptions(args[0]) ? args[0][key] : args[0];
+      for (const ring of pointRings(arg, isHandle)) profiles.push({ op, ring });
+    }
     const solids = scope === "kernel" && SOLID_IN_SPEC_OPS.has(op) && args.length === 1 && args[0] !== solidProxy ? solidPaths(args[0]) : [];
     calls.push({ scope, op, args: args.map(describe), ...(fn ? { fn: true } : {}), ...(solids.length ? { solids } : {}) });
   };
 
   const onQuery = (scope, op) => {
+    if (scope === "kernel" && op === "data") seen.dataRefused = true;
     const name = `${scope === "shape2d" ? "Shape2D" : scope === "kernel" ? "k" : "Solid"}.${op}()`;
     if (!queried.includes(name)) queried.push(name);
   };
-  const { kernel, proxy, shape2d } = makeProbe(onCall, onQuery);
+  const { kernel, proxy, shape2d } = makeProbe(onCall, onQuery, data);
   solidProxy = proxy;
   shape2dProxy = shape2d;
-  return { kernel, calls, issues, used, solidUsed, queried, passedFunction: () => seen.fnArg };
+  return { kernel, calls, issues, used, solidUsed, queried, profiles, passedFunction: () => seen.fnArg, dataRefused: () => seen.dataRefused };
 }
 
 /**
@@ -248,12 +290,17 @@ export function createValidatingProbe({ maxOps = MAX_PROBE_OPS } = {}) {
  * Never throws: a build error becomes an entry in `throws` (probe entries land
  * in `probeThrows`), a runaway sets `runaway`. Each entry carries `queried`: the
  * fabricated data queries THAT call read before it threw (tracked per call, so one
- * sub-part's reads never excuse another's throw).
+ * sub-part's reads never excuse another's throw). `pointProfiles` lists the point rings
+ * each sub-part's build handed to k.prism / k.extrude / k.shape2d ({ subpart, op, ring },
+ * ring by reference); a declared probe's are not kept. Each throw entry's `code` is the
+ * thrown error's: DATA_IN_DRY_RUN marks a call that needed k.data, which a dry run refuses
+ * unless `data` (the Map resolveData returns) holds the name.
  */
-export function runValidatingProbe(part, p, d, { maxOps = MAX_PROBE_OPS } = {}) {
-  const probe = createValidatingProbe({ maxOps });
+export function runValidatingProbe(part, p, d, { maxOps = MAX_PROBE_OPS, data } = {}) {
+  const probe = createValidatingProbe({ maxOps, data });
   const throws = [];
   const probeThrows = [];
+  const pointProfiles = [];
   let runaway = false;
   const run = (fn, onThrow) => {
     probe.queried.length = 0;
@@ -261,19 +308,23 @@ export function runValidatingProbe(part, p, d, { maxOps = MAX_PROBE_OPS } = {}) 
       fn(probe.kernel, p, d);
     } catch (e) {
       if (e instanceof ProbeRunawayError) { runaway = true; return false; }
-      onThrow(e?.message || String(e), [...probe.queried]);
+      onThrow({ message: e?.message || String(e), queried: [...probe.queried], code: e?.code });
     }
     return true;
   };
   for (const [name, sp] of Object.entries(part?.parts ?? {})) {
     if (typeof sp?.build !== "function") continue; // no-buildable-parts already reports this
-    if (!run(sp.build, (m, queried) => throws.push({ subpart: name, message: m, queried }))) break;
+    const ok = run(sp.build, (thrown) => throws.push({ subpart: name, ...thrown }));
+    for (const entry of probe.profiles.splice(0)) pointProfiles.push({ subpart: name, ...entry });
+    if (!ok) break;
   }
   if (!runaway) {
     for (const [name, fn] of Object.entries(part?.probes ?? {})) {
       if (typeof fn !== "function") continue; // invalid-probes already reports this
-      if (!run(fn, (m, queried) => probeThrows.push({ probe: name, message: m, queried }))) break;
+      const ok = run(fn, (thrown) => probeThrows.push({ probe: name, ...thrown }));
+      probe.profiles.length = 0;
+      if (!ok) break;
     }
   }
-  return { calls: probe.calls, issues: probe.issues, used: probe.used, solidUsed: probe.solidUsed, throws, probeThrows, runaway };
+  return { calls: probe.calls, issues: probe.issues, used: probe.used, solidUsed: probe.solidUsed, throws, probeThrows, pointProfiles, runaway };
 }

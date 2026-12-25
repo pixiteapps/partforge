@@ -142,6 +142,13 @@ runtime.dispose();     // stops loops, workers, observers, listeners; frees GPU 
 mount(nextPart, { createWorker, elements, viewerState: carried });  // resumes the view
 ```
 
+**Captures and the user's cutaway.** `runtime.captureViews(views)` and
+`runtime.renderViews(views, opts)` draw the whole part even when the user has a
+cutaway on; pass `{ cutaway: true }` to keep the section. Each entry is
+`{ view, dataUrl, cutaway, cutawayHidesPart }`. `runtime.captureCurrent(opts)` is
+the user's view, so it keeps the cutaway unless given `{ cutaway: false }`.
+`runtime.getViewerState().cutaway?.enabled` says whether one is on.
+
 **Carry the view across a remount.** A host that applies edits by mounting a
 new part — rather than by `setParams` — starts each mount from the part's
 default framing, so the camera snaps back and the cutaway closes every time the

@@ -15,7 +15,8 @@
 import { resolveFrames, compose, invert, translation, rotation, axisVector, xformPoint, IDENTITY } from "./frames.js";
 import { compileExprSource } from "./expr-lower.js";
 import { makeTexture, checkTextureBudget } from "./textures.js";
-import { PRIM, WARP, roundConeParams, primLipschitz } from "./primitives.js";
+import { PRIM, WARP, roundConeParams, primLipschitz, dampedMaxSink } from "./primitives.js";
+import { smoothTube, flatCapsule } from "./limbs.js";
 import { BULGE_DEFAULT, ATTACH_STRIDE, MAX_OWNER_K } from "./contact.js";
 import { contactRegions, regionDigest } from "./regions.js";
 import { ImplicitSpecError } from "./errors.js";
@@ -157,6 +158,12 @@ export function lowerSpec(spec, { images = new Map(), meshFieldOf = defaultMeshF
         const a = node.a ?? [0, 0, 0], b = node.b;
         const [r1, r2] = Array.isArray(node.r) ? node.r : [node.r, node.r];
         const R = Math.max(r1, r2);
+        if (node.thickness != null) {
+          // A flat capsule is an exact distance in the expr language: no primitive of its own.
+          const flat = flatCapsule(a, b, r1, r2, node.thickness, axisVector(node.across));
+          const lowered = lowerSource(flat.sdf, flat.uniforms, null, path);
+          return finish({ kind: "expr", expr: lowered, children: [], L: 1 }, box(flat.min, flat.max), node.thickness);
+        }
         const lb = boxPad(box(a.map((v, i) => Math.min(v, b[i])), a.map((v, i) => Math.max(v, b[i]))), R);
         if (r1 === r2) return prim(PRIM.CAPSULE, Float64Array.of(...a, ...b, r1), lb, 2 * r1);
         // Endpoints no farther apart than |r1 - r2|: the larger end's sphere holds the other,
@@ -168,6 +175,11 @@ export function lowerSpec(spec, { images = new Map(), meshFieldOf = defaultMeshF
           return prim(PRIM.CAPSULE, Float64Array.of(...c, ...c, R), boxPad(box(c, c), R), 2 * R);
         }
         return prim(PRIM.ROUNDCONE, roundConeParams(a, b, r1, r2), lb, 2 * Math.min(r1, r2));
+      }
+      case "triangle": {
+        const { a, b, c, r } = node;
+        const lb = boxPad(box([0, 1, 2].map((i) => Math.min(a[i], b[i], c[i])), [0, 1, 2].map((i) => Math.max(a[i], b[i], c[i]))), r);
+        return prim(PRIM.TRIANGLE, Float64Array.of(...a, ...b, ...c, r), lb, 2 * r);
       }
       case "box": {
         const [hx, hy, hz] = node.size.map((v) => v / 2);
@@ -191,6 +203,17 @@ export function lowerSpec(spec, { images = new Map(), meshFieldOf = defaultMeshF
       }
       case "tube": {
         const pts = node.points, radii = Array.isArray(node.r) ? node.r : pts.map(() => node.r);
+        if (node.smooth) {
+          // A chain of narrow blends: each segment joins the run before it. The tube's own
+          // frame, offset and label go on the outermost union.
+          const { segments, ks } = smoothTube(pts, radii);
+          let chain = { kind: "capsule", ...segments[0] };
+          for (let j = 1; j < segments.length; j++) chain = { kind: "union", k: ks[j], children: [chain, { kind: "capsule", ...segments[j] }] };
+          if (chain.kind !== "union") chain = { kind: "union", children: [chain] };
+          const placed = { ...chain };
+          for (const key of ["frame", "at", "label"]) if (node[key] != null) placed[key] = node[key];
+          return lower(placed, Wparent, path, parentFrame, rigid);
+        }
         const segs = [];
         for (let i = 0; i + 1 < pts.length; i++) segs.push({ kind: "capsule", a: pts[i], b: pts[i + 1], r: radii[i] === radii[i + 1] ? radii[i] : [radii[i], radii[i + 1]] });
         const ids = kids(segs, "segments");
@@ -198,14 +221,17 @@ export function lowerSpec(spec, { images = new Map(), meshFieldOf = defaultMeshF
       }
       case "union": case "intersect": case "subtract": {
         const ids = kids(node.children);
-        const k = node.k ?? 0, bs = ids.map((i) => nodes[i].box), G0 = minG(ids);
-        const lb = node.kind === "union" ? boxPad(bs.reduce(boxUnion), ((ids.length - 1) * k) / 4 / G0)
+        const k = node.k ?? 0, damped = node.damped === true, bs = ids.map((i) => nodes[i].box), G0 = minG(ids);
+        // n overlapping children move the surface by at most (n − 1) · k/4, and damped by at
+        // most c · (1 − 1/√n) (the partition blend's sink with n tied) plus a rounding guard.
+        const sink = damped && k > 0 ? dampedMaxSink(ids.length, k) : ((ids.length - 1) * k) / 4;
+        const lb = node.kind === "union" ? boxPad(bs.reduce(boxUnion), sink / G0)
           : node.kind === "intersect" ? bs.reduce(boxInter) : bs[0];
         // The child bounds are per-axis (L-infinity), so min-of-children growth holds
         // only per axis: a rotation above an intersect/subtract can turn the box so the
         // straight-line growth is up to sqrt(3) slower. Union's box is the union itself.
         const G = node.kind === "union" ? G0 : G0 / Math.sqrt(3);
-        return finish({ kind: node.kind, k, children: ids, L: Math.max(...ids.map((i) => nodes[i].L)) }, lb, Math.min(...ids.map((i) => nodes[i].thin)), G);
+        return finish({ kind: node.kind, k, damped, children: ids, L: Math.max(...ids.map((i) => nodes[i].L)) }, lb, Math.min(...ids.map((i) => nodes[i].thin)), G);
       }
       case "contact": {
         // A contact group splits the surface into pieces its children own (the owner stages

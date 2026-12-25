@@ -108,7 +108,7 @@ function dilatePolygons(rings, r, corners, fan) {
 // regions: [{ outer: [[x,y],…], holes: [[[x,y],…],…] }] in storage winding (outer CCW,
 // holes CW). Returns a factory bound to one booted CrossSection.
 export function minkowskiOracle(CrossSection) {
-  const positive = (polys) => CrossSection.ofPolygons(polys, "Positive");
+  const positive = (polys) => new CrossSection(polys);
   const ringsOf = (regions) => regions.flatMap((rg) => [rg.outer, ...(rg.holes ?? [])]);
 
   // dilate: rings in, CrossSection out.

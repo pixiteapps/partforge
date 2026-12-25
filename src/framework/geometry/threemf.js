@@ -2,8 +2,9 @@
 // mesh format like STL but supports units and multiple named objects in one file,
 // so a multi-part view exports as a single .3mf. Built from indexed meshes.
 // Each object may carry an optional colour (0xRRGGBB); a coloured export is
-// written so Bambu Studio, OrcaSlicer and PrusaSlicer each open it with every
-// piece already on its own filament slot.
+// written so Bambu Studio, OrcaSlicer and PrusaSlicer each open it as a
+// multi-colour print: OrcaSlicer and PrusaSlicer with every piece already on its
+// own filament slot, Bambu Studio after its colour-matching dialog.
 import { Zip, ZipDeflate, strToU8 } from "fflate";
 import { exportCoord, weldForExport } from "./export-weld.js";
 
@@ -35,9 +36,26 @@ const FIRST_COLOR_GROUP_ID = 1000;
 // PrusaSlicer's own per-object settings file. It reads no standard 3MF colour;
 // this is the only place it takes a filament slot from.
 const PRUSA_MODEL_CONFIG = "Metadata/Slic3r_PE_model.config";
-// Bambu Studio's own per-object settings file, which OrcaSlicer reads too. It is
-// the only place either takes the filament slot of a PART inside an object.
-const BAMBU_MODEL_CONFIG = "Metadata/model_settings.config";
+// The per-object settings file of Bambu Studio and OrcaSlicer: the only place
+// OrcaSlicer takes the name and filament slot of a PART inside an object.
+//
+// The zip entry is named with a BACKSLASH on purpose. Bambu Studio decides that a
+// 3MF is one of its own projects by looking up the entry
+// "Metadata/model_settings.config" by exact name (is_bbs_project_3mf). A file it
+// takes for a project, but that does not carry its "BambuStudio-" Application
+// tag, opens with every piece grey: no colours, no slots, no dialog (feedback
+// #307). Under this name the lookup misses, so Bambu Studio imports the file as a
+// plain 3MF and offers its colours. Both importers turn a backslash into "/" in
+// every entry name before they match it, so OrcaSlicer still finds the file and
+// reads it, and Bambu Studio takes the part names from it. PrusaSlicer ignores it.
+//
+// This rests on how those two programs read a zip, not on anything 3MF says.
+// Should OrcaSlicer stop reading the entry, its parts all open on slot 1; should
+// Bambu Studio start to find it, the grey import is back. Check both apps before
+// changing the name, and do not add a "BambuStudio-" tag instead: that makes
+// Bambu Studio apply the slots without asking, in the colours of whatever
+// filaments are loaded, and the file would claim to be something it is not.
+const BAMBU_MODEL_CONFIG = "Metadata\\model_settings.config";
 // Characters of model XML gathered before each push into the deflate stream.
 const CHUNK_CHARS = 1 << 20;
 const hexColor = (c) => `#${c.toString(16).padStart(6, "0").toUpperCase()}FF`;
@@ -108,10 +126,11 @@ function bambuModelConfig(parts, slot, items) {
 // - Metadata/Slic3r_PE_model.config, giving each object `extruder` = its slot,
 //   for PrusaSlicer, which reads no colour from a 3MF.
 //
-// What arrives is the slot NUMBER. OrcaSlicer and PrusaSlicer show each slot in
-// the colour of the filament loaded there; Bambu Studio also offers the file's
-// colours. Checked by loading a file in OrcaSlicer 2.4.2 and PrusaSlicer 2.9.4
-// from the command line and reading back the slots each assigned.
+// What arrives in OrcaSlicer and PrusaSlicer is the slot NUMBER, shown in the
+// colour of the filament loaded there. Bambu Studio instead shows the file's
+// colours in its "Import Model: Simplify Colors / Filament Matching" dialog,
+// matches each to the nearest loaded filament, and has the user pick one for a
+// colour with no near match before it imports.
 //
 // A part with no colour in a coloured export shares slot 1 rather than taking a
 // filament of its own.
@@ -122,15 +141,24 @@ function bambuModelConfig(parts, slot, items) {
 // meshes, and that object is the build item — it stands where the group's first
 // piece would have. The slicers read it differently:
 //
-// - Bambu Studio and OrcaSlicer open the group as ONE object with a part per
-//   piece. Neither takes a part's slot from its colour group, so the file also
-//   carries Metadata/model_settings.config, naming every part's `extruder`.
-// - PrusaSlicer opens each piece as its own object, where it was built against
-//   the others, on the slot its Slic3r_PE_model.config entry gives it.
+// - OrcaSlicer opens the group as ONE object with a part per piece. It does not
+//   take a part's slot from its colour group, so the file also carries the model
+//   config (BAMBU_MODEL_CONFIG above), naming every part and its `extruder`.
+// - Bambu Studio shows its colour dialog and, once the user confirms, opens the
+//   group as ONE object with a part per piece, each on the filament matched to
+//   its colour, named from the model config.
+// - PrusaSlicer asks whether to load the file as one object with several parts.
+//   "No" gives each piece as its own object, where it was built against the
+//   others; "Yes" gives one object with a part per piece. Its slots come from
+//   Slic3r_PE_model.config.
 //
-// Checked by loading a file in Bambu Studio 2.9.2, OrcaSlicer 2.4.2 and
-// PrusaSlicer 2.9.4 from the command line and reading back what each saved. An
-// export with no group is byte-for-byte what it was before groups.
+// Checked by opening a file in the APPS: Bambu Studio 2.9.2.65, OrcaSlicer 2.4.2
+// and PrusaSlicer 2.9.8. Their command lines do not read a file the way the
+// apps do (0.220 was checked there, and opened grey in the Bambu Studio app),
+// so a check made there says nothing about what a person sees. PrusaSlicer's
+// slot numbers were not visible in the app (a single-extruder profile); they
+// were last read back from its command line. An export with no group is
+// byte-for-byte what it was before groups.
 export function meshTo3MF(parts) {
   const colored = parts.some((p) => p.color != null);
   const grouped = new Map(); // group → part indices, in order

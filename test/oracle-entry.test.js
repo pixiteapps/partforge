@@ -24,6 +24,8 @@ test("the entry exports the oracle surface", async () => {
     "MATCH_VIEWS", "rasterizeMeshMask", "rasterizeRingsMask", "matchMasks", "matchViews",
     // Sketch-payload ray reconstruction (annotation-ray.js)
     "annotationRay", "rayPlane",
+    // Profile probes drawn as PNGs (profile-draw/), the `inspect` job's `profileDrawings`
+    "drawProfileSheets",
   ]) expect(oracle[name], name).toBeDefined();
 });
 

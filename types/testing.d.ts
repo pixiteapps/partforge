@@ -6,8 +6,8 @@
 // geometry worker. Only the two kernel booters and the PNG renderer are
 // Node-bound.
 
-import type { GeometryKernel, Mesh, Point3, Solid } from "./kernel.js";
-import type { Derived, FontSource, PartDefinition, ResolvedParams } from "./part.js";
+import type { GeometryKernel, Mesh, Point2, Point3, Region2D, Solid } from "./kernel.js";
+import type { DataSource, Derived, FontSource, PartDefinition, ResolvedParams } from "./part.js";
 import type { KitOptions } from "./index.js";
 import type { LimbFacts } from "./oracle.js";
 
@@ -40,6 +40,8 @@ export function createManifoldKernel(wasm: any, opts?: { quality?: "preview" | "
 export function bootManifoldKernel(opts?: {
   quality?: "preview" | "print";
   fonts?: Record<string, FontSource>;
+  /** Numeric data files the part's `k.data()` calls read, as `{ name: source }`. */
+  data?: Record<string, DataSource>;
   /**
    * Also load the mesh field builder (`loadMeshFieldBuilder`) before it returns. A
    * k.implicit `solid` leaf needs it. Default false.
@@ -48,7 +50,11 @@ export function bootManifoldKernel(opts?: {
 }): Promise<GeometryKernel>;
 
 /** Boot OCCT/replicad in a Node process and return a ready kernel. */
-export function bootOcctKernel(opts?: { fonts?: Record<string, FontSource> }): Promise<GeometryKernel>;
+export function bootOcctKernel(opts?: {
+  fonts?: Record<string, FontSource>;
+  /** Numeric data files the part's `k.data()` calls read, as `{ name: source }`. */
+  data?: Record<string, DataSource>;
+}): Promise<GeometryKernel>;
 
 // --- the job loop -----------------------------------------------------------
 
@@ -655,7 +661,10 @@ export interface SweepRow {
   contacts: SweepContact[];
   /** A param sweep only: the contact-free interval around the param's current value. */
   freeRange: [number, number] | null;
-  /** Wall time in ms. Not deterministic: never compare or hash it. */
+  /**
+   * Wall time in ms of the contact pass alone: the line pass (`lines`) is never counted.
+   * Not deterministic: never compare or hash it.
+   */
   ms: number;
   /** The step cap forced steps longer than the travel bound. */
   capped?: true;
@@ -665,6 +674,68 @@ export interface SweepRow {
   error?: string;
   /** How many contacts the row left off past its cap (32), allowed and unread ones first. */
   contactsOmitted?: number;
+  /**
+   * Each declared line of the view read along the motion (derive only), present only when
+   * the view declares a line and the entry ran (a timed-out row included). A row that is
+   * `skipped: "unreadable"` carries each line as an error: it was never read along the sweep.
+   */
+  lines?: SweepLineReading[];
+  /** `true` exactly when `lines` is present. */
+  linesSampled?: true;
+}
+
+/**
+ * One declared line along a sweep's motion (src/framework/oracle/lines.js `sweepLines`). The
+ * `…At` values are motion values (the param's own value, or t for a path or an animation).
+ */
+export type SweepLineReading =
+  | {
+      name: string;
+      /** mm, the shortest and longest the line reads along the motion. */
+      lengthMin: number;
+      lengthMinAt: number;
+      lengthMax: number;
+      lengthMaxAt: number;
+      /** mm: lengthMax − lengthMin, the line's range over the motion. */
+      drift: number;
+      /** The smallest bend ratio read, `null` when the line reports none. */
+      bendMin: number | null;
+      bendMinAt: number | null;
+      /** How many readings it took: 33 even ones (one derive each, shared by every line) plus the extremes' refinement. */
+      samples: number;
+      /**
+       * The line's tube against the view's pieces along the motion (a second pass, on its own
+       * budget). The closest it came: `null` when no piece is left to query, absent with
+       * `clearanceError`. `value` is the motion value, `at` the nearest point on piece `b`.
+       */
+      minClearance?: LineClearance & { value: number } | null;
+      /** The pieces it came within its `clearance` of, nearest first, at most 8. */
+      contacts?: Array<LineClearance & { value: number }>;
+      /** `true` when more than 8 pieces were in contact. */
+      contactsCapped?: true;
+      /** How many motion values the clearance was read at. */
+      clearanceSamples?: number;
+      /** Why the clearance was not read: the first line of what threw, or `"timeout"`. */
+      clearanceError?: string;
+    }
+  /**
+   * The line could not be read along the motion: the thrown message, or `"timeout"` when the
+   * line pass's own budget (2000 ms per measure() call) ran out first; `at` is the motion
+   * value being read.
+   */
+  | { name: string; error: string; at: number | null };
+
+/** A line's distance to one piece: mm, the piece's name, and the nearest point on it. */
+export interface LineClearance { distance: number; b: string; at: [number, number, number] | null }
+
+/**
+ * A declared sweep that moves no piece in the view, read for the view's lines alone
+ * (`MeasureReport.lineSweeps`): a line can change through derive alone.
+ */
+export interface LineSweepRow {
+  name: string;
+  lines: SweepLineReading[];
+  linesSampled: true;
 }
 
 export interface SweepContact {
@@ -729,10 +800,41 @@ export interface MeasureReport {
    */
   probes?: Record<string, unknown>;
   /**
+   * The flat shapes the profile probes returned, as drawing data: present only when the
+   * run passed `profileSheets: true` and a probe returned a Shape2D (or a plain object
+   * holding some). At most 2 sheets; the probes past them are named in
+   * `profileDrawingsSkipped`. The `inspect` job never ships these: it draws them
+   * (`profileDrawings`) instead.
+   */
+  profileSheets?: ProfileSheet[];
+  /** Present with `profileSheets` (or `profileDrawings`): drawn probes that were left out. */
+  profileDrawingsSkipped?: string[];
+  /**
+   * The `inspect` job's drawings of `profileSheets`, present only when the job was sent
+   * `profileDrawings: true` and a probe returned a shape. Never set by `measure()` itself.
+   */
+  profileDrawings?: ProfileDrawing[];
+  /**
    * Pose-mode handles shown in this view, in declaration order, at the measured params;
    * absent when the part declares none.
    */
   handles?: HandleFacts[];
+  /** Declared lines read at the measured pose; present only when the view declares one. */
+  lines?: Array<
+    | {
+        name: string; on: string; mode: string; length: number; bendRatio: number | null; minBendRatio: number | null;
+        /**
+         * The nearest piece to the line's tube at this pose: `null` when no piece is left to
+         * query; absent on the quick lap (`gaps: false`) and with `clearanceError`.
+         */
+        clearance?: LineClearance | null;
+        /** Whether `clearance` is within the line's declared `clearance`; present with a non-null `clearance`. */
+        contact?: boolean;
+        /** Why the clearance was not read: the first line of what threw, or `"timeout"`. */
+        clearanceError?: string;
+      }
+    | { name: string; on: string; error: string }
+  >;
   /**
    * Which of `handles` a kernel-free cached preview of this view would let a visitor
    * drag (`mountPreview({ part })`), and why each other one is hidden. Present only
@@ -745,6 +847,12 @@ export interface MeasureReport {
    * folded into `ok` (`sweepContacts` gates it).
    */
   sweeps?: SweepRow[];
+  /**
+   * The declared sweeps that move no piece in this view (so have no `sweeps` row), each read
+   * for the view's declared lines; `lineDrift` and `lineBend` read them with the rows. Present
+   * only when the view declares a line and such a sweep exists.
+   */
+  lineSweeps?: LineSweepRow[];
   /**
    * For each posed limb the part's `derive` returns (a limb with a parent is skipped), by
    * name: each joint's posed position, its bone's length, and the body's cross-section size
@@ -816,16 +924,49 @@ export function measure(
      * only a caller that prints it (the CLI's `measure` verb) asks.
      */
     previewHandles?: boolean;
+    /**
+     * Also keep the shapes profile probes return as drawing data, `profileSheets`
+     * (default false). Measuring their pairs shares a 1500 ms budget per call, on `now`.
+     */
+    profileSheets?: boolean;
   },
 ): MeasureReport;
+
+// --- profile sheets and their drawings -----------------------------------------
+
+/** One profile probe's flat shapes as plain drawing data (`measure`'s `profileSheets`). */
+export interface ProfileSheet {
+  probe: string;
+  /** The first six non-empty shapes, keyed by the probe value's keys (a lone shape by the probe's name). */
+  shapes: { key: string; regions: Region2D[]; corners: Point2[] }[];
+  /** One per measured pair: the distance and the closest points `pa` (on `a`) and `pb` (on `b`). */
+  gaps: { a: string; b: string; distance: number; pa: Point2; pb: Point2; overlap: boolean }[];
+  /** The area each overlapping pair shares. */
+  overlaps: { a: string; b: string; regions: Region2D[] }[];
+  /** The pairs the time budget, the work cap (segment counts multiplying past 4,000,000) or a failed measurement left out; absent when there are none. */
+  unmeasured?: { a: string; b: string }[];
+  /** The keys of the shapes left out of the drawing (empty, or past the sixth), in key order; absent when there are none. */
+  dropped?: string[];
+  bbox: { min: Point2; max: Point2 };
+}
+
+/** A profile sheet drawn: `image` is a `data:image/png;base64,` URL. */
+export interface ProfileDrawing { probe: string; image: string }
+
+/**
+ * Draw profile sheets as square PNGs, `size` pixels a side (default 1024; a drawing whose
+ * data URL would pass 200,000 characters is drawn smaller, down to 256). A sheet whose
+ * bounds, or their spans, are not finite is left out of the result.
+ */
+export function drawProfileSheets(sheets: ProfileSheet[], opts?: { size?: number }): Promise<ProfileDrawing[]>;
 
 // --- verify -----------------------------------------------------------------
 
 export type CheckStatus = "pass" | "fail" | "warn" | "cost" | "skip";
 
 export interface VerifyCheck {
-  /** `"part"` is the vacuous-verify notice; `"case"` the quick-lap "not measured" marker. */
-  scope: "view" | "subpart" | "part" | "case";
+  /** `"part"` is the vacuous-verify notice; `"case"` the quick-lap "not measured" marker; `"probe"` a `_probes` gate (`metric` is its path). */
+  scope: "view" | "subpart" | "part" | "case" | "probe";
   /** The sub-part name, `"a×b"` for a pair check, or `null` for a scalar view metric. */
   subpart: string | null;
   metric: string;

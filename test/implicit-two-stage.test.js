@@ -126,7 +126,7 @@ describe("the deferred union on the Manifold preview kernel", () => {
   test("the deferred judgment still refuses an impossible union, at first read and every later read", () => {
     const k = kernel();
     k._setProvisionalUnions(true);
-    const bad = wasm.Manifold.cylinder(0, 1, 1, 8); // InvalidConstruction, as an empty profile's extrude
+    const bad = wasm.Manifold.cube([1, 1, 1]).trimByPlane([NaN, 0, 0], 0); // an error state (InvalidConstruction), which booleans carry
     expect(bad.status()).not.toBe("NoError");
     const badSolid = { _m: bad, _hash: "bad-operand", _canon: { m: bad, hash: "bad-operand", chain: [] }, _runs: () => [] };
     inBracket(k, () => {
@@ -146,7 +146,7 @@ describe("the deferred union on the Manifold preview kernel", () => {
   test("a deferred union's failed judgment reaches an op built on it", () => {
     const k = kernel();
     k._setProvisionalUnions(true);
-    const bad = wasm.Manifold.cylinder(0, 1, 1, 8);
+    const bad = wasm.Manifold.cube([1, 1, 1]).trimByPlane([NaN, 0, 0], 0);
     const badSolid = { _m: bad, _hash: "bad-operand-2", _canon: { m: bad, hash: "bad-operand-2", chain: [] }, _runs: () => [] };
     inBracket(k, () => {
       const s = k.union([k.implicit(TWO_BONE(0)), badSolid]);

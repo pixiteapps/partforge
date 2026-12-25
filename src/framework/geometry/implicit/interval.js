@@ -3,9 +3,8 @@
 // A pruned slot provably contributes exactly nothing anywhere in the ball, so the
 // program emitted from a decision equals the full tree there, bit for bit.
 import { xformPoint, xformDir } from "./frames.js";
-import { evalPrim, warpPoint, mirrorPoint, sanitize } from "./primitives.js";
-import { evalExprScalar } from "./expr-lower.js";
-import { sampleTexture } from "./textures.js";
+import { evalPrim, warpPoint, mirrorPoint, sanitize, DAMPED_WIDTH, dampedMaxSink } from "./primitives.js";
+import { probeExpr } from "./expr-probe.js";
 import { meshDistance } from "./mesh-field.js";
 import { clearance, contactInterval, attachWeightRange, bulgeRange, ATTACH_STRIDE, BULGE_STRIDE } from "./contact.js";
 
@@ -70,12 +69,15 @@ function visit(c, id, x, y, z, r, pd) {
   if (n.inv) { const q = [0, 0, 0]; xformPoint(q, n.inv, x, y, z); x = q[0]; y = q[1]; z = q[2]; }
   switch (n.kind) {
     case "prim": { const v = evalPrim(n.prim.code, n.prim.P, x, y, z); return { lo: v - n.L * r, hi: v + n.L * r, dec: { id } }; }
-    case "expr": { const v = sanitize(evalExprScalar(n.expr, x, y, z, c.textures, sampleTexture)); return { lo: v - n.L * r, hi: v + n.L * r, dec: { id } }; }
+    case "expr": { const v = sanitize(probeExpr(n.expr, x, y, z, c.textures)); return { lo: v - n.L * r, hi: v + n.L * r, dec: { id } }; }
     case "mesh": { const v = meshDistance(c.meshes[n.slot], x, y, z); return { lo: v - n.L * r, hi: v + n.L * r, dec: { id } }; }
     case "union": case "intersect": case "subtract": {
-      // union keeps slot i unless lo_i > T = H + k + margin (H = min hi); intersect/subtract
-      // (operands after the first negated) unless hi_i < T = Lmax − k − margin (Lmax = max lo).
+      // union keeps slot i unless lo_i > T = H + w + margin (H = min hi); intersect/subtract
+      // (operands after the first negated) unless hi_i < T = Lmax − w − margin (Lmax = max lo).
+      // w is the blend's reach: k for the plain blend, and c = DAMPED_WIDTH · k for the damped
+      // one, whose solve never reads a child c or more past the extreme (primitives.js).
       const isU = n.kind === "union", neg = n.kind === "subtract", N = n.children.length;
+      const damped = n.damped && n.k > 0, w = damped ? n.k * DAMPED_WIDTH : n.k;
       const rs = new Array(N);
       let E = isU ? Infinity : -Infinity;   // H for a union, Lmax otherwise
       for (let i = 0; i < N; i++) {
@@ -85,7 +87,7 @@ function visit(c, id, x, y, z, r, pd) {
         rs[i] = a;
         if (isU) { if (a.hi < E) E = a.hi; } else if (a.lo > E) E = a.lo;
       }
-      const T = isU ? E + n.k + 1e-12 * (Math.abs(E) + n.k) : E - n.k - 1e-12 * (Math.abs(E) + n.k);
+      const T = isU ? E + w + 1e-12 * (Math.abs(E) + w) : E - w - 1e-12 * (Math.abs(E) + w);
       const kids = new Array(N);
       let firm = null, out = isU ? Infinity : -Infinity, kept = 0;
       for (let i = 0; i < N; i++) {
@@ -99,7 +101,12 @@ function visit(c, id, x, y, z, r, pd) {
         if (firm === null) firm = new Array(N).fill(false);
         firm[i] = a === null || (isU ? a.lo - T : T - a.hi) > firmTol(r, x, y, z, isU ? a.lo : a.hi, T);
       }
-      if (n.k > 0) { if (isU) out -= ((kept - 1) * n.k) / 4; else out += ((kept - 1) * n.k) / 4; }
+      if (n.k > 0) {
+        // The plain blend moves by (kept − 1) · k/4; the damped one by at most
+        // c · (1 − 1/√kept), its sink with every kept child tied, plus a rounding guard.
+        const sink = damped ? dampedMaxSink(kept, n.k) : ((kept - 1) * n.k) / 4;
+        if (isU) out -= sink; else out += sink;
+      }
       return isU ? { lo: out, hi: E, dec: { id, kids, firm } } : { lo: E, hi: out, dec: { id, kids, firm } };
     }
     case "contact": {

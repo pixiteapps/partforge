@@ -21,6 +21,16 @@ function defaultSchedule(callback, delay) {
   return () => clearTimeout(timer);
 }
 
+// Every corner of `box` on the side `plane` cuts away.
+const _corner = new THREE.Vector3();
+function boxFullyClipped(plane, box) {
+  for (let i = 0; i < 8; i++) {
+    _corner.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z);
+    if (pointSurvivesPlane(plane, _corner)) return false;
+  }
+  return true;
+}
+
 function validBounds(getBounds) {
   try {
     const bounds = getBounds?.();
@@ -74,6 +84,7 @@ export function createCutaway({
   let previousLocalClippingEnabled;
   let disposed = false;
   let disabling = false;
+  let lifted = false; // a capture pass is drawing the whole part (lift, below)
   let outlinesSuppressed = false;
   let hoveredHandle = null;
   const handleHoverSubscribers = new Set();
@@ -288,6 +299,7 @@ export function createCutaway({
     applyCapPose(renderSet);
     renderSet.setVisible(enabled && selected(name));
     renderSet.setEnabled(enabled);
+    renderSet.setLifted(lifted);
     renderSet.setOutlineSuppressed(outlinesSuppressed);
     return true;
   }
@@ -438,14 +450,68 @@ export function createCutaway({
     }
     const bounds = validBounds(getBounds);
     flipped = Boolean(state.flipped); // read by applyPose, through planeFromPose and gizmo.setFlipped
+    const position = new THREE.Vector3().fromArray(state.pose.position);
+    const quaternion = new THREE.Quaternion().fromArray(state.pose.quaternion).normalize();
+    // The pose is in world space, and the viewer puts each mount's part with its
+    // box centre on the origin. So an edit that shrinks the part, or moves its
+    // centre, leaves the restored plane somewhere else on the part: far enough
+    // and the kept side holds no geometry, and the restore hides the whole part
+    // (partforge-cloud feedback #308). A plane that would cut away the whole of
+    // the current bounds is slid along its own normal to their centre; the
+    // direction and the flip, which are what the user chose, are kept.
+    if (bounds) {
+      planeFromPose(plane, planeNormal, position, quaternion, flipped);
+      if (boxFullyClipped(plane, bounds)) {
+        const center = bounds.getCenter(new THREE.Vector3());
+        position.addScaledVector(planeNormal, plane.distanceToPoint(center));
+      }
+    }
     applyPose({
-      position: new THREE.Vector3().fromArray(state.pose.position),
-      quaternion: new THREE.Quaternion().fromArray(state.pose.quaternion).normalize(),
+      position,
+      quaternion,
       // Re-derived, never carried — see getState above. The fallback covers
       // setState on an ALREADY-enabled cutaway, where setEnabled returned early
       // and bounds may since have gone away.
       size: bounds ? cutawayPoseSize(bounds) : pose.size,
     }, { activeAppearance: true });
+    return true;
+  }
+
+  // --- lifting the section for one capture ------------------------------------
+  // Draw the whole part, with no clipping, caps or outlines, until the returned
+  // function is called — for ONE synchronous capture pass (viewer.js's
+  // withCutaway). Nothing the user chose changes: the mode stays on, the pose,
+  // the flip and every material assignment stay as they are, and no change
+  // listener fires. The renderer's local clipping goes off, which makes three
+  // ignore every material's clippingPlanes (the clipped clones, the fade clones
+  // and the other registered materials alike) and pick the unclipped program
+  // variant, the one the source materials already compiled. getPlane answers
+  // null meanwhile, so the passes that clip by it themselves (the contact
+  // shadow, cel's ink and ground shadow) draw the whole part too.
+  function lift() {
+    if (!enabled || disposed || lifted) return () => {};
+    lifted = true;
+    const clippingWas = renderer.localClippingEnabled;
+    renderer.localClippingEnabled = false;
+    for (const { renderSet } of renderSets.values()) renderSet.setLifted(true);
+    return () => {
+      if (!lifted) return;
+      lifted = false;
+      // Only if the mode is still on: a disable in between already put the
+      // renderer back, and must not be undone.
+      if (enabled && !disposed) renderer.localClippingEnabled = clippingWas;
+      for (const { renderSet } of renderSets.values()) renderSet.setLifted(false);
+    };
+  }
+
+  // Whether the cut leaves none of these world-space points (flat xyz): with
+  // every vertex of a mesh on the cut side, nothing of it is drawn.
+  const _clipPoint = new THREE.Vector3();
+  function clipsAll(positions) {
+    if (!enabled || !positions?.length) return false;
+    for (let i = 0; i < positions.length; i += 3) {
+      if (pointSurvivesPlane(plane, _clipPoint.set(positions[i], positions[i + 1], positions[i + 2]))) return false;
+    }
     return true;
   }
 
@@ -475,11 +541,11 @@ export function createCutaway({
   }
 
   // The live clip plane, for a caller that has to reason about the CUT itself
-  // rather than test a point against it — clicking the cut face is the only one
-  // today. Null while disabled, and a copy either way, so no caller can hold a
+  // rather than test a point against it. Null while disabled or lifted for a
+  // capture, and a copy either way, so no caller can hold a
   // stale plane or move ours.
   function getPlane(target = new THREE.Plane()) {
-    return enabled ? target.copy(plane) : null;
+    return enabled && !lifted ? target.copy(plane) : null;
   }
 
   function registerClippableMaterial(material) {
@@ -632,6 +698,8 @@ export function createCutaway({
     setViewportSize,
     isPointVisible,
     getPlane,
+    lift,
+    clipsAll,
     registerClippableMaterial,
     updateForCamera,
     renderOverlay,

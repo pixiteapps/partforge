@@ -10,11 +10,13 @@
 // adapted from paper.js Segments to the partforge contour IR.
 import { arcCenterAndSweep, booleanRegions } from "./paper-bridge.js";
 import { cubicAt, splitCubic, jointTangents, SMOOTH_JOINT_DEG } from "./contour-ops.js";
-import { tessellateContour, closeContourGap } from "./profile.js";
+import { tessellateContour, closeContourGap, OFFSET_TOL } from "./profile.js";
 import { ringArea, pointInRing } from "./shape2d-regions.js";
 import { resolveOffsetWinding, CLUSTER_TOL, CHAIN_INCOMPLETE_MESSAGE } from "./contour-winding.js";
 
-export const OFFSET_TOL = 1e-3;   // mm — max deviation of a cubic offset approximation
+// OFFSET_TOL (mm, max deviation of a cubic offset approximation) is defined in the
+// paper-free leaf profile.js so polygon.js can share it; re-exported for existing importers.
+export { OFFSET_TOL };
 const MAX_DEPTH = 12;             // cubic subdivision recursion cap
 const JOIN_EPS = 1e-6;            // endpoints closer than this are coincident
 
@@ -557,7 +559,7 @@ function ringsCross(a, b, boxA = ringBox(a), boxB = ringBox(b)) {
 // is satisfied by a hole that has grown most of the way out through its own outer boundary
 // as long as its first vertex happens to still be inside — and a hole ring poking outside
 // its outer is not merely inaccurate, it becomes real material: fed through toRegions() and
-// CrossSection.ofPolygons(…,"EvenOdd"), the escaped part of the ring extrudes to a solid tab
+// CrossSection.evenOdd(…), the escaped part of the ring extrudes to a solid tab
 // hanging off the plate below its own boundary.
 function ringInsideRing(inner, outer, outerBox) {
   for (const p of inner) {

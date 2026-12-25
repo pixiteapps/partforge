@@ -8,6 +8,10 @@
 // → threePointsArcTo / cubicBezierCurveTo) for true CIRCLE / B-spline B-rep edges. Legacy
 // point-array contours take the exact former path byte-for-byte — no cache-busting.
 
+// mm — the curve tolerance: max deviation of a cubic offset approximation (contour-offset.js)
+// and of a spiralTo cubic (polygon.js). Defined here, in a paper-free leaf, so both share it.
+export const OFFSET_TOL = 1e-3;
+
 // An ArcContour is a non-array object carrying arcs symbolically.
 export function isArcContour(c) {
   return !!c && typeof c === "object" && !Array.isArray(c) && (c.arc === true || Array.isArray(c.segments));
@@ -223,7 +227,7 @@ export function contourToPoints(contour, segs = CURVE_POINT_SEGS) {
 }
 
 // Normalize + tessellate a whole region to { outer:[[x,y],…], holes:[[[x,y],…],…] } of
-// point rings, ready for CrossSection.ofPolygons on the Manifold path.
+// point rings, ready for CrossSection.evenOdd on the Manifold path.
 export function tessellateProfile(profile, segs) {
   const { outer, holes } = normalizeProfile(profile);
   return { outer: tessellateContour(outer, segs), holes: holes.map((hl) => tessellateContour(hl, segs)) };

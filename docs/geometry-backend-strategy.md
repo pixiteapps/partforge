@@ -74,12 +74,12 @@ geometry equivalence) and build time:
    shallow <1-turn grooves (big drum, 0.84%).
 3. **The accurate approach works and stays fast.** Build the groove as an
    explicit **frenet swept-tube mesh** (circular profile carried along the helix
-   in its own frame), fed to `Manifold.ofMesh` — matches OCCT to **0.12%**.
+   in its own frame), fed to `new Manifold(mesh)` — matches OCCT to **0.12%**.
 
 ### Gotchas the spike surfaced
 
 - The swept tube mesh must be **watertight with consistent outward winding**, or
-  `Manifold.ofMesh` throws `NotManifold`, or (worse) imports inverted so a
+  `new Manifold(mesh)` throws `NotManifold`, or (worse) imports inverted so a
   `subtract` *adds* material. Getting the winding + end caps right is the one
   genuinely fiddly piece; the spike has a working version.
 - **Two WASM kernels** load (Manifold ~small, OCCT ~23 MB). Likely run in

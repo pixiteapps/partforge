@@ -10,8 +10,21 @@ describe("mount handle captureViews", () => {
     const viewer = { captureCanonicalViews: vi.fn(() => [{ view: "iso", dataUrl: "d" }]) };
     const handle = makeHandle({ ready: Promise.resolve(), dispose: () => {}, viewer });
     const out = handle.captureViews(["iso"]);
-    expect(viewer.captureCanonicalViews).toHaveBeenCalledWith(["iso"]);
+    expect(viewer.captureCanonicalViews).toHaveBeenCalledWith(["iso"], undefined);
     expect(out).toEqual([{ view: "iso", dataUrl: "d" }]);
+  });
+
+  it("passes the per-capture cutaway choice through, from captureViews and renderViews", async () => {
+    const viewer = { captureCanonicalViews: vi.fn(() => []) };
+    const renderViews = vi.fn(async () => []);
+    const handle = makeHandle({ ready: Promise.resolve(), dispose: () => {}, viewer, renderViews });
+    handle.captureViews(["iso"], { cutaway: true });
+    expect(viewer.captureCanonicalViews).toHaveBeenCalledWith(["iso"], { cutaway: true });
+    await handle.renderViews(["iso"], { renderMode: "realistic", cutaway: true });
+    expect(renderViews).toHaveBeenCalledWith(["iso"], { renderMode: "realistic", cutaway: true });
+    // A handle with no renderViews of its own (a preview) falls back to the CAD capture.
+    await makeHandle({ ready: Promise.resolve(), dispose: () => {}, viewer }).renderViews(["top"], { cutaway: true });
+    expect(viewer.captureCanonicalViews).toHaveBeenLastCalledWith(["top"], { cutaway: true });
   });
 
   it("delegates captureCurrent to viewer.captureCurrent", () => {

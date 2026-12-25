@@ -54,8 +54,10 @@ struct MeshField {
 struct Inst {
   int32_t op, sub;      // opcode; PRIM code, UN/BIN/TER fn, WARP kind (0 taper), MIRROR axis / GET comp (-1: none)
   int32_t d, a, b, c;   // destination and source registers, by op
-  int32_t at, cnt;      // inline doubles' offset; UNION/INTER/CONTACT operand count, BULGE region count
+  int32_t at, cnt;      // inline doubles' offset; UNION/INTER(_D)/CONTACT operand count, BULGE region count
 };                      // (CONTACT: b = attachment count, a = point register)
+
+struct PlaneBlend { double x, y, bias, radius; };
 
 struct Program {
   std::vector<double> code;     // program.js's Float64Array format, verbatim
@@ -64,6 +66,7 @@ struct Program {
   int maxSlot = -1;             // highest texture slot a TEX op reads
   int maxMesh = -1;             // highest mesh slot a MESH op reads
   int maxKid = -1;              // highest child index a CONTACT's child map names
+  std::vector<PlaneBlend> planes; // decoded constants for blended affine expressions
   std::vector<Inst> insts;      // the decoded ops, END last (only when ok)
 };
 
@@ -74,9 +77,10 @@ struct Session {
   // Register files: nP point registers (x, y, z) and nV value registers, each a
   // block of BATCH lanes; grown on demand, never shrunk, reused across runs.
   std::vector<double> PX, PY, PZ, V;
-  std::vector<const double*> gsrc; // a UNION/INTER's operand registers, resolved once per op
+  std::vector<const double*> gsrc; // a UNION/INTER(_D)'s operand registers, resolved once per op
   std::vector<double> um, us;   // UNION/INTER per-lane running extreme and sum (BATCH each)
   std::vector<int32_t> uam;     // UNION/INTER per-lane arg-extreme (BATCH)
+  std::vector<double> dbuf;     // UNION_D/INTER_D's sorted gaps for one lane (grown to the op's count)
   std::vector<double> cg, cc, cw;  // CONTACT's per-lane operands, c_i and attachment weights
   std::vector<double> csh;         // the CONTACT capture's per-slot shares
   std::vector<int32_t> cpair;   // CONTACT's slot pair -> first attachment (-1: none), per op

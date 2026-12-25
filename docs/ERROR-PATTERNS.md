@@ -258,6 +258,12 @@ Variant literals under this entry: `extrude: unknown bevel option`, `extrude: be
 - **Cause:** `verify` runs `expect` across defaults + every preset, and a preset legitimately changes the asserted fact (an optional feature like a drain/bore toggles the genus), while the expectation is one static value.
 - **Fix:** Declare `expect` as a pure function of the case's resolved params — `expect: (p, d) => ({ body: { holes: p.drain > 0 ? 1 : 0 } })` — or restrict `verify.cases`. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Self-verification (the `verify` block)".
 
+## probes-gate-refused
+
+- **Symptom:** `_probes: ` starts the error verify throws: `_probes: "<path>" is not a declared probe (part declares: …)`, `_probes: "<path>" reads one number — a vector comparison does not apply`, `_probes: "<path>" reads a number — write a comparison such as ">=0.3"`, `_probes: "<path>" reads true or false — write true or false`, `_probes: "<path>" reads text — a gate needs a number or true/false` (or `reads an object`, `reads a list`), or `_probes: must be an object of "probe.path": expr, got …`; or a `_probes` row is unevaluated with `probe "<name>" failed — …`, `<path> is not a number (no such key)`, or `probe "<name>" was not evaluated in this run`, and `verify.ok` is `null`.
+- **Cause:** `verify.expect._probes` maps `"<probe>.<key>…"` paths to assertions. The first part must be a probe the part declares in `probes`; the dotted keys must lead to one finite number, or to `true`/`false`, in that probe's value, and the expectation must be of the same kind: a comparison for a number, `true` or `false` for a boolean. A probe that threw has no value to read, and a quick check that did not run the probe has none either.
+- **Fix:** Name a declared probe, then the key of a number in its value (`npx partforge measure` prints every probe's value); use a scalar assertion — `">=0.3"`, `"0.3..0.8"`, or a bare value for equality, never a vector — for a number, and unquoted `true` or `false` for a boolean (`"armGap.overlap": false`). If the probe threw, fix the probe (its error is printed under `probes:`). `npx partforge lint` reports an undeclared name as `verify-unknown-metric` and a bad assertion as `verify-bad-expr` before any build. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Probes: measuring geometry into the report".
+
 ## param-key-missing-from-defaults
 
 - **Symptom:** The affected control's number box renders empty/blank (internally `numStr(undefined)` produces the string `NaN`, which a number input sanitizes to empty), or its range slider sits at a browser-default position and edits don't drive the geometry — no error is thrown — and if the key is `hidden`, no control is rendered for it at all.
@@ -323,6 +329,12 @@ Variant literals under this entry: `extrude: unknown bevel option`, `extrude: be
 - **Symptom:** With cutaway enabled, a `captureCurrent`/`captureViews` image comes back with section hatch flooding a whole quad and burying the part, while the live viewer looks correct; a consumer may instead report the capture being rejected as too large, because full-frame hatch is worst-case JPEG content.
 - **Cause:** Cutaway masks its section caps with the stencil buffer, and a `THREE.WebGLRenderTarget` has none unless it asks for one — so the mask no-ops in offscreen renders even though the visible canvas (created with `stencil: true`) is fine.
 - **Fix:** Allocate offscreen render targets with `stencilBuffer: true` (`renderOffscreen` in `src/framework/viewer.js`); `scripts/check-app.mjs` measures hatch coverage in a real-GL capture to keep it that way.
+
+## capture-empty-behind-cutaway
+
+- **Symptom:** A capture of the live scene comes back with the background and no part (an embedding agent reports its renders as blank), turn after turn, while builds succeed.
+- **Cause:** The user's cutaway plane sits past the part, so it cuts all of it away, and the capture kept the cutaway. Before 0.221.0 `captureViews`/`renderViews` always kept it, and a cutaway carried across a remount (`viewerState.cutaway`) could land past a part an edit had made smaller.
+- **Fix:** From 0.221.0 `captureViews` and `renderViews` draw the whole part unless called with `{ cutaway: true }`, and a kept pass that hides the whole part says so (`cutawayHidesPart` on each entry). `captureCurrent` keeps the user's cutaway by default; pass `{ cutaway: false }` for the whole part. A restored plane that would hide the whole part is slid to its centre (`setState` in `src/framework/cutaway.js`).
 
 ## options-unknown-key
 
@@ -400,11 +412,47 @@ Variant literals under this entry: `offsetPolygon: delta must be a finite number
 - **Cause:** `pathProfile().arcTo(to, { r, sweep?, large? })`'s `r` is smaller than half the distance between the current point and `to` — no circle of that radius passes through both points.
 - **Fix:** Raise `r` to at least half the chord (the message states the exact minimum), or move the endpoint closer. Unlike SVG's arc command, partforge refuses rather than silently scaling `r` up to fit — the model should learn the number it wrote was wrong rather than have it quietly corrected.
 
+## pathprofile-smoothto-refused
+
+- **Symptom:** `pathProfile: smoothTo` starts the error: `pathProfile: smoothTo needs at least one point`, `pathProfile: smoothTo point <i> repeats the point before it`, `pathProfile: smoothTo point <i> must be a finite [x,y]`, or `pathProfile: smoothTo startTangent must not be zero` (also `endTangent`).
+- **Cause:** `smoothTo(points, { startTangent?, endTangent? })` draws one cubic from each point to the next, starting at the current point, so it needs at least one point and no point may equal the one before it (point 0 is compared with the current point). A tangent is a direction, so a zero vector has none.
+- **Fix:** Drop the point that repeats the one before it (often a list's first point, which is already the current point), pass finite `[x, y]` points, and give a non-zero tangent or leave it out. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Geometry: the kernel / `Solid` API" (`smoothTo`).
+
+## pathprofile-spiralto-refused
+
+- **Symptom:** `pathProfile: spiralTo` starts the error: `pathProfile: spiralTo sweep must be a non-zero finite number of degrees`, `pathProfile: spiralTo sweep must be at most 36000 degrees`, `pathProfile: spiralTo needs exactly one of pitch, endRadius`, `pathProfile: spiralTo pitch or endRadius must be a finite number`, `pathProfile: spiralTo start radius is 0 (the centre is the current point)`, or `pathProfile: spiralTo radius reaches 0 before the sweep ends`.
+- **Cause:** `spiralTo(center, { sweep, pitch | endRadius })` starts at the current point, so its start radius is the current point's distance from `center`; `sweep` is degrees (positive counter-clockwise, up to 100 turns); the growth is given once, as `pitch` per turn or as the final `endRadius`. An inward spiral (negative `pitch`, or `endRadius` below the start) that would pass through the centre has no radius left to draw.
+- **Fix:** Start the path away from `center` (`pathProfile([r0, 0]).spiralTo([0, 0], …)`), give `sweep` in degrees and exactly one of `pitch`/`endRadius`, and keep an inward spiral's turns × pitch below its start radius. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Geometry: the kernel / `Solid` API" (`spiralTo`).
+
+## pathprofile-spiralto-too-fine
+
+- **Symptom:** `pathProfile: spiralTo cannot hold 0.001 mm on this spiral — reduce pitch or sweep`, or `pathProfile: spiralTo needs more than 20000 segments — reduce pitch or sweep`.
+- **Cause:** `spiralTo` draws the spiral as cubics within 0.001 mm of the true curve, halving each 45° span until it fits. A pitch enormous beside the start radius (the radius grows by many times itself in a few degrees) cannot be fitted that closely at all; a long sweep at a large pitch can, but only in more than 20000 cubics, which no later step handles well.
+- **Fix:** Reduce `pitch` (or bring `endRadius` closer to the start radius) or reduce `sweep`. A spiral that grows that fast is usually a units slip (a pitch in µm, or a sweep in radians given as degrees); for a long, wide spiral split it into a few `spiralTo` calls only if each one stays within the budget. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Geometry: the kernel / `Solid` API" (`spiralTo`).
+
+## pathprofile-stroke-too-many-pieces
+
+- **Symptom:** `pathProfile: stroke needs more than 100000 curve pieces for this width — simplify the path or its width stops`.
+- **Cause:** A stroke with width stops (`stroke([[t, w], …])`) fits each side of the band as cubics, at least one per path segment and per stop inside it, more where the width or the curve changes fast. Past 100000 pieces for the whole outline it is refused rather than built: the result would be too heavy for every later boolean, extrude or export. A constant width has no such limit.
+- **Fix:** Draw the path with fewer segments (`smoothTo` or `spiralTo` instead of tens of thousands of `lineTo` points), use fewer width stops, or use a constant width. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Geometry: the kernel / `Solid` API" (`stroke`).
+
+## pathprofile-stroke-refused
+
+- **Symptom:** `pathProfile: stroke` starts the error (or `pathProfile: need ≥1 segment before stroke()`): `pathProfile: stroke width must be > 0 and finite`, `pathProfile: stroke needs at least two width stops`, `pathProfile: stroke stop must be a [t, width] pair`, `pathProfile: stroke stop positions must be within 0 to 1`, `pathProfile: stroke stop positions must increase`, `pathProfile: stroke cap must be "round", "butt" or "square", got …`, `pathProfile: stroke join must be "round", "sharp" or "chamfer", got …`, `pathProfile: stroke has unknown key "<key>" — the keys are cap, join`, `pathProfile: stroke options must be an object`, or `pathProfile: stroke path has no length to outline`.
+- **Cause:** `stroke(width, { cap?, join? })` takes a positive width in mm, or a list of at least two `[t, width]` stops with `t` from 0 to 1 by arc length, strictly increasing. Its options are `cap` and `join` only. The path needs at least one segment of non-zero length (a `lineTo` to the start point has none).
+- **Fix:** Pass a positive width, or stops like `[[0, 0.5], [0.5, 4], [1, 0.5]]`; spell the cap and join from the lists in the message; draw at least one segment that moves. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Geometry: the kernel / `Solid` API" (`stroke`).
+
 ## shape2d-simple-not-single-region
 
 - **Symptom:** `Shape2D.simple: result has N regions, not 1 (use toRegions())`
 - **Cause:** `.simple()` was called on a boolean result that is empty or split into multiple disjoint regions (e.g. `intersect` of disjoint shapes, or a `cut` that severs a shape in two).
 - **Fix:** Use `.toRegions()` to get the array, or adjust the operands so the result is a single connected region. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "2-D booleans".
+
+## shape2d-distanceto-empty
+
+- **Symptom:** `Shape2D: distanceTo` starts the error: `Shape2D: distanceTo needs two non-empty shapes`, or, rarely, `Shape2D: distanceTo could not measure these shapes`.
+- **Cause:** `a.distanceTo(b)` was called with an empty shape on either side — usually a `cut` or `intersect` a parameter drove to nothing. An empty shape has no boundary to measure a gap to. The second message means the measurement produced no finite number (degenerate input).
+- **Fix:** Guard with `isEmpty()` before measuring (`if (!b.isEmpty()) gap = a.distanceTo(b)`), or fix the boolean that emptied it. Inside a probe a throw only becomes that probe's `{ error }` entry; a `_probes` gate on it is then unevaluated and withholds `verify.ok`. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "2-D booleans".
 
 ## shape2d-offset-collapses
 
@@ -588,6 +636,12 @@ Variant literal for a curve-adjacent corner: `filletProfile: corner <i> at (<x>,
 - **Fix:** pass `shading: "faceted"` to `k.loft` (or drop the smooth-implying
   option) per [AUTHORING-PARTS.md](AUTHORING-PARTS.md) shading-intent note.
 
+## stroke-region-needs-one-ring
+
+- **Symptom:** passing a `pathProfile(…).stroke(…)` result to `k.prism({ points })` throws `prism: points is a region { outer, holes } — pass region.outer, or use k.extrude({ profile }) for a region` (lint reports the same words as `invalid-op-options`); to `k.sweep({ profile })`, `sweep: profile2D must be an array of ≥3 [x,y] points`; to a `k.loft` ring, `loft: ring 0 needs polygon:[[x,y],…] (≥3 points), a curve contour, a Shape2D, or sides+radius shorthand`. Or a stroked loop builds solid, its hole filled in.
+- **Cause:** `stroke()` returns a region `{ outer, holes }`, and `prism`, `sweep` and `loft` take one ring, not a region. Passing `region.outer` works, but only an open path's stroke has no holes; a loop's stroke is a ring with a hole, and `region.outer` alone drops it.
+- **Fix:** Give `prism`/`sweep`/`loft` `region.outer` when `region.holes` is empty. For a stroke with a hole use `k.extrude({ profile: region, h })` or `k.shape2d(region).extrude({ h })`, which keep the hole. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Geometry: the kernel / `Solid` API" ("Where a stroke goes").
+
 ## loft-ring-multi-region-shape2d
 
 - **Symptom:** `loft: ring 0 is a Shape2D with 2 regions — a loft ring must be a single closed outline (union the regions into one, or loft each separately)`
@@ -635,6 +689,18 @@ Variant literal for a curve-adjacent corner: `filletProfile: corner <i> at (<x>,
 - **Symptom:** `loftSmooth: samples must be 8…2048` — an explicit `samples` was rejected.
 - **Cause:** `samples` is clamped to 8…2048. The default `max(64, largest section)` caps itself at 2048, so omitting the option never trips this — even when a control section has more than 2048 points.
 - **Fix:** pass a `samples` value in 8…2048, or omit it for the capped default — and thin any control section above ~2048 points: `loftSmooth` interpolates a smooth outline through sparse control points, so sections that dense defeat the sparse-sections design (pass the dense rings straight to `k.loft` instead). See the `loftSmooth` row in [KERNEL-CONTRACT.md](KERNEL-CONTRACT.md).
+
+## loftsmooth-guide-misses-section
+
+- **Symptom:** `loftSmooth: guide 0 must touch every section, but passes 3.00 mm from section 0 (guide at [13.00,0.00], nearest outline point [10.00,0.00] at z 0)`
+- **Cause:** a guide is a curve the surface runs along, so it has to meet the outline of every control section at that section's `z`. The outline is the one after the section's own `rotate` and `scale`, and an untagged corner of a point section is rounded by the spline.
+- **Fix:** move the guide's point at that `z` to the nearest outline point the message names, or add a guide point there if it has none. To change the width between sections, move the guide's other points; to change it at a section, change the section. See "Smooth organic lofts" in [AUTHORING-PARTS.md](AUTHORING-PARTS.md).
+
+## loftsmooth-wall-undercut
+
+- **Symptom:** build warning `loftSmooth: startTangent "wall" spreads outward onto section 0, but section 1 reaches past it, so the surface undercuts there; …` (or the same for `endTangent`), often with a pinched or lipped base in the render.
+- **Cause:** a wall end fans out from the neighbouring section to the wall section, so the wall section is the flare's outer edge. Where it is no larger than its neighbour there is nothing to fan out to.
+- **Fix:** make the wall section larger than its neighbour on every side (the difference is the flare's reach), or move the neighbour back over it.
 
 ## duplicate-preset-name-throws
 
@@ -851,6 +917,40 @@ between the Manifold preview and the OCCT STEP export.
 - **Cause:** The CLI decodes PNG only. Decoding a JPEG or WebP needs a browser's image decoder.
 - **Fix:** Convert the image to PNG (any image tool; or drop it onto an app's Image control, which re-encodes it), then trace the PNG.
 
+## data-unknown-name
+
+- **Symptom:** `data: unknown data "` followed by the name, thrown from a build or a declared probe calling `k.data(name)`, identical text on both backends. In full: ``data: unknown data "<name>" — declare it in the part's `data` field``.
+- **Cause:** `k.data` was called with a name that isn't a key in the part's `data` field: a typo, a missing declaration, or a source left empty (an empty source is skipped with the progress note `no data source declared for "<name>" — skipping`).
+- **Fix:** Add the name to `data`, or fix the typo. Lint cannot catch this one, because its dry run stops at the first `k.data` call. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Numeric data".
+
+## data-file-refused
+
+- **Symptom:** `data file: ` followed by the reason, an error with code `BAD_DATA_FILE`, thrown while a part's `data` is resolved, before the build.
+- **Cause:** The file is not safetensors, or is outside the subset partforge reads; the message names the array where there is one.
+- **Fix:** Write the file again as the message says; most often, convert the array to one of the eight number types. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Numeric data".
+
+The causes, by the words after `data file: `:
+
+- `too short to be a safetensors file`, `the header … is not valid JSON`, `is not a JSON object`, `runs past the end of the file`: another kind of file, or a truncated one.
+- `the header is <n> bytes, over the limit of 65536`: another kind of file, or too much text in `__metadata__`.
+- `it holds <n> arrays, over the limit of 256`: split it into several files, or stack arrays of one shape into one array.
+- `array "<name>" has the number type "I64"` (or `"F16"`, `"BOOL"`, …): the types read are `F32`, `F64`, `I8`, `U8`, `I16`, `U16`, `I32`, `U32`. NumPy's default whole number is 64-bit; use `astype`.
+- `the array name "<name>" is <n> characters`, `cannot be used as an array name`: a name has 1 to 64 characters and is never `__proto__`, `constructor` or `prototype`.
+- `has a bad shape`: more than 4 dimensions, or a size that is not a whole number from 0 to 4,294,967,295.
+- `has bad data_offsets`, `past the end of the file's … data bytes`, `holds <n> bytes, but … needs`, `overlaps the array before it`, `gap`: the writer's header does not match its bytes. Use the safetensors library rather than a hand-written writer.
+
+## data-step-faceted
+
+- **Symptom:** The STEP export of a part that reads `k.data` holds a mesh body (`TESSELLATED_SOLID`) where exact surfaces were expected, with no error or note, even for a shape with no organic op.
+- **Cause:** The geometry-free dry run has no data files, so the export cannot tell whether a build that reads `k.data` goes on to `k.subdiv` or `k.implicit`, which OCCT cannot build as ordinary geometry. It meshes every such sub-part on Manifold.
+- **Fix:** If the part calls neither op, set `meta.backend: "occt"`: the export then builds it exactly. Otherwise the mesh is the result; keep the CAD features that must be exact in sub-parts that read no data. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Numeric data".
+
+## data-step-needs-occt
+
+- **Symptom:** `needs OCCT backend` from the STEP export of a part that reads `k.data`, while the preview shows the part correctly.
+- **Cause:** Without a pin, the export meshes a sub-part that reads `k.data` on Manifold ([data-step-faceted](#data-step-faceted)), and this one calls an op Manifold cannot do: a `shell`, or a fillet or chamfer on an edge the mesh backend cannot blend. The preview moves such a sub-part to OCCT; the export does not.
+- **Fix:** Set `meta.backend: "occt"`; the STEP is then exact. OCCT cannot build `k.subdiv` or `k.implicit`, so in a part that calls either, replace the `shell` with a boolean and make the fillet or chamfer mesh-buildable instead ([implicit-with-occt-fallback](#implicit-with-occt-fallback)). See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Numeric data".
+
 ## svg-stroke-collapsed
 
 - **Symptom:** `svg: stroke outline collapsed — stroke-width is too large for this shape` thrown during ingest (`partforge/ingest`'s `ingestSvg`).
@@ -943,6 +1043,12 @@ between the Manifold preview and the OCCT STEP export.
 - **Cause:** *(partforge ≥ 0.131.)* A point list is built and exported exactly as written: only curves the kernel knows about — primitives, a revolve's sweep, and the arcs of a path contour or `Shape2D` — are faceted per quality tier and refined at export. An arc sampled into a point list keeps the facets it was sampled with, however fine the export. The round `*Polygon` helpers sample at 32 per circle (`ringSectorPolygon`, `slotPolygon`, `piePolygon`, and `roundedRectPolygon`'s corners), `filletPolygon` at 8 segments per corner whatever its angle, `circlePolygon` at 48 (and `circleProfile`, before partforge 0.132), and a hand-written `Math.cos` loop at whatever it was given. The kernel reports the worst run in a profile: three or more facets turning by the same amount, at most 20° each, whose chord sits more than 0.05 mm inside the true arc. The end facets of a run may be shorter (an offset trims them), and coordinates may carry about 0.01 mm of rounding. Hexagons and other deliberate polygons, small holes, and finely sampled loops stay quiet, as does an arc of only two facets, which can't be told from a bend. It checks the outlines the author hands to `prism`, `extrude`, `revolve` and `k.shape2d`, including a bevelled `extrude`'s. It doesn't check what the kernel samples itself (a bevel's rim, a `screwSweep`'s section, a `hull`), or `loft` and `sweep`, which sample curve rings at their own fixed detail. At most three lines are reported per build.
 - **Fix:** Rebuild the outline from exact curves: `ringSectorProfile`, `slotProfile`, `pieProfile`, `roundedRectProfile` and `circleProfile` trace the same outlines as their `*Polygon` namesakes, `roundedProfile` rounds any polygon's corners, and `pathProfile(start).arcTo(to, via)` builds anything else — all are path contours the kernel facets per tier and refines at export (and OCCT keeps as true circles in STEP). There is no export-resolution setting to raise instead. For an exact circle use `circleProfile`; for a round solid, `k.cylinder`. Sampling more points by hand only moves the facets, and it keeps them frozen.
 
+## sampled-curve-profile
+
+- **Symptom:** `npx partforge lint` reports the note `sub-part "<name>" passes a hand-sampled curve (<n> points) to k.prism. Draw it with pathProfile: arcTo, smoothTo or spiralTo keep the curve smooth, and stroke(width) gives a centreline a width.` (also `to k.extrude.`, `to k.shape2d.`). It is a note: lint still exits 0, and `measure` and `--strict` do not gate on it.
+- **Cause:** The build hands one of those ops a point list of 48 or more points in which at least 80 percent of the turns between consecutive edges are under 15° — a curve sampled into points in the build (a `Math.cos`/`Math.sin` loop, a spiral or spline evaluated by hand). Turns under 0.5° are straight continuations and are left out of the count, so a straight side split into many points is not a curve. Its facets are built and exported exactly as written. Lists returned by partforge's own point helpers (`circlePolygon`, `offsetPolygon`, the other `*Polygon` helpers), and those lists moved by `translateProfile`, `rotateProfile`, `scaleProfile` or `mirrorProfile`, are not reported; a copy of one (`.map(…)`, a spread) is the author's own list and is. Lint reports the first such list per sub-part.
+- **Fix:** Draw the curve with `pathProfile(start)`: `arcTo` for circular arcs, `smoothTo(points)` for a smooth curve through the points you were sampling, `spiralTo(center, { sweep, pitch })` for an Archimedean spiral, and `.stroke(width)` on an open path to give a centreline a width (a spring, a groove, a scroll) as one finished region. The kernel facets a contour per quality tier and refines it at export. Nothing needs fixing if the facets are intended.
+
 ## export-kernel-out-of-memory
 
 - **Symptom:** `Out of bounds memory access` (Safari) or `memory access out of bounds` (Chrome, Node) from an STL or 3MF export — or from a build — of a part whose preview renders fine; often followed, on every later build in the same session, by `Manifold instance already deleted`, `Out of bounds call_indirect`, `call_indirect to a signature that does not match`, `table index is out of bounds`, or `null function or function signature mismatch`.
@@ -958,8 +1064,8 @@ between the Manifold preview and the OCCT STEP export.
 ## implicit-blend-eats-child
 
 - **Symptom:** A small feature of a `k.implicit` body (a knuckle, a bead, a nail) is gone or has melted into a shapeless lump where it meets its neighbour; lint warns `implicit-blend-eats-child`.
-- **Cause:** The blend width `k` of a `union`/`intersect`/`subtract` (or of a contact `attach` entry) is larger than the thickness of a child it joins. A smooth blend reaches about `k` past the seam, so a child thinner than that is absorbed whole. Lint has no geometry for a `solid` leaf, so the rule does not check a solid leaf; it still checks the other children of that blend.
-- **Fix:** Use a `k` smaller than the thinnest child the node joins — the lint message names the node and the child. If the large parts need a wide blend and the small one a narrow one, nest them: blend the small child onto its neighbour with its own small `k` first, then blend that group into the rest.
+- **Cause:** The blend width `k` of a `union`/`intersect`/`subtract` (or of a contact `attach` entry) is larger than the thickness of a child it joins. A smooth blend reaches about `k` past the seam, so a child thinner than that is absorbed whole. Lint has no geometry for a `solid` leaf, so the rule does not check a solid leaf; it still checks the other children of that blend. A damped blend of `n` children moves a surface by up to `0.854 · k · (1 − 1/√n)` (`k / 4` for two), and with two children it is within 0.011k of the plain blend's surface. So a damped node with two children warns like a plain one, when a child is thinner than `k`. A damped node with three or more children warns only when a child is thinner than `k / 4`, and only for a child that two of the node's other children come within `k` of (by bounding box); its message says "(damped)". A thin child that meets just one other piece — a sheet on the body in `goo`'s crisp union — is a two-way joint and warns at `k`. That relaxed threshold is a deliberate heuristic for many pieces melting together, where a thin strand is meant to merge. It is not a bound.
+- **Fix:** Use a `k` smaller than the thinnest child the node joins (for a child melting among three or more pieces of a damped blend, smaller than four times that thickness) — the lint message names the node and the child. If the large parts need a wide blend and the small one a narrow one, nest them: blend the small child onto its neighbour with its own small `k` first, then blend that group into the rest.
 
 ## implicit-limbs-miss-target
 
@@ -1060,6 +1166,45 @@ Some `k.implicit` results carry a few folded triangles on rims and tapers, for e
 - **Symptom:** Lint warns `verify.sweeps.open.clearance is "0.2", not a number of millimetres, so the sweep runs at the declared default instead` (or `NaN`, `null`, `Infinity`, an object). The part loads and the sweep runs.
 - **Cause:** A sweep's `clearance` must be a finite number. Anything else is ignored and the sweep runs at `collisions.clearance` (0.001 mm by default), which is not the gap, the touch or the press-in depth the part declared, so its verdict answers a different question.
 - **Fix:** Write a number: `clearance: 0` for pieces that may touch but never press in (a lid resting closed), a positive gap the pieces must keep, or a negative depth they may press in (a detent's rub, `clearance: -0.3`) ([AUTHORING-PARTS.md](AUTHORING-PARTS.md) "Collisions and sweeps").
+
+## line-drift
+
+- **Symptom:** `_view lineDrift <=0.2` fails in verify (`19.8… not <= 0.2`), and measure's `sweeps:` line ends `rope drift 19.80mm`; `report.measure.sweeps[i].lines[j].drift` is the difference between that row's `lengthMax` and `lengthMin`.
+- **Cause:** A declared line (a `lines` entry, read from a source such as a `capstan` in `derive`) changes length along a declared sweep: an anchor or a pulley moves off the axis the drive turns about (an eccentric pulley, a termination clamped off the drum's axis), so the spans grow and shrink with the motion. A rope tensioned at one pose goes slack, or overloads, at another. The row's `lengthMinAt` and `lengthMaxAt` say where along the motion the extremes are.
+- **Fix:** Move the termination onto the drum's axis, keep the pulley concentric with the axis it turns about, or, when the drift is the design, tension the line at the pose where it is shortest (`lengthMinAt`) and relax the expectation to the drift you allow. When the gate is withheld instead (`not evaluated — line "rope" could not be read along sweep "drive" (at 51): …`), the line's source throws at the value it names: fix the source so it reads over the whole range of the sweep. When it ends `: timeout`, the line pass's own budget (2000 ms per measure, one `derive` per sample) ran out: make `derive` cheaper, or declare fewer sweeps per run. A sweep that moves no piece in the view is read for its lines too, in `report.measure.lineSweeps` (measure prints `line sweeps:`).
+
+## line-bend
+
+- **Symptom:** `_view lineBend >=12` fails in verify (`10 not >= 12`), and measure's `lines:` line reads `rope 286.51mm, bend 10.0`.
+- **Cause:** A declared line wraps a drum or a pulley whose diameter is too small for the line's diameter. The bend ratio is the sheave diameter divided by the line diameter (a 12 mm drum under a 1.2 mm rope is 10). The gate reads the smallest ratio at the measured pose and along every declared sweep. A line bent too tightly wears and loses strength at that drum.
+- **Fix:** Make that drum or pulley larger, or use a thinner or more flexible line (a smaller `d`, or a material whose minimum ratio is lower). The line material's `minBendRatio`, when it has one, is the value to gate against. When the gate is withheld instead (`not evaluated — line "rope" could not be read at the measured pose` or `along sweep "<name>"`), a declared line's source throws there, and its ratio is unknown even if other lines read: fix the source so every line reads at the measured pose and over the whole range of each sweep.
+
+## line-contacts
+
+- **Symptom:** `_view lineContacts: 0` fails in verify (actual 1) with the note `line "rope" touches piece "post"`, and the sweeps line reads `drive clear (...), rope drift 0.03mm, rope touches post at 41.5`. Measure's `lines:` line shows `touches post`.
+- **Cause:** A declared line comes closer than its `clearance` (default 0, touching) to a piece it does not `allow`, at the measured pose or at some sampled value of a declared sweep. The line's tube is its diameter `d`, so a rope runs through anything within `d / 2` of its centreline. A drum, a pulley or a termination block the line runs on is such a piece too, unless it is listed. The sweeps line names the nearest piece the line touched, at the motion value where it came nearest.
+- **Fix:** If the line runs on that piece, list it: `lines: { rope: { on: "drive", allow: ["drum", "pulley"] } }`. Otherwise move the piece clear of the line, or reroute the line. Set `clearance` on the line when it needs a margin (a guard, a fairlead). When the gate is withheld instead (`not evaluated — a line's clearance could not be read: timeout`), the clearance pass ran out of time or a query threw, and no contact had been found: run `npx partforge measure <part>` for the long budget.
+- **Symptom (timeout):** A line in `measure().lines` (or a sweep row's line) carries `clearanceError: "timeout"`; measure's `lines:` line reads `rope 286.51mm, bend 10.0, clearance unread: timeout`, the sweeps line `…, rope clearance unread: timeout`, and `lineContacts` is withheld (`not evaluated — a line's clearance could not be read: timeout`).
+- **Cause (timeout):** The clearance reading has its own budget, `LINE_CLEARANCE_BUDGET_MS` (2000 ms per measure, at the pose and along the sweeps, each), checked before each piece is indexed, before each query and between sweep samples. Every piece the line does not `allow` is indexed and queried, so many or heavy (high-triangle) pieces spend it. A verdict near the budget can differ with machine load; it is withheld then, never wrongly passed.
+- **Fix (timeout):** Check the line against fewer or lighter pieces: list the ones the rope runs on (drums, pulleys, termination blocks) in its `allow`, which also takes them out of the check, and keep heavy decorative pieces out of the view the line is gated in. On the quick lap (`checks: "quick"`) the clearance is not read at all and the gate reads `not measured (quick check)`: run the full check.
+
+## line-bad-source
+
+- **Symptom:** Lint errors `line "rope": derive().drive has no line "x" (it has: "rope") at the defaults` (or `derive().nope is not a line source (no lineInfo())`, `lines.rope names no source (\`on\`)`, `lines.rope.views names "ghost", which is not a key of \`views\``, `lines.rope.views is empty, so the line is shown in no view`, `lines.rope is drawn as a mesh named "line:rope", the name of a sub-part`, `lines.rope.clearance is -1, not a number of at least 0`, `lines.rope.allow is not an array of sub-part names`, `lines.rope.allow names "ghost", which is not a sub-part of the part`), on the field `lines.rope`.
+- **Cause:** A `lines` entry cannot be read. `on` must name a key of `derive`'s output whose value has a plain-data `lineInfo()` returning `{ kind: "partforge.lines", lines: { … } }` (a `capstan` from `partforge/mechanisms`, or a `line()` from `partforge/lines`, whose one line is named "line" unless given a `name`), and `line` (default: the entry's own name) must be one of those lines (the error lists the ones the source has), with a finite `length`. A `views` list names only keys of `views`, and at least one (leave `views` out to show the line in every view). A line's tube is a mesh named `line:<name>`, so no sub-part may have that name (`exportPreview()` would throw on the duplicate). `clearance` (optional, mm) is a finite number of at least 0, and `allow` (optional) an array of sub-part names, each a key of `parts`. Measure and every sweep report such a line with an `error` and gate nothing on it.
+- **Fix:** Fix the name: `lines: { rope: { on: "drive" } }` for `derive: (p) => ({ drive: capstan({ … }) })`. For `d.rope = line({ … })`, give the `line()` the entry's name (`name: "rope"`) or set the entry's `line: "line"`. When the source holds more than one line (an antagonistic pair), name the one with `line: "<name>"`. When the source itself throws at the defaults, fix it so it reads there.
+
+## line-unswept
+
+- **Symptom:** Lint warns `line "rope" moves with "motorAngle" in view "assembly" and no sweep reads it along that motion`. The part loads, builds and measures as before.
+- **Cause:** A declared line's points change when a slider or number param moves across its range (sampled at its min, middle and max, the others at their defaults), and no `verify.sweeps` entry moves that param in a view the line shows in. Its length is then read only at the measured pose, so a rope that goes slack or tight along the motion is never seen. A warning, never an error: verify does not withhold its verdict for it.
+- **Fix:** Declare the sweep and the gate the hint gives: `verify.sweeps: { motorAngle: { param: "motorAngle" } }` and `verify.expect._view: { lineDrift: "<=0.2" }`. Any sweep that moves the param in that view covers it (a handle, a path, a preset pair or an animation). A failing gate is then [line-drift](#line-drift).
+
+## line-unchecked-contacts
+
+- **Symptom:** Lint warns `line "rope" runs among "post" and no \`lineContacts\` expectation checks that it clears them`, on `verify.expect._view`. The part loads, builds and measures as before.
+- **Cause:** A declared line shows in a view that holds a sub-part it is not allowed to touch (any piece not in the line's `allow`, reference and non-exportable pieces included, as the oracle reads them), the part declares `verify.sweeps`, and no `lineContacts` expectation sits under `verify.expect._view`. The rope's clearance to those pieces is then never gated, so a rope that rubs a frame or post along the motion passes verify. A warning, never an error.
+- **Fix:** Add `verify.expect._view: { lineContacts: 0 }`, and list the pieces the rope runs on (a drum, a pulley) in the line's `allow` (`lines: { rope: { on: "drive", allow: ["drum", "pulley"] } }`) so they do not count as contacts. A failing gate is then [line-contacts](#line-contacts).
 
 ## handle-source-unread
 

@@ -12,6 +12,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { bootManifoldKernel } from "../src/testing/manifold.js";
 import { pathProfile } from "../src/framework/geometry/polygon.js";
 import { contourToPoints } from "../src/framework/geometry/profile.js";
+import { lintPart } from "../src/lint.js";
 
 let k;
 beforeAll(async () => { k = await bootManifoldKernel(); });
@@ -54,5 +55,28 @@ describe("revolve's point-list path is unchanged", () => {
   it("builds a lathe point list and still rejects a negative radius", () => {
     expect(k.revolve({ profile: [[0, 0], [10, 0], [10, 20], [0, 20]] }).volume()).toBeGreaterThan(0);
     expect(() => k.revolve({ profile: [[-1, 0], [10, 0], [10, 20]] })).toThrow(/radius must be ≥ 0/);
+  });
+});
+
+// A stroke is a region { outer, holes }; prism takes one ring. It used to die as a bare
+// "Cannot read properties of undefined (reading '0')" TypeError.
+describe("a region { outer, holes } given to prism", () => {
+  const REGION_MSG = "prism: points is a region { outer, holes } — pass region.outer, or use k.extrude({ profile }) for a region";
+  const region = () => pathProfile([0, 0]).lineTo([10, 0]).stroke(1);
+  it("is refused by name, in both calling forms", () => {
+    expect(() => k.prism({ points: region(), h: 2 })).toThrow(REGION_MSG);
+    expect(() => k.prism(region(), 2)).toThrow(REGION_MSG);
+  });
+  it("region.outer still builds", () => {
+    expect(k.prism({ points: region().outer, h: 2 }).volume()).toBeGreaterThan(0);
+  });
+  it("is reported by lint's geometry-free build as a bad option, with the same words", () => {
+    const part = {
+      meta: { title: "t", units: "mm" }, parameters: [], defaults: {},
+      parts: { a: { label: "A", views: { v: true }, build: (kk) => kk.prism({ points: region(), h: 2 }) } },
+      views: { v: { label: "V" } },
+    };
+    const f = lintPart(part).errors.find((e) => e.rule === "invalid-op-options");
+    expect(f?.message).toBe(REGION_MSG);
   });
 });

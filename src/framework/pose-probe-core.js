@@ -16,6 +16,9 @@
 // same source text at every value of `p.z`, so hashing it would hold baseHash
 // stable while the real geometry changed — precisely the false-positive the fast
 // path must never make. Untrusted subparts simply take the normal regen path.
+// k.data has no file to read here, so it refuses (DATA_IN_DRY_RUN) and marks the session at
+// that moment: a build that swallows the error took its no-data branch, which says nothing
+// about the real one. Handed the data, it answers for real and costs no trust.
 import { placeOf } from "./sub-part-views.js";
 import { h } from "./geometry/solid-hash.js";
 import { stripFrames } from "./geometry/implicit/call-id.js";
@@ -24,14 +27,15 @@ import { SOLID_OPS, SOLID_OPTIONAL_OPS, SHAPE2D_OPS, OCCT_ONLY_OPS } from "./geo
 import { MAX_PROBE_OPS, ProbeRunawayError } from "./geometry/probe.js";
 import { createCage, isCage } from "./geometry/subdiv/cage.js";
 import { topologyKey } from "./geometry/subdiv/surface.js";
+import { createDryRunData } from "./geometry/data-store.js";
 
 // The fixed hash a place-scope probe starts from; a rigid place() leaves it unchanged.
 export const CANONICAL = h("canonical");
 
 const NAN3 = () => [NaN, NaN, NaN];
 
-function makeProbeSession() {
-  const state = { count: 0, queried: false, unhashable: false, implicitSpecs: [], cages: [] };
+function makeProbeSession(data) {
+  const state = { count: 0, queried: false, unhashable: false, dataRefused: false, implicitSpecs: [], cages: [] };
   const tick = () => { if (++state.count > MAX_PROBE_OPS) throw new ProbeRunawayError(`pose probe exceeded ${MAX_PROBE_OPS} ops`); };
 
   // Queries return dummies AND poison trust (see module comment).
@@ -43,6 +47,7 @@ function makeProbeSession() {
     area: () => NaN,
     toRegions: () => [],
     simple: () => ({ outer: [[NaN, NaN]], holes: [] }),
+    distanceTo: () => ({ distance: NaN, a: [NaN, NaN], b: [NaN, NaN], overlap: false }),
     toMesh: () => ({ positions: new Float32Array(9), normals: new Float32Array(0), triangles: 1, edges: new Float32Array(0) }),
     toSTL: () => new ArrayBuffer(0),
     toIndexedMesh: () => ({ positions: new Float32Array(9), indices: new Uint32Array(3) }),
@@ -153,6 +158,7 @@ function makeProbeSession() {
   }
 
   // Kernel: catch-all factory — any op makes a fresh token hashed from its args.
+  const readData = createDryRunData(data, () => { state.dataRefused = true; });
   const kernelQueries = {
     toSTEP: () => Promise.resolve(new ArrayBuffer(0)),
     cleanup: () => {}, beginSubPart: () => {}, endSubPart: () => {},
@@ -160,6 +166,7 @@ function makeProbeSession() {
     // A REAL cage: plain data a build edits and reads back (c.centroid(…)) with the numbers
     // the real build gets, so reading it poisons no trust. k.subdiv hashes its state below.
     cage: (opts) => { tick(); return createCage(opts); },
+    data: (name) => { tick(); return readData(name); },
   };
   const ignore = (key) => typeof key !== "string" || key === "then" || key === "toJSON" || key[0] === "_";
   const kernel = new Proxy({}, {
@@ -202,7 +209,9 @@ const stepsFinite = (steps) => steps.every((st) =>
 // probePoses (pose-probe.js) and the lint place/animation rules — kept free of
 // jobs.js imports so the lint import closure stays pure (test/lint-purity.test.js).
 // Never throws; a failing/queried/weird sub-part yields { trusted: false }, and one whose
-// build or place() threw (the catch below) also carries `threw: true`.
+// build or place() threw (the catch below) also carries `threw: true`. One that asked for
+// k.data and was refused it, whether or not the error escaped, carries `dataRefused: true`.
+// `data` (the Map resolveData returns) is what k.data reads instead.
 // scope: "full" (build then place), "build" (build only), "place" (place() on a
 // canonical token; no build runs, so a querying build is irrelevant). In place
 // scope a readable but reshaping place() (scale/mirror/union) returns
@@ -214,9 +223,12 @@ const stepsFinite = (steps) => steps.every((st) =>
 // unposed, one cage, no creases, no k.implicit), and shapeHash, the build less what a pose
 // drag moves: every spec's frames for an implicit build, the cage's points for any other.
 // baseHash always holds everything, cage points included.
-export function probeSubPartPose(sp, { view, purpose = "display", p, d }, { scope = "full" } = {}) {
+export function probeSubPartPose(sp, { view, purpose = "display", p, d }, { scope = "full", data } = {}) {
+  let session;
+  const refusal = () => (session?.state.dataRefused ? { dataRefused: true } : {});
   try {
-    const { kernel, state, token } = makeProbeSession(); // fresh op budget + trust per subpart
+    session = makeProbeSession(data);
+    const { kernel, state, token } = session; // fresh op budget + trust per subpart
     const place = placeOf(sp);
     if (scope === "place") {
       let s = token(CANONICAL, []);
@@ -234,13 +246,13 @@ export function probeSubPartPose(sp, { view, purpose = "display", p, d }, { scop
       && cages.length === 1 && implicitSpecs.length === 0 && !cages[0].creases?.length);
     const shapeHash = s && s.__poseToken ? (implicitSpecs.length > 0 ? s._shape : s._cageShape) : undefined;
     if (scope === "full" && place) s = place(s, { view, purpose, p, d });
-    const ok = s && s.__poseToken && !state.queried && !state.unhashable && stepsFinite(s._pose);
-    const found = { implicitSpecs, skinnable, cages, cagePosable, shapeHash };
+    const ok = s && s.__poseToken && !state.queried && !state.unhashable && !state.dataRefused && stepsFinite(s._pose);
+    const found = { implicitSpecs, skinnable, cages, cagePosable, shapeHash, ...refusal() };
     return ok ? { trusted: true, baseHash: s._hash, pose: s._pose, ...found } : { trusted: false, ...found };
   } catch {
     // `threw`: this is the one untrusted answer that means the build failed at these params
     // (the cage drag holds such a pose as invalid; any other untrusted answer only means the
-    // probe cannot follow the change).
-    return { trusted: false, threw: true, implicitSpecs: [], skinnable: false, cages: [], cagePosable: false, shapeHash: undefined };
+    // probe cannot follow the change) — unless `dataRefused` says it was only refused its data.
+    return { trusted: false, threw: true, ...refusal(), implicitSpecs: [], skinnable: false, cages: [], cagePosable: false, shapeHash: undefined };
   }
 }

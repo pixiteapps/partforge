@@ -118,16 +118,17 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
   // A cage base's verdict on a probe entry: undefined (not a cage drag: no cage base, or a
   // live cage it cannot re-pose), null (valid) or { message }. An entry whose build threw
   // fails only while a cage drag is live (`dragLive`): the cage code threw at this pose.
-  // Before that, and for an entry untrusted for any other reason, it is an ordinary change
-  // the probe cannot follow, and the exact build takes it. The base's own build is valid
-  // without a check (it is what the base shows). A trusted entry's verdict is memoized per
-  // probe map (one check per params version).
+  // Before that, and for an entry untrusted for any other reason (a build refused its
+  // k.data, which the real build has, included), it is an ordinary change the probe cannot
+  // follow, and the exact build takes it. The base's own build is valid without a check (it
+  // is what the base shows). A trusted entry's verdict is memoized per probe map (one check
+  // per params version).
   const verdictMemo = new WeakMap();
   function cageVerdict(name, map, dragLive) {
     const base = bases.get(name);
     if (base?.kind !== "cage") return undefined;
     const e = map.get(name);
-    if (!e?.trusted) return dragLive && e?.threw ? { message: "subdiv: the cage code failed at this pose" } : undefined;
+    if (!e?.trusted) return dragLive && e?.threw && !e.dataRefused ? { message: "subdiv: the cage code failed at this pose" } : undefined;
     if (e.baseHash !== undefined && e.baseHash === base.baseHash) return null;
     let memo = verdictMemo.get(map);
     if (!memo) verdictMemo.set(map, (memo = new Map()));

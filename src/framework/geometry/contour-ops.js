@@ -1,7 +1,9 @@
 import { reverseContour, closeContourGap } from "./profile.js";
 import { ringArea, pointInRing } from "./shape2d-regions.js";
-import { arcToCubicSegments, arcCenterAndSweep, paperScope, toPaperPath, toContour, toOpenContour } from "./paper-bridge.js";
+import { arcToCubicSegments, arcCenterAndSweep, paperScope, toPaperPath, toContour, toOpenContour, booleanRegions } from "./paper-bridge.js";
+import { boundaryDistance, interiorPoint } from "./contour-distance.js";
 import { liftProfile, contourIsCCW, contourCorners, cubicAt, cubicDeriv } from "./contour-corners.js";
+import { isHelperPoints, markHelperPoints } from "./helper-points.js";
 
 // Re-exported so existing importers (test/contour-ops-lift.test.js and others) keep
 // working unchanged — the definition lives in profile.js (the contour-IR home) so
@@ -75,7 +77,10 @@ function transformProfile(input, M) {
           holes: rg.holes,
         }));
   }
-  return restoreProfile(kind, out);
+  // A helper's point list moved, turned, scaled or mirrored is still the helper's points
+  // (lint's sampled-curve-profile note reads the mark); an author's list stays unmarked.
+  const result = restoreProfile(kind, out);
+  return kind === "points" && isHelperPoints(input) && Array.isArray(result) ? markHelperPoints(result) : result;
 }
 
 export const translateProfile = (input, [dx, dy]) => transformProfile(input, [1, 0, 0, 1, dx, dy]);
@@ -866,6 +871,25 @@ export function profileContains(input, [x, y]) {
   } finally {
     scope.project.clear();
   }
+}
+
+// The gap between two profiles (anything liftProfile takes, a region list included):
+// { distance, a, b, overlap }, a on the first and b on the second. Shapes that share any
+// area overlap: distance 0, and a = b = a point inside both. Otherwise the shortest
+// distance between their boundaries (contour-distance.js), which is the gap — a shape
+// sitting in the other's hole reads to that hole's edge. Unrounded; Shape2D.distanceTo
+// rounds.
+export function profileDistance(inputA, inputB) {
+  const A = liftProfile(inputA).regions.map(ensureRegionWinding);
+  const B = liftProfile(inputB).regions.map(ensureRegionWinding);
+  if (A.length === 0 || B.length === 0) throw new Error("profileDistance: needs two non-empty profiles");
+  const shared = booleanRegions(A, B, "intersect");
+  if (shared.length > 0) {
+    const p = interiorPoint(shared);
+    return { distance: 0, a: p, b: [p[0], p[1]], overlap: true };
+  }
+  const { distance, a, b } = boundaryDistance(A, B);
+  return { distance, a: [a[0], a[1]], b: [b[0], b[1]], overlap: false };
 }
 
 // ── validateProfile (Task 10) ─────────────────────────────────────────────────

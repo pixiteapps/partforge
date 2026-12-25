@@ -3,7 +3,7 @@
 // Native-portable arithmetic only (see the plan's Global Constraints).
 import { hypot3, pfSin, pfCos, pfAtan2 } from "../js-math.js";
 
-export const PRIM = Object.freeze({ SPHERE: 1, ELLIPSOID: 2, CAPSULE: 3, ROUNDCONE: 4, BOX: 5, CYLINDER: 6, TORUS: 7, HALFSPACE: 8 });
+export const PRIM = Object.freeze({ SPHERE: 1, ELLIPSOID: 2, CAPSULE: 3, ROUNDCONE: 4, BOX: 5, CYLINDER: 6, TORUS: 7, HALFSPACE: 8, TRIANGLE: 9 });
 export const BIG = 1e6;
 // Every primitive here is exactly 1-Lipschitz (the ellipsoid since it became the scaled-sphere
 // field); the (code, P) signature is kept so a future primitive can return a parameter-dependent bound.
@@ -17,6 +17,20 @@ export function roundConeParams(a, b, r1, r2) {
 }
 
 const sgn = (v) => (v > 0 ? 1 : v < 0 ? -1 : 0);
+
+// The triangle's pieces (Quilez udTriangle). Which side of edge e the point p (taken from
+// the edge's start) lies on, about the normal n: (e × n) · p, positive toward the inside.
+function edgeSide(ex, ey, ez, nx, ny, nz, px, py, pz) {
+  const cx = ey * nz - ez * ny, cy = ez * nx - ex * nz, cz = ex * ny - ey * nx;
+  return cx * px + cy * py + cz * pz;
+}
+// The squared distance from p (taken from the edge's start) to the segment along e.
+function segmentSq(ex, ey, ez, px, py, pz) {
+  let t = (ex * px + ey * py + ez * pz) / (ex * ex + ey * ey + ez * ez);
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  const qx = ex * t - px, qy = ey * t - py, qz = ez * t - pz;
+  return qx * qx + qy * qy + qz * qz;
+}
 
 export function evalPrim(code, P, x, y, z) {
   switch (code) {
@@ -59,6 +73,30 @@ export function evalPrim(code, P, x, y, z) {
       return Math.sqrt(q * q + z * z) - P[1];
     }
     case 8: return P[0] * x + P[1] * y + P[2] * z - P[3];
+    case 9: {
+      // P = a, b, c, r. The exact unsigned distance to the triangle, less r: the distance to
+      // its plane when the point's projection falls inside all three edges, else the
+      // nearest of the three edge segments. The grammar refuses a zero-area triangle.
+      const bax = P[3] - P[0], bay = P[4] - P[1], baz = P[5] - P[2];
+      const cbx = P[6] - P[3], cby = P[7] - P[4], cbz = P[8] - P[5];
+      const acx = P[0] - P[6], acy = P[1] - P[7], acz = P[2] - P[8];
+      const pax = x - P[0], pay = y - P[1], paz = z - P[2];
+      const pbx = x - P[3], pby = y - P[4], pbz = z - P[5];
+      const pcx = x - P[6], pcy = y - P[7], pcz = z - P[8];
+      const nx = bay * acz - baz * acy, ny = baz * acx - bax * acz, nz = bax * acy - bay * acx;
+      if (edgeSide(bax, bay, baz, nx, ny, nz, pax, pay, paz) > 0
+        && edgeSide(cbx, cby, cbz, nx, ny, nz, pbx, pby, pbz) > 0
+        && edgeSide(acx, acy, acz, nx, ny, nz, pcx, pcy, pcz) > 0) {
+        const dn = nx * pax + ny * pay + nz * paz;
+        return Math.sqrt((dn * dn) / (nx * nx + ny * ny + nz * nz)) - P[9];
+      }
+      let m = segmentSq(bax, bay, baz, pax, pay, paz);
+      const m2 = segmentSq(cbx, cby, cbz, pbx, pby, pbz);
+      if (m2 < m) m = m2;
+      const m3 = segmentSq(acx, acy, acz, pcx, pcy, pcz);
+      if (m3 < m) m = m3;
+      return Math.sqrt(m) - P[9];
+    }
     default: throw new Error(`implicit: unknown primitive code ${code}`);
   }
 }
@@ -90,6 +128,99 @@ export function intersectN(v, n, k) {
     if (g > 0) { const h = g / k; s += h * h; }
   }
   return M + s * k * 0.25;
+}
+
+// The damped n-ary blend (`damped: true`, 0.230): the partition blend. The union is the f
+// that solves Σ max(0, 1 − (vᵢ − f)/c)² = 1, with c = DAMPED_WIDTH · k. Its gradient is
+// ∂f/∂vᵢ = wᵢ / Σ wⱼ (wᵢ = max(0, 1 − (vᵢ − f)/c)), a convex combination, so the blend is
+// C¹ where children tie (two or three ways — the plain blend's gradient jumps there),
+// |∇f| ≤ maxᵢ |∇vᵢ| over the active children (so ≤ 1 where they are 1-Lipschitz; an `expr`
+// may declare more), and it never rises above the minimum m. n tied children sink c · (1 − 1/√n):
+// k/4 at two (as the plain blend), 0.361k at three, never more than c. A child at least c
+// above m adds exactly 0 — the solve never reads it — so the interval pass prunes at c.
+// Two children differ from the plain blend by up to 0.011k.
+//
+// The solve is closed form and order-independent bit for bit: m is Math.min over the
+// children (NaN in, NaN out; -0 below +0); the gaps dᵢ = vᵢ − m under c are sorted
+// ascending; then, with y = f − m + c, each prefix of p gaps solves Σ (y − dᵢ)² = c² as
+// y = (A + sqrt(A² − p(B − c²)))/p (A = Σ dᵢ, B = Σ dᵢ²), and the next gap joins only while
+// it is below y. One child within c (or k = 0, or a non-finite m): f = m exactly. The
+// native core (native/implicit_eval.cpp, damped_lanes) runs the same operations in order.
+//
+// DAMPED_WIDTH is (2 + √2)/4, the double nearest it: c · (1 − 1/√2) = k/4, so two tied
+// children sink k/4, as the plain blend's do.
+export const DAMPED_WIDTH = 0.8535533905932737;
+
+let dampScratch = new Float64Array(64);
+
+/** The partition blend's sink below the extreme `m` (s = 1: union, gaps v − m; s = −1:
+ * intersect, gaps m − v), for c = DAMPED_WIDTH · k > 0 and a finite m. The callers apply
+ * only a positive sink, so f never passes m (a rounded y can land an ulp above c), and one
+ * child within c returns m itself, its sign of zero included. */
+function dampedSink(v, n, c, m, s) {
+  if (n > dampScratch.length) dampScratch = new Float64Array(Math.max(64, n));
+  const d = dampScratch;
+  let p = 0;
+  for (let i = 0; i < n; i++) {
+    const g = s > 0 ? v[i] - m : m - v[i];
+    if (!(g < c)) continue;
+    let j = p++;
+    while (j > 0 && d[j - 1] > g) { d[j] = d[j - 1]; j--; }
+    d[j] = g;
+  }
+  const cc = c * c;
+  let A = 0, B = 0, y = c;
+  for (let j = 1; j < p; j++) {
+    const g = d[j];
+    if (!(g < y)) break;
+    A += g; B += g * g;
+    const q = j + 1;
+    let disc = A * A - q * (B - cc);
+    if (disc < 0) disc = 0;
+    y = (A + Math.sqrt(disc)) / q;
+  }
+  return c - y;
+}
+
+/** An upper bound on every sink unionD / intersectD can return for up to `n` children, in
+ * floating point: the interval pass culls on it and the box pad uses it, so it must hold
+ * for the evaluated bits, not only in algebra.
+ *
+ * In exact arithmetic the sink is at most c · (1 − 1/√n), with all n tied: Σ (y − dᵢ)² = c²
+ * with every dᵢ ≥ 0 gives y ≥ c/√p ≥ c/√n for p ≤ n active children, whatever the gaps.
+ * Rounded (u = 2⁻⁵³), a prefix of q terms has A ≤ (q − 1)c, B ≤ (q − 1)c² and sums of q − 1
+ * terms, so `disc` is off by at most about (3q³ + 2q² + 4q) · u · c². It is at least c²
+ * (its root is Σ (y − dᵢ) ≥ sqrt(Σ (y − dᵢ)²) = c), so y is off by at most that over 2qc, and
+ * by the last operations' 3uc: under (1.5q² + q + 5) · u · c. A gap admitted by a rounded
+ * test (it is at or just past the exact y) moves the exact root only by the square of that
+ * miss over c. The guard 8n² · u · c (n² · 2⁻⁵⁰ · c) exceeds that for every n ≥ 2 with 15uc to
+ * spare (c − y and this function round by 4uc more); it is about 1e-11 c at 100 children. The
+ * same bound is the solve's error, so a prefix whose rounded y lands below its last gap is
+ * harmless (test/implicit-damped.test.js holds both).
+ *
+ * The evaluated y is never negative, so c itself always bounds the sink: it caps the guard,
+ * and stands alone where c² nears underflow and the relative errors above do not hold. */
+export function dampedMaxSink(n, k) {
+  if (!(n > 1) || !(k > 0)) return 0;
+  const c = k * DAMPED_WIDTH;
+  if (!(c * c > 1e-280)) return c;
+  return Math.min(c, c * (1 - 1 / Math.sqrt(n)) + c * (n * n * 2 ** -50));
+}
+
+export function unionD(v, n, k) {
+  let m = v[0];
+  for (let i = 1; i < n; i++) m = Math.min(m, v[i]);
+  if (!(k > 0) || !(m > -Infinity && m < Infinity)) return m;
+  const sk = dampedSink(v, n, k * DAMPED_WIDTH, m, 1);
+  return sk > 0 ? m - sk : m;
+}
+
+export function intersectD(v, n, k) {
+  let M = v[0];
+  for (let i = 1; i < n; i++) M = Math.max(M, v[i]);
+  if (!(k > 0) || !(M > -Infinity && M < Infinity)) return M;
+  const sk = dampedSink(v, n, k * DAMPED_WIDTH, M, -1);
+  return sk > 0 ? M + sk : M;
 }
 
 export const WARP = Object.freeze({ TWIST: 1, BEND: 2, TAPER: 3 });

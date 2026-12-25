@@ -1678,3 +1678,102 @@ test("a laser sheet with no material draws its stock's look in realistic; CAD is
   expect(v.__subMesh("ply").material).toBe(cad);
   v.dispose();
 });
+
+// --- the per-capture cutaway choice, on the real cutaway -----------------------
+// viewer-cutaway.test.js pins which capture paths lift the section; these pin
+// what a lifted pass leaves behind in each look, with the plane sitting where it
+// cuts the whole part away (partforge-cloud feedback #308).
+const cutawayLook = (v) => ({
+  state: JSON.stringify(v.getCutawayState()),
+  plane: JSON.stringify(v.getCutawayPlane()),
+  clipping: state.renderer.localClippingEnabled,
+  mode: v.getRenderMode(),
+  // A borrowed look re-derives the clipped clones, so compare what they are, not which.
+  materials: Object.keys(part.parts).map((n) => {
+    const m = v.__subMesh(n).material;
+    return [m.type, m.clippingPlanes?.length ?? 0, m.opacity];
+  }),
+  visible: Object.keys(part.parts).map((n) => v.__subMesh(n).visible),
+});
+function hideEverything(v) {
+  expect(v.setCutawayEnabled(true)).toBe(true);
+  // Move every piece 100 mm to the plane's cut side (a restore refuses a plane
+  // that hides the whole part, so the part goes past the plane instead). The
+  // pivot stands model Z up: a model (x, y, z) offset is world (x, z, -y).
+  const n = v.getCutawayPlane().normal;
+  const away = new THREE.Matrix4().makeTranslation(-100 * n.x, 100 * n.z, -100 * n.y).toArray();
+  for (const name of Object.keys(part.parts)) v.setSubPose(name, away);
+}
+
+test("a CAD capture of the whole part leaves a hide-everything cutaway exactly as it was", async () => {
+  stubCanvas();
+  const v = shown();
+  hideEverything(v);
+  const before = cutawayLook(v);
+
+  const whole = v.captureCanonicalViews(["iso"]);
+  expect(whole[0]).toMatchObject({ cutaway: false, cutawayHidesPart: false });
+  expect(cutawayLook(v)).toEqual(before);
+
+  const kept = v.captureCanonicalViews(["iso"], { cutaway: true });
+  expect(kept[0]).toMatchObject({ cutaway: true, cutawayHidesPart: true });
+  expect(cutawayLook(v)).toEqual(before);
+  v.dispose();
+});
+
+test("a realistic capture of the whole part renders its shadow unclipped, then clipped again for the live view", async () => {
+  stubCanvas();
+  const v = shown();
+  hideEverything(v);
+  await v.setRenderMode("realistic");
+  const before = cutawayLook(v);
+  const render = lastRig().shadow.render;
+  render.mockClear();
+
+  const shots = await v.renderViews(["iso"], { renderMode: "realistic" });
+
+  expect(shots[0]).toMatchObject({ cutaway: false });
+  const planes = render.mock.calls.map((c) => c[2].clippingPlanes);
+  expect(planes[0]).toBe(null); // the pass's shadow: the whole part casts
+  expect(planes.at(-1)).toHaveLength(1); // the live view's, cut again
+  expect(cutawayLook(v)).toEqual(before);
+
+  // Keeping the cutaway touches neither the shadow nor the section.
+  render.mockClear();
+  const kept = await v.renderViews(["iso"], { renderMode: "realistic", cutaway: true });
+  expect(kept[0]).toMatchObject({ cutaway: true, cutawayHidesPart: true });
+  expect(render).not.toHaveBeenCalled();
+  expect(cutawayLook(v)).toEqual(before);
+  v.dispose();
+});
+
+test("a realistic capture borrowed from CAD draws the whole part and puts the CAD cutaway back", async () => {
+  stubCanvas();
+  const v = shown();
+  hideEverything(v);
+  const before = cutawayLook(v);
+
+  const shots = await v.renderViews(["iso"], { renderMode: "realistic" });
+
+  expect(shots[0]).toMatchObject({ cutaway: false });
+  expect(lastRig().shadow.render.mock.calls.every((c) => c[2].clippingPlanes === null)).toBe(true);
+  expect(cutawayLook(v)).toEqual(before);
+  v.dispose();
+});
+
+test("a whole-part capture that throws still gives the cutaway and the shadow back", async () => {
+  stubCanvas();
+  const v = shown();
+  hideEverything(v);
+  await v.setRenderMode("realistic");
+  const before = cutawayLook(v);
+  const render = lastRig().shadow.render;
+  render.mockClear();
+  state.renderer.readRenderTargetPixels = () => { throw new Error("readback failed"); };
+
+  await expect(v.renderViews(["iso"], { renderMode: "realistic" })).rejects.toThrow("readback failed");
+
+  expect(cutawayLook(v)).toEqual(before);
+  expect(render.mock.calls.at(-1)[2].clippingPlanes).toHaveLength(1);
+  v.dispose();
+});

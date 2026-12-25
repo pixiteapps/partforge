@@ -85,20 +85,20 @@ beforeAll(async () => {
     expect(plain(run()), src).toEqual(evalValue(text));
     checked.push(src);
   };
-  const body = `${fences("js").map(toScript).join("\n")}\nreturn { part, pawSpec, hookPart, hookSpec, countersunk, whaleCage, cageHand, poseDigits };`;
+  const body = `${fences("js").map(toScript).join("\n")}\nreturn { part, pawSpec, hookPart, hookSpec, countersunk, whaleCage, cageHand, poseDigits, blobSpec };`;
   scope = new Function("k", "limb", "implicitDistance", "check", ...Object.keys(organic), body)(k, limb, implicitDistance, check, ...Object.values(organic));
   scope.checked = checked;
 });
 
 test("every runnable example in the guide returns the value it shows", () => {
   expect(fences("js").length).toBeGreaterThanOrEqual(7);
-  expect(scope.checked.length).toBe(72);   // every shown value; a parse change that drops one fails here
+  expect(scope.checked.length).toBe(106);   // every shown value; a parse change that drops one fails here
 });
 
 test("the import line names exactly the partforge/organic exports", () => {
-  const line = 'import { validateImplicit, ImplicitSpecError, ImplicitSizeError, IMPLICIT_NODE_KINDS, IMPLICIT_DETAIL_KINDS, cage } from "partforge/organic";';
+  const line = 'import { validateImplicit, ImplicitSpecError, ImplicitSizeError, IMPLICIT_NODE_KINDS, IMPLICIT_DETAIL_KINDS, cage, gooRandom, gooStrand, gooSheet, gooDrip, goo, onSurface, gooPuddle, gooWeb, gooSection } from "partforge/organic";';
   expect(guide).toContain(line);
-  expect(Object.keys(organic).sort()).toEqual(["IMPLICIT_DETAIL_KINDS", "IMPLICIT_NODE_KINDS", "ImplicitSizeError", "ImplicitSpecError", "cage", "validateImplicit"]);
+  expect(Object.keys(organic).sort()).toEqual(["IMPLICIT_DETAIL_KINDS", "IMPLICIT_NODE_KINDS", "ImplicitSizeError", "ImplicitSpecError", "cage", "goo", "gooDrip", "gooPuddle", "gooRandom", "gooSection", "gooSheet", "gooStrand", "gooWeb", "onSurface", "validateImplicit"]);
 });
 
 // A markdown table's rows → { kind: [required[], optional[]] }, from its first three columns.
@@ -310,6 +310,84 @@ test("the guide is indexed by the core guide and points at its neighbours", () =
   expect(guide).toContain("docs/domains/kinematics.md");
 });
 
+test("the Goo section names every helper, the reference part, and the code's rules", async () => {
+  // The section with its ### subsections (section() stops at the first).
+  const text = guide.slice(guide.indexOf("\n## Goo\n"), guide.indexOf("\n## A controlled surface"));
+  const helpers = ["gooRandom", "gooStrand", "gooSheet", "gooDrip", "gooPuddle", "gooWeb", "gooSection", "goo", "onSurface"];
+  const rows = section("Goo").split("\n").filter((l) => /^\| `/.test(l)).map((l) => /`(\w+)\(/.exec(l)[1]);
+  expect(rows).toEqual(helpers);
+  for (const h of helpers) expect(typeof organic[h], h).toBe("function");
+  expect(text).toContain("`src/parts/slime-stand.js`");
+  expect(organicManifest.referenceParts).toContain("src/parts/slime-stand.js");
+  expect(guide).toContain("`damped: true`");
+  expect(section("Node reference")).toContain("| `triangle` |");
+  // The blend bounds the guide states.
+  const blends = section("Blends and contact", "###").replace(/\s+/g, " ");
+  expect(blends).toContain("`(n − 1) · k/4`");
+  expect(blends).toContain("`c = (2 + √2)/4 · k`");
+  expect(blends).toContain("`c · (1 − 1/√n)`");
+  // The examples run inside the Goo section (each its own fenced block).
+  expect(fences("js", text).length).toBeGreaterThanOrEqual(8);
+  // The worked example's cut and its mesh-boolean twin leave the same flat base.
+  const box = k.implicit(scope.blobSpec).boundingBox();
+  expect(box.min[2]).toBeCloseTo(0, 6);
+  expect(box.max[2]).toBeCloseTo(55, 0);
+  // The slime stand's own rules: its cuts are mesh booleans after meshing, its grids are
+  // its own, and gooeyness runs 3–12 from a default of 6.
+  const { default: stand, slimeSpec } = await import("../src/parts/slime-stand.js");
+  const spec = slimeSpec(stand.defaults);
+  expect([spec.preview, spec.resolution]).toEqual([1.2, 0.6]);
+  expect(text).toContain("The slime stand uses 1.2 mm and\n  0.6 mm");
+  const gooey = stand.parameters.flatMap((g) => g.controls).find((c) => c.key === "gooeyness");
+  expect([gooey.min, gooey.max, stand.defaults.gooeyness]).toEqual([3, 12, 6]);
+  expect(organic.goo({ melt: [{ kind: "sphere", r: 1 }] }).k).toBe(6);
+  expect(text).toContain("runs from 3 to 12; `goo`'s default\n  is 6");
+  // Droop: the stand's control and gooWeb's range, as the guide states them, and the
+  // droop rules (14 to 18) word for word in the JSDoc, the types and the guide.
+  const droopC = stand.parameters.flatMap((g) => g.controls).find((c) => c.key === "droop");
+  expect([droopC.min, droopC.max, droopC.step, stand.defaults.droop]).toEqual([0, 0.5, 0.05, 0.25]);
+  const flat = (s) => s.replace(/\n\s*\*?\s*/g, " ").replace(/\s+/g, " ");
+  expect(flat(text)).toContain("Droop control (0 to 0.5, default 0.25) passes `droop`");
+  expect(flat(text)).toContain("`droop` (0 to 0.5, default 0) lets");
+  const droopRules = (s) => { const t = flat(s); return t.slice(t.indexOf("14. With `droop`"), t.indexOf("The first `branches`")).trim(); };
+  const guideRules = droopRules(text);
+  expect(guideRules).toMatch(/^14\..*15\..*16\..*17\..*18\./);
+  expect(droopRules(read("../src/framework/domains/organic/goo.js"))).toBe(guideRules);
+  expect(droopRules(read("../types/organic.d.ts"))).toBe(guideRules);
+  // gooSkin was withdrawn before release: the guide points at the stand's contactNode.
+  expect(organic.gooSkin).toBeUndefined();
+  expect(text).not.toMatch(/gooSkin/);
+  expect(text).toContain("`contactNode`");
+  expect(read("../src/parts/slime-stand.js")).toMatch(/function contactNode\(/);
+});
+
+// The recipe's part file is fenced `javascript`, not `js`: it is a whole module (imports,
+// exports), so it is not one of the blocks run as one script above, and the count of 96
+// shown values does not include it. It is checked here instead: byte for byte against
+// test/fixtures/goo-recipe.js, which test/goo-recipe.test.js lints and builds.
+test("the slime-stand recipe's part file is test/fixtures/goo-recipe.js, byte for byte", async () => {
+  const text = section("Recipe: a slime stand for any object", "###");
+  const blocks = fences("javascript", text);
+  expect(blocks).toHaveLength(1);
+  expect(fences("javascript")).toHaveLength(1);
+  const fixture = read("./fixtures/goo-recipe.js");
+  expect(blocks[0]).toBe(fixture);
+  // Its line count, as the guide states it: lines that are not blank and not comments.
+  const codeLines = fixture.split("\n").filter((l) => l.trim() && !/^\s*\/\//.test(l)).length;
+  expect(text).toContain(`(${codeLines} lines of\ncode against`);
+  // The part imports only the two subpaths an agent's part may use.
+  const imports = [...fixture.matchAll(/from "([^"]+)"/g)].map((m) => m[1]);
+  expect(imports).toEqual(["partforge/geometry", "partforge/organic"]);
+  // The controls and ranges the guide lists are the part's, in its order.
+  const { default: recipe } = await import("./fixtures/goo-recipe.js");
+  const listed = [...text.replace(/\s+/g, " ").matchAll(/(?:, |: |and )([A-Z][a-z]+(?: [a-z]+)?) \((\d+(?:\.\d+)?) to (\d+(?:\.\d+)?)/g)]
+    .map((m) => [m[1], Number(m[2]), Number(m[3])]);
+  const own = recipe.parameters.flatMap((g) => g.controls).map((c) => [c.label, c.min, c.max]);
+  // "Webs and Membranes (0 to 1)" names two controls with one range.
+  const expanded = listed.flatMap(([label, min, max]) => (label === "Membranes" ? [["Webs", min, max], [label, min, max]] : [[label, min, max]]));
+  expect(expanded).toEqual(own);
+});
+
 // The subdivision cage section.
 const cageSection = () => section("A controlled surface: the subdivision cage");
 
@@ -471,6 +549,7 @@ test("every quoted cage and subdiv error is the code's own", async () => {
   const grown = () => { const c = fish(); c.extrude("+y:0,0", { by: 12 }); return c; };
   const bar = () => { const c = k.cage({ box: { size: [40, 20, 20], segs: [2, 1, 1] } }); c.extrude("+x:0,0", { by: 10 }); return c; };
   const ring = k.cage({ box: { size: [30, 30, 30], segs: [3, 3, 3] } });
+  const cube = k.cage({ box: { size: [10, 10, 10] } }).snapshot();
   const cageTriggers = [
     () => bar().move("+x:0,0", [1, 0, 0]),
     () => grown().extrude("+y:9,0", { by: 1 }),
@@ -488,6 +567,13 @@ test("every quoted cage and subdiv error is the code's own", async () => {
     () => bar().move(["+y:0,0", "-y:0,0"], 1),
     () => bar().faces("", { facing: "up" }),
     () => bar().faces("", { towards: "+x" }),
+    () => k.cage({ box: { size: [10, 10, 10] }, spine: [] }),
+    () => k.cage({ spine: [{ at: [0, 0, 0], size: [20, 10] }] }),
+    () => k.cage({ spine: [{ at: [0, 0, 0], size: [20, 10] }, { at: [10, 0, 0], size: 20 }] }),
+    () => k.cage({ spine: [{ at: [0, 0, 0], size: [20, 10] }, { at: [0, 0, 0], size: [20, 10] }] }),
+    () => k.cage({ spine: [{ at: [0, 0, 0], size: [20, 10] }, { at: [30, 4, 0], size: [20, 10] }], mirror: "xz" }),
+    () => k.cage({ mesh: { points: cube.points, faces: cube.faces.slice(0, 5) } }),
+    () => k.cage({ mesh: { points: cube.points, faces: cube.faces.map((f) => f.slice().reverse()) } }),
   ];
   const message = (f) => { try { f(); } catch (e) { return e.message; } throw new Error(`no throw: ${f}`); };
   expect(cageTriggers.map(message)).toEqual(cageBlock);
@@ -542,4 +628,21 @@ test("the guide joins a cage and a tree with a blend, not only a sharp seam", ()
   expect(when.replace(/\s+/g, " ")).toContain("put both in one tree as `solid` leaves under a `union` with `k`");
   // The cage-on-a-post example is in that section, and it blends a k.subdiv body.
   expect(fences("js", when).join("")).toMatch(/k\.subdiv\([\s\S]*kind: "union", k: 4/);
+});
+
+test("types/organic.d.ts says the goo helpers damp every blend, as they do", () => {
+  const dts = readFileSync(fileURLToPath(new URL("../types/organic.d.ts", import.meta.url)), "utf8");
+  // The doc comment just above a helper's declaration, unwrapped.
+  const comment = (name) => {
+    const end = dts.indexOf(`export declare function ${name}(`);
+    expect(end, name).toBeGreaterThan(-1);
+    return dts.slice(dts.lastIndexOf("/**", end), end).replace(/\n \* ?/g, " ");
+  };
+  expect(comment("gooSection")).toContain("in one damped union");
+  expect(comment("goo")).toContain("in a second damped union of width `fillet`");
+  expect(dts.replace(/\n \* ?/g, " ")).not.toMatch(/not damped|plain blended/);
+  const tube = { kind: "tube", points: [[0, 0, 0], [0, 0, 10], [0, 0, 20]], r: [3, 3, 3] }, ball = { kind: "sphere", r: 2 };
+  expect(organic.gooSection(tube, { shape: "ribbon" }).damped).toBe(true);
+  const g = organic.goo({ melt: [ball], crisp: [ball] });
+  expect([g.damped, g.children[0].damped]).toEqual([true, true]);
 });

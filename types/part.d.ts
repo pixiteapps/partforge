@@ -289,6 +289,23 @@ export type ImageSource =
   | (() => ImageSourceValue | Promise<ImageSourceValue>);
 
 type ImageSourceValue = string | ArrayBuffer | ArrayBufferView | { default: string };
+
+// --- data ---------------------------------------------------------------------
+
+/**
+ * One entry of a part's `data` map: a safetensors file as raw bytes, a URL, or a thunk
+ * returning either. Resolved before the synchronous `build` runs, where `k.data(name)`
+ * reads its arrays.
+ */
+export type DataSource =
+  | string
+  | URL
+  | ArrayBuffer
+  | ArrayBufferView
+  | (() => DataSourceValue | Promise<DataSourceValue>);
+
+type DataSourceValue = string | URL | ArrayBuffer | ArrayBufferView | { default: string };
+
 // --- imports and vectors ------------------------------------------------------
 
 /**
@@ -413,8 +430,13 @@ export interface SubPartDefinition<P = ResolvedParams, D = Derived> {
     anisotropy?: number;
     textureScale?: number;
   };
-  /** Filename / object name on export; defaults to the key. */
-  export?: { name: string };
+  /**
+   * `name`: filename / object name on export; defaults to the key.
+   * `group`: the multi-colour print this sub-part is one colour of. Sub-parts that
+   * share a group export to 3MF as one object with that name and a part per
+   * sub-part, kept in place against each other.
+   */
+  export?: { name?: string; group?: string };
   /**
    * Set by `sheetPart()` (partforge/geometry) on a sub-part cut from flat stock: its
    * cut/score/engrave declaration, and the one marker framework code recognizes a
@@ -672,6 +694,21 @@ export interface ViewExpectations {
    * stopped is a warning instead).
    */
   sweepContacts?: Expectation;
+  /**
+   * The largest change in a declared line's length (mm) along the declared sweeps —
+   * usually `"<=0.2"`. A gate; withheld when a line could not be read along a motion.
+   */
+  lineDrift?: Expectation;
+  /**
+   * The smallest bend ratio (sheave diameter over line diameter) a declared line meets,
+   * at the measured pose and along the declared sweeps — e.g. `">=12"`. A gate.
+   */
+  lineBend?: Expectation;
+  /**
+   * How many (line, piece) pairs have a declared line within its `clearance` of a piece it
+   * does not `allow`, at the measured pose and along the declared sweeps — e.g. `0`. A gate.
+   */
+  lineContacts?: Expectation;
   centerOfMass?: Expectation;
   /** The axis-aligned corners: `{ min: ">=[x,y,z]", max: "<=[x,y,z]" }`, as `measure` reports `bounds`. */
   bounds?: BoundsExpectation;
@@ -690,10 +727,29 @@ export interface ViewExpectations {
   held?: true | string;
 }
 
-/** `verify.expect`: sub-part names plus the reserved `_view` key. */
+type NameLower = "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" | "k" | "l" | "m"
+  | "n" | "o" | "p" | "q" | "r" | "s" | "t" | "u" | "v" | "w" | "x" | "y" | "z";
+type NameDigit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9";
+/**
+ * A sub-part name as `verify.expect` keys it: one that starts with a letter, a digit, `$`
+ * or `-`. The index signature is keyed by this pattern, not by `string`, so the reserved
+ * `_view` and `_probes` keys fall outside it and each is held to its own type alone — a
+ * `string` index would hold them to the sub-part type too, which is what kept a whole-value
+ * probe gate (`_probes: { plain: "4" }`) from type-checking. The cost: a literal key for a
+ * sub-part whose name starts with `_` or a non-ASCII letter is refused by the types, though
+ * verify reads it (a map built at run time, typed `Record<string, …>`, still assigns).
+ */
+type SubPartKey = `${NameLower | Uppercase<NameLower> | NameDigit | "$" | "-"}${string}`;
+
+/** `verify.expect`: sub-part names plus the reserved `_view` and `_probes` keys. */
 export interface ExpectMap {
   _view?: ViewExpectations;
-  [subPart: string]: SubPartExpectations | ViewExpectations | undefined;
+  /**
+   * Gates on declared probes' values, keyed by a probe's name then dotted keys into its
+   * value: a comparison for a number, `true`/`false` for a boolean.
+   */
+  _probes?: Record<string, Expectation>;
+  [subPart: SubPartKey]: SubPartExpectations | undefined;
 }
 
 /** What every sweep may carry. */
@@ -934,6 +990,8 @@ export interface PartDefinition<P = ResolvedParams, D = Derived> {
    * map, which is what lets a `type: "image"` control drive the source.
    */
   images?: Record<string, ImageSource> | ((p: P) => Record<string, ImageSource>);
+  /** Numeric data files a part's `k.data()` calls read, as `{ name: source }`: a plain map, never a function. */
+  data?: Record<string, DataSource>;
   /** STEP/STL/3MF files a part's `k.import()` calls need, as `{ name: source }`. */
   imports?: Record<string, ImportSource>;
   /** Vector artwork a part's `k.vector2d()` calls place, as `{ name: source }`. */
@@ -944,6 +1002,12 @@ export interface PartDefinition<P = ResolvedParams, D = Derived> {
   parts: Record<string, SubPartDefinition<P, D>>;
   /** The view tabs. A view is a set of sub-parts, and owns its own `animations`. */
   views: Record<string, ViewDefinition>;
+  /**
+   * A look by sub-part name, laid over that sub-part's own `display` (a key here
+   * wins). For a sub-part whose block is built by code. See docs/AUTHORING-PARTS.md
+   * "Materials and appearance".
+   */
+  display?: Record<string, Omit<NonNullable<SubPartDefinition<P, D>["display"]>, "opacity">>;
   /** Self-verification, co-located with the schema. */
   verify?: VerifyBlock<P, D>;
   /**
@@ -958,6 +1022,12 @@ export interface PartDefinition<P = ResolvedParams, D = Derived> {
    * of `defaults`.
    */
   handles?: Record<string, Handle>;
+  /**
+   * Flexible lines (ropes) to report: each names a key of `derive`'s output (`on`) that is a
+   * line source (a `capstan` from `partforge/mechanisms`), and which of its lines (`line`,
+   * default the entry's own name). `measure` reads each one's length and bend ratio.
+   */
+  lines?: Record<string, LineDecl>;
   /**
    * Collision rules: how close counts as touching (`clearance`, mm), which sub-part pairs
    * may touch (`allow`, entries `"a×b"` naming two sub-parts), and whether Pose mode keeps
@@ -1095,4 +1165,17 @@ export interface AnglesHandle extends HandleCommon {
    * gets no ring.
    */
   joints?: Record<string, HandleJoint>;
+}
+
+/** One entry of a part's `lines` block. */
+export interface LineDecl {
+  on: string;
+  line?: string;
+  views?: string[];
+  /** How close (mm, at least 0, default 0) the line may come to a piece before it counts as touching. */
+  clearance?: number;
+  /** Sub-parts the line may touch (the pieces it runs on), by their keys of `parts`. */
+  allow?: string[];
+  /** How the line is drawn. `color` is a 0xRRGGBB integer, like a sub-part's `display.color`. */
+  display?: { color?: number };
 }

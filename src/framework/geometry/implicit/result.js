@@ -28,6 +28,17 @@ export function sharpCounts(mesh) {
 }
 
 /**
+ * The sharpen stage's per-vertex marks (1 edge point, 2 corner point, else 0) for the mesh it
+ * left, a Uint8Array as long as its vertex count — what the backend leaves out of field-normal
+ * shading. A mesh the stage left no table on has none to mark: all zero.
+ */
+export function sharpMarks(mesh) {
+  const n = mesh.positions.length / 3, out = new Uint8Array(n);
+  if (mesh.sharp && mesh.sharp.length === n) out.set(mesh.sharp);
+  return out;
+}
+
+/**
  * Each triangle's owner on an owner mesh: the owner its non-crease vertices share, else its first
  * vertex's (a triangle with only crease corners, or with non-crease corners of two owners).
  */

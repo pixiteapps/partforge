@@ -19,7 +19,8 @@ const SWEEP_SHAPES = "A sweep names one motion: `{ param: \"angle\" }` (a contro
 // Every declared sweep read ONCE per lint pass and shared by the three sweep rules (the
 // rules run on one ctx): `{ name, spec, read }`, plus `rebuilds()`, whether some view's
 // motion rebuilds a sub-part — the engine's own scanMotion, an untrusted placement included
-// and an untrusted build judged by its reads — computed on first ask.
+// and an untrusted build judged by its reads — computed on first ask. A sub-part rebuilt only
+// because the dry run refused its k.data does not count: nothing says the motion changes it.
 const SWEEPS = new WeakMap();
 function sweepsOf(ctx) {
   let list = SWEEPS.get(ctx);
@@ -32,7 +33,8 @@ function sweepsOf(ctx) {
     let rebuilds;
     return {
       name, spec, read,
-      rebuilds: () => (rebuilds ??= views.some((view) => sweepsInView(part, view, name, spec, p, undefined, read).some((s) => s.rebuild?.length))),
+      rebuilds: () => (rebuilds ??= views.some((view) => sweepsInView(part, view, name, spec, p, undefined, read)
+        .some((s) => s.rebuild?.some((n) => !s.refused?.includes(n))))),
     };
   });
   SWEEPS.set(ctx, list);

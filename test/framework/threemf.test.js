@@ -229,8 +229,8 @@ test("meshTo3MF writes coordinates short when they sit on the 0.1 µm grid", () 
 });
 
 // A group is the pieces of one multi-colour print. Bambu Studio and OrcaSlicer
-// open the group as ONE object with a part per piece; PrusaSlicer opens every
-// piece as its own object, in place, each on its slot.
+// open the group as ONE object with a part per piece; PrusaSlicer offers that or
+// every piece as its own object, in place, each on its slot.
 const grouped = () => meshTo3MF([
   { name: "wing_base", ...tri(), color: 0x2b1a10, group: "wing" },
   { name: "body", ...tri(), color: 0x1c1410 },
@@ -251,10 +251,20 @@ test("a group is one build item: a components object over its pieces' meshes", (
   expect(xml.indexOf('<object id="4"')).toBeGreaterThan(xml.indexOf('<object id="3"'));
 });
 
-test("a grouped export carries a Bambu Studio model config naming each part's filament slot", () => {
+// The entry name carries a backslash: OrcaSlicer reads it all the same, and the
+// Bambu Studio app, which looks the name up with "/", does not take the file for
+// one of its own projects. A file it does take for one opens all grey (feedback #307).
+const MODEL_CONFIG = "Metadata\\model_settings.config";
+
+test("a grouped export carries a model config naming each part's filament slot, under a name Bambu Studio does not take for a project", () => {
   const files = unzipSync(new Uint8Array(grouped()));
-  expect(Object.keys(files)).toEqual(["[Content_Types].xml", "_rels/.rels", "3D/3dmodel.model", "Metadata/Slic3r_PE_model.config", "Metadata/model_settings.config"]);
-  expect(strFromU8(files["Metadata/model_settings.config"])).toBe(
+  expect(Object.keys(files)).toEqual(["[Content_Types].xml", "_rels/.rels", "3D/3dmodel.model", "Metadata/Slic3r_PE_model.config", MODEL_CONFIG]);
+  expect(MODEL_CONFIG).toHaveLength("Metadata/model_settings.config".length);
+  expect(Object.keys(files)).not.toContain("Metadata/model_settings.config");
+  expect(Object.keys(files)).not.toContain("Metadata/project_settings.config");
+  // Nothing in the model says the file came from Bambu Studio.
+  expect(strFromU8(files["3D/3dmodel.model"])).not.toMatch(/BambuStudio|<metadata/);
+  expect(strFromU8(files[MODEL_CONFIG])).toBe(
     '<?xml version="1.0" encoding="UTF-8"?>\n<config>\n' +
     ' <object id="4">\n' +
     '  <metadata key="name" value="wing"/>\n' +
@@ -286,10 +296,10 @@ test("a grouped export carries a Bambu Studio model config naming each part's fi
 test("a group of one piece, or with one piece left after the weld, is written as plain objects", () => {
   const empty = { positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, 0]), indices: new Uint32Array([0, 1, 2]) };
   const alone = unzipSync(new Uint8Array(meshTo3MF([{ name: "a", ...tri(), color: 0x111111, group: "g" }, { name: "b", ...tri(), color: 0x222222 }])));
-  expect(Object.keys(alone)).not.toContain("Metadata/model_settings.config");
+  expect(Object.keys(alone).filter((n) => n.includes("model_settings"))).toEqual([]);
   expect(strFromU8(alone["3D/3dmodel.model"])).toContain('<build><item objectid="1"/><item objectid="2"/></build>');
   const welded = unzipSync(new Uint8Array(meshTo3MF([{ name: "a", ...tri(), color: 0x111111, group: "g" }, { name: "gone", ...empty, color: 0x222222, group: "g" }])));
-  expect(Object.keys(welded)).not.toContain("Metadata/model_settings.config");
+  expect(Object.keys(welded).filter((n) => n.includes("model_settings"))).toEqual([]);
   expect(strFromU8(welded["3D/3dmodel.model"])).toContain('<build><item objectid="1"/><item objectid="2"/></build>');
 });
 

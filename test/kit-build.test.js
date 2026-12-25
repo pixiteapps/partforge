@@ -4,7 +4,7 @@
 // buildBundle wrote (test/fixtures/kit-laser-snapshot.json, captured from it before the
 // restructure), apart from the folder its cut files now sit in.
 import { readFileSync } from "node:fs";
-import { beforeAll, describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, onTestFinished, test, vi } from "vitest";
 import { strFromU8 } from "fflate";
 import { bootManifoldKernel, handle } from "../src/testing.js";
 import { sheetPart } from "../src/framework/geometry/polygon.js";
@@ -79,6 +79,11 @@ describe("3D files", () => {
   });
 
   test("3MF is one file laid out on the bed, the plain 3MF export's bytes", async () => {
+    // A zip entry carries the time it was written, to 2 s. The two exports below
+    // are compared byte for byte, so hold the clock still: on a slow runner they
+    // landed either side of a tick and differed only in that stamp.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-01-01T12:00:00Z") });
+    onTestFinished(() => vi.useRealTimers());
     const r = await kit(laserFixture, { sections: { "3d": { parts: PRINTS, options: { format: "3mf" } } } });
     expect(r.paths).toEqual(["README.txt", "parts.csv", "print/kit-fixture.3mf"]);
     expect(r.entries.find((e) => e.path === "print/kit-fixture.3mf").kind).toBe("model-3mf");

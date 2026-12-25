@@ -1594,4 +1594,12 @@ int ip_sharp_count(int id, int kind) {
   return n;
 }
 
+// The sharpen stage's per-vertex marks (1 edge point, 2 corner point, else 0) in the session mesh,
+// as result.js's sharpMarks reads them: null when the stage left no table or one that does not
+// cover the mesh's `nv` vertices (all zero, then). Before detail, which drops the table.
+const uint8_t* ip_sharp_marks(int id, int nv) {
+  ipe::Session* s = ipe::session(id);
+  return s && s->meshed && nv > 0 && s->sharp.size() == (size_t)nv ? s->sharp.data() : nullptr;
+}
+
 }

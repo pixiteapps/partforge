@@ -8,6 +8,7 @@
 
 import { mount, mountPreview, resolveDefaultView, listViewAnimations, EXPORT_FORMATS, KIT_OPTIONS_ERROR, KIT_DEFAULTS, validateKitOptions } from "partforge";
 import type {
+  CanonicalCapture,
   PreviewRuntime,
   ExportableSheetInfo,
   ExportFormatInfo,
@@ -20,6 +21,7 @@ import type {
   AnimationStep,
   ControlDef,
   ExpectMap,
+  SubPartExpectations,
   GeometryKernel,
   MountOptions,
   ParameterSection,
@@ -54,7 +56,7 @@ import {
   RELEVANT_ALL,
   verify,
 } from "partforge/testing";
-import type { SilhouetteMask, SheetFacts, RoutedFacts } from "partforge/testing";
+import type { SilhouetteMask, SheetFacts, RoutedFacts, VerifyCheck, ProfileSheet } from "partforge/testing";
 
 // A tiny assertion helper: `expectType<T>(value)` fails to compile unless
 // `value` is assignable to `T`.
@@ -153,6 +155,21 @@ expectType<ControlDef>({ key: "od", min: 0, max: 1, step: 0.1 });
 expectType<AnimationSpec>({ duration: 1.2, easing: "ease-in-out", camera: "front", tracks: { h: [[0, 0], [1, 10]] } });
 expectType<AnimationSpec>({ label: "Assemble", steps: [{ label: "Lower", duration: 1, camera: "left", tracks: { h: [[0, 40], [1, 0]] } }] });
 expectType<ExpectMap>({ _view: { overlaps: 0 }, body: { volume: "0.4..0.6cm3" } });
+// A probe gate: a dotted path into a declared probe's value, a number or a boolean.
+expectType<ExpectMap>({ _probes: { "armGap.distance": ">=0.3", "armGap.overlap": false } });
+expectType<ExpectMap>({ body: { watertight: true }, _probes: { "gap.d": { expr: ">=1", hint: "widen it" } } });
+// A gate on a whole probe value, with no dotted key.
+expectType<ExpectMap>({ _probes: { plain: "4" } });
+expectType<ExpectMap>({ _view: { overlaps: 0 }, _probes: { plain: 4, "armGap.overlap": false }, Body2: { holes: 0 }, $x: { watertight: true } });
+// A map built at run time still assigns.
+declare const builtExpect: Record<string, SubPartExpectations>;
+expectType<ExpectMap>(builtExpect);
+// @ts-expect-error - a dotted key is a probe gate; under a sub-part it is no metric
+expectType<ExpectMap>({ body: { "foo.bar": ">=1" } });
+// @ts-expect-error - `_probes` holds expectations, not sub-part blocks
+expectType<ExpectMap>({ _probes: { gap: { holes: 1 } } });
+expectType<VerifyCheck["scope"]>("probe");
+expectType<ProfileSheet["dropped"]>(["s6", "s7"]);
 
 // ---------------------------------------------------------------------------
 // 2. Malformed parts are REJECTED.
@@ -274,8 +291,11 @@ const runtime: PartRuntime = mount(spacer, options);
 expectType<Promise<void>>(runtime.ready);
 expectType<void>(runtime.dispose());
 expectType<void>(runtime.setParams({ h: 20, note: "hi" }));
-expectType<Array<{ view: string; dataUrl: string }>>(runtime.captureViews(["iso", "front"]));
-expectType<Array<{ view: string; dataUrl: string }>>(runtime.captureViews());
+expectType<CanonicalCapture[]>(runtime.captureViews(["iso", "front"]));
+expectType<CanonicalCapture[]>(runtime.captureViews());
+expectType<CanonicalCapture[]>(runtime.captureViews(["iso"], { cutaway: true }));
+expectType<boolean>(runtime.captureViews()[0].cutawayHidesPart);
+expectType<string | null>(runtime.captureCurrent({ cutaway: false }));
 expectType<string | null>(runtime.captureCurrent({ size: 2048, hideGrid: false, quality: 0.9 }));
 expectType<string | null>(runtime.captureCurrent());
 expectType<string | null>(runtime.captureCurrent({ renderMode: "cad" }));
@@ -374,7 +394,8 @@ expectType<() => void>(runtime.renderMode.onChange((e) => void [e.mode, e.busy, 
 expectType<Promise<string>>(runtime.environment.set("workshop"));
 expectType<Array<{ id: string; label: string }>>(runtime.environment.list());
 expectType<boolean>(runtime.declaresMaterials);
-expectType<Promise<Array<{ view: string; dataUrl: string }>>>(runtime.renderViews(["iso"], { renderMode: "realistic" }));
+expectType<Promise<CanonicalCapture[]>>(runtime.renderViews(["iso"], { renderMode: "realistic" }));
+expectType<Promise<CanonicalCapture[]>>(runtime.renderViews(["iso"], { renderMode: "realistic", cutaway: true }));
 expectType<"cad" | "realistic" | "cel" | undefined>(runtime.getViewerState().renderMode);
 expectType<SelectionRuntime | null>(runtime.selection);
 expectType<{ subPart: string | null; point: [number, number, number]; page: "spot" | "appearance" } | undefined>(runtime.getViewerState().selection);
@@ -482,6 +503,10 @@ circleProfile(4, [1, 2], 64);
 expectType<ArcContour>(ringSectorProfile(28, 30, 36));
 expectType<ArcContour>(roundedProfile([[0, 0], [10, 0], [10, 10]], [2, 0, 2]));
 expectType<ArcContour>(pathProfile([0, 0]).lineTo([20, 0]).arcTo([20, 8], [22, 4]).cubicTo([0, 8], [14, 16], [6, 16]).close());
+expectType<ArcContour>(pathProfile([0, 0]).smoothTo([[5, 2], [10, 0]], { startTangent: [1, 0], endTangent: [1, -1] }).smoothTo([[12, 3]]).close());
+expectType<ArcContour>(pathProfile([5, 0]).spiralTo([0, 0], { sweep: 720, pitch: 2 }).spiralTo([0, 0], { sweep: -90, endRadius: 4 }).close());
+// @ts-expect-error - spiralTo needs a sweep
+pathProfile([5, 0]).spiralTo([0, 0], { pitch: 2 });
 expectType<number[][]>(offsetPolygon(roundedRectPolygon(20, 10, 2), -1, { corners: "sharp" }));
 expectType<Region2D>(offsetPolygon({ outer: roundedRectPolygon(20, 10, 2), holes: [circleProfile(2)] }, 0.2));
 expectType<Solid[]>(circularPattern(k.sphere({ r: 1 }), 8, { axis: "Z", angle: 180 }));

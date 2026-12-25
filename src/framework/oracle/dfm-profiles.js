@@ -36,7 +36,7 @@ export function overhangAngleFor(part, process, { expanded = [] } = {}) {
   const angle = typeof fromProfile === "number" && Number.isFinite(fromProfile) ? fromProfile : null;
   if (angle != null) return angle;
   const asserted = expanded.some(({ expect }) =>
-    Object.entries(expect ?? {}).some(([name, o]) => name !== "_view" && o && typeof o === "object" && "overhangArea" in o));
+    Object.entries(expect ?? {}).some(([name, o]) => name !== "_view" && name !== "_probes" && o && typeof o === "object" && "overhangArea" in o));
   return asserted ? DEFAULT_OVERHANG_ANGLE : null;
 }
 
@@ -66,7 +66,7 @@ export function bedContactFor(part, process, { expanded = [] } = {}) {
   if (typeof fromProfile === "number" && Number.isFinite(fromProfile)) return fromProfile;
   if (orientation === "print" && !spec) return DEFAULT_BED_CONTACT;
   const asserted = expanded.some(({ expect }) =>
-    Object.entries(expect ?? {}).some(([name, o]) => name !== "_view" && o && typeof o === "object" && "bedContactPct" in o));
+    Object.entries(expect ?? {}).some(([name, o]) => name !== "_view" && name !== "_probes" && o && typeof o === "object" && "bedContactPct" in o));
   return asserted ? DEFAULT_BED_CONTACT : null;
 }
 
@@ -92,7 +92,7 @@ export function footprintFor(part, process, { expanded = [] } = {}) {
   const fromProfile = spec ? resolveProfile(spec).footprint : undefined;
   if (typeof fromProfile === "number" && Number.isFinite(fromProfile)) return fromProfile;
   const asserted = expanded.some(({ expect }) =>
-    Object.entries(expect ?? {}).some(([name, o]) => name !== "_view" && o && typeof o === "object" && "footprintPct" in o));
+    Object.entries(expect ?? {}).some(([name, o]) => name !== "_view" && name !== "_probes" && o && typeof o === "object" && "footprintPct" in o));
   return asserted ? DEFAULT_FOOTPRINT : null;
 }
 
@@ -112,7 +112,7 @@ const orientationOk = (part) => {
   }
 };
 const asserts = (expanded, metric) => expanded.some(({ expect }) =>
-  Object.entries(expect ?? {}).some(([name, o]) => name !== "_view" && o && typeof o === "object" && metric in o));
+  Object.entries(expect ?? {}).some(([name, o]) => name !== "_view" && name !== "_probes" && o && typeof o === "object" && metric in o));
 
 // The least root fillet, as a share of the member's thickness, a declared flexing
 // member is held to (a GATE), or null when switched off. Armed by `verify.flex` alone —

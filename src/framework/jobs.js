@@ -9,6 +9,7 @@ import { fontsFor, resolveFonts, forgetFontSource } from "./fonts.js";
 import { normalizeOpentype, parseFont } from "./geometry/opentype-interop.js";
 import { imageControlAllows, imageSourceAllowed, isNoImageSource } from "./image-source.js";
 import { imagesFor, ensureImages } from "./images.js";
+import { dataFor, ensureData, releaseData, setDataSources } from "./data.js";
 import { describeKernelThrow } from "./kernel-error.js";
 import { ensureImports, resolveImports } from "./imports.js";
 import { safeName } from "./safe-name.js";
@@ -24,6 +25,7 @@ import { probeSubPartPose } from "./pose-probe-core.js";
 import { concatMeshPayloads } from "./geometry/mesh-concat.js";
 import { NEEDS_FULL_CORE, setFullCoreRequired } from "./core/core-status.js";
 import { NEEDS_MESH_FIELD } from "./geometry/implicit/mesh-field-slot.js";
+import { withNamedDisplay } from "./materials/named-display.js";
 
 export const FONT_SOURCE_CACHE_MAX = 4;
 
@@ -42,6 +44,31 @@ const loadInspect = () => Promise.all([
   import("./oracle/verify.js"),
   import("./oracle/changes.js"),
 ]);
+
+// The profile drawer loads the same way, on the first inspect that asks for drawings
+// (`profileDrawings: true`): an inspect without the option never pays for it.
+const loadProfileDraw = () => import("./oracle/profile-draw/index.js");
+
+// `profileDrawings: true` on an inspect: measure() captured the profile probes as sheets
+// (`profileSheets`); draw them and ship the drawings in their place, in the measure block
+// beside `profileDrawingsSkipped`. The raw sheets never leave the worker. A drawing failure
+// costs only the drawings: the report ships without `profileDrawings`, every sheet's probe
+// named in `profileDrawingsSkipped`.
+async function attachProfileDrawings(report) {
+  const { profileSheets, ...rest } = report.measure;
+  if (!profileSheets) return;
+  try {
+    const { drawProfileSheets } = await loadProfileDraw();
+    const profileDrawings = await drawProfileSheets(profileSheets);
+    // A sheet the drawer leaves out (bounds it cannot place) is named like any other.
+    const drawn = new Set(profileDrawings.map((d) => d.probe));
+    const undrawn = profileSheets.map((s) => s.probe).filter((p) => !drawn.has(p));
+    report.measure = { ...rest, profileDrawings,
+      ...(undrawn.length ? { profileDrawingsSkipped: [...(rest.profileDrawingsSkipped ?? []), ...undrawn] } : {}) };
+  } catch {
+    report.measure = { ...rest, profileDrawingsSkipped: [...(rest.profileDrawingsSkipped ?? []), ...profileSheets.map((s) => s.probe)] };
+  }
+}
 
 // The change tracker's baseline lives for the worker's lifetime (a tab, a headless
 // pool member) — one per worker, not per job, so an `inspect` can diff against the
@@ -212,6 +239,7 @@ const LOADERS = {
 };
 
 export async function handle(kernel, part, msg, post, opts = {}) {
+  part = withNamedDisplay(part); // export colours and the kit's material column read the merged look
   const was = setFullCoreRequired(true);
   const retryable = new Set(Object.keys(LOADERS));
   try {
@@ -476,6 +504,17 @@ async function runJob(kernel, part, msg, post, opts, retryable) {
       }),
     );
     await ensureVectors(kernel, declaredVectors);
+    // Numeric data files, the last asset family. Unset sources are dropped with a note, as
+    // above. The prune runs for a part with no `data` too, as the vectors one does: a
+    // worker rebound from a part that declared a name must not go on serving its arrays.
+    const declaredData = setDataSources(dataFor(part), (name) =>
+      onProgress(`no data source declared for "${name}" — skipping`));
+    if (Object.keys(declaredData).length) {
+      onProgress("resolving data");
+      await ensureData(kernel, declaredData);
+    }
+    kernel._pruneData?.(new Set(Object.keys(declaredData)));
+    releaseData(declaredData);
     // Local shorthand over the shared helper: kernel/part/view/p/d are fixed per job.
     const posed = (name, purpose, prog) => buildPosed(kernel, part, name, { purpose, view: msg.view, p, d, onProgress: prog });
     // Canonical delivery (spec 2026-10-03 place-only pose, §2): when place() can be read
@@ -740,6 +779,9 @@ async function runJob(kernel, part, msg, post, opts, retryable) {
       // unrecognized value must never quietly buy less checking than the caller
       // asked for.
       const quick = msg.checks === "quick";
+      // Profile drawings are opt-in, and only the literal `true` asks: without it measure()
+      // captures no sheets and the report is exactly what it always was.
+      const drawProfiles = msg.profileDrawings === true;
       // The report's deadline counts from here (the inspect's start). Change tracking
       // and the sweeps share it, in that order: measure() calls beforeSweeps (below)
       // before it sweeps, the diffs run there, and the sweeps get only what is left —
@@ -773,7 +815,8 @@ async function runJob(kernel, part, msg, post, opts, retryable) {
       const measured = measure(kernel, part, view, msg.params ?? {},
         // A quick lap does not sweep (verify withholds a declared sweep gate there).
         { minWall: !quick, gaps: !quick, sweeps: !quick, deadline: inspectStart + REPORT_SHARE_MS, built, reads,
-          beforeSweeps: finishChanges, ...(tracking ? { memo: changeTracker.memo } : {}) });
+          beforeSweeps: finishChanges, ...(tracking ? { memo: changeTracker.memo } : {}),
+          ...(drawProfiles ? { profileSheets: true } : {}) });
       finishChanges(measured); // a no-op once beforeSweeps has run
       const report = {
         measure: measured,
@@ -800,6 +843,7 @@ async function runJob(kernel, part, msg, post, opts, retryable) {
       // an inspect with no `matchTargets` answers on exactly the shape it always has.
       const match = await scoreMatchTargets(built, msg.matchTargets, onProgress);
       if (match) report.match = match;
+      if (drawProfiles) await attachProfileDrawings(report);
       post({ type: "report", ...report, ...changeFields }, match?.map((m) => m.delta.data.buffer) ?? []);
     } else if (opts.jobs && Object.hasOwn(opts.jobs, msg.type)) {
       await opts.jobs[msg.type](kernel, part, msg, post, { isStale: opts.isStale });
