@@ -23,6 +23,16 @@
 // neg(H) + pos(J H⁻¹ Jᵀ) = 2, one negative direction per constraint. A step is taken only
 // when that holds; until it does, `mu` is added to H's diagonal.
 //
+// Why a second seed. The bow the seed starts from has the symmetry of the ends: ends that
+// mirror each other about the chord give a symmetric seed, and every step keeps it symmetric.
+// Past the pose where the bow on the seeded side stops being a minimum (it now loses energy
+// by going lopsided), the steps close in on the saddle left there, where the inertia is wrong,
+// every shift shortens the step, and only rounding noise could break the symmetry. So a solve
+// that fails is run once more from the same bow with a lopsided part added (every heading
+// turned a little further to `side`, most in the middle), which leaves the saddle by a fixed
+// rule that mirrors with the problem. It is only a second try, so a pose the first seed solves
+// is untouched by it.
+//
 // Why stateless. A solve is seeded from its own input alone (a symmetric bow about the
 // chord), never from the last solve, so the same input gives the same bits whatever was
 // solved before: a viewer, a rebuild and a check at one pose draw one shape. The price is
@@ -33,7 +43,8 @@
 
 /** The segments a cable is cut into, unless the caller asks otherwise. */
 export const SLACK_SEGMENTS = 48;
-const SLACK_MAX_ITER = 60;
+const SLACK_MAX_ITER = 60; // per seed
+const KICK = 0.3; // the second seed's lopsided part at mid-length, radians
 const SHIFT_TRIES = 40; // the most times one step raises `mu` to get the right inertia
 const MAX_TURN = 0.5; // no heading turns more than this in a step, radians
 const TAUT_REL = 1e-9; // a length this close to the chord, relative to the length, is taut
@@ -75,7 +86,9 @@ function shape(t, theta0, theta1, h, iterations) {
  * The shape of a cable `length` long from the origin, leaving at heading `theta0`, to `end`,
  * arriving at heading `theta1`. Headings are unwrapped: `theta1 - theta0` is how far the
  * cable really turns. `side` (1 or -1) seeds the bow left or right of the chord from start
- * to end. Never throws for numbers it cannot solve: `ok: false` and a `reason`, one of
+ * to end; it only seeds, so ends that lean against it (or a length or pose where that side has
+ * no minimum) can give a shape on the other side. `iterations` counts both seeds. Never
+ * throws for numbers it cannot solve: `ok: false` and a `reason`, one of
  * "short" (length under the chord), "coincident" (no chord) or "unstable" (no minimum
  * found), with empty `headings` and `points` and NaN readings.
  * `minAt` is the arc length to the tightest point; `minRadius` is Infinity when straight.
@@ -104,9 +117,24 @@ export function solveSlack({ end: [X, Y], theta0, theta1, length, side, n = SLAC
     const a = (lo + hi) / 2;
     if (Math.sin(a) / a * length > chord) lo = a; else hi = a;
   }
-  const t = new Float64Array(n);
-  for (let i = 0; i < n; i++) t[i] = psi + side * lo * (1 - 2 * (i + 0.5) / n);
+  const seed = (kick) => Float64Array.from({ length: n }, (_, i) => {
+    const s = (i + 0.5) / n;
+    return psi + side * (lo * (1 - 2 * s) + kick * Math.sin(Math.PI * s));
+  });
+  let iterations = 0;
+  for (const kick of [0, KICK]) {
+    const t = seed(kick);
+    const run = descend(t, X, Y, theta0, theta1, length);
+    iterations += run.iterations;
+    if (run.ok) return shape(t, theta0, theta1, h, iterations);
+  }
+  return failed("unstable", iterations);
+}
 
+// Newton steps on the headings `t`, in place, until they settle on a minimum (`ok`) or the
+// steps run out.
+function descend(t, X, Y, theta0, theta1, length) {
+  const n = t.length, h = length / n;
   const jx = new Float64Array(n), jy = new Float64Array(n); // the two constraint rows
   const d = new Float64Array(n); // H's pivots
   const p = new Float64Array(n), u = new Float64Array(n), w = new Float64Array(n);
@@ -161,9 +189,9 @@ export function solveSlack({ end: [X, Y], theta0, theta1, length, side, n = SLAC
     // Settled only on an unshifted step: a shifted one is short whether or not it has arrived.
     const settled = mu === 0 && big < 1e-10 && miss < 1e-9 * length;
     mu = mu < 1e-3 ? 0 : mu / 4;
-    if (settled) return shape(t, theta0, theta1, h, it + 1);
+    if (settled) return { ok: true, iterations: it + 1 };
   }
-  return failed("unstable", it);
+  return { ok: false, iterations: it };
 }
 
 /**

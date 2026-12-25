@@ -59,6 +59,36 @@ describe("solveSlack", () => {
     const r = solveSlack({ end: [40, 0], theta0: 0, theta1: 0, length: 40, side: 1 });
     expect(r).toMatchObject({ ok: true, minRadius: Infinity });
   });
+  // The hinge's ends mirror each other about the chord, so the seed is symmetric and stays so.
+  // Past the travel where the seeded side's bow stops being a minimum it closes in on the
+  // saddle left there, and only the second, lopsided seed gets off it.
+  it("finds a shape where the seeded side's bow is no longer a minimum", () => {
+    const r = hinge(113.5 * RAD, { lean: 0 });
+    expect(r.ok).toBe(true);
+    expect(r.iterations).toBeGreaterThan(60); // it did take the restart
+    expect(slackDistance(r, hinge(113.5 * RAD, { lean: 0, side: -1 }))).toBeLessThan(1e-6);
+    const [X, Y] = r.points.at(-1);
+    const m = solveSlack({ end: [X, -Y], theta0: -0, theta1: -113.5 * RAD, length: 72, side: -1 });
+    r.points.forEach((p, i) => { expect(m.points[i][0]).toBeCloseTo(p[0], 6); expect(m.points[i][1]).toBeCloseTo(-p[1], 6); });
+  });
+  it("has a shape for every hinge pose its length reaches", () => {
+    const bad = [];
+    for (const lean of [0, 0.3, 0.6, 1]) for (const length of [55, 62, 72, 90, 120]) for (const side of [1, -1])
+      for (let deg = -120; deg <= 120; deg += 0.5) {
+        const r = hinge(deg * RAD, { lean, length, side });
+        if (!r.ok && r.reason !== "short") bad.push([lean, length, side, deg]);
+      }
+    expect(bad).toEqual([]);
+  });
+  it("reads an arc's bending energy as length / 2R²", () => {
+    expect(arc(20, 0.8 * Math.PI, 96).energy / (20 * 0.8 * Math.PI / (2 * 20 * 20))).toBeCloseTo(1, 3);
+  });
+  it("says where the tightest bend is", () => {
+    const at = (theta0, theta1) => solveSlack({ end: [40, 0], theta0, theta1, length: 50, side: 1 }).minAt;
+    expect(at(0.9, -0.9)).toBeCloseTo(25, 9); // ends turned nearly into the bow: the middle
+    expect(at(1.5, -1.3)).toBe(0); // the start turned past the bow: the start
+    expect(at(1.3, -1.5)).toBe(50);
+  });
   it("never gives a shape for numbers it cannot solve", () => {
     for (const bad of [{ length: Infinity }, { length: NaN }, { theta0: NaN }, { theta1: Infinity }, { end: [NaN, 0] }])
       expect(solveSlack({ end: [40, 0], theta0: 0, theta1: 0, length: 50, side: 1, ...bad }), JSON.stringify(bad)).toMatchObject({ ok: false, reason: "unstable", points: [] });
