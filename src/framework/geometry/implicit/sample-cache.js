@@ -28,7 +28,8 @@ const entryBytes = (e) => 500 + (e.owner ? 125 : 0);
  */
 export function createSampleCache({ maxBytes = SAMPLE_CACHE_BYTES, fieldCache = false } = {}) {
   const map = new Map();
-  const fields = fieldCache ? createFieldCache() : null;
+  const fields = typeof fieldCache === "function" ? createFieldCache({ select: fieldCache })
+    : fieldCache === true ? createFieldCache() : null;
   let bytes = 0, hits = 0, misses = 0;
   const drop = (key) => {
     const e = map.get(key);

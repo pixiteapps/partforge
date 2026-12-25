@@ -122,3 +122,18 @@ it("refreshes expiry on a whole-leaf hit and drops only field grids when idle", 
     expect(vi.getTimerCount()).toBe(0);
   } finally { vi.useRealTimers(); }
 });
+
+it("consults the host before allocating grids and releases them on rejection", () => {
+  const select = vi.fn(() => false);
+  const cache = createSampleCache({ fieldCache: select });
+  build(cache, 5);
+  expect(select).toHaveBeenCalledWith({ fieldCount: 2, maxOps: expect.any(Number) });
+  expect(select.mock.calls[0][0].maxOps).toBeGreaterThan(0);
+  expect(cache.fields.stats().wasmMiB).toBe(0);
+  select.mockReturnValue(true);
+  build(cache, 4.8);
+  expect(cache.fields.stats().wasmMiB).toBeGreaterThan(0);
+  select.mockReturnValue(false);
+  build(cache, 4.6);
+  expect(cache.fields.stats().wasmMiB).toBe(0);
+});

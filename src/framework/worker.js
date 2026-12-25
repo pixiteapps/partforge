@@ -78,7 +78,7 @@ export function runWorker(part, opts = {}) {
     booting = attempt;
     return attempt;
   }
-  const bootManifold = () => manifoldKernels(opts.fieldCache === true).then((m) => { manifold = m; });
+  const bootManifold = () => manifoldKernels(opts.fieldCache).then((m) => { manifold = m; });
 
   // Manifold is cheap to boot — bring it up eagerly and signal readiness.
   if (backend === "manifold") {

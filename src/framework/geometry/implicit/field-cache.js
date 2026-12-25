@@ -17,7 +17,7 @@ export function fieldBudget(nav = globalThis.navigator) {
   return (ram <= 4 ? 64 : 128) * MiB;
 }
 
-export function createFieldCache({ maxBytes = fieldBudget(), idleMs = 30_000 } = {}) {
+export function createFieldCache({ maxBytes = fieldBudget(), idleMs = 30_000, select } = {}) {
   let core, lattice, timer, grids = [], evaluated = 0, reused = 0;
   function clear() {
     clearTimeout(timer);
@@ -54,8 +54,13 @@ export function createFieldCache({ maxBytes = fieldBudget(), idleMs = 30_000 } =
     for (const blend of blends) {
       if (!blend) continue;
       for (const input of blend.inputs) {
-        if (!fields.has(input.expr)) fields.set(input.expr, { program: emitExprProgram(input.expr), lo: n[2], hi: 0 });
+        if (!fields.has(input.expr)) fields.set(input.expr, { lo: n[2], hi: 0 });
       }
+    }
+    if (select) {
+      let maxOps = 0;
+      for (const expr of fields.keys()) maxOps = Math.max(maxOps, expr.ops.length);
+      if (!select({ fieldCount: fields.size, maxOps })) return clear();
     }
     // Limit each allocation to its active Z interval. A shallow puddle
     // shouldn't cost a full-height grid. Include whole hits for stable bounds.
@@ -75,6 +80,7 @@ export function createFieldCache({ maxBytes = fieldBudget(), idleMs = 30_000 } =
       bytes += f.size * 8;
     }
     if (!bytes || bytes > maxBytes) return clear();
+    for (const [expr, field] of fields) field.program = emitExprProgram(expr);
     if (lattice && !equal(lattice, shape)) clear();
     lattice = shape;
     plan.fieldLayout = { fields, nx, plane };

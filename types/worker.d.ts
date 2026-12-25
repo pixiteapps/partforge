@@ -46,6 +46,6 @@ export function runWorker(
   opts?: {
     jobs?: Record<string, HostJob>;
     /** Opt in to bounded, idle-expiring native expression grids for previews. */
-    fieldCache?: boolean;
+    fieldCache?: boolean | ((plan: { fieldCount: number; maxOps: number }) => boolean);
   },
 ): WorkerHandle;

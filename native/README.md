@@ -295,6 +295,10 @@ synchronously.
 
 A host can opt in with `runWorker(part, { fieldCache: true })`. The default
 is off. Use it for repeated edits to expensive world-space expressions.
+Alternatively pass a synchronous predicate as fieldCache. It receives
+`{ fieldCount, maxOps }` for eligible plans, counting distinct expression
+objects and the largest compiled expression operation count. This lets a
+host change policy across worker rebinds. Budget checks still apply.
 The worker keeps the existing whole-leaf cache. On a miss, the private
 WASM instance evaluates only new points for each eligible expression
 and runs the residual blend with those double values in the original
