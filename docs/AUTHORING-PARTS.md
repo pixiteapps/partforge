@@ -2079,6 +2079,70 @@ probes: {
 verify: { process: "fdm-pla", expect: { flexure: { watertight: true }, _probes: { "armGap.distance": ">=0.3", "armGap.overlap": false } } },
 ```
 
+### Flat patterns: Voronoi and honeycomb
+
+For a vent, a grille, a lightened plate or a decorative screen, `voronoiHoles` fills an
+outline with rounded holes and leaves a web of ribs between them. The ribs have a set
+width, so the web can be sized for the printer or the laser. The result is a list of
+contours: put them in the extrude's `holes`.
+
+```js
+import { circleProfile, roundedRectProfile, voronoiHoles } from "partforge/geometry";
+
+build: (k, p) => {
+  const plate = { outer: roundedRectProfile(p.width, p.height, 6), holes: [circleProfile(1.7, [0, 0])] };
+  const web = voronoiHoles(plate, { spacing: 12, rib: 1.8, rim: 3, seed: p.seed });
+  return k.extrude({ profile: { outer: plate.outer, holes: [...plate.holes, ...web] }, h: 3 });
+},
+```
+
+The outline is a profile: a point list, a path contour, `{ outer, holes }` or a list of
+regions. It is not a `Shape2D`.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `spacing` | required, or `points` | Average distance between neighbouring cells, mm |
+| `randomness` | `0.8` | `0` is a regular **honeycomb**, `1` the most irregular |
+| `seed` | `1` | An integer. Each gives a different pattern, the same one every time |
+| `points` | | Your own cell centres, `[[x, y], …]`, instead of `spacing` |
+| `rib` | required | Material between neighbouring holes |
+| `rim` | `rib` | Material inside every edge of the outline, its own holes included |
+| `round` | `rib / 2` | Radius of each hole's convex corners; `0` leaves them sharp |
+| `minWidth` | twice the larger of `rib` and `round` | Holes no wider than this anywhere are left out |
+
+- **Never use `Math.random` for a pattern.** Make `seed` a parameter instead. The build
+  must give the same geometry each time (see "Gotchas").
+- **Every rib is at least `rib` wide.** A place where several cells meet is thicker. A hole
+  that is too narrow is left out, and its place stays solid.
+- **A screw hole keeps its boss.** Put it in the outline's `holes`, as above. The web then
+  stays `rim` away from it. A cell that would surround it, and cut the boss loose, stays
+  solid.
+- **Give the holes to `extrude`, do not cut them.** One extrusion with many holes is much
+  faster than a cut per hole or a `Shape2D.cut` of the whole web.
+- **Watch the cell count.** It grows with the square of `1 / spacing`. About 100 holes
+  preview in under a second, and about 300 in one to three. Give the `spacing` control a
+  minimum that keeps the largest panel near 200. More than 5,000 points is an error.
+- **On a sheet part**, return the whole region from `profile`:
+  `k.shape2d({ outer, holes: [...holes, ...web] })`. A `rib` under half the sheet's
+  thickness, or under 0.5 mm, gets the `sheetBridge` warning.
+
+`scatterPoints(outline, { spacing, randomness, seed })` returns only the points: use it for
+scattered round holes, bumps or studs, or to edit the points before you pass them to
+`voronoiHoles` as `points`. A larger outline adds points and moves none, so a size slider
+does not reshuffle the pattern.
+
+```js
+const inner = roundedRectProfile(p.width - 12, p.height - 12, 3);
+const holes = scatterPoints(inner, { spacing: 8, randomness: 0 }).map((c) => circleProfile(2, c));
+```
+
+`scatterPoints` does not promise a minimum distance: at a `randomness` near `1` two points
+can nearly touch. For round holes that must not merge, keep `spacing * (1 - randomness)`
+larger than the hole's diameter plus a rib.
+
+[`src/parts/voronoi-panel.js`](../src/parts/voronoi-panel.js) is the worked example: a
+screw-down panel with every option on a control.
+
 ## 2-D booleans
 
 `k.shape2d(profile)` lifts a point list, arc profile, or region into a `Shape2D` — an opaque 2-D boolean value. You can then compose booleans, and feed the result directly to `extrude` or `revolve` without materializing intermediate regions. The same `content-hash caching` discipline applies: identical arguments produce identical geometry.
