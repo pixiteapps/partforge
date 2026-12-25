@@ -33,6 +33,17 @@
 // rule that mirrors with the problem. It is only a second try, so a pose the first seed solves
 // is untouched by it.
 //
+// Why a relaxed last resort. On a very flat minimum the steps stop shrinking at about 1e-9 to
+// 1e-7 rad, the rounding of the solve itself, and never pass the 1e-10 settling test (the end
+// miss jitters with them, so a step passes the constraint test only now and then). So each run
+// remembers its last heading set that was on target with an unshifted step under 1e-6 rad, and
+// when neither seed settles, that is the answer. It is used only then, so a pose that settles
+// strictly keeps its bits. The second seed also gets more steps: leaving a saddle is slow.
+//
+// What is left is rare (under 1 pose in 15,000 of hinge sweeps) and reports "unstable": it
+// means "could not read this pose", not "no shape exists". A cable longer than its chord
+// always has a shape.
+//
 // Why stateless. A solve is seeded from its own input alone (a symmetric bow about the
 // chord), never from the last solve, so the same input gives the same bits whatever was
 // solved before: a viewer, a rebuild and a check at one pose draw one shape. The price is
@@ -43,8 +54,11 @@
 
 /** The segments a cable is cut into, unless the caller asks otherwise. */
 export const SLACK_SEGMENTS = 48;
-const SLACK_MAX_ITER = 60; // per seed
+const SLACK_MAX_ITER = 60; // the first seed's steps
+const SLACK_KICK_ITER = 100; // the second seed's
 const KICK = 0.3; // the second seed's lopsided part at mid-length, radians
+const SETTLED_STEP = 1e-10; // a step under this has arrived
+const FLOOR_STEP = 1e-6; // or under this, when neither seed gets there
 const SHIFT_TRIES = 40; // the most times one step raises `mu` to get the right inertia
 const MAX_TURN = 0.5; // no heading turns more than this in a step, radians
 const TAUT_REL = 1e-9; // a length this close to the chord, relative to the length, is taut
@@ -89,8 +103,8 @@ function shape(t, theta0, theta1, h, iterations) {
  * to end; it only seeds, so ends that lean against it (or a length or pose where that side has
  * no minimum) can give a shape on the other side. `iterations` counts both seeds. Never
  * throws for numbers it cannot solve: `ok: false` and a `reason`, one of
- * "short" (length under the chord), "coincident" (no chord) or "unstable" (no minimum
- * found), with empty `headings` and `points` and NaN readings.
+ * "short" (length under the chord), "coincident" (no chord) or "unstable" (this pose could
+ * not be read; a shape may well exist), with empty `headings` and `points` and NaN readings.
  * `minAt` is the arc length to the tightest point; `minRadius` is Infinity when straight.
  */
 export function solveSlack({ end: [X, Y], theta0, theta1, length, side, n = SLACK_SEGMENTS }) {
@@ -102,8 +116,11 @@ export function solveSlack({ end: [X, Y], theta0, theta1, length, side, n = SLAC
   const h = length / n;
   // The chord's direction, on the turn the end headings are on: atan2's own branch would seed
   // the bow a whole turn away from ends given past ±180°.
+  // Ends whose mean heading points straight back along the chord can be counted round either
+  // way, and rounding noise would pick a mirror-image shape from one pose to the next. The bias
+  // counts them toward `side`, the way the seed's start leans; it mirrors with the problem.
   let psi = Math.atan2(Y, X);
-  psi += TAU * Math.round(((theta0 + theta1) / 2 - psi) / TAU);
+  psi += TAU * Math.round(((theta0 + theta1) / 2 - psi) / TAU - side * 1e-9);
 
   // No slack: the chord itself, if both ends already point along it.
   if (length - chord <= TAUT_REL * length) {
@@ -121,25 +138,27 @@ export function solveSlack({ end: [X, Y], theta0, theta1, length, side, n = SLAC
     const s = (i + 0.5) / n;
     return psi + side * (lo * (1 - 2 * s) + kick * Math.sin(Math.PI * s));
   });
-  let iterations = 0;
-  for (const kick of [0, KICK]) {
+  let iterations = 0, floor = null; // the first run's answer at the rounding floor
+  for (const [kick, steps] of [[0, SLACK_MAX_ITER], [KICK, SLACK_KICK_ITER]]) {
     const t = seed(kick);
-    const run = descend(t, X, Y, theta0, theta1, length);
+    const run = descend(t, X, Y, theta0, theta1, length, steps);
     iterations += run.iterations;
     if (run.ok) return shape(t, theta0, theta1, h, iterations);
+    floor ??= run.floor;
   }
-  return failed("unstable", iterations);
+  return floor ? shape(floor, theta0, theta1, h, iterations) : failed("unstable", iterations);
 }
 
 // Newton steps on the headings `t`, in place, until they settle on a minimum (`ok`) or the
-// steps run out.
-function descend(t, X, Y, theta0, theta1, length) {
+// steps run out: then `floor` is the last heading set that passed the looser test, or null.
+function descend(t, X, Y, theta0, theta1, length, steps) {
   const n = t.length, h = length / n;
   const jx = new Float64Array(n), jy = new Float64Array(n); // the two constraint rows
   const d = new Float64Array(n); // H's pivots
   const p = new Float64Array(n), u = new Float64Array(n), w = new Float64Array(n);
   let lx = 0, ly = 0, mu = 0, it = 0; // the multipliers and the diagonal shift
-  for (; it < SLACK_MAX_ITER; it++) {
+  let floor = null;
+  for (; it < steps; it++) {
     let cx = -X, cy = -Y;
     for (let i = 0; i < n; i++) {
       const c = h * Math.cos(t[i]), s = h * Math.sin(t[i]);
@@ -179,19 +198,21 @@ function descend(t, X, Y, theta0, theta1, length) {
       if (good) { nx = (r1 * c - r2 * b) / D; ny = (a * r2 - b * r1) / D; }
       else mu = Math.max(1e-3, 4 * mu);
     }
-    if (!good) break;
+    if (!good) return { ok: false, floor: null, iterations: it };
 
     let big = 0;
     for (let i = 0; i < n; i++) { p[i] -= nx * u[i] + ny * w[i]; big = Math.max(big, Math.abs(p[i])); }
+    // Settled only on an unshifted step: a shifted one is short whether or not it has arrived.
+    const arrived = mu === 0 && miss < 1e-9 * length;
+    const settled = arrived && big < SETTLED_STEP;
+    if (arrived && !settled && big < FLOOR_STEP) floor = t.slice(); // before the step: the set tested
     const al = Math.min(1, MAX_TURN / big);
     for (let i = 0; i < n; i++) t[i] += al * p[i];
     lx += al * (nx - lx); ly += al * (ny - ly);
-    // Settled only on an unshifted step: a shifted one is short whether or not it has arrived.
-    const settled = mu === 0 && big < 1e-10 && miss < 1e-9 * length;
     mu = mu < 1e-3 ? 0 : mu / 4;
-    if (settled) return { ok: true, iterations: it + 1 };
+    if (settled) return { ok: true, floor: null, iterations: it + 1 };
   }
-  return { ok: false, iterations: it };
+  return { ok: false, floor, iterations: it };
 }
 
 /**

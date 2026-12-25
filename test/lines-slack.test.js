@@ -80,6 +80,45 @@ describe("solveSlack", () => {
       }
     expect(bad).toEqual([]);
   });
+  // Equal arms with equal leans, after the clips cross: the ends' mean heading is exactly
+  // opposite the chord, so which way round they are counted is a tie at every such pose.
+  const crossed = (deg, o) => hinge(deg * RAD, { off: 20, lean: 0.8, ...o });
+  it("breaks the ends-backwards tie the same way from one pose to the next", () => {
+    const [a, b, c] = [113, 113.5, 114].map((d) => crossed(d));
+    expect(slackDistance(a, b)).toBeLessThan(0.05);
+    expect(slackDistance(b, c)).toBeLessThan(0.05);
+  });
+  it("has no one-pose flips over the crossed region", () => {
+    const flips = [];
+    for (const length of [52.5, 72, 120]) for (const side of [1, -1]) {
+      let p = null, pp = null;
+      for (let deg = 60; deg <= 150; deg += 0.5) {
+        const r = crossed(deg, { length, side });
+        if (!r.ok) { p = pp = null; continue; }
+        if (pp && slackDistance(p, r) > 0.2 && slackDistance(pp, p) > 0.2 && slackDistance(pp, r) < 0.2) flips.push([length, side, deg - 0.5]);
+        pp = p; p = r;
+      }
+    }
+    expect(flips).toEqual([]);
+  });
+  it("mirrors at a tie pose", () => {
+    for (const deg of [113, 113.5, 114]) {
+      const r = crossed(deg);
+      const [X, Y] = r.points.at(-1);
+      const m = solveSlack({ end: [X, -Y], theta0: -0.8, theta1: -(deg * RAD - 0.8), length: 72, side: -1 });
+      r.points.forEach((p, i) => { expect(m.points[i][0]).toBeCloseTo(p[0], 6); expect(m.points[i][1]).toBeCloseTo(-p[1], 6); });
+    }
+  });
+  // Two poses the strict test over 60 steps a seed cannot read: the steps stop at about 1e-9 to
+  // 1e-7 rad on a minimum (the first), or neither seed has got there yet (the second).
+  it("reads a very flat minimum, and a slow way off a saddle", () => {
+    for (const [deg, o] of [[50.5, { off: 5, lean: 0, length: 52.5 }], [-128.5, { off: 0, lean: 0.45, length: 125, side: -1 }]]) {
+      const r = hinge(deg * RAD, o);
+      expect(r.ok, JSON.stringify([deg, o])).toBe(true);
+      const [X, Y] = r.points.at(-1), c = Math.cos(deg * RAD), k = Math.sin(deg * RAD);
+      expect(Math.hypot(X - (25 * c - o.off * k + 25), Y - (25 * k + o.off * c - o.off))).toBeLessThan(1e-6);
+    }
+  });
   it("reads an arc's bending energy as length / 2R²", () => {
     expect(arc(20, 0.8 * Math.PI, 96).energy / (20 * 0.8 * Math.PI / (2 * 20 * 20))).toBeCloseTo(1, 3);
   });
