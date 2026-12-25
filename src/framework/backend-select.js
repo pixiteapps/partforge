@@ -15,9 +15,10 @@ import { exportSubParts } from "./part-model.js";
  * its own backend, so a mixed part previews its plain sub-parts on fast Manifold
  * while only the CAD-op ones pay for OCCT. Sub-parts build independently by
  * construction (buildPosed builds one at a time), which is what makes splitting
- * them across the two workers sound.
+ * them across the two workers sound. `data` (the Map resolveData returns) is what a build's
+ * k.data reads; without it such a build stops there and routes by the ops it reached.
  */
-export function detectBackends(part, params = {}) {
+export function detectBackends(part, params = {}, { data } = {}) {
   const forced = part.meta?.backend;
   const p = { ...part.defaults, ...params };
   let d = {};
@@ -28,7 +29,7 @@ export function detectBackends(part, params = {}) {
   const backends = {};
   for (const name of Object.keys(part.parts)) {
     if (forced) { backends[name] = forced; continue; }
-    const { kernel, cadCalls } = createProbeKernel();
+    const { kernel, cadCalls } = createProbeKernel({ data });
     try { part.parts[name].build(kernel, p, d); } catch { /* probe miss → capability backstop covers it */ }
     // cadCalls currently holds only Solid.shell calls. Solid fillet/chamfer start
     // on Manifold and use the runtime capability backstop below only when the mesh
@@ -58,7 +59,16 @@ const hollowAdvice = (ops) => (ops.length === 1
 // them) and return the organic ones, each with the mesh-native ops it calls. A sub-part
 // that also calls `shell` cannot build on either backend, so it throws, naming it and the
 // ops it calls. The one probe behind organicExportParts and exactExportParts.
-function probeOrganicParts(part, { view, params = {}, parts } = {}) {
+//
+// A build the probe refused data (k.data, DATA_IN_DRY_RUN) is organic too, as
+// { name, ops: [], dataRefused: true }: the probe cannot tell whether it goes on to a
+// mesh-native op, which OCCT could not build. That holds when the build swallows the refusal,
+// since the ops seen then are its no-data branch's; for the same reason no op it did reach is
+// reported, and the shell refusal does not apply. (One that really needs OCCT, for a shell or
+// a fillet or chamfer the mesh backend cannot blend, fails on Manifold: "needs OCCT backend".)
+// A part pinned to OCCT is the exception: its author says OCCT can build it, and the export's
+// real kernel has the data, so its refused builds are left to OCCT like any ordinary one.
+function probeOrganicParts(part, { view, params = {}, parts, data } = {}) {
   const p = { ...part.defaults, ...params };
   let d = {};
   try { d = resolveDerived(part, p); } catch { /* the export's own build reports a throwing derive */ }
@@ -67,8 +77,12 @@ function probeOrganicParts(part, { view, params = {}, parts } = {}) {
     : exportSubParts(part, view, p);
   const organic = [];
   for (const name of names) {
-    const { kernel, used, cadCalls } = createProbeKernel();
+    const { kernel, used, cadCalls, dataRefused } = createProbeKernel({ data });
     try { part.parts[name].build(kernel, p, d); } catch { /* a probe miss: the OCCT build names it */ }
+    if (dataRefused()) {
+      if (part.meta?.backend !== "occt") organic.push({ name, ops: [], dataRefused: true });
+      continue;
+    }
     const ops = [...MESH_NATIVE_OPS].filter((op) => used.has(op));
     if (ops.length === 0) continue;
     if (cadCalls.some(({ op, args }) => !isZeroMagnitudeCadOp(op, args))) {
@@ -81,13 +95,15 @@ function probeOrganicParts(part, { view, params = {}, parts } = {}) {
 
 /**
  * The organic sub-parts of an export: those whose build calls a mesh-native op
- * (MESH_NATIVE_OPS: k.implicit, k.subdiv), among the sub-parts the export writes
+ * (MESH_NATIVE_OPS: k.implicit, k.subdiv) or reads k.data, which hides from the probe
+ * whether it calls one, among the sub-parts the export writes
  * (`parts`, else the view's — as jobs.js selects them). A STEP export meshes these on
  * Manifold and writes them as tessellated solids, since OCCT cannot build them, except
  * the exactExportParts ones, which it tries as exact solids first (the mesh is their
  * fallback). A sub-part that also calls `shell` cannot build on either backend, so it
- * throws, naming it and the ops it calls. `meta.backend` does not change the answer: a STEP export
- * splits by sub-part whatever the pin says.
+ * throws, naming it and the ops it calls. `meta.backend` changes the answer only for a
+ * build that reads k.data: pinned to "occt", it is left to OCCT. Otherwise a STEP export splits
+ * by sub-part whatever the pin says.
  */
 export function organicExportParts(part, options = {}) {
   return probeOrganicParts(part, options).map(({ name }) => name);
@@ -96,7 +112,8 @@ export function organicExportParts(part, options = {}) {
 /**
  * The organic export sub-parts whose build calls k.subdiv and not k.implicit: the ones a
  * STEP export tries to write as exact B-rep solids (an implicit body has no exact form),
- * each falling back to its tessellated mesh. Same arguments and the same shell refusal
+ * each falling back to its tessellated mesh. A build that reads k.data is never one, since
+ * the probe cannot see its k.subdiv. Same arguments and the same shell refusal
  * as organicExportParts; always a subset of it.
  */
 export function exactExportParts(part, options = {}) {

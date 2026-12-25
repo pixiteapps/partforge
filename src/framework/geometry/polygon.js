@@ -813,6 +813,10 @@ export { sheetToWorld, worldToSheet } from "../sheet/pose.js";
 // or honeycomb web with a set rib width. Pure, and returned as ordinary points and contours.
 export { scatterPoints, voronoiHoles } from "./flat-patterns.js";
 
+// Reads a numeric data file, the source behind `k.data`. Pure, no kernel: a script or a
+// host checks a file with it before a part declares it.
+export { parseDataFile } from "./data-format.js";
+
 // Rotation converters: degrees/radians, Euler angles <-> frame-style rotate steps, and
 // applying steps to a Solid. Plain JS (the Solid's `rotate` is the only op they call).
 export { deg, rad, euler, toEuler, applyRotation } from "./rotations.js";

@@ -688,3 +688,27 @@ describe.each([["SIMD", true], ["scalar", false]])("native triangle (%s build)",
     });
   }
 });
+
+describe.each([["SIMD", true], ["scalar", false]])("rounded affine cuts (%s build)", (_, simd) => {
+  beforeAll(() => { if (!simd) globalThis.PARTFORGE_CORE_SIMD = false; setCoreForTesting(undefined); });
+  afterAll(() => { delete globalThis.PARTFORGE_CORE_SIMD; setCoreForTesting(undefined); });
+
+  test.each([
+    "return smin(d, x * 2.13 + y * -3.71 + -0.45, 0.3);",
+    "return smax(d, x * -2.13 + y * 3.71 + 0.45, 0.0);",
+    "float t = x * 2.13; float u = smax(d, t + y * 3.71 + 0.45, 1.0); return u + t;",
+    "float t = x * 2.13 + y * 3.71 + 0.45; float u = smax(d, t, 1.0); return u - t;",
+  ])("preserves rounded products and shared intermediates: %s", body => {
+    const c = compileImplicit({ root: { kind: "expr", box: [[-8,-8,-8], [8,8,8]], lipschitz: 12,
+      sdf: "float x = p.x; float y = p.y; float d = p.z; " + body } });
+    const prog = emitProgram(c, fullDecision(c));
+    const session = new NativeSession(core());
+    try {
+      const [X, Y, Z] = points(1025, 8);
+      X.set([0, -0, NaN, Infinity, -Infinity, 1e300, 1e-300]);
+      const expected = new Float64Array(X.length);
+      evalBatch(prog, c.textures, X, Y, Z, expected);
+      expect(Buffer.compare(bytes(session.eval(session.addProgram(prog), X, Y, Z)), bytes(expected))).toBe(0);
+    } finally { session.destroy(); }
+  });
+});

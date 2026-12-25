@@ -188,6 +188,7 @@ vi.mock("../src/framework/skin/cage-deform.js", async (importOriginal) => {
 import { mount } from "../src/framework/mount.js";
 import { bootManifoldKernel, handle } from "../src/testing.js";
 import { probePoses } from "../src/framework/pose-probe.js";
+import { probeSubPartPose } from "../src/framework/pose-probe-core.js";
 import { createSkinDrag } from "../src/framework/skin/skin-drag.js";
 import { decodePreviewGlb } from "../src/framework/gltf/decode-preview.js";
 
@@ -803,6 +804,24 @@ describe("the skin controller with a cage base", () => {
     expect(viewer.setSubVertices).toHaveBeenCalledTimes(1);
     expect(skin.holdsInvalid()).toBe(true);
     expect(skin.lastValidParams()).toEqual({ swing: 20, size: 20 });
+  });
+
+  test("a build refused its data mid-drag is no invalid pose: the drag falls back to a rebuild", () => {
+    let refused = false;
+    const probe = (part, view, p, opts) => {
+      const map = probePoses(part, view, p, opts);
+      // The build reads k.data at these params only: the dry run cannot follow it, the real build can.
+      if (refused) for (const name of map.keys()) map.set(name, probeSubPartPose({ build: (k) => k.data("hand") }, { view, p, d: {} }));
+      return map;
+    };
+    const { skin, viewer, edit } = controller({ probe });
+    edit({ swing: 20 });
+    expect(skin.deform()).toEqual(["body"]);
+    refused = true;
+    edit({ swing: 21 });
+    expect(skin.deform()).toEqual([]);
+    expect(skin.holdsInvalid()).toBe(false);
+    expect(viewer.setSubVertices).toHaveBeenCalledTimes(2); // the exact base goes back
   });
 
   test("a live entry untrusted for another reason is no invalid pose: the drag falls back to a rebuild", () => {

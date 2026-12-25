@@ -60,6 +60,10 @@ function isSampledCurve(ring) {
   return gentle > 0 && gentle >= SAMPLED_CURVE_SHARE * turning;
 }
 
+// k.data refuses on a kernel that has no data files, which lint's never has: nothing for the
+// author to fix. By code, as the error may come from another copy of errors.js.
+const refusedData = ({ code }) => code === "DATA_IN_DRY_RUN";
+
 export const BUILD_RULES = [
   {
     id: "derive-throws",
@@ -95,7 +99,7 @@ export const BUILD_RULES = [
   },
   {
     id: "build-throws",
-    run: ({ probe }) => probe().throws.map(({ subpart, message, queried }) => (queried.length
+    run: ({ probe }) => probe().throws.filter((t) => !refusedData(t)).map(({ subpart, message, queried }) => (queried.length
       ? stubbedThrow("build-throws", `sub-part "${subpart}"`, message, queried, `parts.${subpart}.build`)
       : err("build-throws", `sub-part "${subpart}" threw during a geometry-free build: ${message}`,
         "Fix the error in build(). This was raised with no kernel attached, so it is a fault in the build's own logic (bad arithmetic, a missing param, a null dereference) rather than a geometry failure.",
@@ -106,7 +110,7 @@ export const BUILD_RULES = [
     // probe degrades at runtime to `{ error }` in the measure report rather
     // than crashing anything — this rule is what makes it loud anyway.
     id: "probe-throws",
-    run: ({ probe }) => probe().probeThrows.map(({ probe: name, message }) =>
+    run: ({ probe }) => probe().probeThrows.filter((t) => !refusedData(t)).map(({ probe: name, message }) =>
       err("probe-throws", `probe "${name}" threw during a geometry-free run: ${message}`,
         "Fix the error in the probe function. This was raised with no kernel attached, so it is a fault in the probe's own logic (bad arithmetic, a missing param, a null dereference) rather than a geometry failure — at runtime it would report `{ error }` instead of a measurement.",
         `probes.${name}`)),

@@ -9,6 +9,7 @@ import type {
   ContourRegion,
   Corner2D,
   CornerSelector,
+  DataArray,
   GeometryKernel,
   ImplicitNode,
   MirrorAxis2,
@@ -511,6 +512,14 @@ export function sheetToWorld(pose: SheetPose | null, uv: Point2, depth?: number,
 
 /** A world point → where it lands on a posed sheet's drawing, [u, v]. `pose` null is the canonical frame. */
 export function worldToSheet(pose: SheetPose | null, xyz: Point3): [number, number];
+
+// --- Numeric data ----------------------------------------------------------------------
+
+/**
+ * Read a numeric data file (safetensors): its arrays by name, as `k.data(name)` returns
+ * them. A file outside the subset partforge reads throws an error with code `BAD_DATA_FILE`.
+ */
+export function parseDataFile(bytes: ArrayBuffer | ArrayBufferView): Record<string, DataArray>;
 
 // --- Rotation converters ---------------------------------------------------------------
 

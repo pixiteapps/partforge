@@ -10,7 +10,11 @@
 //      keys a `point` function reads) are read by a sub-part shown in the view, in its
 //      build or its placement there. Applied only when SOME view's sub-parts read that
 //      source: a source no view draws tells nothing about where the handle belongs, so
-//      relevance alone decides then (a limb used only to compute other values);
+//      relevance alone decides then (a limb used only to compute other values). A view
+//      whose reads are unknown skips the test for itself. If they are unknown because a
+//      build was refused its k.data (DATA_REFUSED), the view also counts as possibly
+//      drawing the source, so the others keep the test; any other unknown (null) counts
+//      as not drawing it;
 //   3. `showOn` — when it names only known sub-parts, at least one is in the view.
 // Relevance alone was the old rule, and it is too generous: a print layout that reads any
 // derived value attributes that read to every derive input when derive is one function,
@@ -37,20 +41,26 @@ export function declaredViews(handle) {
   return Array.isArray(v) ? v.filter((x) => typeof x === "string") : null;
 }
 
+/** viewSourceReads' answer for a view with a build that was refused its k.data. */
+export const DATA_REFUSED = "data-refused";
+
 /**
  * The derived keys (`d.<key>`) the sub-parts shown in `view` read, in their build or their
  * placement there, from a geometry-free probe: a Set, or null when the probe cannot tell
- * (derive throws, or every sub-part's probe does). A sub-part whose probe throws keeps the
- * reads it made before the throw, and the others still count: one unprobeable sub-part
- * must not blind the view (it would show every handle there again). `d` may be passed in
- * when the caller already resolved it.
+ * (derive throws, or every sub-part's probe does), or DATA_REFUSED. A
+ * sub-part whose probe throws keeps the reads it made before the throw, and the others
+ * still count: one unprobeable sub-part must not blind the view (it would show every
+ * handle there again). A build refused its k.data (a dry run has no files; caught by the
+ * build or not) is the exception: it works in a real build, its later reads are unknown,
+ * and an extra handle in its view beats a missing one. `d` may be passed in when the
+ * caller already resolved it.
  */
 export function viewSourceReads(part, view, params = {}, d = undefined) {
-  let p, derived, kernel, names;
+  let p, derived, kernel, dataRefused, names;
   try {
     p = { ...part.defaults, ...params };
     derived = d ?? resolveDerived(part, p);
-    ({ kernel } = createProbeKernel());
+    ({ kernel, dataRefused } = createProbeKernel());
     names = viewSubParts(part, view, p);
   } catch {
     return null;
@@ -67,6 +77,7 @@ export function viewSourceReads(part, view, params = {}, d = undefined) {
       failed++;
     }
   }
+  if (dataRefused()) return DATA_REFUSED;
   return names.length && failed === names.length ? null : seen;
 }
 
@@ -84,7 +95,7 @@ export function handleSourceKeys(handle, p, d) {
  * The ids of the handles `view` shows, in declaration order.
  * @param opts.relevant the view's relevant param keys (mount passes its recorded ones;
  *   default: the predicted relevantParamKeys). RELEVANT_ALL / anything not a Set: unknown.
- * @param opts.sourceReads `(view) => Set | null`, the derived keys a view's sub-parts read
+ * @param opts.sourceReads `(view) => Set | null | DATA_REFUSED`, the derived keys a view's sub-parts read
  *   (mount passes a cached one; default: viewSourceReads at these params).
  */
 export function handlesShownInView(part, view, params = {}, { relevant, sourceReads } = {}) {
@@ -110,9 +121,11 @@ export function handlesShownInView(part, view, params = {}, { relevant, sourceRe
     if (!allReads.has(v)) allReads.set(v, readsOf(v));
     return allReads.get(v);
   };
-  const drawnAnywhere = (keys) => views.some((v) => {
+  // a view refused its data may be the one that draws the source; one unreadable for any
+  // other reason counts as not drawing it
+  const maybeDrawnSomewhere = (keys) => views.some((v) => {
     const r = readsIn(v);
-    return r instanceof Set && keys.some((k) => r.has(k));
+    return r === DATA_REFUSED || (r instanceof Set && keys.some((k) => r.has(k)));
   });
   return ids.filter((id) => {
     const h = handles[id];
@@ -126,6 +139,6 @@ export function handlesShownInView(part, view, params = {}, { relevant, sourceRe
     if (!keys.length) return true;
     const here = readsIn(view);
     if (!(here instanceof Set) || keys.some((k) => here.has(k))) return true;
-    return !drawnAnywhere(keys);
+    return !maybeDrawnSomewhere(keys);
   });
 }

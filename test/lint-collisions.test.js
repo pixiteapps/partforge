@@ -157,6 +157,27 @@ test("sweep-rebuilds counts a placement that is no rigid transform", () => {
   expect(f.map((x) => x.rule)).toEqual(["sweep-rebuilds"]);
 });
 
+// A build refused its k.data in the dry run rebuilds in every sweep because its reads are
+// unknown, not because the motion changes it: the author has nothing to move out of build().
+test("sweep-rebuilds stays quiet when a data piece is the only one rebuilt", () => {
+  const still = (s) => s, box = (k, w = 1) => k.box({ size: [w, 1, 1] });
+  const turns = (s, p) => s.rotate(p.swing, [0, 0, 0], [0, 1, 0]);
+  const rules = (base, lid) => sweepFindings({ s: { param: "swing" } }, { parts: { base, lid } }).map((x) => x.rule);
+  const escapes = (k) => box(k, k.data("a").w.data[0]);
+  const swallows = (k) => { try { return escapes(k); } catch { return box(k); } };
+  for (const build of [escapes, swallows]) {
+    expect(rules({ views: { main: still }, build }, { views: { main: turns }, build: (k) => box(k) })).toEqual([]);
+    expect(rules({ views: { main: still }, build: (k) => box(k) }, { views: { main: turns }, build })).toEqual([]);
+    // a plain piece whose build reads the swept param is a real reason, whichever comes first
+    const reads = { views: { main: still }, build: (k, p) => box(k, 1 + p.swing) };
+    expect(rules(reads, { views: { main: turns }, build })).toEqual(["sweep-rebuilds"]);
+    expect(rules({ views: { main: turns }, build }, reads)).toEqual(["sweep-rebuilds"]);
+    // so is a data piece's own placement that is no rigid transform, at any step
+    const swells = (s, p) => (p.swing > 40 ? s.scale(1 + p.swing / 90) : s);
+    expect(rules({ views: { main: still }, build: (k) => box(k) }, { views: { main: swells }, build })).toEqual(["sweep-rebuilds"]);
+  }
+});
+
 test("each sweep is read once per lint pass, whatever the number of sweep rules", () => {
   let reads = 0;
   const handles = { hinge: { point: () => { reads++; return [0, 0, 0]; }, drag: "rotary", axis: [0, 1, 0], params: ["swing"] } };

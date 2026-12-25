@@ -583,6 +583,25 @@ the installed package, so let the publish finish before bumping the dep there.
   behind `type: "image"`/`"vector"`/`"font"`, and the `onAssetUpload` mount
   option — is documented in `docs/AUTHORING-PARTS.md`'s "Getting files into a
   part".
+- **Numeric data** (`data: { name: source }`, `k.data(name)`; spec
+  `docs/superpowers/specs/2026-12-24-data-assets-design.md`). `src/framework/data.js` is
+  the family's resolver on `asset-resolve.js` (`resolveData`, `ensureData`, and
+  `setDataSources`, the one filter for unset sources; a function-form `data` is refused).
+  `geometry/data-format.js` (`parseDataFile`, on `partforge/geometry`) reads a safetensors
+  subset, pure and importing the error type alone, and refuses the rest with code
+  `BAD_DATA_FILE`. `geometry/data-store.js` is the store behind the op on both backends:
+  every read copies, since the registered arrays are shared with the resolver's cache.
+  `jobs.js` prunes the store on every job, for a part with no `data` too. A dry run has
+  no files, so `k.data` refuses in BOTH geometry-free kernels, `geometry/probe.js` and
+  `pose-probe-core.js`, with code `DATA_IN_DRY_RUN`, and each records the refusal
+  (`dataRefused`) before it throws, so a build that swallows it is still untrusted. A new
+  dry-run caller must treat a refused build as unknown: rebuild it, and never take its
+  reads, ops or throw as the real build's. Recognise the refusal by `dataRefused` or
+  `.code`, never `instanceof`. Both kernels accept an optional `data` map, but no caller
+  in `src/` or `bin/` passes one, and none may start alone: the realms would disagree
+  about which builds are trusted. `backend-select.js` treats a refused sub-part as organic
+  and not exact (meshed for STEP), except under `meta.backend: "occt"`. Fixture:
+  `test/fixtures/data-cage-part.js`.
 - **Stroked profiles and the 2-D gap** (`src/framework/geometry/`). `pathProfile`'s
   `smoothTo`/`spiralTo`/`stroke` live in `polygon.js`; `stroke()` returns ONE finished
   region `{ outer, holes }`, never stroke data. Behind it: `stroke-outline.js` (a
