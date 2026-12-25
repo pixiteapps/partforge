@@ -31,12 +31,3 @@ export function num(fail, field, v, { positive = false } = {}) {
   if (!Number.isFinite(v) || (positive && !(v > 0))) fail(field, `must be a ${positive ? "positive " : ""}number, got ${show(v)}`);
   return v;
 }
-
-/** The joint a crossing serves, `{ angle, range }` in degrees: where it stands now, and its whole travel. */
-export function travel(fail, { angle, range }) {
-  const now = num(fail, "angle", angle) + 0;
-  if (!Array.isArray(range) || range.length !== 2 || !range.every(Number.isFinite) || !(range[0] < range[1])) {
-    fail("range", `must be [least, most] of the joint's angle, degrees, least first, got ${show(range)}`);
-  }
-  return { angle: now, range: [range[0] + 0, range[1] + 0] };
-}

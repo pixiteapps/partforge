@@ -795,7 +795,7 @@ harness({ ...wiringDef, runs: { bus: { cable: "bus", path: [
 ] } } });
 for (const s of wired.report().runs.bus.segments) {
   if (s.kind === "throughBore") { const t: number = s.over.twist; void t; }
-  if (s.kind === "wrap") { const t: number = s.turns; void t; }
+  if (s.kind === "wrap") { const t: number = s.turns, gap: number | null = s.over.spacing; void t; void gap; }
 }
 // @ts-expect-error a wrap needs its radii
 wrap({ center: [0, 0, 0], axis: [0, 0, 1], angle: 0, range: [-90, 90] });

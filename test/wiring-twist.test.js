@@ -134,6 +134,98 @@ test("either listing is the same cable, with the angle's sign turned and the tur
   }
 });
 
+/**
+ * A hub that turns over `travel` (its own angles about +Z), at `q` of it. `turns` winds about
+ * +Z too; `up` is the way the wrap's axis points along Z, `on` the frame it is given in.
+ */
+const turning = (q, travel, { turns, up = 1, on, back = false, d = 2 } = {}) => {
+  const s = (back ? 1 : -1) * up, range = travel.map((a) => s * a + 0).toSorted((a, b) => a - b);
+  // with no turns given the winding is counterclockwise about the wrap's own axis
+  const dir = [0, (Math.sign(turns ?? 0) || up) * (back ? -1 : 1), 0];
+  return wound(q, {
+    back, cable: { d }, hub: { dir }, box: { dir },
+    wrap: { frame: on, axis: [0, 0, up], angle: s * q, range, turns: turns == null ? undefined : turns * up },
+  });
+};
+const LISTINGS = [1, -1].flatMap((up) => [undefined, "hub"].flatMap((on) => [false, true].map((back) => ({ up, on, back }))));
+
+// The hub turning the way the spiral winds unwinds it, so a travel of 0 to 270 and one of -270
+// to 0 are different jobs, and so are the two windings. Counting the turn the wrong way round
+// shows on no travel that is the same both ways.
+test.each([
+  // the hub's travel, the turns asked, the turns at 0, and the fewest and most over the travel
+  [[0, 270], 3, 3, 2.25, 3], [[0, 270], -2, -2, 2, 2.75], [[-270, 0], 2, 2, 2, 2.75], [[-270, 0], -3, -3, 2.25, 3],
+])("a hub travelling %j with %d turns asked winds from the right end", (travel, turns, at0, few, most) => {
+  const length = (spiralLength(10, 20, most, 0) + spiralLength(10, 20, few, 1)) / 2;
+  expect(length).toBeCloseTo(few === 2 ? 218.434 : 241.948, 3);
+  for (const o of LISTINGS) for (const q of [travel[0], 100 * Math.sign(travel[0] + travel[1]), travel[1]]) {
+    const h = turning(q, travel, { ...o, turns });
+    expect(Math.abs(line(h).length - length), JSON.stringify(o)).toBeLessThan(1e-6);
+    expect(seg(h).turns).toBeCloseTo(o.up * (at0 - q / 360), 3);
+    expect(seg(h).inside).toBe(true);
+    expect(h.report().runs.bus.kink).toBeNull();
+  }
+});
+
+test("automatic turns and the least number go by the end that unwinds", () => {
+  for (const { up, on, back } of LISTINGS) {
+    const o = { up, on, back }, unwinds = up > 0 ? [0, 270] : [-270, 0], windsUp = up > 0 ? [-270, 0] : [0, 270];
+    expect(seg(turning(0, unwinds, o)), JSON.stringify(o)).toMatchObject({ turns: 3, length: 241.948, auto: true });
+    expect(seg(turning(0, windsUp, o)), JSON.stringify(o)).toMatchObject({ turns: 2, length: 218.434, auto: true });
+    for (const [travel, turns] of [[[0, 270], 2], [[-270, 0], -2]]) {
+      const asked = turns * up;
+      expect(thrown(() => turning(0, travel, { ...o, turns })).message)
+        .toMatch(new RegExp(`${asked} turns between radius 10 and 20 cannot take up .* — use at least 3${asked < 0 ? ", wound the same way \\(-3\\)" : ""}$`));
+    }
+  }
+});
+
+test("spacing is the closest two neighbouring turns come, now and over the range", () => {
+  // where a turn is a whole number of samples (45), read off the points drawn
+  for (const q of [-72, 0, 72]) {
+    const h = wound(q, { wrap: { turns: 5 } }), r = line(h).points.map((p) => Math.hypot(p[0], p[1]));
+    expect(seg(h).spacing).toBeCloseTo(Math.min(...r.slice(45).map((v, i) => v - r[i])), 2);
+  }
+  const all = Array.from({ length: 73 }, (_, i) => seg(wound(-180 + 5 * i)).spacing);
+  expect(seg(wound(0)).over.spacing).toBeCloseTo(Math.min(...all), 2);
+  expect(seg(wound(0)).over.spacing).toBe(0.033); // three turns there leave next to nothing
+  // under one full turn there is no neighbour
+  const o = { wrap: { turns: 0.75, range: [-20, 20] }, box: { at: [0, -20, 0], dir: [1, 0, 0] } };
+  expect(seg(wound(0, o))).toMatchObject({ turns: 0.75, spacing: null, over: { spacing: null } });
+  // and with one only at part of the range, it is that part's
+  const one = { wrap: { turns: 1, range: [-90, 90], outer: 40 }, box: { at: [40, 0, 0] } };
+  expect(seg(wound(45, one)).spacing).toBeNull();
+  expect(seg(wound(45, one)).over.spacing).toBeGreaterThan(0);
+  expect(seg(wound(45, one)).over.spacing).toBe(seg(wound(-90, one)).spacing);
+});
+
+test("automatic turns keep the cable off itself where any number does, and are the fewest otherwise", () => {
+  const auto = (d) => seg(wound(0, { cable: { d } }));
+  expect(auto(0.5)).toMatchObject({ turns: 4, over: { spacing: 0.547 } });
+  expect(auto(0.02)).toMatchObject({ turns: 3 });
+  expect(auto(0.6)).toMatchObject({ turns: 5 });
+  expect(auto(2)).toMatchObject({ turns: 3, over: { spacing: 0.033 } }); // none does
+  // turns that were asked for are used as they are, and a wrap that touches itself is no limit
+  const h = wound(0, { cable: { d: 0.5 }, wrap: { turns: 3 } });
+  expect(seg(h)).toMatchObject({ turns: 3, over: { spacing: 0.033 } });
+  expect(line(h).limits.map((l) => l.what)).toEqual(["bend"]);
+});
+
+test("the hub's clip is the one nearer inner, however close the radii", () => {
+  for (const back of [false, true]) {
+    const dir = [0, back ? -1 : 1, 0];
+    const h = wound(0, { back, wrap: { outer: 10.008, range: [-0.1, 0.1] }, hub: { dir }, box: { at: [10.008, 0, 0], dir } });
+    expect(h.report().runs.bus.kink).toBeNull();
+    expect(line(h).points.map((p) => Math.hypot(p[0], p[1])).at(back ? 0 : -1)).toBeCloseTo(10.008, 9);
+  }
+});
+
+test("a range far from angle 0 is refused, not run out of memory on", () => {
+  for (const range of [[1e13, 1e13 + 90], [-1e13 - 90, -1e13], [1e6, 1e6 + 90]]) for (const turns of [undefined, 3, -3]) {
+    expect(thrown(() => wound(0, { wrap: { range, turns } })).message).toMatch(/no wrap of up to 100 turns between radius 10 and 20 can take up/);
+  }
+});
+
 test("negative turns wind the other way about the axis", () => {
   const h = wound(90, { wrap: { turns: -3 } });
   expect(seg(h).turns).toBe(-3.25);

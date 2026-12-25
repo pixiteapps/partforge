@@ -130,8 +130,9 @@ export interface WrapOptions {
    * The turns wound at joint angle 0, up to 100: positive when the cable goes counterclockwise
    * about `axis` from the inner clip out to the outer one, negative for clockwise, whichever
    * is listed first. The clips' places fix the fraction of a turn, so the nearest count that
-   * ends on them is used. Absent: the fewest that can take up `range`, counterclockwise.
-   * Nothing checks that this many turns of the cable fit side by side between the radii.
+   * ends on them is used. Absent, counterclockwise: the fewest that can take up `range` with
+   * neighbouring turns at least the cable's `d` apart, or where no number of turns does that,
+   * the fewest that can take up `range`. The report's `spacing` says how close they come.
    */
   turns?: number;
 }
@@ -212,8 +213,14 @@ export interface WrapSegment {
   auto: boolean;
   /** The smallest bend radius now, mm. */
   minBend: number;
-  /** The smallest bend radius found over the range. */
-  over: { minBend: number };
+  /**
+   * The least distance between the centrelines of neighbouring turns now, mm, along a radius;
+   * null under one full turn. Less than the cable's `d` means the cable lies on itself. No
+   * limit fails for that: make the gap between `inner` and `outer` wider, or the cable thinner.
+   */
+  spacing: number | null;
+  /** The smallest bend radius and the smallest `spacing` found over the range. */
+  over: { minBend: number; spacing: number | null };
   /** Whether `angle` lies in `range`. */
   inside: boolean;
 }

@@ -14,12 +14,19 @@
 // The middle of that window is the length. More turns widen it, which is why there is a least
 // number of them.
 //
+// Nor does a spiral know how thick the cable is. Taking up the joint's travel can need its turns
+// packed closer than the cable's diameter, round the hub at one end of the range and round the
+// housing at the other: `spacing` says how close they come. Turns picked here keep the
+// cable off itself where any number of them does; past that it is only reported, and what
+// helps is a wider gap between the radii or a thinner cable.
+//
 // Everything is worked out as if the spiral wound counterclockwise from the inner clip to the
 // outer one, and mirrored for one that winds the other way. Both ends of every spiral run along
 // the tangent, whatever b is: a clip holds the cable's end along its dir, and that dir cannot
 // turn as the joint does. A clip whose dir is not the tangent is reported as a kink.
 import { xformPoint, xformDir } from "../../geometry/xform.js";
-import { vec3, unit, num, travel, show } from "./check.js";
+import { vec3, unit, num, show } from "./check.js";
+import { travel, jointFrame, placer, remembered } from "./joint.js";
 import { angleBetween } from "./fixed.js";
 
 const RAD = Math.PI / 180, TAU = 2 * Math.PI;
@@ -34,7 +41,6 @@ const SCAN = 64; // steps over the range
 const MOST_TURNS = 100;
 const TIE = 1e-6; // of a turn: over the layout's rounding, so an exact tie always falls one way
 const REL_TOL = 1e-9;
-const CACHE = 64;
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -43,11 +49,7 @@ const r3 = (v) => Math.round(v * 1000) / 1000 + 0;
 const r9 = (v) => Math.round(v * 1e9) / 1e9 + 0;
 
 export function checkWrap(def, fail) {
-  const out = { crossing: "wrap" };
-  if (def.frame != null) {
-    if (typeof def.frame !== "string") fail("frame", `must be a frame's name, got ${show(def.frame)}`);
-    out.frame = def.frame;
-  }
+  const out = { crossing: "wrap", ...jointFrame(fail, def) };
   out.center = vec3(fail, "center", def.center);
   unit(fail, "axis", def.axis);
   out.axis = vec3(fail, "axis", def.axis);
@@ -62,10 +64,9 @@ export function checkWrap(def, fail) {
   return out;
 }
 
-export function solveWrap(def, { from, to, resolve, fail }) {
+export function solveWrap(def, { from, to, cable, resolve, fail }) {
   const { inner, outer, angle } = def;
-  const M = resolve(def.frame ?? null);
-  const place = (f, v) => { if (!M) return v; const o = [0, 0, 0]; f(o, M, v[0], v[1], v[2]); return o; };
+  const place = placer(resolve(def.frame ?? null));
   const center = place(xformPoint, def.center);
   const axis = place(xformDir, unit(fail, "axis", def.axis));
 
@@ -76,9 +77,11 @@ export function solveWrap(def, { from, to, resolve, fail }) {
     const flat = v.map((c, i) => c - up * axis[i]), r = Math.hypot(...flat);
     return { p, r, x: flat.map((c) => c / r) };
   });
-  const isAt = (c, radius) => Math.abs(c.r - radius) <= OFF;
-  // Which end is the hub's is read off the first clip, or off the second when the first is at neither.
-  const hubFirst = isAt(a, inner) || (!isAt(a, outer) && isAt(z, outer));
+  // Which end is the hub's is read off the clip that is nearest a radius, by which one that is:
+  // a tolerance could not tell radii 0.01 mm apart.
+  const off = (c, radius) => Math.abs(c.r - radius), isAt = (c, radius) => off(c, radius) <= OFF;
+  const [offA, offZ] = [a, z].map((c) => Math.min(off(c, inner), off(c, outer)));
+  const hubFirst = offA <= offZ ? off(a, inner) < off(a, outer) : off(z, inner) >= off(z, outer);
   const [hub, box] = hubFirst ? [a, z] : [z, a];
   if (!isAt(hub, inner) || !isAt(box, outer)) {
     const [bad, other, key] = isAt(hub, inner) ? [box, hub, "outer"] : [hub, box, "inner"];
@@ -95,7 +98,7 @@ export function solveWrap(def, { from, to, resolve, fail }) {
   const Y = cross(axis, hub.x);
   const apart = (way * Math.atan2(dot(Y, box.x), dot(hub.x, box.x))) / TAU - perDeg * angle;
   const [lo, hi] = def.range, over = lo === -hi ? `±${r1(hi)}°` : `${r1(lo)}° to ${r1(hi)}°`;
-  const fit = fitted([inner, outer, apart - Math.floor(apart), perDeg < 0 ? -1 : 1, lo, hi, Math.abs(def.turns ?? 0)].map(r9));
+  const fit = fitted([inner, outer, apart - Math.floor(apart), perDeg < 0 ? -1 : 1, lo, hi, Math.abs(def.turns ?? 0), cable.d].map(r9));
   if (fit.length == null) {
     const { least } = fit, between = `between radius ${r3(inner)} and ${r3(outer)}`;
     if (least == null) fail("", `no wrap of up to ${MOST_TURNS} turns ${between} can take up ${over} — make the gap wider or the range smaller`);
@@ -124,7 +127,7 @@ export function solveWrap(def, { from, to, resolve, fail }) {
     points, length, minBend: s.minBend, minBendAt: hubFirst ? s.at : length - s.at, twist: null, kink, limits: [],
     report: {
       kind: "wrap", length: r3(length), turns: r3(way * turns), auto: def.turns == null,
-      minBend: r3(s.minBend), over: { minBend: r3(fit.minBend) },
+      minBend: r3(s.minBend), spacing: s.spacing && r3(s.spacing), over: { minBend: r3(fit.minBend), spacing: fit.spacing && r3(fit.spacing) },
       inside: angle >= lo && angle <= hi,
     },
   };
@@ -154,13 +157,30 @@ function lengthOf(inner, outer, turns, b) {
 }
 
 /**
+ * The least distance between the centrelines of neighbouring turns, along a radius; null under
+ * one full turn, which has no neighbour. It is least at an end of the spiral, usually, where
+ * the turns lie close round the hub or the housing.
+ */
+function spacingOf(inner, outer, turns, b) {
+  if (turns < 1) return null;
+  let least = Infinity;
+  for (let k = 0; k <= PANELS; k++) {
+    const t = ((1 - 1 / turns) * k) / PANELS;
+    least = Math.min(least, out(t + 1 / turns, b) - out(t, b));
+  }
+  return (outer - inner) * least;
+}
+
+/**
  * The spiral of `turns` that is `length` long, or null when none is: `points` in the plane, x
  * toward the inner clip, `leave` and `arrive` the directions at its ends, `minBend` the
- * tightest bend at any of the points and `at` the length along to it.
+ * tightest bend at any of the points and `at` the length along to it, `spacing`
+ * as spacingOf gives it.
  */
 function spiral(inner, outer, turns, length) {
   if (!(turns > 0) || !(lengthOf(inner, outer, turns, 0) <= length * (1 + REL_TOL)) || !(lengthOf(inner, outer, turns, 1) >= length * (1 - REL_TOL))) return null;
   const b = blend((m) => lengthOf(inner, outer, turns, m) - length);
+  const spacing = spacingOf(inner, outer, turns, b);
   const gap = outer - inner, sweep = TAU * turns, n = Math.max(LEAST_STEPS, Math.ceil(sweep / STEP - 1e-9));
   const points = Array.from({ length: n + 1 }, (_, k) => {
     const r = inner + gap * out(k / n, b), q = (sweep * k) / n;
@@ -179,7 +199,7 @@ function spiral(inner, outer, turns, length) {
     const dr = gap * outSlope(t, b), rq = sweep * (inner + gap * out(t, b)), c = Math.cos(sweep * t), s = Math.sin(sweep * t);
     return [dr * c - rq * s, dr * s + rq * c];
   };
-  return { points, leave: tangent(0), arrive: tangent(1), minBend, at };
+  return { points, leave: tangent(0), arrive: tangent(1), minBend, at, spacing };
 }
 
 /**
@@ -200,49 +220,54 @@ function blend(spare) {
   return (a + z) / 2;
 }
 
-const cache = new Map();
+/** The wrap over the joint's whole travel, remembered. `layout` is a list of rounded numbers and all this reads. */
+const fitted = remembered(fitRange);
 
 /**
- * The wrap over the joint's whole travel, remembered. `layout` is a list of rounded numbers and
- * all this reads (it is the cache's key), so a pose gives the same bits whether or not another
- * was solved before it.
+ * `{ turns, length, minBend, spacing }`: the turns at joint angle 0, the one length for the
+ * range, and the tightest bend and closest turns in it; or `{ least }`, the fewest whole turns
+ * that would do (null when none would). `apart` is the fraction of a turn between the clips at
+ * angle 0, `asked` 0 for automatic, `d` the cable's diameter.
  */
-function fitted(layout) {
-  const key = layout.join(" ");
-  let f = cache.get(key);
-  if (!f) {
-    f = fitRange(layout);
-    if (cache.size >= CACHE) cache.delete(cache.keys().next().value);
-    cache.set(key, f);
-  }
-  return f;
-}
-
-/**
- * `{ turns, length, minBend }`: the turns at joint angle 0, the one length for the range, and
- * the tightest bend in it; or `{ least }`, the fewest whole turns that would do (null when none
- * would). `apart` is the fraction of a turn between the clips at angle 0, `asked` 0 for automatic.
- */
-function fitRange([inner, outer, apart, sign, lo, hi, asked]) {
+function fitRange([inner, outer, apart, sign, lo, hi, asked, d]) {
   // The spiral has to end on its clips, so its turns are a whole number and `apart`: the
   // nearest such count to the one asked for. Clips opposite each other are a tie, which goes up.
   const nearest = (n) => apart + Math.floor(n - apart + 0.5 + TIE);
   const at = (turns, q) => turns + (sign * q) / 360;
-  const middle = (turns) => {
+  /** The wrap with `turns` at angle 0, before anything is read over its range; null when it cannot take the range up. */
+  const wrapOf = (turns) => {
     const [few, many] = [at(turns, lo), at(turns, hi)].sort((a, b) => a - b);
-    if (!(few > 0)) return null;
+    // twice as many as may be asked for, so only a range far from angle 0 is refused by it
+    if (!(few > 0) || !(many <= 2 * MOST_TURNS)) return null;
     const least = lengthOf(inner, outer, many, 0), most = lengthOf(inner, outer, few, 1);
-    return least <= most ? (least + most) / 2 : null;
+    return least <= most ? { turns, length: (least + most) / 2, many } : null;
   };
-  let turns = asked && nearest(asked), length = asked ? middle(turns) : null;
-  if (length == null) {
-    let n = 1;
-    while (n <= MOST_TURNS && middle(nearest(n)) == null) n++;
-    if (asked || n > MOST_TURNS) return { least: n > MOST_TURNS ? null : n };
-    turns = nearest(n);
-    length = middle(turns);
+  const read = ({ turns, length }) => {
+    let minBend = Infinity, spacing = null;
+    for (let i = 0; i <= SCAN; i++) {
+      const s = spiral(inner, outer, at(turns, lo + ((hi - lo) * i) / SCAN), length);
+      if (!s) continue;
+      minBend = Math.min(minBend, s.minBend);
+      if (s.spacing != null) spacing = Math.min(spacing ?? Infinity, s.spacing);
+    }
+    return { turns, length, minBend, spacing };
+  };
+  const given = asked ? wrapOf(nearest(asked)) : null;
+  if (given) return read(given);
+
+  const clear = (spacing) => spacing == null || spacing >= d * (1 - REL_TOL);
+  let first = null;
+  for (let n = 1; n <= MOST_TURNS; n++) {
+    const w = wrapOf(nearest(n));
+    if (!w) continue;
+    if (asked) return { least: n };
+    first ??= w;
+    // that many neighbours share the gap, so from here on some two of them are too close
+    if (!clear((outer - inner) / Math.max(1, Math.floor(w.many)))) break;
+    // the turns come closest at an end of the range as a rule: ask there before reading it all
+    if (![lo, hi].every((q) => clear(spiral(inner, outer, at(w.turns, q), w.length)?.spacing))) continue;
+    const all = read(w);
+    if (clear(all.spacing)) return all;
   }
-  let minBend = Infinity;
-  for (let i = 0; i <= SCAN; i++) minBend = Math.min(minBend, spiral(inner, outer, at(turns, lo + ((hi - lo) * i) / SCAN), length)?.minBend ?? Infinity);
-  return { turns, length, minBend };
+  return first ? read(first) : { least: null };
 }

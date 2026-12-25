@@ -15,7 +15,8 @@
 // neighbouring angles that does not shrink as the angles close in on each other.
 import { xformPoint, xformDir } from "../../geometry/xform.js";
 import { solveSlack, slackDistance } from "../../lines/slack.js";
-import { vec3, unit, num, travel, show } from "./check.js";
+import { vec3, unit, num, show } from "./check.js";
+import { travel, jointFrame, placer, remembered } from "./joint.js";
 
 const RAD = Math.PI / 180, TAU = 2 * Math.PI;
 const SCAN = 64; // steps over the range, or more to keep each at most
@@ -37,7 +38,6 @@ const MEET = 1e-6; // mm: clips this close have no line between them (slack.js's
 const TIE = 1e-6; // rad: over the layout's rounding, so an exact tie always falls one way
 const REACH_TOL = 1e-9;
 const RETRY = 1 + 1e-6;
-const CACHE = 64;
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -51,11 +51,7 @@ const near = (a, target) => a + TAU * Math.round((target - a) / TAU);
 const turned = ([x, y], q) => { const c = Math.cos(q), s = Math.sin(q); return [c * x - s * y, s * x + c * y]; };
 
 export function checkServiceLoop(def, fail) {
-  const out = { crossing: "serviceLoop" };
-  if (def.frame != null) {
-    if (typeof def.frame !== "string") fail("frame", `must be a frame's name, got ${show(def.frame)}`);
-    out.frame = def.frame;
-  }
+  const out = { crossing: "serviceLoop", ...jointFrame(fail, def) };
   out.center = vec3(fail, "center", def.center);
   for (const key of ["axis", "bulge"]) { unit(fail, key, def[key]); out[key] = vec3(fail, key, def[key]); }
   Object.assign(out, travel(fail, def));
@@ -64,8 +60,7 @@ export function checkServiceLoop(def, fail) {
 }
 
 export function solveServiceLoop(def, { from, to, cable, resolve, pieceOf, fail }) {
-  const M = resolve(def.frame ?? null);
-  const place = (f, v) => { if (!M) return v; const o = [0, 0, 0]; f(o, M, v[0], v[1], v[2]); return o; };
+  const place = placer(resolve(def.frame ?? null));
   const center = place(xformPoint, def.center);
   const rides = pieceOf(def.frame ?? null);
   if (rides == null) {
@@ -148,19 +143,8 @@ function solve(input) {
   return r.reason === "unstable" ? solveSlack({ ...input, length: input.length * RETRY }) : r;
 }
 
-const cache = new Map();
-
 /** The scan of a layout, remembered. `layout` is a list of rounded numbers and all the scan reads. */
-function scanned(layout) {
-  const key = layout.join(" ");
-  let s = cache.get(key);
-  if (!s) {
-    s = scanRange(layout);
-    if (cache.size >= CACHE) cache.delete(cache.keys().next().value);
-    cache.set(key, s);
-  }
-  return s;
-}
+const scanned = remembered(scanRange);
 
 /**
  * The loop over the joint's whole travel: its length, its tightest bend and where it flips.

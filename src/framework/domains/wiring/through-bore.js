@@ -4,7 +4,8 @@
 //
 // The axis is the line from the first clip to the second and is not asked for: the two dirs
 // have to follow it, which is also what makes sure the clips really are on it.
-import { travel, show } from "./check.js";
+import { show } from "./check.js";
+import { travel } from "./joint.js";
 import { angleBetween } from "./fixed.js";
 
 const RAD = Math.PI / 180;
