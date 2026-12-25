@@ -17,6 +17,11 @@
 // from buildView's per-sub-part `warnings` (the kernel's takeBuildWarnings channel). Any
 // other build warning is not a failure. Nothing here runs lint, verify or measure.
 //
+// The result counts the poses built and the clean ones by stratum. With `reduce`, the first
+// few failed poses are then built again with one changed control at a time back at its
+// default, to name the controls each failure needs. A `deadline` stops the sweep or the
+// reduction between two builds, and the result says so.
+//
 // The backends also print each warning (`partforge: <message>`, console.warn). A warning
 // the sweep reports is in its result, so the sweep holds back its printed copy. Every other
 // printed line goes through unchanged.
@@ -69,7 +74,7 @@ function randomValue(c, r) {
 }
 
 // Up to `count` distinct choices of k of the `eligible` controls, each at one of its
-// usable ends, as `{ key: value }` with the keys in panel order. It gives up after
+// `endValues`, as `{ key: value }` with the keys in panel order. It gives up after
 // `count * 20` draws, so fewer come back when there are fewer distinct choices.
 function endChoices(eligible, k, count, next) {
   const out = new Map();
@@ -78,8 +83,8 @@ function endChoices(eligible, k, count, next) {
     const picked = [];
     for (let i = 0; i < k; i++) picked.push(left.splice(Math.floor(next() * left.length), 1)[0]);
     const values = Object.fromEntries(picked.sort((a, b) => a - b).map((i) => {
-      const { key, ends } = eligible[i];
-      return [key, ends[Math.floor(next() * ends.length)]];
+      const { key, endValues } = eligible[i];
+      return [key, endValues[Math.floor(next() * endValues.length)]];
     }));
     out.set(JSON.stringify(values), values);
   }
@@ -110,8 +115,8 @@ export function rangePoses(part, { random = 24, seed = 1, ends = 0 } = {}) {
   // Their own generator, so asking for them leaves the random poses as they were.
   const nextEnd = mulberry32((seed ^ 0x9e3779b9) >>> 0);
   const eligible = controls
-    .map((c) => ({ key: c.key, ends: [c.min, c.max].filter((v) => v !== defaults[c.key]) }))
-    .filter((c) => c.ends.length);
+    .map((c) => ({ key: c.key, endValues: [c.min, c.max].filter((v) => v !== defaults[c.key]) }))
+    .filter((c) => c.endValues.length);
   for (const [k, stratum] of [[2, "two"], [3, "three"], [4, "four"]]) {
     if (eligible.length < k) break;
     endChoices(eligible, k, ends, nextEnd).forEach((values, i) => {
@@ -145,45 +150,106 @@ function facesNamed(message) {
   return [...new Set(ids)];
 }
 
+// Build `view` once at `params`: null when the build is clean, else what went wrong and the
+// cage faces the message names. An error `rethrow` claims is thrown on.
+function buildPose(kernel, part, view, params, rethrow) {
+  const printed = [];
+  const warn = console.warn;
+  console.warn = (...args) => { printed.push(args); };
+  let fault = null;
+  let held = new Set();
+  try {
+    const built = buildView(kernel, part, view, params);
+    const through = built.flatMap((b) => b.warnings ?? []).map(String).filter((w) => THROUGH_RE.test(w));
+    if (through.length) {
+      fault = { kind: "warning", error: through[0], faces: [...new Set(through.flatMap(facesNamed))] };
+      held = new Set(through.map((w) => `partforge: ${w}`));
+    }
+  } catch (e) {
+    if (rethrow(e)) throw e;
+    const error = firstLine(e);
+    fault = { kind: "error", error, faces: facesNamed(error) };
+  } finally {
+    console.warn = warn;
+    kernel.cleanup?.();
+  }
+  for (const args of printed) if (!(args.length === 1 && held.has(String(args[0])))) console.warn(...args);
+  return fault;
+}
+
+// A failed pose is reduced only when it changes this many controls: with one there is
+// nothing to narrow, and past eight it costs too many builds.
+const REDUCE_MIN_KEYS = 2;
+const REDUCE_MAX_KEYS = 8;
+
 /**
  * Build `view` at every pose of rangePoses and report the ones that throw, or that warn
  * that a body passes through itself.
- * @returns {{ view: string, poses: number, failed: Array<{ name, params, kind: "error" | "warning", error }>, faces: Array<{ id, count }> }}
+ * @param {object} [options] `random`, `seed` and `ends` are rangePoses's
+ * @param {number} [options.reduce] how many failed poses to reduce: the first ones that change
+ *   2 to 8 controls, each built once per changed control with that control at its default
+ * @param {number} [options.deadline] a time on `now`'s clock; no build starts at or past it
+ * @param {() => number} [options.now] the clock, in ms
+ * @param {(error: unknown) => boolean} [options.rethrow] true for a build error that
+ *   sweepRanges must throw instead of listing the pose
+ * @returns {{ view: string, poses: number, built: number, failed: Array<{ name: string, params: object, kind: "error" | "warning", error: string, stratum: string, needs?: string[] }>, faces: Array<{ id: string, count: number }>, strata: Array<{ stratum: string, poses: number, clean: number }>, stopped?: "timeout" }}
+ *   `poses`: the poses in the list; `built`: how many of them were built
  *   `error`: the thrown error's first line, or the first such warning
- *   `faces`: the cage faces either kind names, most often first (each counted once per pose)
+ *   `needs`: only on a pose that was reduced, the changed controls whose return to the
+ *   default, alone, makes it build cleanly (empty when none does)
+ *   `faces`: the cage faces either kind names, most often first (each counted once per pose;
+ *   reduction builds are not counted)
+ *   `strata`: built and clean poses per stratum, in pose order; one with no built pose is left out
+ *   `stopped`: only when the deadline cut the sweep or the reduction short
  */
-export function sweepRanges(kernel, part, view = Object.keys(part.views)[0], { random, seed } = {}) {
-  const poses = rangePoses(part, { random, seed });
+export function sweepRanges(kernel, part, view = Object.keys(part.views)[0], {
+  random, seed, ends, reduce = 0, deadline = Infinity, now = Date.now, rethrow = () => false,
+} = {}) {
+  const poses = rangePoses(part, { random, seed, ends });
   const failed = [];
   const counts = new Map();
-  for (const { name, params } of poses) {
-    const printed = [];
-    const warn = console.warn;
-    console.warn = (...args) => { printed.push(args); };
-    let entry = null;
-    let held = new Set();
-    try {
-      const built = buildView(kernel, part, view, params);
-      const through = built.flatMap((b) => b.warnings ?? []).map(String).filter((w) => THROUGH_RE.test(w));
-      if (through.length) {
-        entry = { name, params, kind: "warning", error: through[0], faces: [...new Set(through.flatMap(facesNamed))] };
-        held = new Set(through.map((w) => `partforge: ${w}`));
-      }
-    } catch (e) {
-      const error = firstLine(e);
-      entry = { name, params, kind: "error", error, faces: facesNamed(error) };
-    } finally {
-      console.warn = warn;
-      kernel.cleanup?.();
-    }
-    for (const args of printed) if (!(args.length === 1 && held.has(String(args[0])))) console.warn(...args);
-    if (entry) {
-      const { faces: named, ...rest } = entry;
-      failed.push(rest);
-      for (const id of named) counts.set(id, (counts.get(id) ?? 0) + 1);
-    }
+  const tally = new Map();
+  let built = 0;
+  let timedOut = false;
+  const outOfTime = () => (timedOut ||= now() >= deadline);
+
+  for (const { name, params, stratum } of poses) {
+    if (outOfTime()) break;
+    const fault = buildPose(kernel, part, view, params, rethrow);
+    built++;
+    if (!tally.has(stratum)) tally.set(stratum, { stratum, poses: 0, clean: 0 });
+    const row = tally.get(stratum);
+    row.poses++;
+    if (!fault) { row.clean++; continue; }
+    failed.push({ name, params, kind: fault.kind, error: fault.error, stratum });
+    for (const id of fault.faces) counts.set(id, (counts.get(id) ?? 0) + 1);
   }
+
+  // The changed controls that each make the pose clean when put back alone, or null when
+  // the deadline came first.
+  const neededKeys = (params) => {
+    const needs = [];
+    for (const key of Object.keys(params)) {
+      if (outOfTime()) return null;
+      const { [key]: _, ...rest } = params;
+      if (!buildPose(kernel, part, view, rest, rethrow)) needs.push(key);
+    }
+    return needs;
+  };
+  const reducible = failed.filter(({ params }) => {
+    const changed = Object.keys(params).length;
+    return changed >= REDUCE_MIN_KEYS && changed <= REDUCE_MAX_KEYS;
+  });
+  for (const entry of reducible.slice(0, reduce)) {
+    const needs = neededKeys(entry.params);
+    if (!needs) break;
+    entry.needs = needs;
+  }
+
   // Most often first; ties keep the order the faces were first named in.
   const faces = [...counts].map(([id, count]) => ({ id, count })).sort((a, b) => b.count - a.count);
-  return { view, poses: poses.length, failed, faces };
+  return {
+    view, poses: poses.length, built, failed, faces, strata: [...tally.values()],
+    ...(timedOut ? { stopped: "timeout" } : {}),
+  };
 }

@@ -76,6 +76,13 @@ describe("rangePoses", () => {
     expect(rangePoses(part, { seed: 7 })).not.toEqual(rangePoses(part, { seed: 8 }));
   });
 
+  it("keeps the values a seed gives", () => {
+    expect(rangePoses(part, { random: 2, seed: 7 }).slice(-2)).toEqual([
+      { name: "random 1", params: { a: 0.117, b: -4.38 }, stratum: "random" },
+      { name: "random 2", params: { a: 9.769, b: 1.99 }, stratum: "random" },
+    ]);
+  });
+
   it("gives the first seven only with random: 0, and the defaults alone with no ranged control", () => {
     expect(rangePoses(part, { random: 0 }).map((q) => q.name)).toEqual(FIRST);
     const none = { parameters: [{ id: "s", controls: [{ key: "c", type: "checkbox" }] }], defaults: { c: 0 } };
@@ -105,7 +112,7 @@ describe("rangePoses", () => {
       expect(group.length).toBeLessThanOrEqual(5);
       for (const q of group) {
         expect(Object.keys(q.params)).toHaveLength(k);           // exactly k values change
-        for (const [key, v] of Object.entries(q.params)) expect([0, 10]).toContain(v);
+        for (const v of Object.values(q.params)) expect([0, 10]).toContain(v);
         expect(q.params.e).not.toBe(0);                           // e's default is its min
       }
       expect(new Set(group.map((q) => JSON.stringify(q.params))).size).toBe(group.length); // no repeats
@@ -149,7 +156,7 @@ describe("sweepRanges", () => {
     expect(r.view).toBe("main");
     expect(r.poses).toBe(poses.length);
     expect(cleaned).toBe(poses.length);
-    expect(r.failed).toEqual(bad.map((q) => ({ name: q.name, params: q.params, kind: "error", error: THROUGH })));
+    expect(r.failed).toEqual(bad.map((q) => ({ name: q.name, params: q.params, kind: "error", error: THROUGH, stratum: q.stratum })));
     expect(r.faces).toEqual([{ id: "k.s1", count: bad.length }, { id: "k.s2", count: bad.length }]);
   });
 
@@ -191,10 +198,10 @@ describe("sweepRanges", () => {
       const r = sweepRanges(warningKernel(), warner, "main", { random: 0 });
       // b=min warns only. all min (a 0, b -5) warns too. a=max and all max throw.
       expect(r.failed).toEqual([
-        { name: "a=max", params: { a: 10 }, kind: "error", error: THROUGH },
-        { name: "b=min", params: { b: -5 }, kind: "warning", error: FOLD },
-        { name: "all min", params: { a: 0, b: -5 }, kind: "warning", error: FOLD },
-        { name: "all max", params: { a: 10, b: 5 }, kind: "error", error: THROUGH },
+        { name: "a=max", params: { a: 10 }, kind: "error", error: THROUGH, stratum: "one" },
+        { name: "b=min", params: { b: -5 }, kind: "warning", error: FOLD, stratum: "one" },
+        { name: "all min", params: { a: 0, b: -5 }, kind: "warning", error: FOLD, stratum: "all" },
+        { name: "all max", params: { a: 10, b: 5 }, kind: "error", error: THROUGH, stratum: "all" },
       ]);
       expect(r.faces).toEqual([{ id: "k.s1", count: 2 }, { id: "k.s2", count: 2 }, { id: "k.s3", count: 2 }]);
       // The reported warning is in the result, so the sweep does not also print it.
@@ -210,6 +217,81 @@ describe("sweepRanges", () => {
     const r = sweepRanges(warningKernel(), clean, "main", {});
     expect(r.failed).toEqual([]);
     expect(r.faces).toEqual([]);
+  });
+
+  // Fails only when a, b and c are all above 8. d is along for the ride.
+  const three = { ...four, parts: { x: { build: (k, p) => {
+    if (p.a > 8 && p.b > 8 && p.c > 8) throw new Error("boom");
+    return { toMesh: () => ({ positions: new Float32Array(0), indices: new Uint32Array(0) }) };
+  }, views: { main: true } } }, views: { main: {} } };
+
+  it("tallies built and clean poses by stratum, and stamps each failed pose", () => {
+    const r = sweepRanges({}, three, "main", { random: 0, ends: 12, seed: 1 });
+    expect(r.built).toBe(r.poses);
+    expect(r.strata.map((s) => s.stratum)).toEqual(["defaults", "one", "two", "three", "four", "all"]);
+    expect(r.strata.find((s) => s.stratum === "one")).toEqual({ stratum: "one", poses: 10, clean: 10 });
+    expect(r.strata.reduce((n, s) => n + s.poses - s.clean, 0)).toBe(r.failed.length);
+    for (const f of r.failed) expect(["three", "four", "all"]).toContain(f.stratum);
+    expect(r.stopped).toBeUndefined();
+  });
+
+  it("with reduce, names the controls a failing pose needs", () => {
+    const r = sweepRanges({}, three, "main", { random: 0, ends: 12, seed: 1, reduce: 3 });
+    const reduced = r.failed.filter((f) => f.needs);
+    expect(reduced.length).toBeGreaterThan(0);
+    expect(reduced.length).toBeLessThanOrEqual(3);
+    for (const f of reduced) expect([...f.needs].sort()).toEqual(["a", "b", "c"]);
+  });
+
+  it("reports an empty needs when no single control fixes the pose", () => {
+    // Two separate faults: a high, or b high.
+    const two = { ...three, parts: { x: { build: (k, p) => { if (p.a > 8 || p.b > 8) throw new Error("boom"); return { toMesh: () => ({ positions: new Float32Array(0), indices: new Uint32Array(0) }) }; }, views: { main: true } } } };
+    const r = sweepRanges({}, two, "main", { random: 0, ends: 12, seed: 1, reduce: 50 });
+    const both = r.failed.find((f) => f.params.a === 10 && f.params.b === 10 && f.needs);
+    expect(both.needs).toEqual([]);
+    // a pose with one changed control is never reduced
+    expect(r.failed.find((f) => f.stratum === "one").needs).toBeUndefined();
+  });
+
+  it("counts the faces of the sweep's poses only, never of reduction builds", () => {
+    const faulty = { ...three, parts: { x: { build: () => { throw new Error(THROUGH); }, views: { main: true } } } };
+    const opts = { random: 0, ends: 12, seed: 1 };
+    const r = sweepRanges({}, faulty, "main", { ...opts, reduce: 50 });
+    expect(r.failed.some((f) => f.needs)).toBe(true);
+    expect(r.faces).toEqual(sweepRanges({}, faulty, "main", opts).faces);
+    expect(r.built).toBe(r.poses);
+  });
+
+  it("stops at the deadline with a well-formed result", () => {
+    let t = 0;
+    const r = sweepRanges({}, three, "main", { random: 24, ends: 12, reduce: 3, deadline: 5, now: () => t++ });
+    expect(r.stopped).toBe("timeout");
+    expect(r.built).toBeLessThan(r.poses);
+    expect(r.strata.reduce((n, s) => n + s.poses, 0)).toBe(r.built);
+    for (const f of r.failed) if (f.needs) expect(Array.isArray(f.needs)).toBe(true);
+  });
+
+  it("gives no needs to a pose whose reduction the deadline cut", () => {
+    const opts = { random: 0, ends: 12, seed: 1, reduce: 3 };
+    const { poses, failed } = sweepRanges({}, three, "main", opts);
+    const first = failed.find((f) => f.needs);
+    // Time for the whole sweep and the first pose's reduction, then one build of the second's.
+    let t = 0;
+    const deadline = poses + Object.keys(first.params).length + 1;
+    const r = sweepRanges({}, three, "main", { ...opts, deadline, now: () => t++ });
+    expect(r.stopped).toBe("timeout");
+    expect(r.built).toBe(r.poses);
+    expect(r.failed.filter((f) => f.needs)).toEqual([first]);
+  });
+
+  it("throws a build error the caller asks back, instead of listing the pose", () => {
+    const coded = { ...three, parts: { x: { build: () => { throw Object.assign(new Error("need core"), { code: "NEEDS_FULL_CORE" }); }, views: { main: true } } } };
+    const warn = console.warn;
+    let cleaned = 0;
+    expect(() => sweepRanges({ cleanup: () => { cleaned++; } }, coded, "main", { rethrow: (e) => e.code === "NEEDS_FULL_CORE" })).toThrow("need core");
+    expect(cleaned).toBe(1);
+    expect(console.warn).toBe(warn);
+    expect(sweepRanges({}, coded, "main", { random: 0 }).failed.length).toBeGreaterThan(0);
   });
 });
 
