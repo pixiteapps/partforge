@@ -30,6 +30,11 @@ const EXCLUDED = new Set(["laser-box.js"]);
 // on a real clock (SHEET_CHECK_BUDGET_MS) — so their verdict depends on the machine. They
 // are a dev page for judging the burn by eye, with no verdict to guard.
 const EXCLUDED_VIEWS = new Set(["material-swatches.js#laser", "material-swatches.js#unburnt", "material-swatches.js#plywood"]);
+// The cable arm's cable is read against five pieces along three sweeps, on the fixed budget
+// those readings have (LINE_CLEARANCE_BUDGET_MS, 2 s); a slow runner would spend it and withhold
+// lineContacts. It is read on a stopped clock, as test/cable-arm.test.js reads it.
+const STOPPED_CLOCK = new Set(["cable-arm.js"]);
+const CLOCK = new URL("./helpers/stopped-clock.mjs", import.meta.url).href;
 const TMP = mkdtempSync(join(tmpdir(), "pf-verify-golden-"));
 afterAll(() => rmSync(TMP, { recursive: true, force: true }));
 
@@ -68,7 +73,7 @@ async function verifyOf(key) {
   // Exit 1 is a failing gate — still a complete report, and part of the golden. Sweeps
   // (verify.sweeps) run with no deadline: a row the clock stopped would make the verdict
   // depend on the machine, so every declared sweep runs to its end here.
-  await run(process.execPath, ["bin/cli.js", "measure", `src/parts/${file}`, view, "--no-lint", "--out", out],
+  await run(process.execPath, [...(STOPPED_CLOCK.has(file) ? ["--import", CLOCK] : []), "bin/cli.js", "measure", `src/parts/${file}`, view, "--no-lint", "--out", out],
     { cwd: ROOT, maxBuffer: 1 << 26, env: { ...process.env, PARTFORGE_SWEEP_BUDGET_MS: "Infinity" } })
     .catch((e) => { if (e.code !== 1) throw e; });
   return canon(stripMs(JSON.parse(readFileSync(out, "utf8")).verify));
