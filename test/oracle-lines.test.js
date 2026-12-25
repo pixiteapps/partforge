@@ -7,6 +7,9 @@ import { VIEW_METRICS } from "../src/framework/verify-metrics.js";
 import { collideBar } from "./fixtures/collide-bar.js";
 import { concentricCapstan, slackCapstan, staticSlackCapstan, make, makeSlack } from "./fixtures/capstan-fixtures.js";
 import { lineText, sweepText, lineSweepText } from "../bin/sweep-text.js";
+import capstanJoint from "../src/parts/capstan-joint.js";
+import { resolveParams } from "../src/framework/part-model.js";
+import { cable, cablePart, twist, D } from "./fixtures/cable-lines-fixture.js";
 
 let k;
 beforeAll(async () => { k = await bootManifoldKernel(); });
@@ -251,6 +254,77 @@ describe("the line pass's cost", () => {
     expect(row.skipped).toBe("timeout");
     expect(row.ms).toBe(0);
     expect(row.lines[0].drift).toBeLessThan(0.2);
+  });
+});
+
+describe("a line's limits", () => {
+  const motion = { lo: 0, hi: 180, at: (v) => ({ hinge: v }) };
+  const read = (part) => measureLines(part, "assembly", resolveParams(part, {}).d);
+
+  it("a rope's report is what it was before limits existed", () => {
+    // the literal was read from the code before this feature; the length to 1e-9 mm, since trig differs by platform
+    const [rope] = measureLines(capstanJoint, "assembly", resolveParams(capstanJoint, {}).d);
+    expect(rope).toEqual({ name: "rope", on: "drive", mode: "taut", length: expect.closeTo(286.51268206969115, 9), bendRatio: 10, minBendRatio: null });
+    expect(Object.keys(rope)).toEqual(["name", "on", "mode", "length", "bendRatio", "minBendRatio"]);
+  });
+  it("a slack line reports its bend radius, and its limits when it has any", () => {
+    expect(read(cablePart(() => ({ bus: cable({ minBend: 15 }) })))[0]).toEqual({
+      name: "bus", on: "wiring", mode: "slack", length: 72.1, bendRatio: 20, minBendRatio: null, minBend: 15, minBendLimit: 12,
+      limits: [{ what: "bend", value: 15, limit: 12, unit: "mm", ok: true }],
+    });
+    const straight = read(cablePart(() => ({ bus: cable({ minBend: null }) })))[0];
+    expect(straight).toMatchObject({ minBend: null, minBendLimit: 12, bendRatio: null });
+    expect("limits" in straight).toBe(false);
+  });
+  it("a hidden line is still measured", () => {
+    expect(read(cablePart(() => ({ bus: cable() }), { extra: { hidden: true } }))[0]).toMatchObject({ name: "bus", minBend: 14.2 });
+  });
+  it("a sweep finds a dip under the limit in the middle, between the even samples", () => {
+    // 77 lies between two even samples (73.1 and 78.75)
+    const part = cablePart((h) => ({ bus: cable({ minBend: Math.min(20, 9.8 + Math.abs(h - 77)) }) }));
+    const [l] = sweepLines(part, "assembly", motion);
+    expect(l.limits).toHaveLength(1);
+    expect(l.limits[0]).toMatchObject({ what: "bend", ok: false, limit: 12, unit: "mm" });
+    expect(l.limits[0].at).toBeCloseTo(77, 1);
+    expect(l.limits[0].value).toBeCloseTo(9.8, 1);
+    expect(l.bendMin).toBeCloseTo((2 * l.limits[0].value) / D, 9);
+    expect(l.samples).toBeGreaterThan(LINE_SWEEP_SAMPLES);
+    // the refinement read past the even samples' own best
+    expect(l.limits[0].value).toBeLessThan(9.8 + 78.75 - 77);
+  });
+  it("a line straight at some poses is read where it bends", () => {
+    const part = cablePart((h) => ({ bus: cable({ minBend: h < 60 || h > 120 ? null : 10 + Math.abs(h - 91) / 10 }) }));
+    const [l] = sweepLines(part, "assembly", motion);
+    expect(l.limits[0].at).toBeCloseTo(91, 1);
+    const [flat] = sweepLines(cablePart(() => ({ bus: cable({ minBend: null }) })), "assembly", motion);
+    expect("limits" in flat).toBe(false);
+    expect(flat).toMatchObject({ bendMin: null, samples: LINE_SWEEP_SAMPLES });
+  });
+  it("keeps the worst reading of each limit, a failing one over a passing one", () => {
+    const part = cablePart((h) => ({ bus: cable({ limits: [twist(h * 3), { what: "flip", value: 1, limit: 5, unit: "mm", ok: h !== 90 }] }) }));
+    const [l] = sweepLines(part, "assembly", motion);
+    const by = Object.fromEntries(l.limits.map((x) => [x.what, x]));
+    expect(by.bend).toMatchObject({ value: 14.2, ok: true, at: 0 });
+    expect(by.twist).toEqual({ what: "twist", value: 540, limit: 360, unit: "°/m", ok: false, at: 180 });
+    expect(by.flip).toMatchObject({ ok: false, at: 90 });
+  });
+  it("a rope's sweep reading gains only its declared minimum ratio, and only when it has one", () => {
+    const m = { lo: 0, hi: 10, at: (v) => ({ motorAngle: v }) };
+    const [plain] = sweepLines(concentricCapstan, "assembly", m);
+    expect(Object.keys(plain)).toEqual(["name", "lengthMin", "lengthMinAt", "lengthMax", "lengthMaxAt", "drift", "bendMin", "bendMinAt", "samples"]);
+    const strict = { ...concentricCapstan, derive: (p) => ({ drive: { lineInfo: () => {
+      const info = make(p.motorAngle).lineInfo();
+      return { ...info, lines: { rope: { ...info.lines.rope, minBendRatio: 18 } } };
+    } } }) };
+    expect(sweepLines(strict, "assembly", m)[0].minBendRatio).toBe(18);
+  });
+  it("is worded in mm of radius, the sweep's in place of the drift", () => {
+    expect(lineText({ name: "bus", mode: "slack", length: 72.1, bendRatio: 18.9, minBendRatio: null, minBend: 14.2, minBendLimit: 12 })).toBe("bus 72.10mm, bend R14.2 (min 12.0)");
+    expect(lineText({ name: "bus", mode: "slack", length: 72.1, bendRatio: 18.9, minBendRatio: null, minBend: 14.2, minBendLimit: null })).toBe("bus 72.10mm, bend R14.2");
+    expect(lineText({ name: "bus", mode: "slack", length: 72.1, bendRatio: null, minBendRatio: null, minBend: null, minBendLimit: 12, clearance: { distance: 3.2, b: "post" } })).toBe("bus 72.10mm, clear 3.20mm of post");
+    const bend = { what: "bend", value: 9.8, limit: 12, unit: "mm", ok: false, at: 90 };
+    expect(sweepText({ name: "hinge", clear: true, contacts: [], lines: [{ name: "bus", drift: 0, limits: [bend] }] })).toBe("hinge clear, bus bend R9.8 at 90 (min 12.0)");
+    expect(sweepText({ name: "hinge", clear: true, contacts: [], lines: [{ name: "bus", drift: 0, limits: [bend], contacts: [{ b: "post", value: 41.5 }] }] })).toContain("(min 12.0), bus touches post at 41.5");
   });
 });
 

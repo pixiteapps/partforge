@@ -105,12 +105,23 @@ export function crankSlider(def: {
   slideDirection: Point3;
 }): CrankSlider;
 
+/** One limit a line declares, judged by its source at the pose it was read. */
+export interface LineLimit {
+  /** "bend": a bend radius, worse when smaller. "twist", "kink", "flip": worse when larger. */
+  what: "bend" | "twist" | "kink" | "flip";
+  value: number;
+  limit: number;
+  /** The unit of `value` and `limit`: "mm", "°", "°/m". */
+  unit: string;
+  ok: boolean;
+}
+
 /** A line source's plain-JSON description (the `lineInfo()` contract): each line's centreline. */
 export interface MechanismLines {
   kind: "partforge.lines";
   lines: Record<string, {
-    /** "taut": pulled tight (a rope, a belt). */
-    mode: "taut";
+    /** "taut": pulled tight (a rope, a belt). "slack": a fixed length that bends (a cable). */
+    mode: "taut" | "slack";
     /** The line's diameter, mm. */
     d: number;
     /** A loop (a belt) when true. */
@@ -121,6 +132,12 @@ export interface MechanismLines {
     bendRatio?: number | null;
     /** The least bend ratio the line's material allows, or null. */
     minBendRatio?: number | null;
+    /** The limits the line declares; one missing any field is ignored. */
+    limits?: LineLimit[];
+    /** A slack line's smallest bend radius, mm; null when it is straight. Its `bendRatio` is `2 * minBend / d`. */
+    minBend?: number | null;
+    /** The smallest bend radius a slack line's cable allows, mm. */
+    minBendLimit?: number | null;
     /** The centreline, part coordinates; arcs are sampled. */
     points: Point3[];
   }>;

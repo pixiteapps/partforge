@@ -10,6 +10,7 @@ import type { GeometryKernel, Mesh, Point2, Point3, Region2D, Solid } from "./ke
 import type { DataSource, Derived, FontSource, PartDefinition, ResolvedParams } from "./part.js";
 import type { KitOptions } from "./index.js";
 import type { LimbFacts } from "./oracle.js";
+import type { LineLimit } from "./mechanisms.js";
 
 export type { Derived, GeometryKernel, Mesh, PartDefinition, ResolvedParams, Solid };
 // Declared in oracle.d.ts (its own surface); testing.js re-exports all of oracle.js.
@@ -701,6 +702,14 @@ export type SweepLineReading =
       /** The smallest bend ratio read, `null` when the line reports none. */
       bendMin: number | null;
       bendMinAt: number | null;
+      /** The least bend ratio the line allows, present only when it declares one. */
+      minBendRatio?: number;
+      /**
+       * The worst reading of each limit the line declares, with the motion value it was read
+       * at: a failing reading over a passing one, then the one furthest past its limit.
+       * Present only when the line declares a limit.
+       */
+      limits?: Array<LineLimit & { at: number }>;
       /** How many readings it took: 33 even ones (one derive each, shared by every line) plus the extremes' refinement. */
       samples: number;
       /**
@@ -823,6 +832,11 @@ export interface MeasureReport {
   lines?: Array<
     | {
         name: string; on: string; mode: string; length: number; bendRatio: number | null; minBendRatio: number | null;
+        /** A slack line only: its smallest bend radius (mm, `null` when straight) and the smallest its cable allows. */
+        minBend?: number | null;
+        minBendLimit?: number | null;
+        /** The limits the line declares, present only when there is one. */
+        limits?: LineLimit[];
         /**
          * The nearest piece to the line's tube at this pose: `null` when no piece is left to
          * query; absent on the quick lap (`gaps: false`) and with `clearanceError`.

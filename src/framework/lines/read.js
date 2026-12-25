@@ -17,12 +17,12 @@ export function normalizeLines(part) {
     const display = isObj(e.display) && Number.isInteger(e.display.color) ? { color: e.display.color } : null;
     const clearance = typeof e.clearance === "number" && Number.isFinite(e.clearance) && e.clearance >= 0 ? e.clearance : 0;
     const allow = Array.isArray(e.allow) ? e.allow.filter((v) => typeof v === "string") : [];
-    out.push({ name, on: e.on, line, views, display, clearance, allow });
+    out.push({ name, on: e.on, line, views, display, clearance, allow, hidden: e.hidden === true });
   }
   return out;
 }
 
-/** The declared lines that show in `view`. */
+/** The declared lines that show in `view`; a `hidden` one is among them (read and checked, never drawn). */
 export function linesInView(part, view) {
   return normalizeLines(part).filter((e) => e.views == null || e.views.includes(view));
 }
@@ -35,6 +35,28 @@ export function lineErrorWhy(reading) {
 }
 
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+const LIMIT_KINDS = new Set(["bend", "twist", "kink", "flip"]);
+
+// A line's own limits, `[{ what, value, limit, unit, ok }]`, copied field by field. An entry
+// without all five is left out: a gate cannot judge half a limit, and one bad entry must not
+// take the line's other readings with it.
+function readLimits(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((l) => isObj(l) && LIMIT_KINDS.has(l.what) && num(l.value) != null && num(l.limit) != null && typeof l.unit === "string" && typeof l.ok === "boolean")
+    .map(({ what, value, limit, unit, ok }) => ({ what, value, limit, unit, ok }));
+}
+
+// How far a reading is past its limit (negative while inside it). A bend radius is worse
+// when smaller; a twist, a kink and a flip are worse when larger.
+const pastLimit = (l) => (l.what === "bend" ? l.limit - l.value : l.value - l.limit);
+
+/** Whether `a` is a worse reading of one limit than `b`: failing beats passing, then the one further past its limit. */
+export function worseLimit(a, b) {
+  if (a.ok !== b.ok) return !a.ok;
+  return pastLimit(a) > pastLimit(b);
+}
 
 /** Read one declared line out of derive's output; throws a SpecError naming the line. */
 export function readLine(d, decl) {
@@ -56,6 +78,9 @@ export function readLine(d, decl) {
   if (length == null) fail(`derive().${decl.on} line "${decl.line}" has no length`);
   return {
     name: decl.name, on: decl.on, mode: l.mode, d: l.d, closed: !!l.closed, length,
-    bendRatio: num(l.bendRatio), minBendRatio: num(l.minBendRatio), points: l.points ?? [],
+    bendRatio: num(l.bendRatio), minBendRatio: num(l.minBendRatio),
+    // a slack line's own: the smallest bend radius along it (null when it is straight), and
+    // the smallest its cable allows, mm
+    limits: readLimits(l.limits), minBend: num(l.minBend), minBendLimit: num(l.minBendLimit), points: l.points ?? [],
   };
 }

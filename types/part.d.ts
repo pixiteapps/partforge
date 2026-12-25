@@ -705,6 +705,12 @@ export interface ViewExpectations {
    */
   lineBend?: Expectation;
   /**
+   * How many limits the declared lines are past, each line judged against its own (a cable's
+   * bend, twist, kink or flip, a rope's `minBendRatio`), at the measured pose and along the
+   * declared sweeps — e.g. `0`. A gate.
+   */
+  lineLimits?: Expectation;
+  /**
    * How many (line, piece) pairs have a declared line within its `clearance` of a piece it
    * does not `allow`, at the measured pose and along the declared sweeps — e.g. `0`. A gate.
    */
@@ -1178,4 +1184,6 @@ export interface LineDecl {
   allow?: string[];
   /** How the line is drawn. `color` is a 0xRRGGBB integer, like a sub-part's `display.color`. */
   display?: { color?: number };
+  /** `true`: the line is read and checked like any other, and never drawn. */
+  hidden?: boolean;
 }

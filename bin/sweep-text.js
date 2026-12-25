@@ -13,15 +13,22 @@ const moreText = (n) => (n > 0 ? ` (+${n} more)` : "");
  * rub deeper than TOUCH_TOL_MM, with its depth; or a contact with where it starts, its pair
  * (and, on a sweep that may touch, how deep it presses), the param driving it and (a param
  * sweep) the contact-free range; or why it stopped short. Then each declared line's drift
- * along the motion (`, rope drift 0.03mm`, or `, rope unreadable`).
+ * along the motion (`, rope drift 0.03mm`, or `, rope unreadable`); a cable's length is
+ * fixed, so a line with a bend limit gives its tightest bend instead (`, bus bend R9.8 at 90
+ * (min 12.0)`).
  */
 // The nearest piece a line touched along the motion (contacts are nearest first), with the motion
 // value where it came nearest: `, rope touches post at 41.5`.
 const touchText = (l) => (l.contacts?.length ? `, ${l.name} touches ${l.contacts[0].b} at ${+l.contacts[0].value.toFixed(2)}` : "");
 // A clearance walk that stopped short (its budget): `, rope clearance unread: timeout`.
 const unreadClearance = (l) => (l.clearanceError != null ? `, ${l.name} clearance unread: ${l.clearanceError}` : "");
+const radius = (value, min) => `bend R${value.toFixed(1)}${min}`;
+function motionText(l) {
+  const b = l.limits?.find((x) => x.what === "bend");
+  return b ? `${l.name} ${radius(b.value, ` at ${+b.at.toFixed(2)} (min ${b.limit.toFixed(1)})`)}` : `${l.name} drift ${mm(l.drift)}`;
+}
 export function sweepText(s) {
-  const lines = (s.lines ?? []).map((l) => (l.error ? `, ${l.name} unreadable` : `, ${l.name} drift ${mm(l.drift)}${touchText(l)}${unreadClearance(l)}`));
+  const lines = (s.lines ?? []).map((l) => (l.error ? `, ${l.name} unreadable` : `, ${motionText(l)}${touchText(l)}${unreadClearance(l)}`));
   return rowText(s) + lines.join("");
 }
 
@@ -54,13 +61,17 @@ function rowText(s) {
 }
 
 /**
- * One declared line's reading: `rope 212.40mm, bend 10.0 (min 8)`, then its nearest piece
+ * One declared line's reading: `rope 212.40mm, bend 10.0 (min 8)` (a ratio), or a slack
+ * line's bend radius, `bus 72.10mm, bend R14.2 (min 12.0)` (none when it is
+ * straight), then its nearest piece
  * (`, clear 3.20mm of post`, or `, touches post` for a contact, as the sweep rows word one, or
  * `, clearance unread: timeout`), or why the line could not be read.
  */
 export function lineText(l) {
   if (l.error) return `${l.name} unreadable: ${lineErrorWhy(l)}`;
-  const bend = l.bendRatio != null
+  const bend = l.mode === "slack"
+    ? (l.minBend != null ? `, ${radius(l.minBend, l.minBendLimit != null ? ` (min ${l.minBendLimit.toFixed(1)})` : "")}` : "")
+    : l.bendRatio != null
     ? `, bend ${l.bendRatio.toFixed(1)}${l.minBendRatio != null ? ` (min ${l.minBendRatio})` : ""}`
     : "";
   const clear = l.clearanceError != null ? `, clearance unread: ${l.clearanceError}`
