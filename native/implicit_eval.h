@@ -57,6 +57,8 @@ struct Inst {
   int32_t at, cnt;      // inline doubles' offset; UNION/INTER(_D)/CONTACT operand count, BULGE region count
 };                      // (CONTACT: b = attachment count, a = point register)
 
+struct PlaneBlend { double x, y, bias, radius; };
+
 struct Program {
   std::vector<double> code;     // program.js's Float64Array format, verbatim
   bool ok = false;              // passed validate(): every op well-formed
@@ -64,6 +66,7 @@ struct Program {
   int maxSlot = -1;             // highest texture slot a TEX op reads
   int maxMesh = -1;             // highest mesh slot a MESH op reads
   int maxKid = -1;              // highest child index a CONTACT's child map names
+  std::vector<PlaneBlend> planes; // decoded constants for blended affine expressions
   std::vector<Inst> insts;      // the decoded ops, END last (only when ok)
 };
 

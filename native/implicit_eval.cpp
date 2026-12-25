@@ -55,8 +55,26 @@
 namespace ipe {
 
 using jsmath::hypot3;
+// WASM min/max preserve the sign of zero and propagate NaNs, unlike
+// std::fmin/fmax. Canonicalize NaNs to match the portable JS math helpers.
+#if defined(__wasm__) && defined(__clang__)
+#if __has_builtin(__builtin_elementwise_minimum) && __has_builtin(__builtin_elementwise_maximum)
+#define PF_WASM_MINMAX
+#endif
+#endif
+#ifdef PF_WASM_MINMAX
+inline double jsmax(double a, double b) {
+  const double v = __builtin_elementwise_maximum(a, b);
+  return std::isnan(v) ? NAN : v;
+}
+inline double jsmin(double a, double b) {
+  const double v = __builtin_elementwise_minimum(a, b);
+  return std::isnan(v) ? NAN : v;
+}
+#else
 using jsmath::jsmax;
 using jsmath::jsmin;
+#endif
 
 namespace {
 
@@ -546,6 +564,77 @@ void validate(Program& p) {
 namespace {
 
 // The ops' register operands and sub-codes as ints, once per program (see Inst).
+// A rounded polygon repeatedly evaluates smax(d, x*ax + y*ay + bias, k).
+// Fuse these lane loops at decode time so projection and grid sampling both
+// avoid writing full register blocks for each product, sum and literal.
+// This is private to the decoded interpreter, never a wire opcode.
+constexpr int PLANE_BLEND = -1;
+void fuse_planes(Program& p) {
+  auto& ops = p.insts;
+  p.planes.clear();
+  if (ops.size() < 10 || (size_t)p.nV > ops.size()*2) return;
+  // Conservatively track the last read of each register. The inline
+  // operand lists are the only sources outside a/b/c.
+  std::vector<size_t> last(p.nV, 0);
+  for (size_t i = 0; i < ops.size(); ++i) {
+    const auto& op = ops[i];
+    for (int r : {op.a, op.b, op.c}) if ((unsigned)r < last.size()) last[r] = i;
+    switch (op.op) {
+      case UNION: case INTER: case UNION_D: case INTER_D: case CONTACT: {
+        int at = op.at + (op.op == CONTACT ? 3 : 2);
+        for (int j = 0; j < op.cnt; ++j) last[(int)p.code[at+j]] = i;
+        break;
+      }
+    }
+  }
+  size_t write = 0;
+  for (size_t i = 0; i < ops.size(); ++i) {
+    const size_t begin = i;
+    auto literal = [&](double& value, int& reg) {
+      if (i >= ops.size() || ops[i].op != CONST) return false;
+      value = p.code[ops[i].at];
+      reg = ops[i++].d;
+      if (i < ops.size() && ops[i].op == UN && ops[i].sub == U_NEG && ops[i].a == reg) {
+        value = -value;
+        reg = ops[i++].d;
+      }
+      return true;
+    };
+    auto binary = [&](int fn, int a, int b, int& dst) {
+      if (i >= ops.size() || ops[i].op != BIN || ops[i].sub != fn || ops[i].a != a || ops[i].b != b) return false;
+      dst = ops[i++].d;
+      return true;
+    };
+    auto term = [&](double& factor, int& src, int& dst) {
+      int k;
+      if (!literal(factor, k) || i >= ops.size()) return false;
+      src = ops[i].a;
+      return binary(B_MUL, src, k, dst);
+    };
+    PlaneBlend plane;
+    int x, y, u, v, sum, bias, dist, k;
+    if (term(plane.x, x, u) && term(plane.y, y, v) && binary(B_ADD, u, v, sum)
+        && literal(plane.bias, bias) && binary(B_ADD, sum, bias, dist)
+        && literal(plane.radius, k) && i < ops.size()) {
+      const auto& end = ops[i];
+      const int first = ops[begin].d;
+      bool safe = end.op == TER && (end.sub == T_SMAX || end.sub == T_SMIN)
+          && end.b == dist && end.c == k && x < first && y < first && end.a < first;
+      // Only fold fresh, consecutive temporaries with no later readers.
+      for (size_t j = begin; safe && j <= i; ++j)
+        safe = ops[j].d == first + (int)(j - begin) && (j == i || last[ops[j].d] <= i);
+      if (safe) {
+        ops[write++] = {PLANE_BLEND, end.sub, end.d, end.a, x, y, (int)p.planes.size(), 0};
+        p.planes.push_back(plane);
+        continue;
+      }
+    }
+    i = begin;
+    ops[write++] = ops[i];
+  }
+  ops.resize(write);
+}
+
 void decode(Program& p) {
   const double* c = p.code.data();
   std::vector<Inst>& out = p.insts;
@@ -554,7 +643,7 @@ void decode(Program& p) {
   for (;;) {
     Inst I{(int32_t)c[pc], -1, 0, 0, 0, 0, 0, 0};
     switch (I.op) {
-      case END: I.a = (int32_t)c[pc + 1]; out.push_back(I); return;
+      case END: I.a = (int32_t)c[pc + 1]; out.push_back(I); fuse_planes(p); return;
       case XFORM: case XDIR: I.d = (int32_t)c[pc + 1]; I.a = (int32_t)c[pc + 2]; I.at = (int32_t)(pc + 3); pc += 15; break;
       case PRIM:
         I.sub = (int32_t)c[pc + 1]; I.d = (int32_t)c[pc + 2]; I.a = (int32_t)c[pc + 3]; I.at = (int32_t)(pc + 5);
@@ -937,6 +1026,17 @@ void run(Session& s, const Program& p, const double* X, const double* Y, const d
           case B_NE: PF_LANES(bin_fn(B_NE, a[i], b[i]));
           case B_AND: PF_LANES(bin_fn(B_AND, a[i], b[i]));
           default: PF_LANES(bin_fn(B_OR, a[i], b[i]));
+        }
+        break;
+      }
+      case PLANE_BLEND: {
+        const auto& plane = p.planes[I.at];
+        const double *a = vr(I.a), *x = vr(I.b), *y = vr(I.c);
+        double* d = vr(I.d);
+        // Preserve operation order, including the two separately rounded products.
+        for (int i = 0; i < n; ++i) {
+          const double b = x[i]*plane.x + y[i]*plane.y + plane.bias;
+          d[i] = I.sub == T_SMAX ? smax2(a[i], b, plane.radius) : smin2(a[i], b, plane.radius);
         }
         break;
       }
