@@ -8,6 +8,7 @@
 //
 // Pure and DOM-free (the geometry worker holds it). LRU by Map re-insertion on `get`; `put`
 // evicts the oldest entries until the cache is back inside its byte bound.
+import { createFieldCache } from "./field-cache.js";
 export { leafKeys } from "./sparse.js";
 
 /** The default byte bound: 64 MiB of samples (~130k plain leaves). */
@@ -25,8 +26,9 @@ const entryBytes = (e) => 500 + (e.owner ? 125 : 0);
  * An entry is `{ vals: Float32Array(125), owner: Int8Array(125) | null }`, shared, never
  * copied — callers must not write it.
  */
-export function createSampleCache({ maxBytes = SAMPLE_CACHE_BYTES } = {}) {
+export function createSampleCache({ maxBytes = SAMPLE_CACHE_BYTES, fieldCache = false } = {}) {
   const map = new Map();
+  const fields = fieldCache ? createFieldCache() : null;
   let bytes = 0, hits = 0, misses = 0;
   const drop = (key) => {
     const e = map.get(key);
@@ -35,6 +37,7 @@ export function createSampleCache({ maxBytes = SAMPLE_CACHE_BYTES } = {}) {
     bytes -= entryBytes(e);
   };
   return {
+    fields,
     get(key) {
       const e = map.get(key);
       if (e === undefined) { misses++; return undefined; }
@@ -55,8 +58,8 @@ export function createSampleCache({ maxBytes = SAMPLE_CACHE_BYTES } = {}) {
     has: (key) => map.has(key),
     get bytes() { return bytes; },
     get size() { return map.size; },
-    clear() { map.clear(); bytes = 0; },
+    clear() { fields?.clear(); map.clear(); bytes = 0; },
     stats: () => ({ hits, misses }),
-    resetStats() { hits = 0; misses = 0; },
+    resetStats() { fields?.resetStats(); hits = 0; misses = 0; },
   };
 }

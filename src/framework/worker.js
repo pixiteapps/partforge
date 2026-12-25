@@ -17,7 +17,7 @@ import { lintPart } from "../lint.js";
 import { cachedVectorDocs } from "./vectors.js";
 import { describeKernelThrow } from "./kernel-error.js";
 
-async function manifoldKernels() {
+async function manifoldKernels(fieldCache) {
   const [{ default: Module }, { createManifoldKernel }] = await Promise.all([
     import("manifold-3d"),
     import("./geometry/manifold-backend.js"),
@@ -25,7 +25,7 @@ async function manifoldKernels() {
   const wasm = await Module();
   wasm.setup();
   return {
-    preview: createManifoldKernel(wasm, { quality: "preview" }), // fast interactive view
+    preview: createManifoldKernel(wasm, { quality: "preview", fieldCache }), // fast interactive view
     print: createManifoldKernel(wasm, { quality: "print" }),     // high-res STL export
   };
 }
@@ -78,7 +78,7 @@ export function runWorker(part, opts = {}) {
     booting = attempt;
     return attempt;
   }
-  const bootManifold = () => manifoldKernels().then((m) => { manifold = m; });
+  const bootManifold = () => manifoldKernels(opts.fieldCache === true).then((m) => { manifold = m; });
 
   // Manifold is cheap to boot — bring it up eagerly and signal readiness.
   if (backend === "manifold") {
@@ -270,6 +270,7 @@ export function runWorker(part, opts = {}) {
     setPart(newPart) {
       current = newPart;
       epoch++;
+      manifold?.preview._sampleCache?.fields?.clear();
       manifold?.preview.sweepCache?.();
       manifold?.print.sweepCache?.();
       occt?.sweepCache?.();

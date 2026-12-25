@@ -59,7 +59,7 @@ export function emitExprProgram(L) {
 //   [MESH, dst, p, slot]   → meshDistance(textures.meshes[slot], p)
 //     the mesh table rides on the texture list (ir.js sets textures.meshes), as TEX's
 //     images do, so runProgram's signature is unchanged.
-export function emitProgram(compiled, dec) {
+export function emitProgram(compiled, dec, inputs = null) {
   const code = [];
   let nP = 1, nV = 0;
   const newP = () => nP++, newV = () => nV++;
@@ -76,7 +76,15 @@ export function emitProgram(compiled, dec) {
     if (n.inv) { const q = newP(); code.push(OP.XFORM, q, p, ...n.inv); p = q; }
     switch (n.kind) {
       case "prim": { const v = newV(); code.push(OP.PRIM, n.prim.code, v, p, n.prim.P.length, ...n.prim.P); return v; }
-      case "expr": { const r = emitExpr(n.expr, p), v = newV(); code.push(OP.SANITIZE, v, r); return v; }
+      case "expr": {
+        // Only the optional native recombination program reads prefilled world-space registers.
+        const external = inputs && p === 0 && !n.expr.ops.some(o => o.op === "tex");
+        const r = external ? newV() : emitExpr(n.expr, p);
+        if (external) inputs.push({ expr: n.expr, dst: r });
+        const v = newV();
+        code.push(OP.SANITIZE, v, r);
+        return v;
+      }
       case "mesh": { const v = newV(); code.push(OP.MESH, v, p, n.slot); return v; }
       case "union": case "intersect": case "subtract": {
         const vs = [];
