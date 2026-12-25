@@ -256,7 +256,8 @@ function printDrag(r, start) {
 // `measure --ranges`: oracle/ranges.js's sweepRanges, printed. A pose is listed when its
 // build throws ("error") or warns that the body passes through itself ("warning"). Exit 0
 // whenever the sweep ran: a pose that does not build is a fact about the part, not a
-// failure of the command.
+// failure of the command. A WebAssembly trap ends the command with an error: it leaves the
+// kernel corrupt, so every later pose would fail falsely.
 async function rangesCommand(part, view, flags, usage) {
   const count = (name, fallback) => {
     if (flags[name] === undefined) return fallback;
@@ -264,7 +265,8 @@ async function rangesCommand(part, view, flags, usage) {
     if (flags[name].trim() === "" || !Number.isInteger(n) || n < 0) die(`--${name} takes a whole number, 0 or more\n${usage}`);
     return n;
   };
-  const opts = { random: count("random", 24), seed: count("seed", 1) };
+  const opts = { random: count("random", 24), seed: count("seed", 1), ends: count("ends", 12), reduce: 3,
+    rethrow: (e) => e instanceof WebAssembly.RuntimeError };
   const views = Object.keys(part.views ?? {});
   if (view !== undefined && !views.includes(view)) die(`no view "${view}"; the part's views are ${views.join(", ")}\n${usage}`);
   const kernel = await bootKernel(part);
@@ -281,12 +283,30 @@ async function rangesCommand(part, view, flags, usage) {
 }
 
 const RANGES_FACES_SHOWN = 8;
+const RANGES_STRATUM_LABELS = {
+  defaults: "defaults", one: "one at an end", two: "two at an end", three: "three at an end",
+  four: "four at an end", all: "all at an end", random: "random",
+};
+
+// The controls a reduced pose needs, as the line under it.
+function needsLine(needs) {
+  if (!needs.length) return "no single control going back to its default fixes it";
+  const names = needs.length === 1 ? needs[0] : `${needs.slice(0, -1).join(", ")} or ${needs.at(-1)}`;
+  return `builds again if ${names} goes back to its default`;
+}
 
 function printRanges(r) {
   for (const f of r.failed) {
     const values = Object.entries(f.params).map(([k, v]) => `${k}=${v}`).join(" ");
     console.log(`${f.name}  ${values ? `${values}  ` : ""}→  ${f.kind}: ${f.error}`);
+    if (f.needs) console.log(`${" ".repeat(11)}${needsLine(f.needs)}`);
   }
+  // The defaults get a row only when they fail to build, or are the only poses built.
+  const rows = r.strata.filter((s) => s.stratum !== "defaults" || s.clean < s.poses || r.strata.length === 1);
+  const width = Math.max(0, ...rows.map((s) => String(s.clean).length));
+  rows.forEach((s, i) => {
+    console.log(`${RANGES_STRATUM_LABELS[s.stratum].padEnd(17)}${String(s.clean).padStart(width)} of ${s.poses}${i ? "" : " built cleanly"}`);
+  });
   const threw = r.failed.filter((f) => f.kind === "error").length;
   console.log(`${r.failed.length} of ${r.poses} poses did not build cleanly (view ${r.view}): ${threw} threw, ${r.failed.length - threw} passed through themselves`);
   if (r.faces.length) {
@@ -331,7 +351,7 @@ const commands = {
   async measure(args) {
     const usage = "usage: partforge measure <part-module> [view] [--process <profile>] [--no-verify] [--no-lint] [--json] [--out <file>]\n" +
       "       partforge measure <part-module> [view] --drag <handle> (--to x,y,z | --turn <deg>) [--grab <joint>] [--params <json>] [--json] [--out <file>]\n" +
-      "       partforge measure <part-module> [view] --ranges [--random <n>] [--seed <n>] [--json] [--out <file>]";
+      "       partforge measure <part-module> [view] --ranges [--ends <n>] [--random <n>] [--seed <n>] [--json] [--out <file>]";
     const { values: flags, positionals: [partPath, view] } = parse(args, {
       process: { type: "string" },
       "no-verify": { type: "boolean" },
@@ -346,9 +366,10 @@ const commands = {
       ranges: { type: "boolean" },
       random: { type: "string" },
       seed: { type: "string" },
+      ends: { type: "string" },
     }, usage);
-    if (!flags.ranges && (flags.random !== undefined || flags.seed !== undefined)) {
-      die(`--random/--seed require --ranges\n${usage}`);
+    if (!flags.ranges && ["random", "seed", "ends"].some((f) => flags[f] !== undefined)) {
+      die(`--random/--seed/--ends require --ranges\n${usage}`);
     }
     if (flags.ranges) {
       for (const f of ["drag", "process", "no-verify", "no-lint"]) {
@@ -367,10 +388,10 @@ const commands = {
       const part = await loadPart(partPath, usage);
       // --drag: play one handle drag headlessly (derive only) and report it — no lint,
       // no kernel boot, no verify.
-      if (flags.drag !== undefined) return dragCommand(part, view, flags, usage);
+      if (flags.drag !== undefined) return await dragCommand(part, view, flags, usage);
       // --ranges: build the view at a list of poses and report the ones that throw — no
       // lint, no measure, no verify.
-      if (flags.ranges) return rangesCommand(part, view, flags, usage);
+      if (flags.ranges) return await rangesCommand(part, view, flags, usage);
       // Error-tier lint before the kernel boots: a statically broken part fails in
       // milliseconds with a precise message rather than after a WASM boot and a
       // downstream error that doesn't name the cause. Warnings never gate measure.

@@ -161,6 +161,13 @@ test("the profile drawer loads lazily, and its lazy import resolves", () => {
   expect(walk(ENTRY, "eager worker walk", { eager: true }).files.has(drawer)).toBe(false);
 });
 
+test("the ranges sweep loads lazily, and its lazy import resolves", () => {
+  // jobs.js's loadRanges, taken only by a `ranges` job: the same two halves as the drawer.
+  const ranges = `${ROOT}/src/framework/oracle/ranges.js`;
+  expect(graph().files.has(ranges)).toBe(true);
+  expect(walk(ENTRY, "eager worker walk", { eager: true }).files.has(ranges)).toBe(false);
+});
+
 // A domain's entry (src/framework/domains/<id>/index.js, published as partforge/<id>)
 // is worker-safe by contract (the spec's manifest rule, test/domain-layering.test.js
 // rule 4): a part imports it, and a part loads in the worker. Vacuous while DOMAINS
