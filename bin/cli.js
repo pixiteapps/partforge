@@ -264,7 +264,7 @@ async function rangesCommand(part, view, flags, usage) {
     if (flags[name].trim() === "" || !Number.isInteger(n) || n < 0) die(`--${name} takes a whole number, 0 or more\n${usage}`);
     return n;
   };
-  const opts = { random: count("random", 24), seed: count("seed", 1) };
+  const opts = { random: count("random", 24), seed: count("seed", 1), ends: count("ends", 12), reduce: 3 };
   const views = Object.keys(part.views ?? {});
   if (view !== undefined && !views.includes(view)) die(`no view "${view}"; the part's views are ${views.join(", ")}\n${usage}`);
   const kernel = await bootKernel(part);
@@ -281,12 +281,29 @@ async function rangesCommand(part, view, flags, usage) {
 }
 
 const RANGES_FACES_SHOWN = 8;
+const RANGES_STRATUM_LABELS = {
+  defaults: "defaults", one: "one at an end", two: "two at an end", three: "three at an end",
+  four: "four at an end", all: "all at an end", random: "random",
+};
+
+// The controls a reduced pose needs, as the line under it.
+function needsLine(needs) {
+  if (!needs.length) return "no single control going back to its default fixes it";
+  const names = needs.length === 1 ? needs[0] : `${needs.slice(0, -1).join(", ")} or ${needs.at(-1)}`;
+  return `builds again if ${names} goes back to its default`;
+}
 
 function printRanges(r) {
   for (const f of r.failed) {
     const values = Object.entries(f.params).map(([k, v]) => `${k}=${v}`).join(" ");
     console.log(`${f.name}  ${values ? `${values}  ` : ""}→  ${f.kind}: ${f.error}`);
+    if (f.needs) console.log(`${" ".repeat(11)}${needsLine(f.needs)}`);
   }
+  // The defaults get a row only when they fail to build, or are the only poses built.
+  const rows = r.strata.filter((s) => s.stratum !== "defaults" || s.clean < s.poses || r.strata.length === 1);
+  rows.forEach((s, i) => {
+    console.log(`${RANGES_STRATUM_LABELS[s.stratum].padEnd(17)}${s.clean} of ${s.poses}${i ? "" : " built cleanly"}`);
+  });
   const threw = r.failed.filter((f) => f.kind === "error").length;
   console.log(`${r.failed.length} of ${r.poses} poses did not build cleanly (view ${r.view}): ${threw} threw, ${r.failed.length - threw} passed through themselves`);
   if (r.faces.length) {
@@ -294,6 +311,7 @@ function printRanges(r) {
     const more = r.faces.length > RANGES_FACES_SHOWN ? `, and ${r.faces.length - RANGES_FACES_SHOWN} more` : "";
     console.log(`faces  ${shown}${more}`);
   }
+  if (r.stopped) console.log(`stopped at the time limit: ${r.built} of ${r.poses} poses built`);
 }
 
 const commands = {
@@ -331,7 +349,7 @@ const commands = {
   async measure(args) {
     const usage = "usage: partforge measure <part-module> [view] [--process <profile>] [--no-verify] [--no-lint] [--json] [--out <file>]\n" +
       "       partforge measure <part-module> [view] --drag <handle> (--to x,y,z | --turn <deg>) [--grab <joint>] [--params <json>] [--json] [--out <file>]\n" +
-      "       partforge measure <part-module> [view] --ranges [--random <n>] [--seed <n>] [--json] [--out <file>]";
+      "       partforge measure <part-module> [view] --ranges [--ends <n>] [--random <n>] [--seed <n>] [--json] [--out <file>]";
     const { values: flags, positionals: [partPath, view] } = parse(args, {
       process: { type: "string" },
       "no-verify": { type: "boolean" },
@@ -346,9 +364,10 @@ const commands = {
       ranges: { type: "boolean" },
       random: { type: "string" },
       seed: { type: "string" },
+      ends: { type: "string" },
     }, usage);
-    if (!flags.ranges && (flags.random !== undefined || flags.seed !== undefined)) {
-      die(`--random/--seed require --ranges\n${usage}`);
+    if (!flags.ranges && ["random", "seed", "ends"].some((f) => flags[f] !== undefined)) {
+      die(`--random/--seed/--ends require --ranges\n${usage}`);
     }
     if (flags.ranges) {
       for (const f of ["drag", "process", "no-verify", "no-lint"]) {

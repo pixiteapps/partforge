@@ -24,7 +24,8 @@
 //
 // The backends also print each warning (`partforge: <message>`, console.warn). A warning
 // the sweep reports is in its result, so the sweep holds back its printed copy. Every other
-// printed line goes through unchanged.
+// printed line from a pose in the list goes through unchanged. A reduction build prints
+// nothing.
 //
 // DOM-free, three-free and node:-free like the rest of the oracle.
 
@@ -151,8 +152,9 @@ function facesNamed(message) {
 }
 
 // Build `view` once at `params`: null when the build is clean, else what went wrong and the
-// cage faces the message names. An error `rethrow` claims is thrown on.
-function buildPose(kernel, part, view, params, rethrow) {
+// cage faces the message names. An error `rethrow` claims is thrown on. `quiet` drops
+// everything the build prints.
+function buildPose(kernel, part, view, params, rethrow, { quiet = false } = {}) {
   const printed = [];
   const warn = console.warn;
   console.warn = (...args) => { printed.push(args); };
@@ -173,7 +175,7 @@ function buildPose(kernel, part, view, params, rethrow) {
     console.warn = warn;
     kernel.cleanup?.();
   }
-  for (const args of printed) if (!(args.length === 1 && held.has(String(args[0])))) console.warn(...args);
+  if (!quiet) for (const args of printed) if (!(args.length === 1 && held.has(String(args[0])))) console.warn(...args);
   return fault;
 }
 
@@ -232,7 +234,8 @@ export function sweepRanges(kernel, part, view = Object.keys(part.views)[0], {
     for (const key of Object.keys(params)) {
       if (outOfTime()) return null;
       const { [key]: _, ...rest } = params;
-      if (!buildPose(kernel, part, view, rest, rethrow)) needs.push(key);
+      // A reduction build is not a pose in the list, so what it prints is dropped.
+      if (!buildPose(kernel, part, view, rest, rethrow, { quiet: true })) needs.push(key);
     }
     return needs;
   };

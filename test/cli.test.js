@@ -175,9 +175,9 @@ test("CLI measure --drag exits 1 with the error on a bad request", () => {
 });
 
 test("CLI measure --ranges lists the poses that do not build, with the faces named", () => {
-  const r = JSON.parse(run(["measure", "test/fixtures/ranges-part.js", "--ranges", "--random", "4", "--json"]));
+  const r = JSON.parse(run(["measure", "test/fixtures/ranges-part.js", "--ranges", "--ends", "0", "--random", "4", "--json"]));
   expect(r.view).toBe("main");
-  expect(r.poses).toBe(1 + 2 * 2 + 2 + 4);
+  expect(r.poses).toBe(1 + 2 * 3 + 2 + 4);
   expect(r.failed.map((f) => f.name)).toEqual(expect.arrayContaining(["w=max", "h=max", "all max"]));
   for (const f of r.failed) expect(f.error).toMatch(/passes through itself/);
   const threw = r.failed.filter((f) => f.kind === "error"), warned = r.failed.filter((f) => f.kind === "warning");
@@ -186,13 +186,13 @@ test("CLI measure --ranges lists the poses that do not build, with the faces nam
   expect(r.failed.find((f) => f.name === "w=max").kind).toBe("error");
   expect(r.faces).toEqual(expect.arrayContaining([{ id: "top", count: threw.length }, { id: "lid.s0", count: warned.length }]));
   expect(r.verify).toBeUndefined(); // no measure, no verify
-  const out = spawnSync("node", ["bin/cli.js", "measure", "test/fixtures/ranges-part.js", "--ranges", "--random", "4", "--out", `${OUT}/ranges.json`], { encoding: "utf8" });
+  const out = spawnSync("node", ["bin/cli.js", "measure", "test/fixtures/ranges-part.js", "--ranges", "--ends", "0", "--random", "4", "--out", `${OUT}/ranges.json`], { encoding: "utf8" });
   const human = out.stdout;
   expect(out.status).toBe(0);
   expect(out.stderr).not.toMatch(/passes through itself/); // reported, so not also printed
   expect(human).toMatch(/^w=max {2}w=50 {2}→ {2}error: subdiv: the body passes through itself/m);
   expect(human).toMatch(/^h=max {2}h=8 {2}→ {2}warning: subdiv: the body passes through itself: lid\.s0/m);
-  expect(human).toMatch(new RegExp(`${r.failed.length} of 11 poses did not build cleanly \\(view main\\): ${threw.length} threw, ${warned.length} passed through themselves`));
+  expect(human).toMatch(new RegExp(`${r.failed.length} of 13 poses did not build cleanly \\(view main\\): ${threw.length} threw, ${warned.length} passed through themselves`));
   expect(human).toMatch(/faces {2}.*top ×\d+/);
   expect(JSON.parse(readFileSync(`${OUT}/ranges.json`, "utf8"))).toEqual(r);
 });
@@ -202,6 +202,24 @@ test("CLI measure --ranges repeats with one seed and says so when every pose bui
   expect(run(["measure", "test/fixtures/ranges-part.js", "--ranges", "--seed", "5", "--json"])).toBe(a);
   const ok = run(["measure", "src/parts/demo.js", "--ranges", "--random", "2"]);
   expect(ok).toMatch(/0 of \d+ poses did not build cleanly \(view spacer\): 0 threw, 0 passed through themselves/);
+});
+
+test("CLI measure --ranges adds poses with a few controls at an end, a table by kind and what a failing pose needs", () => {
+  const r = JSON.parse(run(["measure", "test/fixtures/ranges-part.js", "--ranges", "--random", "0", "--json"]));
+  expect(r.strata.map((s) => s.stratum)).toEqual(["defaults", "one", "two", "three", "all"]);
+  expect(r.failed.some((f) => f.stratum === "two" && f.needs)).toBe(true);
+  const human = run(["measure", "test/fixtures/ranges-part.js", "--ranges", "--random", "0"]);
+  expect(human).toMatch(/^one at an end {4}\d+ of 6 built cleanly$/m);
+  expect(human).toMatch(/^two at an end {4}\d+ of \d+$/m);
+  expect(human).toMatch(/^ {11}builds again if .+ goes back to its default$/m);
+  expect(human).toMatch(/poses did not build cleanly \(view main\): \d+ threw, \d+ passed through themselves/);
+});
+
+test("CLI measure --ranges --ends 0 gives the list without them", () => {
+  const r = JSON.parse(run(["measure", "test/fixtures/ranges-part.js", "--ranges", "--ends", "0", "--random", "4", "--json"]));
+  expect(r.poses).toBe(1 + 2 * 3 + 2 + 4);
+  expect(r.failed.some((f) => f.name.startsWith("ends"))).toBe(false);
+  expect(`${runFail(["measure", "test/fixtures/ranges-part.js", "--ends", "3"]).stderr}`).toMatch(/require --ranges/);
 });
 
 test("CLI measure --ranges refuses the flags that do not apply", () => {

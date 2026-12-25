@@ -253,6 +253,48 @@ describe("sweepRanges", () => {
     expect(r.failed.find((f) => f.stratum === "one").needs).toBeUndefined();
   });
 
+  it("reduces a pose with eight changed controls, never one with nine", () => {
+    for (const [count, reduced] of [[8, true], [9, false]]) {
+      const keys = Array.from({ length: count }, (_, i) => `k${i}`);
+      // Fails only with every control away from its default: the two "all" poses.
+      const wide = {
+        parameters: [{ id: "s", controls: keys.map((key) => ({ key, min: 0, max: 10 })) }],
+        defaults: Object.fromEntries(keys.map((key) => [key, 5])),
+        parts: { x: { build: (k, p) => {
+          if (keys.every((key) => p[key] !== 5)) throw new Error("boom");
+          return { toMesh: () => ({ positions: new Float32Array(0), indices: new Uint32Array(0) }) };
+        }, views: { main: true } } },
+        views: { main: {} },
+      };
+      const r = sweepRanges({}, wide, "main", { random: 0, reduce: 3 });
+      expect(r.failed.map((f) => f.name)).toEqual(["all min", "all max"]);
+      for (const f of r.failed) expect(f.needs, `${count} keys`).toEqual(reduced ? keys : undefined);
+    }
+  });
+
+  it("does not print the warnings of a reduction build", () => {
+    // Fails with a and b both high. Every other build prints an ordinary warning.
+    let printedByBuilds = 0;
+    const chatty = { ...three, parts: { x: { build: (k, p) => {
+      if (p.a > 8 && p.b > 8) throw new Error("boom");
+      printedByBuilds++;
+      console.warn("partforge: fillet skipped");
+      return { toMesh: () => ({ positions: new Float32Array(0), indices: new Uint32Array(0) }) };
+    }, views: { main: true } } } };
+    const opts = { random: 0, ends: 12, seed: 1 };
+    const spy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      sweepRanges({}, chatty, "main", opts);
+      const sweepOnly = spy.mock.calls.length;
+      expect(sweepOnly).toBe(printedByBuilds);
+      spy.mockClear();
+      printedByBuilds = 0;
+      sweepRanges({}, chatty, "main", { ...opts, reduce: 3 });
+      expect(printedByBuilds).toBeGreaterThan(sweepOnly);
+      expect(spy.mock.calls.length).toBe(sweepOnly);
+    } finally { spy.mockRestore(); }
+  });
+
   it("counts the faces of the sweep's poses only, never of reduction builds", () => {
     const faulty = { ...three, parts: { x: { build: () => { throw new Error(THROUGH); }, views: { main: true } } } };
     const opts = { random: 0, ends: 12, seed: 1 };
@@ -268,7 +310,6 @@ describe("sweepRanges", () => {
     expect(r.stopped).toBe("timeout");
     expect(r.built).toBeLessThan(r.poses);
     expect(r.strata.reduce((n, s) => n + s.poses, 0)).toBe(r.built);
-    for (const f of r.failed) if (f.needs) expect(Array.isArray(f.needs)).toBe(true);
   });
 
   it("gives no needs to a pose whose reduction the deadline cut", () => {
