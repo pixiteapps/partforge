@@ -39,7 +39,7 @@ import { lintPart, RULES } from "partforge/lint";
 import { runWorker } from "partforge/worker";
 import { encodePreviewGlb, PREVIEW_ENCODER_VERSION } from "partforge/gltf";
 import { limb } from "partforge/kinematics";
-import { harness } from "partforge/wiring";
+import { harness, serviceLoop } from "partforge/wiring";
 import {
   assemblyOverlaps,
   bootManifoldKernel,
@@ -786,5 +786,8 @@ harness(wiringDef, [wrist, thumbFromPoints.pose({}, wrist)]);
 const wired = harness(wiringDef);
 const busBend: number | null = wired.report().runs.bus.minBend;
 void busBend;
+const hingeLoop = serviceLoop({ center: [0, 0, 0], axis: [0, 0, 1], angle: 0, range: [-90, 90], bulge: [0, 1, 0] });
+harness({ ...wiringDef, runs: { bus: { cable: "bus", path: ["c1", hingeLoop, "c2"] } } });
+for (const s of wired.report().runs.bus.segments) if (s.kind === "serviceLoop") { const at: number | null = s.flipAt; void at; }
 
 export { singlePhase, steppedSpec, withCue, withCueList, bothForms, neitherForm, badCue };

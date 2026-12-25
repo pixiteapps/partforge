@@ -58,20 +58,45 @@ export interface HarnessClip {
   dir?: Point3;
 }
 
-/** How a cable gets from one piece to another that moves against it. */
-export interface Crossing {
-  crossing: string;
+/** What a loop of cable beside a hinge is given; see `serviceLoop`. */
+export interface ServiceLoopOptions {
+  /** The frame `center`, `axis` and `bulge` are in; absent for part coordinates. */
+  frame?: string;
+  /** A point on the hinge's axis. */
+  center: Point3;
+  /** The hinge's axis. */
+  axis: Point3;
+  /**
+   * The joint's angle now, degrees: how far the hinge has turned the path's next point, about
+   * `axis`, against the point before the loop. For a path listed from the moving piece to the
+   * fixed one, negate the angle and the range, or point `axis` the other way.
+   */
+  angle: number;
+  /** The joint's whole travel, degrees, least first. The loop is sized over it. */
+  range: [number, number];
+  /** The side the loop hangs out to, judged at the middle of `range`. */
+  bulge: Point3;
+  /** mm. Absent: the shortest that keeps the cable's `minBendMoving` over the whole range, at most 3 times the farthest the clips get apart. */
+  length?: number;
 }
+
+/** A service loop in a run's path, plain data. */
+export interface ServiceLoop extends ServiceLoopOptions {
+  crossing: "serviceLoop";
+}
+
+/** How a cable gets from one piece to another that moves against it: an entry in a run's path, between two points that have a `dir`. */
+export type Crossing = ServiceLoop;
 
 export interface HarnessRun {
   /** A key of `cables`. */
   cable: string;
-  /** Ports and clips by name, in order. A port can only be first or last. */
+  /** Ports and clips by name, in order, with a crossing between two that move against each other. A port can only be first or last, a crossing neither. */
   path: Array<string | Crossing>;
 }
 
 /** A stretch of a run on one piece: straight legs and rounded corners. */
-export interface HarnessSegment {
+export interface FixedSegment {
   kind: "fixed";
   from: string;
   to: string;
@@ -79,6 +104,29 @@ export interface HarnessSegment {
   /** Null when it is straight. */
   minBend: number | null;
 }
+
+/** A service loop at this pose, and what it does over the joint's range. */
+export interface ServiceLoopSegment {
+  kind: "serviceLoop";
+  from: string;
+  to: string;
+  /** mm, the same at every angle. */
+  length: number;
+  /** The length was worked out, not given. */
+  auto: boolean;
+  /** The length less the distance between the two clips now, mm. */
+  spare: number;
+  /** The smallest bend radius now, mm; null when it is straight. */
+  minBend: number | null;
+  /** The smallest bend radius found over the range, and the joint angle it is at. */
+  over: { minBend: number | null; at: number };
+  /** The joint angle where the loop snaps through to another shape (the largest such change); null when it never does. */
+  flipAt: number | null;
+  /** Whether `angle` lies in `range`. */
+  inside: boolean;
+}
+
+export type HarnessSegment = FixedSegment | ServiceLoopSegment;
 
 export interface HarnessRunReport {
   cable: string;
@@ -89,7 +137,11 @@ export interface HarnessRunReport {
   minBend: number | null;
   /** The point whose `dir` the cable meets worst, and by how many degrees; null when no point has a `dir`. */
   kink: { at: string; angle: number } | null;
-  /** At most one of each `what`. A straight run has no "bend" limit. */
+  /**
+   * At most one of each `what`. "bend" is the segment's nearest its own limit: `minBend` where
+   * the run is fixed, `minBendMoving` in a crossing; a straight run has none. "flip" is there
+   * when the run has a service loop: how far the cable's direction jumps, degrees, limit 0.
+   */
   limits: LineLimit[];
 }
 
@@ -127,3 +179,10 @@ export function harness(def: {
   clips?: Record<string, HarnessClip>;
   runs: Record<string, HarnessRun>;
 }, frames?: HarnessFrames): Harness;
+
+/**
+ * A flat loop of cable beside a hinge, for a run's `path`. Both ends need a `dir`, square to
+ * the axis; lean them toward `bulge`, or the loop may flip. Throws a SpecError starting
+ * `serviceLoop:` for a bad field.
+ */
+export function serviceLoop(opts: ServiceLoopOptions): ServiceLoop;

@@ -109,9 +109,10 @@ describe("solveSlack", () => {
       r.points.forEach((p, i) => { expect(m.points[i][0]).toBeCloseTo(p[0], 6); expect(m.points[i][1]).toBeCloseTo(-p[1], 6); });
     }
   });
-  // Two poses the strict test over 60 steps a seed cannot read: the steps stop at about 1e-9 to
-  // 1e-7 rad on a minimum (the first), or neither seed has got there yet (the second).
-  it("reads a very flat minimum, and a slow way off a saddle", () => {
+  // Two poses the strict test over 60 steps a seed cannot read: rounding holds the steps at
+  // about 1e-9 to 1e-7 rad, the Hessian being nearly singular at a sound minimum (the first),
+  // or neither seed has got there yet (the second).
+  it("reads a sound minimum where the Hessian is nearly singular, and a slow way off a saddle", () => {
     for (const [deg, o] of [[50.5, { off: 5, lean: 0, length: 52.5 }], [-128.5, { off: 0, lean: 0.45, length: 125, side: -1 }]]) {
       const r = hinge(deg * RAD, o);
       expect(r.ok, JSON.stringify([deg, o])).toBe(true);
@@ -131,6 +132,8 @@ describe("solveSlack", () => {
   it("never gives a shape for numbers it cannot solve", () => {
     for (const bad of [{ length: Infinity }, { length: NaN }, { theta0: NaN }, { theta1: Infinity }, { end: [NaN, 0] }])
       expect(solveSlack({ end: [40, 0], theta0: 0, theta1: 0, length: 50, side: 1, ...bad }), JSON.stringify(bad)).toMatchObject({ ok: false, reason: "unstable", points: [] });
+    // a taut cable needs no side to have a shape, but a missing one still has no answer
+    expect(solveSlack({ end: [40, 0], theta0: 0, theta1: 0, length: 40 })).toMatchObject({ ok: false, reason: "unstable", points: [] });
   });
 });
 

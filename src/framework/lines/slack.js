@@ -33,9 +33,10 @@
 // rule that mirrors with the problem. It is only a second try, so a pose the first seed solves
 // is untouched by it.
 //
-// Why a relaxed last resort. On a very flat minimum the steps stop shrinking at about 1e-9 to
-// 1e-7 rad, the rounding of the solve itself, and never pass the 1e-10 settling test (the end
-// miss jitters with them, so a step passes the constraint test only now and then). So each run
+// Why a relaxed last resort. At some poses H itself is nearly singular although the
+// constrained minimum is sound: the step is then the small difference of large terms, its
+// rounding is about 1e-9 to 1e-7 rad, and it never passes the 1e-10 settling test (the end
+// miss jitters with it, so a step passes the constraint test only now and then). So each run
 // remembers its last heading set that was on target with an unshifted step under 1e-6 rad, and
 // when neither seed settles, that is the answer. It is used only then, so a pose that settles
 // strictly keeps its bits. The second seed also gets more steps: leaving a saddle is slow.
@@ -109,8 +110,8 @@ function shape(t, theta0, theta1, h, iterations) {
  */
 export function solveSlack({ end: [X, Y], theta0, theta1, length, side, n = SLACK_SEGMENTS }) {
   const chord = Math.hypot(X, Y);
-  // An infinite length would otherwise pass for taut below.
-  if (![chord, theta0, theta1, length].every(Number.isFinite)) return failed("unstable");
+  // An infinite length would otherwise pass for taut below, and a missing side only shows as NaN points.
+  if (![chord, theta0, theta1, length, side].every(Number.isFinite)) return failed("unstable");
   if (chord < COINCIDENT) return failed("coincident");
   if (length - chord < -TAUT_REL * length) return failed("short");
   const h = length / n;
