@@ -809,6 +809,10 @@ export { routedPart } from "../sheet/routed.js";
 export { fingers, tabs, tSlots, sheetPanel, matchingSlots, fingerBox, printedTab, sheetHole, JOINERY_SCREWS } from "../sheet/joinery.js";
 export { sheetToWorld, worldToSheet } from "../sheet/pose.js";
 
+// Reads a numeric data file, the source behind `k.data`. Pure, no kernel: a script or a
+// host checks a file with it before a part declares it.
+export { parseDataFile } from "./data-format.js";
+
 // Rotation converters: degrees/radians, Euler angles <-> frame-style rotate steps, and
 // applying steps to a Solid. Plain JS (the Solid's `rotate` is the only op they call).
 export { deg, rad, euler, toEuler, applyRotation } from "./rotations.js";

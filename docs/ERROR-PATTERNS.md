@@ -893,6 +893,40 @@ between the Manifold preview and the OCCT STEP export.
 - **Cause:** A size option (`width`/`height`/`fit`) scales the geometry being placed against **that geometry's own** tight bounding box. For a single shape that is right — `{ shape }` is a request for that shape, and nothing else is in the frame. But two `{ shape }` calls on one document get two *different* scale factors whenever the shapes have different extents, which destroys the shared coordinate frame `units: "mm"` exists to provide. Each call is individually well-formed; they are just no longer registered with each other, so nothing throws.
 - **Fix:** Don't size a millimetre drawing per shape. In order of preference: let the file compose itself — `k.vector2d(name)` with no `shape` and no size returns every `"add"` shape minus every `"subtract"` one, placed as authored; or, if you need per-shape composition, drop the size options and let the millimetre coordinates place as drawn; or, if the drawing genuinely needs rescaling, compose it first and scale the finished `Shape2D` (or the extruded solid) once, so one transform applies to every shape together. `src/parts/emblem.js`'s `plate` build carries a comment on exactly this. Note that a size on the **composed** call is safe — the whole document is measured and placed as one — and that `units: "artwork"` documents, which have a single shape, are unaffected.
 
+## data-unknown-name
+
+- **Symptom:** `data: unknown data "` followed by the name, thrown from a build or a declared probe calling `k.data(name)`, identical text on both backends. In full: ``data: unknown data "<name>" — declare it in the part's `data` field``.
+- **Cause:** `k.data` was called with a name that isn't a key in the part's `data` field: a typo, a missing declaration, or a source left empty (an empty source is skipped with the progress note `no data source declared for "<name>" — skipping`).
+- **Fix:** Add the name to `data`, or fix the typo. Lint cannot catch this one, because its dry run stops at the first `k.data` call. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Numeric data".
+
+## data-file-refused
+
+- **Symptom:** `data file: ` followed by the reason, an error with code `BAD_DATA_FILE`, thrown while a part's `data` is resolved, before the build.
+- **Cause:** The file is not safetensors, or is outside the subset partforge reads; the message names the array where there is one.
+- **Fix:** Write the file again as the message says; most often, convert the array to one of the eight number types. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Numeric data".
+
+The causes, by the words after `data file: `:
+
+- `too short to be a safetensors file`, `the header … is not valid JSON`, `is not a JSON object`, `runs past the end of the file`: another kind of file, or a truncated one.
+- `the header is <n> bytes, over the limit of 65536`: another kind of file, or too much text in `__metadata__`.
+- `it holds <n> arrays, over the limit of 256`: split it into several files, or stack arrays of one shape into one array.
+- `array "<name>" has the number type "I64"` (or `"F16"`, `"BOOL"`, …): the types read are `F32`, `F64`, `I8`, `U8`, `I16`, `U16`, `I32`, `U32`. NumPy's default whole number is 64-bit; use `astype`.
+- `the array name "<name>" is <n> characters`, `cannot be used as an array name`: a name has 1 to 64 characters and is never `__proto__`, `constructor` or `prototype`.
+- `has a bad shape`: more than 4 dimensions, or a size that is not a whole number from 0 to 4,294,967,295.
+- `has bad data_offsets`, `past the end of the file's … data bytes`, `holds <n> bytes, but … needs`, `overlaps the array before it`, `gap`: the writer's header does not match its bytes. Use the safetensors library rather than a hand-written writer.
+
+## data-step-faceted
+
+- **Symptom:** The STEP export of a part that reads `k.data` holds a mesh body (`TESSELLATED_SOLID`) where exact surfaces were expected, with no error or note, even for a shape with no organic op.
+- **Cause:** The geometry-free dry run has no data files, so the export cannot tell whether a build that reads `k.data` goes on to `k.subdiv` or `k.implicit`, which OCCT cannot build as ordinary geometry. It meshes every such sub-part on Manifold.
+- **Fix:** If the part calls neither op, set `meta.backend: "occt"`: the export then builds it exactly. Otherwise the mesh is the result; keep the CAD features that must be exact in sub-parts that read no data. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Numeric data".
+
+## data-step-needs-occt
+
+- **Symptom:** `needs OCCT backend` from the STEP export of a part that reads `k.data`, while the preview shows the part correctly.
+- **Cause:** Without a pin, the export meshes a sub-part that reads `k.data` on Manifold ([data-step-faceted](#data-step-faceted)), and this one calls an op Manifold cannot do: a `shell`, or a fillet or chamfer on an edge the mesh backend cannot blend. The preview moves such a sub-part to OCCT; the export does not.
+- **Fix:** Set `meta.backend: "occt"`; the STEP is then exact. OCCT cannot build `k.subdiv` or `k.implicit`, so in a part that calls either, replace the `shell` with a boolean and make the fillet or chamfer mesh-buildable instead ([implicit-with-occt-fallback](#implicit-with-occt-fallback)). See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Numeric data".
+
 ## svg-stroke-collapsed
 
 - **Symptom:** `svg: stroke outline collapsed — stroke-width is too large for this shape` thrown during ingest (`partforge/ingest`'s `ingestSvg`).

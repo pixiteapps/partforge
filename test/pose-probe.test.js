@@ -233,6 +233,19 @@ test("image and vector picks change baseHash the same way", () => {
   expect(probePoses(part, "v", { ...part.defaults, art: "b.svg" }).get("a").baseHash).not.toBe(base.baseHash);
 });
 
+test("a different data file changes baseHash", () => {
+  const probe = (byte) => probePoses({
+    defaults: {},
+    data: { face: new Uint8Array([1, 2, 3, byte]).buffer },
+    views: { v: { label: "V" } },
+    parts: { a: { views: ["v"], build: (k) => k.box({ size: [1, 1, 1] }) } },
+  }, "v", {}).get("a");
+  const base = probe(4);
+  expect(base.trusted).toBe(true);
+  expect(probe(4).baseHash).toBe(base.baseHash);
+  expect(probe(5).baseHash).not.toBe(base.baseHash);
+});
+
 test("a throwing asset declaration makes every sub-part untrusted rather than throwing", () => {
   const part = { ...textPart, fonts: () => { throw new Error("boom"); } };
   expect(probePoses(part, "v", { ...textPart.defaults }).get("letters").trusted).toBe(false);

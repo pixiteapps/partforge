@@ -40,6 +40,7 @@ import { composePose, transformPositions, rotateNormals } from "./pose.js";
 import { filterBrepEdges } from "./brep-edges.js";
 import { meshToStl } from "./mesh-stl.js";
 import { heightfieldMesh, hashGridData } from "./heightfield.js";
+import { createDataStore } from "./data-store.js";
 import { writeStep } from "./occt-step.js";
 import { implicitFrames } from "./implicit/frame-report.js";
 import { createCage, isCage } from "./subdiv/index.js";
@@ -245,6 +246,9 @@ export function createOcctKernel(replicad) {
   // `imports` above, and plain data rather than OCCT objects, so there is nothing
   // to free.
   const images = new Map();
+  // Numeric data files the framework registers pre-build via `_registerData`
+  // (ensureData). Kernel-lifetime plain data, like `images`.
+  const dataStore = createDataStore();
 
   const cache = createSolidCache();
   // Boundary ops route through cache.lookup. pin is unused here (no cleanup() —
@@ -988,6 +992,11 @@ export function createOcctKernel(replicad) {
     _pruneImages: (keep) => {
       for (const name of [...images.keys()]) if (!keep.has(name)) images.delete(name);
     },
+    // Declared numeric data files (data-store.js), registered pre-build by ensureData.
+    data: dataStore.read,
+    _registerData: dataStore.register,
+    _dataDigest: dataStore.digest,
+    _pruneData: dataStore.prune,
     _acceptsStep: true,
     // The STEP switch for k.subdiv (see `subdiv` above): buildStepFile turns it on around
     // each sub-part build and off in a finally. Plain kernel state; nothing else sets it.

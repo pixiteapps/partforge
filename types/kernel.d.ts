@@ -567,6 +567,19 @@ export interface HeightfieldGrid {
   data: Uint16Array;
 }
 
+/** One array of a data file, as `k.data(name)` hands it out. */
+export interface DataArray {
+  /** The numbers, in row-major order. */
+  data:
+    | Float32Array | Float64Array
+    | Int8Array | Uint8Array
+    | Int16Array | Uint16Array
+    | Int32Array | Uint32Array;
+  shape: number[];
+  /** The file format's own spelling of the number type. */
+  dtype: "F32" | "F64" | "I8" | "U8" | "I16" | "U16" | "I32" | "U32";
+}
+
 /**
  * k.implicit — a signed-distance element tree meshed into a solid (docs/domains/organic.md).
  * Deliberately loose: one shape for every node kind, its other fields `unknown`. The engine
@@ -784,6 +797,11 @@ export interface GeometryKernel {
    * a part author's calling surface).
    */
   heightfield(nameOrGrid: string | HeightfieldGrid, opts: HeightfieldOptions): Solid;
+  /**
+   * The numeric arrays of a data file declared in the part's `data` field, keyed by
+   * array name. Every call returns fresh copies. An undeclared name throws.
+   */
+  data(name: string): Record<string, DataArray>;
   implicit(o: ImplicitOptions): Solid;
   /** Where a k.implicit spec's frames and labelled nodes end up. Meshes nothing; return it from a probe. */
   implicitFrames(o: ImplicitOptions): ImplicitFrameSet;

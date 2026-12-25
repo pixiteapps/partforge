@@ -5,15 +5,16 @@
 import { probeSubPartPose } from "./pose-probe-core.js";
 import { viewSubParts, resolveParamsAttributed, recordedParams } from "./part-model.js";
 import { newReadSink, expandReads } from "./read-recorder.js";
-// From the import-free leaf, never fonts/images/vectors.js: vectors.js reaches paper
+// From the import-free leaf, never fonts/images/vectors/data.js: vectors.js reaches paper
 // (test/mount-no-paper.test.js).
-import { fontsFor, imagesFor, vectorsFor } from "./asset-decls.js";
+import { fontsFor, imagesFor, vectorsFor, dataFor } from "./asset-decls.js";
 import { h, byteAwareReplacer } from "./geometry/solid-hash.js";
 
 // The sources behind every NAMED asset a build can reach. A build says
 // `k.text2d(s, { font: "face" })`, `k.heightfield("img")` or `k.vector2d("art")`,
 // and the probe sees only the name — which stays the same whichever font,
-// image or artwork a control has picked. Without this, a font pick hashed
+// image or artwork a control has picked. `k.data("name")` hides its file the same way,
+// though no control picks one. Without this, a font pick hashed
 // identically before and after, so the fast path re-posed the OLD letters
 // instead of rebuilding them (the Lattice Box's raised text kept its previous
 // typeface while the pocket cut from the same text updated, 2026-10-02). Folded
@@ -22,7 +23,7 @@ import { h, byteAwareReplacer } from "./geometry/solid-hash.js";
 // Serialized with byteAwareReplacer, not h(): h() reads an ArrayBuffer as {},
 // so two byte-valued fonts would hash alike — the same bug one level down.
 function assetSources(part, p) {
-  return [fontsFor(part, p) ?? null, imagesFor(part, p) ?? null, vectorsFor(part, p) ?? null];
+  return [fontsFor(part, p) ?? null, imagesFor(part, p) ?? null, vectorsFor(part, p) ?? null, dataFor(part) ?? null];
 }
 
 // Probe every subpart the view shows. Never throws; a failing/queried/weird

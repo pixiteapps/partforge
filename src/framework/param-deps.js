@@ -57,7 +57,7 @@ export function relevantParamKeys(part, view, params) {
 export function subPartReadKeys(part, view, params) {
   try {
     const { d: derived, depsOf, allInputs } = resolveDerivedAttributed(part, params);
-    const { kernel } = createProbeKernel();
+    const { kernel, dataRefused } = createProbeKernel();
     const map = new Map();
     for (const name of viewSubParts(part, view, params)) {
       const sp = part.parts[name];
@@ -72,6 +72,9 @@ export function subPartReadKeys(part, view, params) {
       if (place) place(built, { view, purpose: "display", p: recorder(params, reads), d: recorder(derived, dSeen) });
       map.set(name, expandDerivedReads(reads, dSeen, { depsOf, allInputs }));
     }
+    // A build that caught k.data's refusal finished on its no-data branch: not the reads
+    // the real build makes. (One that did not catch it threw, and lands below.)
+    if (dataRefused()) return RELEVANT_ALL;
     return map;
   } catch {
     return RELEVANT_ALL;
