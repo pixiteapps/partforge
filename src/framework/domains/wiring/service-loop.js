@@ -18,14 +18,16 @@ import { solveSlack, slackDistance } from "../../lines/slack.js";
 import { vec3, unit, num, travel, show } from "./check.js";
 
 const RAD = Math.PI / 180, TAU = 2 * Math.PI;
-const SCAN = 64; // steps over the range
+const SCAN = 64; // steps over the range, or more to keep each at most
+const STEP = 3; // degrees
 const LEAST = 1.02; // the shortest loop tried, times the farthest the clips get apart
 const MOST = 3; // and the longest
-const HALVINGS = 12;
-// The scan reads 65 angles and the tightest bend can fall between two of them, a little under
+const RUNGS = 16; // the lengths tried between the two, in even ratios
+const HALVINGS = 8; // between two rungs, to 0.03%
+// The scan reads some angles and the tightest bend can fall between two of them, a little under
 // what either reads. An automatic length therefore aims this much over the cable's limit, or
 // the loop it picked would fail its own limit at an angle nobody scanned.
-const AIM = 1.005;
+const AIM = 1.001;
 const JUMP = 0.25; // rad: neighbouring shapes further apart than this may be a flip
 const FLIP_HALVINGS = 10;
 const SLIP = 2; // degrees: a shape that is gone and back within this is the solver's slip, not a flip (slips seen are 0.1 to 1° wide)
@@ -61,10 +63,14 @@ export function checkServiceLoop(def, fail) {
   return out;
 }
 
-export function solveServiceLoop(def, { from, to, cable, resolve, fail }) {
+export function solveServiceLoop(def, { from, to, cable, resolve, pieceOf, fail }) {
   const M = resolve(def.frame ?? null);
   const place = (f, v) => { if (!M) return v; const o = [0, 0, 0]; f(o, M, v[0], v[1], v[2]); return o; };
   const center = place(xformPoint, def.center);
+  const rides = pieceOf(def.frame ?? null);
+  if (rides == null) {
+    fail("frame", `the hinge (center, axis, bulge) must be on one of the two pieces it joins, and ${def.frame == null ? "the part itself" : `frame ${show(def.frame)}`} is neither ${show(from.name)}'s nor ${show(to.name)}'s — give serviceLoop a frame, the one either clip rides on`);
+  }
   const axis = place(xformDir, unit(fail, "axis", def.axis));
   const bulge = place(xformDir, unit(fail, "bulge", def.bulge));
 
@@ -87,11 +93,10 @@ export function solveServiceLoop(def, { from, to, cable, resolve, fail }) {
   const [lo, hi] = def.range, now = def.angle * RAD;
   const leave = heading(from.dir), arrive = heading(to.dir), toArm = inPlane(sub(to.at, center));
   const to0 = turned(toArm, -now), arrive0 = turned(arrive, -now);
-  // `bulge` is judged at the middle of the travel. Given in the frame of the `to` clip it turns
-  // with the joint, so there it is where that frame will have carried it.
+  // `bulge` is judged at the middle of the travel. Given on the `to` piece it turns with the
+  // joint, so there it is where that piece will have carried it.
   const mid = ((lo + hi) / 2) * RAD;
-  const rides = def.frame != null && def.frame === to.frame && def.frame !== from.frame;
-  const lean = rides ? turned(inPlane(bulge), mid - now) : inPlane(bulge);
+  const lean = rides === 1 ? turned(inPlane(bulge), mid - now) : inPlane(bulge);
   const at = turned(to0, mid), chord = [at[0] - rf, at[1]];
   const across = Math.hypot(...chord), square = (lean[1] * chord[0] - lean[0] * chord[1]) / across; // bulge · (axis × chord)
   // clips that meet there have no line to be on a side of, and the scan says so
@@ -103,6 +108,7 @@ export function solveServiceLoop(def, { from, to, cable, resolve, fail }) {
     fail("", `a ${r3(length)} mm loop does not reach from ${pair} at ${r1(q)}° (it needs at least ${Math.floor(d * 10 + 1) / 10} mm)`);
   if (scan.meet != null) fail("", `the clips ${show(from.name)} and ${show(to.name)} meet at ${r1(scan.meet)}° — a loop needs room between its ends; move one of them`);
   if (scan.short) tooShort(def.length, scan.short.q, scan.short.chord);
+  if (scan.away) fail("bulge", `${show(from.name)} and ${show(to.name)} lean the loop to the side away from bulge at every angle of its range — lean their dirs toward bulge, or point bulge the other way`);
   if (!scan.over) fail("", `the loop from ${pair} could not be calculated at any angle of its range; check its numbers`);
 
   // This pose, from where the clips really are and not from the rounded layout.
@@ -159,7 +165,8 @@ function scanned(layout) {
 /**
  * The loop over the joint's whole travel: its length, its tightest bend and where it flips.
  * Angles in degrees except `theta0` and `theta1` (the end headings at joint angle 0, radians,
- * on the turn the loop takes) and `flip.jump`. `{ meet }` or `{ short }` when there is no loop.
+ * on the turn the loop takes) and `flip.jump`. `away` when it hangs on the side away from
+ * `side` at every angle. `{ meet }` or `{ short }` when there is no loop.
  */
 function scanRange([rf, lx, ly, tx, ty, ax, ay, lo, hi, side, limit, given]) {
   const endAt = (q) => { const [x, y] = turned([tx, ty], q * RAD); return [x - rf, y]; };
@@ -180,7 +187,8 @@ function scanRange([rf, lx, ly, tx, ty, ax, ay, lo, hi, side, limit, given]) {
   const theta1 = near(Math.atan2(ay, ax) + mid * RAD, 2 * psi - theta0 - side * TIE) - mid * RAD;
   const shapeAt = (q, length) => solve({ end: endAt(q), theta0, theta1: theta1 + q * RAD, length, side });
 
-  const angles = Array.from({ length: SCAN + 1 }, (_, i) => lo + ((hi - lo) * i) / SCAN);
+  const steps = Math.max(SCAN, Math.ceil((hi - lo) / STEP));
+  const angles = Array.from({ length: steps + 1 }, (_, i) => lo + ((hi - lo) * i) / steps);
   const reach = Math.max(...angles.map((q) => Math.hypot(...endAt(q))));
   const read = (length) => {
     const all = angles.map((q) => ({ q, r: shapeAt(q, length) }));
@@ -188,7 +196,7 @@ function scanRange([rf, lx, ly, tx, ty, ax, ay, lo, hi, side, limit, given]) {
     // a loop is often at its tightest just before it flips, which following it has read
     const over = [...kept, ...flips.flatMap((f) => f.sides)]
       .reduce((w, { q, r }) => (w && w.minBend <= r.minRadius ? w : { minBend: r.minRadius, at: q }), null);
-    return { length, all, flips, over };
+    return { length, all, kept, flips, over };
   };
 
   let best;
@@ -197,19 +205,28 @@ function scanRange([rf, lx, ly, tx, ty, ax, ay, lo, hi, side, limit, given]) {
     const short = best.all.filter((s) => s.r.reason === "short").map(({ q }) => ({ q, chord: Math.hypot(...endAt(q)) }));
     if (short.length) return { short: short.reduce((a, b) => (b.chord > a.chord * (1 + REACH_TOL) ? b : a)) };
   } else {
+    // Longer is not always easier on the cable: a loop can meet the limit at one length and be
+    // past it again at three times that. So the lengths are tried from the shortest up, and
+    // only the gap below the first that does is searched for a shorter one.
     const meets = (s) => !s.over || s.over.minBend >= limit * AIM;
-    best = read(LEAST * reach);
-    if (!meets(best)) {
-      let under = best.length;
-      best = read(MOST * reach);
-      for (let i = 0; meets(best) && i < HALVINGS; i++) {
+    const rung = (k) => reach * LEAST * (MOST / LEAST) ** (k / (RUNGS - 1));
+    let k = 0;
+    best = read(rung(0));
+    while (!meets(best) && ++k < RUNGS) best = read(rung(k));
+    if (k > 0 && k < RUNGS) {
+      let under = rung(k - 1);
+      for (let i = 0; i < HALVINGS; i++) {
         const s = read((under + best.length) / 2);
         if (meets(s)) best = s; else under = s.length;
       }
     }
   }
-  return { length: best.length, side, theta0, theta1, over: best.over, flip: best.flips.reduce((w, f) => (w && w.jump >= f.jump ? w : f), null) };
+  const away = best.kept.length > 0 && best.kept.every(({ r }) => side * bowOf(r.points) < 0);
+  return { length: best.length, side, theta0, theta1, over: best.over, away, flip: best.flips.reduce((w, f) => (w && w.jump >= f.jump ? w : f), null) };
 }
+
+/** The area between a cable and its chord, positive with the cable on the left of the way from start to end. */
+const bowOf = (points) => -points.reduce((sum, [x, y], i) => (i ? sum + (points[i - 1][0] * y - x * points[i - 1][1]) / 2 : 0), 0);
 
 const apart = (a, b) => slackDistance(a.r, b.r) > JUMP;
 

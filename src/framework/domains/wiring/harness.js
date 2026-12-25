@@ -20,6 +20,7 @@ import { resolveFrames, xformPoint, xformDir } from "../../geometry/xform.js";
 import { worseLimit } from "../../lines/read.js";
 import { failer, isObj, show, vec3, unit, num } from "./check.js";
 import { checkCrossing, solveCrossing } from "./crossing.js";
+import { pieceOf } from "./frame-tree.js";
 import { filletPolyline, legsOf, angleBetween } from "./fixed.js";
 
 /** How far a cable may meet a clip or a connector off its direction before it is a kink, degrees. */
@@ -53,8 +54,7 @@ function framesOf(arg) {
   return isObj(arg.frames) ? arg.frames : arg;
 }
 
-function resolve(arg) {
-  const frames = framesOf(arg);
+function resolve(frames) {
   for (const [name, f] of Object.entries(frames)) if (!isObj(f)) fail(`frames.${name}`, `must be { parent?, at, rotate? }, got ${show(f)}`);
   try { return resolveFrames(frames); } catch (e) {
     // a bad parent already names its field ("frames.arm.elbow.parent: …"); a bad rotate names
@@ -86,7 +86,7 @@ const limit = (what, value, max, unit, ok) => ({ what, value, limit: max, unit, 
  */
 export function harness(def, frames) {
   if (!isObj(def)) fail("", "takes { cables, ports, clips, runs }");
-  const world = resolve(frames);
+  const tree = framesOf(frames), world = resolve(tree);
 
   const cables = new Map();
   for (const [name, c, at] of entries(def.cables, "cables")) {
@@ -134,7 +134,7 @@ export function harness(def, frames) {
   const runs = new Map();
   for (const [name, r, at] of entries(def.runs, "runs")) {
     if (typeof r.cable !== "string" || !cables.has(r.cable)) fail(`${at}.cable`, `no cable is named ${show(r.cable)}`);
-    runs.set(name, solveRun(r, at, cables.get(r.cable), points, placeOf));
+    runs.set(name, solveRun(r, at, cables.get(r.cable), points, placeOf, (frame) => tree[frame].parent));
   }
 
   return {
@@ -188,7 +188,7 @@ const inPart = (p, q) => (p.M ? onto(p.M, q) : q.slice());
  * segment nearest its own limit (or furthest past it): a crossing flexes, so it is held to
  * `minBendMoving` where a fixed stretch is held to `minBend`.
  */
-function solveRun(r, field, cable, points, placeOf) {
+function solveRun(r, field, cable, points, placeOf, parentOf) {
   if (!Array.isArray(r.path) || r.path.length < 2) fail(`${field}.path`, `must list at least two ports or clips, got ${show(r.path)}`);
   const at = (i) => `${field}.path[${i}]`;
   const last = r.path.length - 1;
@@ -231,7 +231,7 @@ function solveRun(r, field, cable, points, placeOf) {
       const { def, fail: failAt } = crossings[k - 1];
       const before = stretches[k - 1];
       const from = crossingEnd(before.stops, true, at(first - 2)), to = crossingEnd(stops, false, at(first));
-      const s = solveCrossing(def, { from, to, cable, resolve: (frame) => placeOf(frame, `${at(first - 1)}.frame`), fail: failAt });
+      const s = solveCrossing(def, { from, to, cable, resolve: (frame) => placeOf(frame, `${at(first - 1)}.frame`), pieceOf: (frame) => pieceOf(parentOf, frame, from.frame, to.frame), fail: failAt });
       segments.push({ ...s, from: from.name, to: to.name, limit: cable.minBendMoving });
     }
     if (stops.length > 1) segments.push({ ...solveFixed(stops, cable, (i) => at(first + i)), limit: cable.minBend });

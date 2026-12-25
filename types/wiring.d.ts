@@ -60,7 +60,10 @@ export interface HarnessClip {
 
 /** What a loop of cable beside a hinge is given; see `serviceLoop`. */
 export interface ServiceLoopOptions {
-  /** The frame `center`, `axis` and `bulge` are in; absent for part coordinates. */
+  /**
+   * The frame `center`, `axis` and `bulge` are in; absent for part coordinates. It must be on
+   * one of the two pieces the hinge joins: the frame either clip rides on is always right.
+   */
   frame?: string;
   /** A point on the hinge's axis. */
   center: Point3;
@@ -76,7 +79,7 @@ export interface ServiceLoopOptions {
   range: [number, number];
   /** The side the loop hangs out to, judged at the middle of `range`. */
   bulge: Point3;
-  /** mm. Absent: the shortest that keeps the cable's `minBendMoving` over the whole range, at most 3 times the farthest the clips get apart. */
+  /** mm. Absent: the shortest it finds that keeps the cable's `minBendMoving` over the whole range, at most 3 times the farthest the clips get apart. */
   length?: number;
 }
 
@@ -272,8 +275,8 @@ export function harness(def: {
 
 /**
  * A flat loop of cable beside a hinge, for a run's `path`. Both ends need a `dir`, square to
- * the axis; lean them toward `bulge`, or the loop may flip. Throws a SpecError starting
- * `serviceLoop:` for a bad field.
+ * the axis; lean them toward `bulge`, or the loop may flip. One that would hang on the other
+ * side at every angle is refused. Throws a SpecError starting `serviceLoop:` for a bad field.
  */
 export function serviceLoop(opts: ServiceLoopOptions): ServiceLoop;
 
