@@ -1,6 +1,6 @@
 import { describe, test, expect, beforeEach, afterEach } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -131,6 +131,35 @@ describe("partforge trace-edit", () => {
     copyFileSync("test/fixtures/trace/flat.png", other);
     cli("trace", other, "--out", base, "--colors", COLORS, "--reset");
     expect(recipe().edits).toEqual([]);
+  });
+
+  test("an overlay already beside the trace is made again by an edit; none is made where there was none", () => {
+    const overlay = `${base}.trace.overlay.png`;
+    cli("trace-edit", base, "recolor", "--at", "0.5,0.5", "--to", "blue");
+    expect(existsSync(overlay)).toBe(false);
+    cli("trace", "--recipe", `${base}.trace.json`, "--preview-overlay");
+    const before = readFileSync(overlay);
+    const got = JSON.parse(cli("trace-edit", base, "undo", "--json"));
+    expect(got.files.overlay).toBe(overlay);
+    expect(readFileSync(overlay).equals(before)).toBe(false);
+  });
+
+  test("tracing over a recipe that cannot be read is refused, not overwritten; --reset replaces it", () => {
+    cli("trace-edit", base, "recolor", "--at", "0.5,0.5", "--to", "blue");
+    const broken = `<<<<<<< HEAD\n${readFileSync(`${base}.trace.json`, "utf8")}`;
+    writeFileSync(`${base}.trace.json`, broken);
+    const r = run("trace", join(dir, "flat.png"), "--out", base, "--colors", COLORS);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(/flat\.trace\.json cannot be read.*--reset/s);
+    expect(readFileSync(`${base}.trace.json`, "utf8")).toBe(broken);
+    cli("trace", join(dir, "flat.png"), "--out", base, "--colors", COLORS, "--reset");
+    expect(recipe().edits).toEqual([]);
+  });
+
+  test("--recipe with --out takes the new recipe's file name as well as its base", () => {
+    cli("trace", "--recipe", `${base}.trace.json`, "--out", join(dir, "copy.trace.json"));
+    expect(existsSync(join(dir, "copy.vector.json"))).toBe(true);
+    expect(existsSync(join(dir, "copy.trace.json.trace.json"))).toBe(false);
   });
 
   test("--json prints one object with changed, regionsBefore, regionsAfter", () => {

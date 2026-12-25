@@ -194,15 +194,23 @@ export function printTrace(result, files, json, extra = {}) {
   console.log(`wrote ${Object.values(files).join(", ")}`);
 }
 
-/** The edits and source hash of the recipe at a path; no edits when there is no readable recipe there. */
+/** Is there an overlay beside this trace already? Then it is made again with the rest, or it would show the old trace. */
+const hasOverlay = (base) => existsSync(`${base}.trace.overlay.png`);
+
+/** `--out`: the base, or the recipe file's own name. */
+const baseOf = (out) => (out.endsWith(RECIPE_EXT) ? out.slice(0, -RECIPE_EXT.length) : out);
+
+/** The edits and source hash of the recipe at a path; no edits when there is no recipe there. */
 function earlierAt(recipePath) {
   if (!existsSync(recipePath)) return { edits: [] };
+  let earlier;
   try {
-    const { edits, sourceHash } = JSON.parse(readFileSync(recipePath, "utf8"));
-    return { edits: Array.isArray(edits) ? edits : [], sourceHash: typeof sourceHash === "string" ? sourceHash : "" };
-  } catch {
-    return { edits: [] };
+    earlier = JSON.parse(readFileSync(recipePath, "utf8"));
+  } catch (e) {
+    refuse(`${recipePath} cannot be read (${e.code ?? e.message}), and tracing over it would lose any edits it holds. Repair it, pass --reset to replace it, or give another --out.`);
   }
+  const { edits, sourceHash } = earlier ?? {};
+  return { edits: Array.isArray(edits) ? edits : [], sourceHash: typeof sourceHash === "string" ? sourceHash : "" };
 }
 
 /** What the trace options on a command line change in a recipe. */
@@ -240,7 +248,7 @@ export async function runTrace(args, { parse, crash, die }) {
     if (flags.recipe) {
       if (positionals.length) die(`trace --recipe takes no image: the recipe names it\n${TRACE_USAGE}`);
       const read = readRecipe(flags.recipe, { acceptSource: flags["accept-source"] });
-      base = flags.out ?? read.base;
+      base = flags.out ? baseOf(flags.out) : read.base;
       const dir = dirname(resolve(`${base}${RECIPE_EXT}`));
       recipe = { ...read.recipe, source: slash(relative(dir, read.sourcePath)) };
       if (flags.out && typeof recipe.subject === "object" && "mask" in recipe.subject) {
@@ -253,7 +261,7 @@ export async function runTrace(args, { parse, crash, die }) {
       if (!image) die(TRACE_USAGE);
       if (!flags.out) die(`trace writes files, so it needs a destination — pass --out <base>\n${TRACE_USAGE}`);
       if (flags.colors == null) die(`trace needs the colours to reduce the image to — pass --colors name=#rrggbb,name=#rrggbb,… or --colors auto:N\n${TRACE_USAGE}`);
-      base = flags.out.endsWith(RECIPE_EXT) ? flags.out.slice(0, -RECIPE_EXT.length) : flags.out;
+      base = baseOf(flags.out);
       const dir = dirname(resolve(`${base}${RECIPE_EXT}`));
       const { bytes } = readPixels(image, "the image");
       recipe = { source: slash(relative(dir, resolve(image))), sourceHash: hashOf(bytes), ...overrides(flags, dir) };
@@ -270,7 +278,7 @@ export async function runTrace(args, { parse, crash, die }) {
       }
     }
     const { result, pixels } = runRecipe(base, recipe);
-    const files = writeTrace(base, result, { overlayFrom: flags["preview-overlay"] ? pixels : undefined });
+    const files = writeTrace(base, result, { overlayFrom: flags["preview-overlay"] || hasOverlay(base) ? pixels : undefined });
     printTrace(result, files, flags.json, { skipped: skippedLines(result) });
   } catch (e) {
     fail("trace", e, flags.json, crash);
@@ -368,10 +376,10 @@ export async function runTraceEdit(args, { parse, crash, die }) {
       if (Array.isArray(recipe.colors)) validateEdit(made, recipe.colors);
       recipe.edits.push(made);
     }
-    const { result } = runRecipe(base, normalizeRecipe(recipe));
+    const { result, pixels } = runRecipe(base, normalizeRecipe(recipe));
     const last = result.skipped.find((s) => s.index === recipe.edits.length - 1);
     if (!undone && last) no(`${op} changed nothing: ${last.reason}. The files are as they were.`);
-    const files = writeTrace(base, result);
+    const files = writeTrace(base, result, { overlayFrom: hasOverlay(base) ? pixels : undefined });
     if (undone) {
       if (!flags.json) console.log(`undone: ${undone.op} ${JSON.stringify({ ...undone, op: undefined })}`);
       printTrace(result, files, flags.json, { undone, skipped: skippedLines(result) });
