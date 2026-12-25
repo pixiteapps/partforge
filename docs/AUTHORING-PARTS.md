@@ -1819,9 +1819,11 @@ defaulting everything to a slider:
   and much further for an open-ended dimension (a length, a height, a count).
   Where one value must stay below another (a fillet radius against a half-width),
   clamp it in `build` or `derive` rather than narrowing the range: a narrow range
-  is a limit the user hits immediately, a clamp is one they never notice. Typical
-  values belong in the `description`; a process limit belongs in `recommended`,
-  with the reason in the description.
+  is a limit the user hits immediately, a clamp that holds one value under another
+  is one they never notice. When several sliders fail only together, limit the group
+  instead: see "A limit on a group of controls" below. Typical values belong in the
+  `description`; a process limit belongs in `recommended`, with the reason in the
+  description.
 - **A precise or very wide number** (a count, a tolerance, a coordinate) →
   `"number"`, so the user types rather than hunts.
 - **A discrete choice** → `"select"` when the values are a list, or `"radio"` when
@@ -1844,6 +1846,48 @@ budget: three mode-specific controls that are never all relevant at once cost th
 reader one.
 
 Finally, **every control gets a `description`** — see below.
+
+### A limit on a group of controls
+
+Each slider's range is the span that works alone. Some parts fail only when several
+sliders sit at their ends together. Do not narrow the ranges for that: it takes away
+values that build.
+
+Run `measure --ranges` (see "Which poses do not build" under Handles). Its table counts
+the clean builds by how many controls sit at an end. If "one at an end" is clean and the
+failures are in "three at an end" or beyond, limit the group.
+
+In `derive`, measure the group and scale it back:
+
+```js
+derive: (p) => {
+  const keys = ["brow", "jaw", "nose", "cheek"];
+  const size = Math.hypot(...keys.map((k) => p[k]));      // how far the group is from 0
+  const LIMIT = 4;
+  const hold = Math.min(1, LIMIT / size || 1);
+  return {
+    shape: Object.fromEntries(keys.map((k) => [k, p[k] * hold])),   // build reads d.shape
+    strength: hold < 1 ? `${Math.round(size / LIMIT * 100)}%, held at 100%` : `${Math.round(size / LIMIT * 100)}%`,
+  };
+},
+```
+
+Inside the limit the values pass through unchanged. Past it, every control in the group is
+scaled by the same factor, so the shape keeps its proportions. The build must read
+`d.shape`, not `p`, for these controls. The code measures from 0, so it fits sliders whose
+neutral value is 0 and whose ranges are alike.
+
+Show it, with a readout beside the sliders:
+
+```js
+{ type: "readout", label: "Shape strength", derivedKey: "strength" }
+```
+
+A group that is held back must say so. Without the readout, a slider past the limit moves
+and the part does not follow it.
+
+Choose `LIMIT` by trying two or three values and running `measure --ranges` again. Keep the
+largest one whose poses build.
 
 ### Ordering and naming
 
@@ -4226,31 +4270,57 @@ through itself. It runs no lint, measure or verify.
 ```bash
 npx partforge measure src/parts/cage-hand.js --ranges                # 24 random poses, seed 1
 npx partforge measure src/parts/cage-hand.js --ranges --random 100 --seed 7
+npx partforge measure src/parts/cage-hand.js --ranges --ends 40      # more combinations of ends
 ```
 
 The poses, in order: the defaults. Then each ranged control at its `min` and at its `max`,
-with the others at their defaults. Then every ranged control at `min` at once, and at `max`
-at once. Then `--random <n>` random poses (default 24). A ranged control is one with a
-finite `min` and `max`. Other controls, checkboxes for example, keep their defaults.
-A hidden control is not swept: it keeps its default too. The same `--seed <n>` (default 1)
-gives the same random poses, so a run repeats. A random value falls on the control's
-`step`, as a slider's would.
+with the others at their defaults. Then poses with two controls at an end at once, then
+three, then four: up to `--ends <n>` of each (default 12, 0 for none). Then every ranged
+control at `min` at once, and at `max` at once. Then `--random <n>` random poses (default
+24). A ranged control is one with a finite `min` and `max`. Other controls, checkboxes for
+example, keep their defaults. A hidden control is not swept: it keeps its default too. The
+same `--seed <n>` (default 1) gives the same random poses and the same combinations of
+ends, so a run repeats. A random value falls on the control's `step`, as a slider's would.
+
+This is a box with sliders `w`, `h` and `d`, run with `--random 2`. Some of the failing
+poses are left out here:
 
 ```
-random 15  indexKnuckle=58.6 indexCurl=27.6 ... thumbAbduct=2.1  →  warning: subdiv: the body passes through itself: pinkyNeck.s2 folds through itself
-random 24  indexKnuckle=68.1 indexCurl=7.7 ... thumbAbduct=44  →  warning: subdiv: the body passes through itself between knuckle:1 and knuckle.s14; knuckle.s14 folds through itself
-5 of 49 poses did not build cleanly (view assembly): 0 threw, 5 passed through themselves
-faces  knuckle:3 ×2, knuckle.s12 ×2, pinkyNeck.s2 ×2, knuckle:1 ×2, knuckle.s14 ×2, middleNeck.s0 ×1, ringNeck.s2 ×1, knuckle.s13 ×1, and 11 more
+w=max  w=50  →  error: subdiv: the body passes through itself between top and side.s1
+h=max  h=8  →  warning: subdiv: the body passes through itself: lid.s0 folds through itself
+ends 2 #1  w=50 h=8  →  error: subdiv: the body passes through itself between top and side.s1
+           no single control going back to its default fixes it
+ends 2 #2  h=8 d=30  →  warning: subdiv: the body passes through itself: lid.s0 folds through itself
+           builds again if h goes back to its default
+...
+random 2  w=49.1 h=7.8 d=9.9  →  error: subdiv: the body passes through itself between top and side.s1
+one at an end    4 of 6 built cleanly
+two at an end    5 of 12
+three at an end  2 of 8
+all at an end    1 of 2
+random           1 of 2
+17 of 31 poses did not build cleanly (view main): 11 threw, 6 passed through themselves
+faces  top ×11, side.s1 ×11, lid.s0 ×6
 ```
 
 Each line gives the pose's name, the values it changes from the defaults, its kind and the
 message. The kind is `error` when the build threw, and the message is the error's first
 line. The kind is `warning` when the build only warned that a body passes through itself,
-and the message is that warning. Other build warnings are not failures. Then the count,
-split into the poses that threw and the poses that passed through themselves. When the
-errors or warnings name cage faces (a `subdiv:` body that passes through itself), the last
-line lists the faces named, most often first, with the number of poses that name each one.
-A face many poses name is where to look first.
+and the message is that warning. Other build warnings are not failures.
+
+The first three failing poses that change 2 to 8 controls get a second line. It names each
+control that makes the pose build again when that control alone goes back to its default.
+When no control does, the line says so.
+
+Then the table: for each kind of pose, how many built cleanly. The defaults get a row only
+when they do not build, or when they are the only pose. Read the table from the top.
+Failures in "one at an end" mean that a slider's own range is too wide, or that the build
+needs a fix. When that row is clean and the failures start further down, the controls fail
+only together: see "A limit on a group of controls". Then the count, split into the poses
+that threw and the poses that passed through themselves. When the errors or warnings name
+cage faces (a `subdiv:` body that passes through itself), the last line lists the faces
+named, most often first, with the number of poses that name each one. A face many poses
+name is where to look first.
 
 A pose that does not build is a fact about the part. It is not always a fault. In Pose mode
 a drag stops at the last pose that builds, so a range whose far end does not build still
@@ -4258,14 +4328,22 @@ works. It is a fault when the user can reach the pose: by a slider, or by a pose
 sets. The poses are built at preview quality, as `measure` builds them. A print-quality export
 can still fail at a pose this run passes, because the preview mesh is coarser. `--json`
 and `--out` give the result as JSON:
-`{ view, poses, failed: [{ name, params, kind, error }], faces: [{ id, count }] }`. `--drag`,
+`{ view, poses, built, failed: [{ name, params, kind, error, stratum, needs }],
+faces: [{ id, count }], strata: [{ stratum, poses, clean }] }`.
+`stratum` is the kind of pose: `defaults`, `one`, `two`, `three`, `four`, `all` or `random`.
+`needs` is the second line as a list of control keys, empty when no single control fixes the
+pose. A pose that was not tried this way has no `needs`. `strata` is the table. `--drag`,
 `--process`, `--no-verify` and `--no-lint` do not apply and are refused. A pose whose
 build needs the exact kernel (`NEEDS_OCCT`) is listed as an error, and is not retried on
 the OCCT backend as `measure` is. It exits 0 whenever the sweep ran. It exits 1 when the
 part cannot be loaded, and on a usage error such as a refused flag or an unknown view.
 In code:
-`sweepRanges(kernel, part, view, { random, seed })` and `rangePoses(part, { random, seed })`
-from `partforge/oracle` or `partforge/testing`.
+`sweepRanges(kernel, part, view, { random, seed, ends, reduce })` and
+`rangePoses(part, { random, seed, ends })` from `partforge/oracle` or `partforge/testing`.
+There `ends` and `reduce` (how many failing poses get `needs`) are 0 unless you pass them;
+the command uses 12 and 3. `sweepRanges` also takes a `deadline` in ms on the `Date.now()`
+clock. No build starts past it, `built` says how many poses were built, and the result
+carries `stopped: "timeout"`.
 
 ### For hosts: `runtime.pose`
 
@@ -5817,9 +5895,10 @@ if any sub-part isn't watertight or any parts interpenetrate — so it doubles a
 CI/agent gate. Add `--json` to also dump the report as JSON on stdout, or
 `--out report.json` to write it to a file (nothing is written otherwise).
 `--drag <handle>` (with `--to x,y,z` or `--turn <deg>`) plays a handle drag instead of
-measuring: see "Testing a drag" under Handles. `--ranges` (with `--random <n>` and
-`--seed <n>`) builds the view at a list of poses instead, and lists the ones that throw or
-pass through themselves: see "Which poses do not build" under Handles. (`watertight` judges
+measuring: see "Testing a drag" under Handles. `--ranges` (with `--ends <n>`,
+`--random <n>` and `--seed <n>`) builds the view at a list of poses instead, and lists the
+ones that throw or pass through themselves: see "Which poses do not build" under Handles.
+(`watertight` judges
 the EXPORTED mesh, not just the solid, on both backends: the file joins vertices that sit
 at the same position, so two pieces that touch along only an edge or a point, or faces a
 boolean left exactly flush, come out with edges shared three or four ways — what a slicer

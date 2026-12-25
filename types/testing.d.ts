@@ -20,6 +20,7 @@ export {
   type NormalizedAnimationStep, type NormalizedAnimationCue,
   dragHandle, type DragRequest, type DragResult,
   rangePoses, sweepRanges, type RangePose, type RangesResult,
+  type RangePosesOptions, type SweepRangesOptions,
   limbFacts, sectionAt, type LimbFacts, type LimbJointFacts, type SectionFrame,
 } from "./oracle.js";
 

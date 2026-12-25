@@ -127,6 +127,7 @@ The CLI (also the agent-facing surface) builds parts in pure Node - no browser:
 npx partforge lint    src/parts/<part>.js          # static checks, no kernel boot; exits non-zero on errors
 npx partforge measure src/parts/<part>.js [view]   # bbox/volume/holes/watertight + verify gate; exits non-zero on failure
 npx partforge measure src/parts/<part>.js [view] --drag <handle> (--to x,y,z | --turn deg)  # play a handle drag (derive only, no kernel)
+npx partforge measure src/parts/<part>.js [view] --ranges [--ends n] [--random n] [--seed n]  # the slider poses that do not build
 npx partforge render  src/parts/<part>.js [view]   # canonical-angle PNGs -> render/
 npx partforge pick-serve                           # request-a-pick: agent asks user to click geometry
 npx partforge ingest   <file> --out <output-file>  # SVG -> partforge-vector JSON, PNG pass-through, font validation - no browser
@@ -759,6 +760,30 @@ the installed package, so let the publish finish before bumping the dep there.
   the display→print matrix the overhang reading poses the mesh by); a fact that
   reads anything else — a sheet view, a `reference` sub-part — is never memoized.
   `test/measure-memo.test.js` holds reuse equal to recompute across each input.
+- **Slider ranges in the oracle** (`src/framework/oracle/ranges.js`, `rangePoses` and
+  `sweepRanges`; the CLI's `measure --ranges`). Builds one view at a list of poses and lists
+  each that throws or warns that a body passes through itself. The order: the defaults; each
+  ranged control at its min and max; up to `ends` poses each with two, three and four controls
+  at an end; all min, all max; then `random` poses. The `ends` poses have a generator of their
+  own, so asking for them never changes the random ones. Each pose has a `stratum`, and
+  `strata` counts built and clean poses per stratum. `reduce` builds the first few failed poses
+  that change 2 to 8 controls again, one control at a time back at its default, for `needs`.
+  A `deadline` stops between two builds and sets `stopped: "timeout"`; `built` is then less
+  than `poses` when it cut the sweep, not the reduction. The function defaults are `ends: 0`
+  and `reduce: 0`; the CLI and the job use 12 and 3. The CLI sets no deadline.
+  A host reaches it through the `ranges` worker job:
+  `{ type: "ranges", jobId, view?, random?, seed?, ends?, budgetMs? }` is answered with
+  `{ type: "ranges-report", jobId, view, poses, built, failed, faces, strata, stopped? }`. It
+  is not part of `inspect`, because it takes far longer than a report may. `jobs.js` loads it
+  lazily. The budget is `RANGES_BUDGET_MS` (20 s), held to 1 to 120 s, and `random` and `ends`
+  are capped at `RANGES_COUNT_MAX` (1000), since the whole list is made before the first
+  build. **Reroute codes and traps leave the sweep** (`rethrow`): a pose that needs the other
+  kernel or an unprimed import is answered with `needs-occt` / `needs-import-mesh`, as an
+  `inspect` job is; a missing core or mesh field is loaded and the job runs again; a
+  WebAssembly trap is answered with `error`, since the kernel is corrupt and every later pose
+  would fail falsely. None of these is ever listed as a failed pose. The job is not in
+  docs/AUTHORING-PARTS.md, which says only what a part author sees. Tests:
+  `test/oracle-ranges.test.js`, `test/jobs-ranges.test.js`.
 - **`src/framework/export/`** - the cut & print kit's writers, process-agnostic.
   `formats.js` is IMPORT-FREE: `EXPORT_FORMATS`, the kit's option contract
   (`validateKitOptions`, `resolveStock`, `KIT_DEFAULTS`, `KIT_LIMITS`) and
