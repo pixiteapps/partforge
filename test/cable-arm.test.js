@@ -16,9 +16,15 @@ import { cpuMs } from "./helpers/cpu-pace.js";
 let k;
 beforeAll(async () => { k = await bootManifoldKernel(); });
 
+// What one verify() may cost, on the calibration machine's clock (helpers/cpu-pace.js). It costs
+// about 5050 here, after the test before it has warmed the code up. An app's first verify costs a
+// tenth more and is cut off at 7000 (below), which is about 6300 warm.
+const VERIFY_CPU_MS = 6300;
+const SLOW = 120_000;   // a verify on a slow runner takes longer than vitest's 30 s
 const JOINTS = { waist: [-90, 90], elbow: [0, 110], roll: [-90, 90] };
 // verify() reads its budgets off Date.now. On a stopped clock a slow machine finishes every
 // reading a fast one does, so the verdict is the part's and not the machine's.
+// It says nothing about how long that takes: "leaves an inspect time to finish" holds that.
 const verified = (p) => {
   const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
   try { return verify(k, p, { deadline: Infinity }); } finally { clock.mockRestore(); }
@@ -57,7 +63,16 @@ describe("cable-arm", () => {
     const v = verified(part);
     expect(v.cases.flatMap((c) => c.checks).filter((c) => c.status === "fail")).toEqual([]);
     expect(v.ok).toBe(true);
-  });
+  }, SLOW);
+
+  // A default verify() stops its sweeps 6 s in and its line readings 1 s later; past that the line
+  // gates are withheld and ok is null. The clock is stopped so that every reading is made and paid for.
+  it("leaves an inspect time to finish", () => {
+    const t0 = cpuMs();
+    verified(part);
+    const ms = cpuMs() - t0;
+    expect(ms).toBeLessThan(VERIFY_CPU_MS);
+  }, SLOW);
 
   it("keeps every cable limit with all three joints at their ends together", () => {
     const lengths = [];
@@ -89,8 +104,8 @@ describe("cable-arm", () => {
     });
     const v = verified(bad);
     expect(v.ok).not.toBe(true);
-    expect(view(v).lineDrift.status).not.toBe("pass");
-  });
+    expect(view(v).lineDrift.status).toBe("fail");
+  }, SLOW);
 
   it("names the cable and the bend when the cable is stiffer than the arm allows", () => {
     const stiff = rewired((def) => { def.cables.signal.minBendMoving = 60; });
@@ -98,7 +113,7 @@ describe("cable-arm", () => {
     expect(gate.status).toBe("fail");
     expect(gate.note).toMatch(/cable/);
     expect(gate.note).toMatch(/bend/);
-  });
+  }, SLOW);
 
   it("derives a new pose in under 5 ms once the loop is sized", () => {
     const pose = (i) => ({ ...part.defaults, waist: -80 + i * 7.3, elbow: 3 + i * 4.7, roll: 85 - i * 6.1 });

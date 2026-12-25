@@ -16,6 +16,9 @@
 // - The pieces and the cable read the same constants, so a saddle is where its clip is. A clip
 //   with a `dir` is a printed saddle, always on a straight of the cable. `foot`, with no `dir`, is
 //   a corner the cable rounds with nothing printed at it.
+// - A saddle guides the cable, but it has air round it and does not grip. Each crossing's length
+//   and twist are worked out as if the cable were held at the clips on either side of it, so on a
+//   real arm tie or clamp the cable there: it must not slide or turn in them.
 // - Every piece is built once, as it prints, and carried by the limb: moving a joint rebuilds
 //   nothing.
 //
@@ -32,7 +35,8 @@ const CABLE = { d: 4, minBend: 12, minBendMoving: 20, maxTwist: 800 };
 const PLUG_D = 8;          // the plug on each end, and the room it needs to be pushed off
 const HOLE = 2.6;          // half a saddle's square hole: 0.6 mm of air all round the cable
 const SNAP = 1.7;          // half the slot the cable snaps in by, narrower than the cable
-const GAP = 0.4;           // running clearance round every joint's pivot
+const GAP = 0.6;           // running clearance round the base's post and the elbow's pin
+const SHAFT_GAP = 0.4;     // and round the wrist's shaft, closer so the tool does not wobble
 const WASHER = 1;          // between two faces that turn against each other: room for a thin washer
 
 const RANGE = { waist: [-90, 90], elbow: [0, 110], roll: [-90, 90] };
@@ -115,7 +119,7 @@ const rod = (k, axis, r, from, h) => k.cylinder({ r, h }).along(axis).at(from);
 /** A pivot from `from` along `axis`, `h` long: slim, but for a land of radius `r` that starts `at` along it. */
 const pivot = (k, axis, r, from, h, at) => {
   const land = from.map((c, i) => c + (i === "XYZ".indexOf(axis[1]) ? at : 0));
-  return k.union([rod(k, axis, r - 1, from, h), rod(k, axis, r, land, 4)]);
+  return k.union([rod(k, axis, r - 2, from, h), rod(k, axis, r, land, 4)]);
 };
 /** What a saddle is cut by, for a cable along x at y = z = 0, open toward +z. `h` is the saddle's length. */
 const cableCut = (k, h) => k.union([
@@ -158,7 +162,7 @@ function turntable(k) {
 }
 
 // The links' slabs along x: the upper arm's cheek, then the forearm, then the cable at x = 0.
-const CHEEK = [-24, -12 - WASHER], LINK = [-12, -4], KNUCKLE_R = 13, PIN_R = 5;
+const CHEEK = [-24, -12 - WASHER], LINK = [-12, -4], KNUCKLE_R = 13, PIN_R = 6;
 const SHAFT_R = 8;         // the wrist's shaft, in the forearm's bearing
 
 /** The upper arm: a column with two saddles up its back, narrowing to the cheek that carries the elbow's pin. */
@@ -191,7 +195,7 @@ function forearm(k) {
     rod(k, "+Y", -LINK[0], [0, bearing, 0], end - bearing),
   ]).cutAll([
     rod(k, "+X", PIN_R + GAP, [LINK[0] - 1, 0, 0], 10),
-    rod(k, "+Y", SHAFT_R + GAP, [0, bearing - 1, 0], 30),
+    rod(k, "+Y", SHAFT_R + SHAFT_GAP, [0, bearing - 1, 0], 30),
   ]);
 }
 
@@ -206,7 +210,7 @@ function wrist(k) {
     box(k, [-7, PORT_Y, -7], [7, plate + 1, 7]),
     rod(k, "+Y", 17, [0, plate, 0], h),
   ]).cutAll([
-    rod(k, "+Y", 4.5, [0, -15, 0], 15),
+    rod(k, "+Y", 3.5, [0, -15, 0], 15),
     rod(k, "+Y", HOLE, [0, -1, 0], h + 2),
     box(k, [-5, PORT_Y - 1, -5], [5, PORT_Y + 6, 5]),   // the socket
   ]);
@@ -236,11 +240,10 @@ export default {
       angle("waist", "Waist", "Turns the arm on its base. The cable winds up or lets out in the base's tray."),
       angle("elbow", "Elbow", "0 is straight up. The cable's loop behind the elbow opens and closes."),
       angle("roll", "Wrist roll", "Turns the wrist about the forearm. The cable twists along the forearm."),
-    ] },
-    { id: "cable", title: "Cable", description: "What the cable is doing at this pose.", controls: [
-      { type: "readout", label: "Length", derivedKey: "cableLength" },
+      // In this section because a section of readouts alone is hidden: no control in it is relevant.
+      { type: "readout", label: "Cable length", derivedKey: "cableLength" },
       { type: "readout", label: "Tightest moving bend", derivedKey: "movingBend" },
-      { type: "readout", label: "Twist", derivedKey: "twist" },
+      { type: "readout", label: "Cable twist", derivedKey: "twist" },
     ] },
   ],
   defaults: { waist: 20, elbow: 70, roll: 30 },
