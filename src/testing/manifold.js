@@ -7,6 +7,7 @@ import { resolveFonts } from "../framework/fonts.js";
 import { normalizeOpentype, parseFont } from "../framework/geometry/opentype-interop.js";
 import { ensureImports } from "../framework/imports.js";
 import { ensureImages } from "../framework/images.js";
+import { ensureData } from "../framework/data.js";
 import { ensureVectors } from "../framework/vectors.js";
 import { nodeAssetSources } from "./assets.js";
 import { tessellateStepAssets } from "./step-mesh.js";
@@ -17,7 +18,7 @@ import { loadMeshFieldBuilder } from "../framework/geometry/implicit/mesh-field-
 // which a k.implicit `solid` leaf needs and which imports the oracle's BVH. Off by
 // default, so a boot loads no oracle module (test/kit-layering.test.js boots with every
 // oracle module refusing to load). Without it, a solid leaf throws NEEDS_MESH_FIELD.
-export async function bootManifoldKernel({ quality = "preview", fonts, imports, importMeshes, images, vectors, meshFields = false } = {}) {
+export async function bootManifoldKernel({ quality = "preview", fonts, imports, importMeshes, images, data, vectors, meshFields = false } = {}) {
   const wasm = await Module();
   wasm.setup();
   await loadFullCore(); // k.implicit's native engine (core.js): loaded on demand, and Node has no reason to wait
@@ -40,6 +41,7 @@ export async function bootManifoldKernel({ quality = "preview", fonts, imports, 
   // `heightfield: unknown image "…"` — file: sources need the same Node mapping
   // (global fetch can't read them) that fonts/imports get from nodeAssetSources.
   if (images && Object.keys(images).length) await ensureImages(kernel, nodeAssetSources(images));
+  if (data) await ensureData(kernel, nodeAssetSources(data));
   if (vectors) await ensureVectors(kernel, nodeAssetSources(vectors));
   return kernel;
 }

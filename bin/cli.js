@@ -14,6 +14,7 @@ import { SHEET_DOC_ID, fmtMm } from "../src/framework/sheet/constants.js";
 import { fontsFor } from "../src/framework/fonts.js";
 import { imagesFor } from "../src/framework/images.js";
 import { isNoImageSource } from "../src/framework/image-source.js";
+import { dataFor, setDataSources } from "../src/framework/data.js";
 import { viewAnimations, evaluate, cueAt } from "../src/framework/animation.js";
 import { renderViews } from "../src/testing/render.js";
 import {
@@ -170,14 +171,15 @@ const importOracle = () => Promise.all([
 // `type: "image"` control drive the source). An unset control (isNoImageSource)
 // is dropped rather than handed to ensureImages, mirroring jobs.js's own filter —
 // `k.heightfield` throws unknown-image for a name never registered; a part
-// that wants to build with no image branches around the call itself.
+// that wants to build with no image branches around the call itself. `data` drops its
+// unset sources the same way.
 const bootKernel = async (part, params = {}) => {
   const p = { ...(part.defaults ?? {}), ...params };
   const imagesDecl = part.images ? (imagesFor(part, p) ?? {}) : undefined;
   const images = imagesDecl &&
     Object.fromEntries(Object.entries(imagesDecl).filter(([, src]) => !isNoImageSource(src)));
   const { vectorsFor } = await importVectors();
-  const opts = { fonts: fontsFor(part, p), imports: part.imports, images, vectors: vectorsFor(part, p) };
+  const opts = { fonts: fontsFor(part, p), imports: part.imports, images, data: setDataSources(dataFor(part)), vectors: vectorsFor(part, p) };
   const backend = process.env.PARTFORGE_BACKEND || detectBackend(part); // env: crash()'s NEEDS_OCCT retry
   // A k.implicit `solid` leaf (and k.implicitFrames on either backend) needs the mesh
   // field builder, which loads on demand. Every command that builds boots here.

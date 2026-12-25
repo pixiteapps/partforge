@@ -7,7 +7,8 @@
 // (directly or through the `derive` outputs it reads) cannot rebuild as the motion runs. Its
 // reads are recorded on the probe kernel (geometry/probe.js answers queries with
 // stand-ins). A build whose reads cannot be obtained rebuilds: one that throws on the
-// stand-ins, one that runs past MAX_PROBE_OPS kernel calls, and one that hands a kernel op a
+// stand-ins, one that asks for k.data (which refuses here, and a build that swallows that
+// took its no-data branch), one that runs past MAX_PROBE_OPS kernel calls, and one that hands a kernel op a
 // FUNCTION (an edge selector, a per-point callback), which the probe never calls, so a read
 // inside it is invisible.
 //
@@ -25,8 +26,8 @@ import { createValidatingProbe, MAX_PROBE_OPS } from "../geometry/probe.js";
 
 /**
  * One sub-part's build reads at params q, recorded on the probe kernel (derive reads
- * expanded), or null when they cannot be obtained: the build throws there, or passes a
- * function to a kernel op.
+ * expanded), or null when they cannot be obtained: the build throws there, is refused its
+ * k.data, or passes a function to a kernel op.
  *
  * The re-run is capped at MAX_PROBE_OPS kernel calls, the pose probe's cap: a loop that
  * ends only on a real query answer (`while (s.volume() < v) s = s.union(…)`) never ends on
@@ -42,6 +43,7 @@ export function untrustedBuildReads(part, name, q) {
     const probe = createValidatingProbe({ maxOps: MAX_PROBE_OPS });
     part.parts[name].build(probe.kernel, rec.p, rec.d);
     if (probe.passedFunction()) return null; // a callback's reads are never seen
+    if (probe.dataRefused()) return null;    // the refusal was swallowed: not the real build's reads
     return new Set(expandReads(sink));
   } catch {
     return null;

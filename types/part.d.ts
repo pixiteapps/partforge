@@ -289,6 +289,23 @@ export type ImageSource =
   | (() => ImageSourceValue | Promise<ImageSourceValue>);
 
 type ImageSourceValue = string | ArrayBuffer | ArrayBufferView | { default: string };
+
+// --- data ---------------------------------------------------------------------
+
+/**
+ * One entry of a part's `data` map: a safetensors file as raw bytes, a URL, or a thunk
+ * returning either. Resolved before the synchronous `build` runs, where `k.data(name)`
+ * reads its arrays.
+ */
+export type DataSource =
+  | string
+  | URL
+  | ArrayBuffer
+  | ArrayBufferView
+  | (() => DataSourceValue | Promise<DataSourceValue>);
+
+type DataSourceValue = string | URL | ArrayBuffer | ArrayBufferView | { default: string };
+
 // --- imports and vectors ------------------------------------------------------
 
 /**
@@ -973,6 +990,8 @@ export interface PartDefinition<P = ResolvedParams, D = Derived> {
    * map, which is what lets a `type: "image"` control drive the source.
    */
   images?: Record<string, ImageSource> | ((p: P) => Record<string, ImageSource>);
+  /** Numeric data files a part's `k.data()` calls read, as `{ name: source }`: a plain map, never a function. */
+  data?: Record<string, DataSource>;
   /** STEP/STL/3MF files a part's `k.import()` calls need, as `{ name: source }`. */
   imports?: Record<string, ImportSource>;
   /** Vector artwork a part's `k.vector2d()` calls place, as `{ name: source }`. */

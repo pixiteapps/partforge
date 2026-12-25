@@ -90,7 +90,9 @@ const extraSamples = (s) => (s.kind === "path" ? s.waypoints.map((_, i) => i / (
  * `rebuild` (sub-parts whose build-scope probe hash changes, or whose placement is missing
  * or not rigid, at some sample). A build the probe cannot trust is judged by what it reads
  * (untrusted-reads.js): it rebuilds only when it reads a param the motion changes, or its
- * reads cannot be obtained. Throws when a sample cannot be resolved.
+ * reads cannot be obtained. `refused` names the `rebuild` sub-parts that are there only
+ * because the dry run refused their k.data: whether the motion changes them is unknown.
+ * Throws when a sample cannot be resolved.
  */
 export function scanMotion(part, view, motion, extra = []) {
   const qs = motionSamples(motion, extra).map((v) => motion.at(v));
@@ -99,7 +101,8 @@ export function scanMotion(part, view, motion, extra = []) {
   for (const q of qs.slice(1)) for (const k of Object.keys(q)) if (!Object.is(q[k], qs[0][k])) changed.add(k);
   const names = new Set();
   const mats0 = new Map(), hash0 = new Map(); // each name's first sampled placement, first trusted hash
-  const moving = new Set(), rebuild = new Set();
+  const moving = new Set(), rebuild = new Set(), refused = new Set();
+  const rebuilds = (name) => { rebuild.add(name); refused.delete(name); }; // for a known reason
   for (const q of qs) {
     const { p, d } = resolveParams(part, q);
     const mats = poseMatrices(part, view, p, d);
@@ -108,17 +111,23 @@ export function scanMotion(part, view, motion, extra = []) {
     for (const name of viewSubParts(part, view, p)) {
       const m = mats.get(name), h = hashes.get(name);
       if (!names.has(name)) { names.add(name); mats0.set(name, m); }
-      if (rebuild.has(name)) continue;
-      if (m === null || m === undefined) { rebuild.add(name); continue; }
+      if (rebuild.has(name) && !refused.has(name)) continue;
+      if (m === null || m === undefined) { rebuilds(name); continue; }
       if (h?.trusted) {
         if (!hash0.has(name)) hash0.set(name, h.baseHash);
-        else if (h.baseHash !== hash0.get(name)) { rebuild.add(name); continue; }
-      } else if (untrustedRebuilds(part, name, q, changed)) { rebuild.add(name); continue; }
+        else if (h.baseHash !== hash0.get(name)) { rebuilds(name); continue; }
+      } else if (h?.dataRefused) {
+        rebuild.add(name); refused.add(name); continue;
+      } else if (untrustedRebuilds(part, name, q, changed)) { rebuilds(name); continue; }
       if (!sameMat(m, mats0.get(name))) moving.add(name);
     }
   }
   const order = Object.keys(part.parts).filter((n) => names.has(n));
-  return { moving: order.filter((n) => moving.has(n) && !rebuild.has(n)), rebuild: order.filter((n) => rebuild.has(n)) };
+  return {
+    moving: order.filter((n) => moving.has(n) && !rebuild.has(n)),
+    rebuild: order.filter((n) => rebuild.has(n)),
+    refused: order.filter((n) => refused.has(n)),
+  };
 }
 
 /**
@@ -190,8 +199,8 @@ export function readSweep(part, name, spec, full, declClear = normalizeCollision
 
 /**
  * One declaration's sweeps in `view`, at the full params `full`: readSweep's entries, each
- * readable one scanned for what it moves there (`moving`, `rebuild`). A sweep whose `views`
- * leave the view out, an animation another view declares, and one that moves nothing here
+ * readable one scanned for what it moves there (`moving`, `rebuild`, and
+ * `refused` when any). A sweep whose `views` leave the view out, an animation another view declares, and one that moves nothing here
  * give no entry; a sample that cannot be resolved keeps `skip: "unreadable"`. `r` is the
  * declaration already read by readSweep, for a caller that reads it once for every view.
  * `keepStill` keeps an entry that moves nothing here as `{ …, still: true }` instead of
@@ -212,7 +221,7 @@ export function sweepsInView(part, view, name, spec, full, declClear, r = readSw
       if (keepStill) out.push({ ...s, still: true });
       continue;
     }
-    out.push({ ...s, moving: scan.moving, rebuild: scan.rebuild });
+    out.push({ ...s, moving: scan.moving, rebuild: scan.rebuild, ...(scan.refused.length ? { refused: scan.refused } : {}) });
   }
   return out;
 }
