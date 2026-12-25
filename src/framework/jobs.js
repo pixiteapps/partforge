@@ -262,8 +262,9 @@ export async function handle(kernel, part, msg, post, opts = {}) {
   part = withNamedDisplay(part); // export colours and the kit's material column read the merged look
   const was = setFullCoreRequired(true);
   const retryable = new Set(Object.keys(LOADERS));
+  const startedAt = Date.now(); // a ranges job's budget runs from here, across its reruns
   try {
-    let code = await runJob(kernel, part, msg, post, opts, retryable);
+    let code = await runJob(kernel, part, msg, post, opts, retryable, startedAt);
     while (code !== undefined) {
       retryable.delete(code);
       if (code === NEEDS_MESH_FIELD) {
@@ -273,14 +274,14 @@ export async function handle(kernel, part, msg, post, opts = {}) {
           return;
         }
       } else await LOADERS[code]();
-      code = await runJob(kernel, part, msg, post, opts, retryable);
+      code = await runJob(kernel, part, msg, post, opts, retryable, startedAt);
     }
   } finally {
     setFullCoreRequired(was);
   }
 }
 
-async function runJob(kernel, part, msg, post, opts, retryable) {
+async function runJob(kernel, part, msg, post, opts, retryable, startedAt) {
   const isStale = opts.isStale ?? (() => false);
   const onProgress = (phase) => post({ type: "progress", phase, jobId: msg.jobId });
   const label = (name) => part.parts[name].label ?? name;
@@ -303,7 +304,7 @@ async function runJob(kernel, part, msg, post, opts, retryable) {
     // rewriting p[key] afterwards would leave derive() — and therefore `d`, and
     // therefore the geometry — holding the refused value while build() saw the
     // default.
-    const { p, d, attribution } = resolveParamsAttributed(part, msg.params, (params) => {
+    const sanitize = (params) => {
       // A param bound to a `type: "font"` control is user input — on a shared
       // link a STRING value is arbitrary attacker-supplied text that
       // `fonts: (p) => …` would turn into a fetch URL. A BYTE value
@@ -363,7 +364,17 @@ async function runJob(kernel, part, msg, post, opts, retryable) {
         jobWarnings.push({ part: null, message });
         params[key] = part.defaults?.[key];
       }
-    });
+    };
+    // A ranges job sweeps from the part's defaults, so its assets are the defaults' too,
+    // whatever `params` the message carries. A derive that throws at the defaults is the
+    // sweep's first finding, not the job's error: the assets are then declared from the
+    // defaults alone.
+    const resolved = () => {
+      if (msg.type !== "ranges") return resolveParamsAttributed(part, msg.params, sanitize);
+      try { return resolveParamsAttributed(part, undefined, sanitize); }
+      catch { return { p: { ...part.defaults }, d: {}, attribution: undefined }; }
+    };
+    const { p, d, attribution } = resolved();
     // Params the ASSET declarations read (fonts/images/vectors may be functions
     // of p). A build names an asset, never the param that chose it, so these are
     // attributed to every sub-part this job builds — coarse, sound (spec §1).
@@ -878,11 +889,12 @@ async function runJob(kernel, part, msg, post, opts, retryable) {
         seed: countOr(msg.seed, 1),
         ends: Math.min(RANGES_COUNT_MAX, countOr(msg.ends, 12)),
         reduce: 3,
-        deadline: Date.now() + rangesBudget(msg.budgetMs),
+        deadline: startedAt + rangesBudget(msg.budgetMs),
         // The codes say what the kernel lacks, not that the pose is bad. A WebAssembly trap
         // leaves the kernel corrupt, so every later pose would fail falsely. The catch below
-        // answers each as it does for every job: a rerun, a reroute reply or an `error`.
-        rethrow: (e) => retryable.has(e?.code) || REROUTE_CODES.has(e?.code) || e instanceof WebAssembly.RuntimeError,
+        // answers each as it does for every job: a rerun, a reroute reply or an `error`
+        // (a loader's code a second time is the job's error, never a failed pose).
+        rethrow: (e) => Object.hasOwn(LOADERS, e?.code) || REROUTE_CODES.has(e?.code) || e instanceof WebAssembly.RuntimeError,
       });
       post({ type: "ranges-report", jobId: msg.jobId, ...result });
     } else if (opts.jobs && Object.hasOwn(opts.jobs, msg.type)) {

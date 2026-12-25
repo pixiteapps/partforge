@@ -4278,8 +4278,9 @@ The poses, in order: the defaults. Then each ranged control at its `min` and at 
 with the others at their defaults. Then poses with two controls at an end at once, then
 three, then four: up to `--ends <n>` of each (default 12, 0 for none). Then every ranged
 control at `min` at once, and at `max` at once. Then `--random <n>` random poses (default
-24). A ranged control is one with a finite `min` and `max`. Other controls, checkboxes for
-example, keep their defaults. A hidden control is not swept: it keeps its default too. The
+24). A ranged control is a slider or a number control with a finite `min` and `max`. Other
+controls, checkboxes for example, keep their defaults. No combination repeats one of the
+two all-at-once poses. A hidden control is not swept: it keeps its default too. The
 same `--seed <n>` (default 1) gives the same random poses and the same combinations of
 ends, so a run repeats. A random value falls on the control's `step`, as a slider's would.
 
@@ -4298,11 +4299,11 @@ random 2  w=49.1 h=7.8 d=9.9  →  error: subdiv: the body passes through itself
            no single control going back to its default fixes it
 one at an end    4 of 6 built cleanly
 two at an end    5 of 12
-three at an end  2 of 8
+three at an end  1 of 6
 all at an end    1 of 2
 random           1 of 2
-17 of 31 poses did not build cleanly (view main): 11 threw, 6 passed through themselves
-faces  top ×11, side.s1 ×11, lid.s0 ×6
+16 of 29 poses did not build cleanly (view main): 10 threw, 6 passed through themselves
+faces  top ×10, side.s1 ×10, lid.s0 ×6
 ```
 
 Each line gives the pose's name, the values it changes from the defaults, its kind and the

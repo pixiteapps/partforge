@@ -122,11 +122,37 @@ describe("rangePoses", () => {
   });
 
   it("returns every distinct pose and stops when there are fewer than asked, and skips a k with too few controls", () => {
-    const poses = rangePoses(part, { random: 0, ends: 12 });   // a: 2 ends, b: 2 ends
-    expect(poses.filter((q) => q.stratum === "two")).toHaveLength(4);
+    // a: 2 ends, b: 2 ends. Two of the four choices are all min and all max, which are listed once.
+    const poses = rangePoses(part, { random: 0, ends: 12 });
+    expect(poses.filter((q) => q.stratum === "two")).toHaveLength(2);
     expect(poses.some((q) => q.stratum === "three" || q.stratum === "four")).toBe(false);
     const one = { parameters: [{ id: "s", controls: [{ key: "a", min: 0, max: 10 }] }], defaults: { a: 2 } };
     expect(rangePoses(one, { ends: 12 }).some((q) => q.name.startsWith("ends"))).toBe(false);
+  });
+});
+
+describe("rangePoses, what counts as a ranged control", () => {
+  const withControls = (controls, defaults) => ({ parameters: [{ id: "s", title: "S", controls }], defaults });
+
+  it("sweeps a slider and a number control, never a checkbox or a select with stray bounds", () => {
+    const p = withControls([
+      { key: "w", label: "W", min: 1, max: 9 },
+      { key: "n", label: "N", type: "number", min: 0, max: 4 },
+      { key: "flag", label: "Flag", type: "checkbox", min: 0, max: 1 },
+      { key: "mode", label: "Mode", type: "select", options: ["a", "b"], min: 0, max: 1 },
+    ], { w: 5, n: 2, flag: false, mode: "a" });
+    const keys = new Set(rangePoses(p, { ends: 12 }).flatMap((x) => Object.keys(x.params)));
+    expect([...keys].sort()).toEqual(["n", "w"]);
+  });
+
+  it("gives no combination that repeats all min or all max", () => {
+    const three = withControls(["a", "b", "c"].map((key) => ({ key, label: key, min: 0, max: 10 })), { a: 5, b: 5, c: 5 });
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const ids = rangePoses(three, { ends: 12, random: 0, seed }).map((x) => JSON.stringify(x.params));
+      expect(new Set(ids).size).toBe(ids.length);
+    }
+    // Six of the eight ways to put all three at an end are left.
+    expect(rangePoses(three, { ends: 12, random: 0 }).filter((x) => x.stratum === "three")).toHaveLength(6);
   });
 });
 

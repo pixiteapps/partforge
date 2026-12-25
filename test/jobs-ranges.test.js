@@ -116,6 +116,53 @@ describe("ranges job", () => {
     expect(posts).toEqual(inspected);
   });
 
+  // The sweep starts from the defaults, so its assets are the defaults' whatever the host's
+  // params say.
+  it("declares its assets from the defaults, never from the message's params", async () => {
+    const seen = [];
+    const fonted = { ...part, fonts: (p) => { seen.push(p.w); return {}; } };
+    await runJobFor({ type: "ranges", random: 0, ends: 0, params: { w: 44 } }, fonted);
+    expect(seen).toEqual([part.defaults.w]);
+  });
+
+  it("lists the defaults as a failed pose when derive throws there, as the sweep does", async () => {
+    const shy = { ...part, derive: (p) => { if (p.w === part.defaults.w) throw new Error("default derive fails"); return {}; } };
+    const posts = await runJobFor({ type: "ranges", jobId: 13, random: 0, ends: 0 }, shy);
+    const { type, jobId, ...r } = reportOf(posts);
+    expect(posts.filter((m) => m.type === "error")).toEqual([]);
+    expect(r).toEqual(sweepRanges(kernel, shy, "main", { random: 0, ends: 0, reduce: 3 }));
+    expect(r.failed.map((f) => f.name)).toContain("defaults");
+    expect(r.built).toBe(r.poses);
+  });
+
+  // The loader ran and the build still asks: that is the job's error, not a fact about the pose.
+  it("posts an error when a pose asks for the mesh field builder again after it loaded", async () => {
+    const asking = {
+      ...part,
+      parts: { body: { views: { main: true }, build: () => { throw Object.assign(new Error("still needs field"), { code: "NEEDS_MESH_FIELD" }); } } },
+    };
+    const posts = await runJobFor({ type: "ranges", jobId: 14, random: 0, ends: 0 }, asking);
+    expect(posts).toEqual([{ type: "error", jobId: 14, message: "still needs field" }]);
+  });
+
+  // The rerun after a load keeps the first run's deadline.
+  it("keeps one budget across a rerun", async () => {
+    await setFullCoreForTesting(false);
+    tickingClock(100);
+    let asked = false;
+    const late = {
+      ...part,
+      parts: { body: { views: { main: true }, build: (k, p) => {
+        if (p.w === 50 && !asked) { asked = true; throw Object.assign(new Error("needs core"), { code: "NEEDS_FULL_CORE" }); }
+        return k.box({ size: [p.w, 5, 5] });
+      } } },
+    };
+    const r = reportOf(await runJobFor({ type: "ranges", random: 500, ends: 0, budgetMs: 1000 }, late));
+    expect(r.stopped).toBe("timeout");
+    // Ten reads of the clock fit in the budget, and the first run spent some of them.
+    expect(r.built).toBeLessThan(9);
+  });
+
   // A trap leaves the kernel corrupt, so the poses after it would fail falsely.
   it("posts an error, as inspect does, when a pose traps the kernel", async () => {
     const trapping = {

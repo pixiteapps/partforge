@@ -779,10 +779,14 @@ the installed package, so let the publish finish before bumping the dep there.
   lazily. The budget is `RANGES_BUDGET_MS` (45 s), held to 1 to 120 s, and `random` and `ends`
   are capped at `RANGES_COUNT_MAX` (1000), since the whole list is made before the first
   build. A report with `stopped: "timeout"` is not finished: the poses that were not built are
-  unknown, and a sweep that timed out carries no `needs`. **Reroute codes and traps leave the
+  unknown, and a failed pose may be without the `needs` it would have had. The budget runs
+  from the job's start: a rerun after a core load does not get a new one. The job resolves its
+  assets (fonts, images, vectors, data) from the part's DEFAULTS, never from `msg.params`, and
+  a `derive` that throws at the defaults is a failed pose, not the job's error; a pose whose
+  params would declare another asset still builds with the defaults' assets. **Reroute codes and traps leave the
   sweep** (`rethrow`): a pose that needs the other kernel or an unprimed import is answered
   with `needs-occt` / `needs-import-mesh`, as an `inspect` job is; a missing core or mesh
-  field is loaded and the job runs again; a WebAssembly trap is answered with `error`, since
+  field is loaded and the job runs again (the same code a second time is the job's `error`); a WebAssembly trap is answered with `error`, since
   the kernel is corrupt and every later pose would fail falsely. The job never lists any of
   these as a failed pose. The CLI also stops at a trap (`measure failed: …`, non-zero exit),
   but it lists a pose that needs the other kernel or an unprimed import. The job is not in

@@ -6,7 +6,8 @@
 // controls at an end at once; every ranged control at min at once, and at max at once;
 // then `random` poses. Both the `ends` and the `random` poses come from seeded generators,
 // so the same seed gives the same poses, and `ends` does not change the random ones. A
-// ranged control is one with a finite min and max. Every other control keeps its default.
+// ranged control is a slider or number control with a finite min and max. Every other
+// control keeps its default. No `ends` pose repeats "all min" or "all max".
 // Each pose carries its `stratum`: "defaults", "one", "two", "three", "four", "all" or
 // "random".
 //
@@ -48,6 +49,10 @@ function mulberry32(seed) {
   };
 }
 
+// A control a range belongs to. A checkbox or a select can carry stray `min`/`max` fields
+// (lint warns of them); they are not its values.
+const RANGED_TYPES = new Set(["slider", "number"]);
+
 /** The part's ranged controls, in panel order, one per key: `{ key, min, max, step }`. Hidden controls are left out. */
 function rangedControls(part) {
   const out = [];
@@ -57,7 +62,7 @@ function rangedControls(part) {
       if (!n || n.hidden) continue;
       if (Array.isArray(n.children)) walk(n.children);
       if (n.kind !== "control" || typeof n.key !== "string" || seen.has(n.key)) continue;
-      if (!isNum(n.min) || !isNum(n.max) || n.max < n.min) continue;
+      if (!RANGED_TYPES.has(n.type) || !isNum(n.min) || !isNum(n.max) || n.max < n.min) continue;
       seen.add(n.key);
       out.push({ key: n.key, min: n.min, max: n.max, step: isNum(n.step) && n.step > 0 ? n.step : null });
     }
@@ -77,8 +82,9 @@ function randomValue(c, r) {
 
 // Up to `count` distinct choices of k of the `eligible` controls, each at one of its
 // `endValues`, as `{ key: value }` with the keys in panel order. It gives up after
-// `count * 20` draws, so fewer come back when there are fewer distinct choices.
-function endChoices(eligible, k, count, next) {
+// `count * 20` draws, so fewer come back when there are fewer distinct choices. A choice
+// whose JSON is in `taken` is left out.
+function endChoices(eligible, k, count, next, taken) {
   const out = new Map();
   for (let draw = 0; draw < count * 20 && out.size < count; draw++) {
     const left = eligible.map((_, i) => i);
@@ -88,7 +94,8 @@ function endChoices(eligible, k, count, next) {
       const { key, endValues } = eligible[i];
       return [key, endValues[Math.floor(next() * endValues.length)]];
     }));
-    out.set(JSON.stringify(values), values);
+    const id = JSON.stringify(values);
+    if (!taken.has(id)) out.set(id, values);
   }
   return [...out.values()];
 }
@@ -119,14 +126,19 @@ export function rangePoses(part, { random = 24, seed = 1, ends = 0 } = {}) {
   const eligible = controls
     .map((c) => ({ key: c.key, endValues: [c.min, c.max].filter((v) => v !== defaults[c.key]) }))
     .filter((c) => c.endValues.length);
+  const all = [
+    pose("all", "all min", Object.fromEntries(controls.map((c) => [c.key, c.min]))),
+    pose("all", "all max", Object.fromEntries(controls.map((c) => [c.key, c.max]))),
+  ];
+  // On a part with few controls a choice of ends can be one of the "all" poses.
+  const taken = new Set(all.map((a) => JSON.stringify(a.params)));
   for (const [k, stratum] of [[2, "two"], [3, "three"], [4, "four"]]) {
     if (eligible.length < k) break;
-    endChoices(eligible, k, ends, nextEnd).forEach((values, i) => {
+    endChoices(eligible, k, ends, nextEnd, taken).forEach((values, i) => {
       poses.push(pose(stratum, `ends ${k} #${i + 1}`, values));
     });
   }
-  poses.push(pose("all", "all min", Object.fromEntries(controls.map((c) => [c.key, c.min]))));
-  poses.push(pose("all", "all max", Object.fromEntries(controls.map((c) => [c.key, c.max]))));
+  poses.push(...all);
   const next = mulberry32(seed);
   for (let i = 1; i <= random; i++) {
     poses.push(pose("random", `random ${i}`, Object.fromEntries(controls.map((c) => [c.key, randomValue(c, next())]))));

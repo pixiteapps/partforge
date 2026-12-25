@@ -70,7 +70,8 @@ export type MatchTarget =
 
 /**
  * A job the worker loop accepts. The `ranges` job ignores `params`: the sweep always starts
- * from the part's defaults.
+ * from the part's defaults, and its fonts, images, vectors and data are the ones the
+ * defaults declare (a pose that would declare another asset still builds with those).
  */
 export interface WorkerJob {
   /** `export-bundle` builds the cut & print kit (a ZIP) from `parts`, as `exportParts({ format: "bundle" })` does. */
@@ -118,9 +119,9 @@ export interface WorkerJob {
   /**
    * `ranges`: the sweep's time in ms (default 45000, held to 1000 to 120000). No build starts
    * past it; the `ranges-report` then carries `stopped: "timeout"`. Such a report is not
-   * finished: the poses that were not built are unknown, and a sweep that timed out carries
-   * no `needs`. One slow build can overrun the budget, and a job run again after a core load
-   * gets a fresh one.
+   * finished: the poses that were not built are unknown, and a failed pose may be
+   * without the `needs` it would have had. One slow build can overrun the budget. A job run
+   * again after a core load keeps the budget it started with.
    */
   budgetMs?: number;
 }
