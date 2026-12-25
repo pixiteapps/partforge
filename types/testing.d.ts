@@ -70,7 +70,7 @@ export type MatchTarget =
 /** A job the worker loop accepts. */
 export interface WorkerJob {
   /** `export-bundle` builds the cut & print kit (a ZIP) from `parts`, as `exportParts({ format: "bundle" })` does. */
-  type: "generate" | "export-stl" | "export-step" | "export-3mf" | "export-bundle" | "inspect";
+  type: "generate" | "export-stl" | "export-step" | "export-3mf" | "export-bundle" | "inspect" | "ranges";
   view?: string;
   params?: ResolvedParams;
   /** `generate`: which sub-parts to build. */

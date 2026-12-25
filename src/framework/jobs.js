@@ -31,7 +31,7 @@ export const FONT_SOURCE_CACHE_MAX = 4;
 
 // The oracle loads LAZILY, per job family, never at worker boot. It is the largest
 // JS payload in the worker's graph (measure/verify/build and silhouette/match), and
-// only the `inspect` job runs any of it — the generate/export hot path touches none.
+// only the `inspect` and `ranges` jobs run any of it — the generate/export hot path touches none.
 // Each family below is a literal dynamic import(), which Vite splits into its own
 // chunk under `worker.format: "es"` (this repo's config and partforge-cloud's both),
 // so a user who never runs an oracle job never downloads or parses one. The module
@@ -48,6 +48,19 @@ const loadInspect = () => Promise.all([
 // The profile drawer loads the same way, on the first inspect that asks for drawings
 // (`profileDrawings: true`): an inspect without the option never pays for it.
 const loadProfileDraw = () => import("./oracle/profile-draw/index.js");
+
+// The slider-range sweep loads the same way, on the first `ranges` job.
+const loadRanges = () => import("./oracle/ranges.js");
+
+/** A `ranges` job's time when the message names none, in ms. */
+export const RANGES_BUDGET_MS = 20000;
+/** The most time a `ranges` job may ask for, in ms. */
+export const RANGES_BUDGET_MAX_MS = 120000;
+const RANGES_BUDGET_MIN_MS = 1000;
+const rangesBudget = (ms) => (Number.isFinite(ms)
+  ? Math.min(RANGES_BUDGET_MAX_MS, Math.max(RANGES_BUDGET_MIN_MS, ms))
+  : RANGES_BUDGET_MS);
+const countOr = (n, fallback) => (Number.isInteger(n) && n >= 0 ? n : fallback);
 
 // `profileDrawings: true` on an inspect: measure() captured the profile probes as sheets
 // (`profileSheets`); draw them and ship the drawings in their place, in the measure block
@@ -106,6 +119,9 @@ const loadKit = () => import("./export/kit/build.js");
 //                                               → { type:"download", data, filename, mime }  (the cut & print kit, a ZIP)
 //   { type:"export-kit", view, params, sections, sets, name, quality }
 //                                               → { type:"kit", name, entries: [{ path, kind, data }] }  (each data transferred)
+//   { type:"ranges", view?, random?, seed?, ends?, budgetMs? }
+//                                               → { type:"ranges-report", view, poses, built, failed, faces, strata, stopped? }
+//                                                 (the poses that do not build; `partforge measure --ranges`)
 // A generate also accepts `opts.isStale` — a caller-supplied predicate checked at each
 // sub-part boundary — and answers { type:"superseded" } instead of `meshes` when it
 // stops early (a build that ended without meshes, not an error; see KERNEL-CONTRACT.md).
@@ -845,6 +861,24 @@ async function runJob(kernel, part, msg, post, opts, retryable) {
       if (match) report.match = match;
       if (drawProfiles) await attachProfileDrawings(report);
       post({ type: "report", ...report, ...changeFields }, match?.map((m) => m.delta.data.buffer) ?? []);
+    } else if (msg.type === "ranges") {
+      // The sweep `partforge measure --ranges` runs, with the CLI's defaults, on this
+      // worker's live kernel. It is not part of `inspect` because it takes far longer than
+      // a report may: it has a budget of its own, and answers with what it built by then.
+      const views = Object.keys(part.views);
+      const view = msg.view ?? views[0];
+      if (!views.includes(view)) throw new Error(`no view "${view}"; the part's views are ${views.join(", ")}`);
+      const { sweepRanges } = await loadRanges();
+      const result = sweepRanges(kernel, part, view, {
+        random: countOr(msg.random, 24),
+        seed: countOr(msg.seed, 1),
+        ends: countOr(msg.ends, 12),
+        reduce: 3,
+        deadline: Date.now() + rangesBudget(msg.budgetMs),
+        // An error handle() answers by loading something is not a fact about the pose.
+        rethrow: (e) => retryable.has(e?.code),
+      });
+      post({ type: "ranges-report", jobId: msg.jobId, ...result });
     } else if (opts.jobs && Object.hasOwn(opts.jobs, msg.type)) {
       await opts.jobs[msg.type](kernel, part, msg, post, { isStale: opts.isStale });
     }
