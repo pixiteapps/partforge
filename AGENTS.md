@@ -15,7 +15,7 @@ import handling.
 
 This directory is its **own git repo** (`pixiteapps/partforge`), independent of
 the surrounding Robot KB wiki. The retired `drum.js` example now lives in the
-separate Drum-Machine repo; `src/parts/` now has thirty-five: `demo.js` (minimal
+separate Drum-Machine repo; `src/parts/` now has thirty-seven: `demo.js` (minimal
 spacer), `planter.js` (rich - facets/taper/twist/verify block), `filleted-box.js`
 (fillet/chamfer dress-ups, mesh-native since contract v3), `bracket.js` (Shape2D union/intersect/cut toolkit),
 `gasket.js` (the profile-editing reference part - curve-native `pathProfile`,
@@ -93,7 +93,11 @@ held by a `verify.expect._probes` gate, and an `arms` probe returning the flat s
 a profile drawing; no demo page), `voronoi-panel.js` (the flat-patterns reference part and
 the worked example of the guide's "Flat patterns: Voronoi and honeycomb" - a screw-down
 panel whose web is one `voronoiHoles` call, extruded with no booleans; the dev-only
-`voronoi-panel.html`, not in `rollupOptions.input`), and `material-swatches.js` (not a reference part: the dev-only
+`voronoi-panel.html`, not in `rollupOptions.input`), `cable-arm.js` (the wiring reference part and the worked example of
+`docs/domains/wiring.md` - an arm on one `limb` and one `harness` in `derive`: a single cable round the waist's
+hub (`wrap`), past the elbow (`serviceLoop`) and along the wrist roll (`throughBore`), each joint swept and gated by
+`lineLimits`, `lineContacts`, `lineDrift` and `sweepContacts`, a pose moving pieces and rebuilding none; the dev-only
+`cable-arm.html`, not in `rollupOptions.input`), and `material-swatches.js` (not a reference part: the dev-only
 contact sheet of material presets behind `materials.html`), and `offset-demo.js`
 (not a reference part either: the dev-only `Solid.offset` skin/cage viewer behind
 `offset-demo.html`), `lattice-box.js` (the guide's worked example for the views map - a
@@ -118,7 +122,7 @@ npx vitest run test/measure.test.js          # a single test file
 npx vitest run -t "assembly has no interpenetrating"   # a single test by name
 npm run check      # headless smoke test: boots an app in real Chromium (needs Playwright)
 node scripts/check-app.mjs demo.html         # smoke-test a specific app entry
-npm run bench:pose                           # posing frame times in real Chromium (robot-arm.html, hand.html; --preview for a production build)
+npm run bench:pose                           # posing frame times in real Chromium (robot-arm.html, hand.html, and in dev preview-pose.html and cable-arm.html; --preview for a production build)
 node scripts/time-sheet-inspect.mjs [--browser]    # inspect timing for the sheet-part stress cases (docs/research/sheet-inspect-timing.md)
 node scripts/capture-contact-sheet.mjs --out <dir> # realistic captures of materials.html in every environment + the laser-burn diffs
 npm run bench:implicit [-- --core on|off|both]     # CPU ms per k.implicit engine stage on the hand and vase fixtures
@@ -912,18 +916,28 @@ the installed package, so let the publish finish before bumping the dep there.
   worker-safe; a domain never imports another domain. A manifest's `lintRules` may
   import `lint/finding.js` and nothing else from lint - `verify-metrics.js` reads the
   registry at module top level, so a rule reaching `rules-verify.js` would hit the
-  registry before it exists. `DOMAINS` lists three domains. Kinematics
+  registry before it exists. `DOMAINS` lists four domains. Kinematics
   (`domains/kinematics/`, `partforge/kinematics`) and mechanisms
   (`domains/mechanisms/`, `partforge/mechanisms`: gear trains, belts, racks and
   crank-sliders as derive-time point sources that also place sub-parts; `capstan`, a rope
   drive, also returns its rope's path as `lineInfo()` and a `report()`) tag no kernel
-  op. Organic (`domains/organic/`, `partforge/organic`) is registered IN PLACE: it tags
+  op. Wiring (`domains/wiring/`, `partforge/wiring`, 0.238.0) tags none either: `harness()` routes
+  electrical cables from port to port in `derive` and is a line source (`lineInfo()`), a point source
+  (`handleInfo()`) and a `report()`. `harness.js` checks the declaration and walks each run,
+  `fixed.js` is the stretch on one piece (straight legs, an arc a corner), `crossing.js` the one
+  table of crossing kinds (`service-loop.js`, `through-bore.js`, `hub-wrap.js`, each a `check` and a `solve`;
+  a crossing in a path is plain data) and `joint.js` what they share: the joint's travel, its frame, and
+  the cache that holds the automatic lengths and the worst over the range, keyed by the layout and
+  never by the angle, so a pose costs one solve. The first derive of a layout searches (tens of ms, up to
+  about 0.3 s at ±360°). It imports `lines/`, `geometry/xform.js` and `geometry/errors.js` only. Its two lint
+  rules (`lint.js`) find harnesses in `derive`'s output by `harnessInfo()`'s plain data.
+  Organic (`domains/organic/`, `partforge/organic`) is registered IN PLACE: it tags
   `implicit`, `implicitFrames`, `subdiv` and `cage`, but the engines stay in
   `geometry/implicit/` and `geometry/subdiv/`, since both backends (and, for implicit,
   the native core) call them and core may not import a domain folder;
   its attaches are only the fallbacks for a kernel without the ops, and its entry
   reaches the grammar's leaf modules alone (no mesher, no native core —
-  `test/organic-domain.test.js`). None declares facts, so the registry's other seams are exercised by the test-only
+  `test/organic-domain.test.js`). None of the four declares facts, so the registry's other seams are exercised by the test-only
   fixture at `test/fixtures/domain-fixture/`, which seam tests reach by
   `vi.mock`-ing `registry.js` - never by a test-only parameter on a public API.
   `partforge/lint` exports the registry as names only (`DOMAINS`) and
@@ -1008,7 +1022,16 @@ the installed package, so let the publish finish before bumping the dep there.
   3.5% of the rope's radius too small and never too large. Known limits: the pose reading keeps the nearest
   piece only, a tube wholly inside a piece reads a positive gap, nothing is read between
   samples, a drag does not stop at a line and the viewer draws no contact tint. Still to
-  come: phase 4 (`partforge/wiring`, slack lines) and phase 5.
+  come: phase 5 (out-of-plane slack, bundles, the cut list in the kit). Phase 4 (0.238.0) is `slack.js`
+  and the wiring domain. `solveSlack` finds the least-energy shape of a fixed length between two
+  clamped ends in a plane (`SLACK_SEGMENTS` 48; Newton on a tridiagonal system, accepted only on
+  the right inertia, a second lopsided seed for the bow that stops being a minimum); `slackDistance`
+  is the distance between two solutions' headings, which is how a snap-through is told from motion.
+  It is stateless and has no "hold the last shape": a pose it cannot settle throws. A slack line
+  carries its own `limits` (`{ what, value, limit, unit, ok }`), which `read.js` validates, the sweep
+  keeps the worst of, and the core gate `lineLimits` counts by (line, what); a rope's `minBendRatio`
+  counts there too. A malformed limit makes the line unreadable, never silently unlimited.
+  `lines.<name>.hidden` keeps a line out of the scene, the preview and the readout, never out of the oracle.
 - **`src/framework/solve/`** + **`src/framework/pose/`** - inverse kinematics
   outside the domain (spec `docs/superpowers/specs/2026-10-30-inverse-kinematics-design.md`).
   `solve/dls.js` is the pure damped-least-squares core, shared by the kinematics

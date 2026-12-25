@@ -1,9 +1,11 @@
-// Frame-time bench for posing (inverse kinematics): drives robot-arm.html,
-// hand.html and preview-pose.html (the robot arm's cached preview posed with no kernel,
-// mountPreview({ glb, part }); dev-only, so skipped with --preview) in real Chromium and reports, per scenario, the main-thread milliseconds
-// each animation frame spends in script (every rAF callback and every pointer listener,
-// timed by wrappers installed before the app loads), the frame rate, the part's
-// main-thread derive() calls, and the top self-time functions from a CDP CPU profile.
+// Frame-time bench for posing (inverse kinematics): drives robot-arm.html, hand.html,
+// preview-pose.html (the robot arm's cached preview posed with no kernel,
+// mountPreview({ glb, part })) and cable-arm.html (a cable solved every frame) in real
+// Chromium, the last two dev-only and so skipped with --preview, and reports, per scenario,
+// the main-thread milliseconds each animation frame spends in script (every rAF callback and
+// every pointer listener, timed by wrappers installed before the app loads), the frame rate,
+// the part's main-thread derive() calls, and the top self-time functions from a CDP CPU
+// profile.
 //
 //   npm run bench:pose -- [--preview] [--mode <cad|realistic|cel>] [--url <base>] [--json <file>] [--no-profile] [--swiftshader]
 //
@@ -399,8 +401,8 @@ try {
   // script, the frame time (and the hand drops to a few fps), which hides what posing costs.
   browser = await chromium.launch(process.platform === "darwin" && !args.includes("--swiftshader")
     ? { args: ["--use-angle=metal", "--ignore-gpu-blocklist", "--enable-gpu"] } : {});
-  // preview-pose.html is dev-only (not in rollupOptions.input): a production build lacks it
-  const entries = ["robot-arm.html", "hand.html", ...(preview ? [] : ["preview-pose.html"])];
+  // these two are dev-only (not in rollupOptions.input): a production build lacks them
+  const entries = ["robot-arm.html", "hand.html", ...(preview ? [] : ["preview-pose.html", "cable-arm.html"])];
   for (const entry of entries) {
     results[entry] = await benchPage(browser, base, entry);
     const { gl, errors, ...scenarios } = results[entry];

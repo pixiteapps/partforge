@@ -179,6 +179,15 @@ test("one harness under two keys is judged once, and an entry on either key read
   expect(two({ boardAccess: { ...READ.boardAccess, on: "alias" }, motorAccess: READ.motorAccess })).toEqual([]);
 });
 
+test("two harnesses with one port name are told two different keys", () => {
+  const f = findings(part(() => ({ leftArm: hinged(), rightArm: hinged() }), null));
+  const keys = f.map((x) => /lines: \{ (\w+): \{ on: "(\w+)", line: "(.+?)"/.exec(x.hint).slice(1));
+  expect(keys).toEqual([
+    ["leftArmBoardAccess", "leftArm", "access:board"], ["leftArmMotorAccess", "leftArm", "access:motor"],
+    ["rightArmBoardAccess", "rightArm", "access:board"], ["rightArmMotorAccess", "rightArm", "access:motor"],
+  ]);
+});
+
 test("a port no run uses is told to give accessD too, or its hint would throw", () => {
   const h = straight({}, { runs: {} });
   expect(findings(wired(h, null))[0].hint).toContain("accessD");

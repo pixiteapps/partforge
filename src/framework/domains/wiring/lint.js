@@ -53,18 +53,20 @@ function flexUnanchored({ d }) {
 
 function connectorNoAccess({ part, d }) {
   const out = [];
-  const entries = normalizeLines(part);
-  for (const { keys, ports, runs } of harnessesIn(d)) {
+  const entries = normalizeLines(part), all = harnessesIn(d);
+  for (const { keys, ports, runs } of all) {
     const used = new Set(Object.values(runs).flatMap(pathOf));
     for (const [name, port] of Object.entries(ports)) {
       const line = `access:${name}`;
       const has = port?.access != null;
       if (has && entries.some((e) => keys.includes(e.on) && e.line === line)) continue;
+      // two harnesses may each have a "board": one suggested key for both would lose an entry
+      const key = all.length > 1 ? `${keys[0]}${name[0].toUpperCase()}${name.slice(1)}Access` : `${name}Access`;
       const give = has ? "Add"
         : `Give the port the straight room its plug needs along \`dir\`, mm (\`access: 20\`${used.has(name) || port?.accessD != null ? "" : ", and \`accessD\`, the plug's diameter, as no run uses the port"}), and add`;
       out.push(warn("connector-no-access",
         `port "${name}" has ${has ? `${port.access} mm of access that no lines entry reads` : "no access"}, so nothing checks that its plug can be pushed on and pulled off`,
-        `${give} \`lines: { ${keyText(`${name}Access`)}: { on: ${quote(keys[0])}, line: ${quote(line)}, hidden: true } }\` with \`verify.expect._view: { lineContacts: 0 }\`: verify then fails when a piece stands in the plug's way. For a connector nobody unplugs, leave this warning.`,
+        `${give} \`lines: { ${keyText(key)}: { on: ${quote(keys[0])}, line: ${quote(line)}, hidden: true } }\` with \`verify.expect._view: { lineContacts: 0 }\`: verify then fails when a piece stands in the plug's way. For a connector nobody unplugs, leave this warning.`,
         has ? "lines" : "derive", "connector-no-access"));
     }
   }

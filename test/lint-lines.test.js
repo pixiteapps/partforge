@@ -232,3 +232,20 @@ test("a slack line's line-unswept hint adds the lineLimits gate; a rope's does n
   expect(f[0].hint).toContain('verify.expect._view: { lineDrift: "<=0.2", lineLimits: 0 }');
   expect(lineFindings(concentricCapstan)[0].hint).not.toContain("lineLimits");
 });
+
+test("a moving access line's line-unswept hint asks for the sweep and lineContacts, not length or limits", () => {
+  // a harness's `access:<port>` line: straight, with no limit of its own
+  const moving = cablePart((hinge) => ({
+    "access:board": { mode: "slack", d: 4, closed: false, length: 20, bendRatio: null, minBendRatio: null, minBend: null, minBendLimit: null, limits: [], points: [[0, 0, hinge], [20, 0, hinge]] },
+  }));
+  const [entry] = Object.values(moving.lines);
+  const f = lineFindings({ ...moving, lines: { boardAccess: { ...entry, line: "access:board", hidden: true } }, verify: { expect: GATE } });
+  expect(f.map((x) => x.rule)).toEqual(["line-unswept"]);
+  expect(f[0].hint).toMatch(/^Add verify\.sweeps: \{ \w+: \{ param: "\w+" \} \} and verify\.expect\._view: \{ lineContacts: 0 \}/);
+  expect(f[0].hint).not.toMatch(/lineDrift|lineLimits/);
+});
+
+test("the shape hint names every helper that makes a line source", () => {
+  const [f] = lineFindings({ ...concentricCapstan, lines: { rope: {} } });
+  for (const word of ["`capstan` from `partforge/mechanisms`", "`line()` from `partforge/lines`", "`harness()` from `partforge/wiring`"]) expect(f.hint).toContain(word);
+});

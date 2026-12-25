@@ -5036,7 +5036,8 @@ A rope drive works only if the rope keeps its length as the joint turns: a rope 
 goes slack, and one that shrinks pulls itself tight. A top-level `lines` block names the
 ropes so measure reads them at the pose and along every declared sweep. Each entry names a
 key of `derive`'s output that is a line source (anything with a plain-data `lineInfo()`,
-a `capstan` from `partforge/mechanisms`, [docs/domains/mechanisms.md](domains/mechanisms.md), or a `line()` from `partforge/lines`, below):
+a `capstan` from `partforge/mechanisms`, [docs/domains/mechanisms.md](domains/mechanisms.md), a `line()` from `partforge/lines`, below, or a `harness()` of electrical cables from
+`partforge/wiring`, [docs/domains/wiring.md](domains/wiring.md)):
 
 ```js
 derive: (p) => ({ drive: capstan({ rope: { d: 1.2, material: "uhmwpe" }, … , drive: { member: "drum", angle: p.motorAngle } }) }),
@@ -5048,18 +5049,28 @@ verify: {
 ```
 
 `views: [...]` limits an entry to those views; without it the line is read in every view.
-The reference part is `src/parts/capstan-joint.js`.
+`hidden: true` keeps a line out of the picture and the drag readout. It is still read and
+gated. Use it for a line that is only a check, such as a connector's `access:<port>` line.
+The reference parts are `src/parts/capstan-joint.js` (a rope) and `src/parts/cable-arm.js`
+(a cable).
 
 **At the pose.** `measure().lines` has one entry per line in the view: `{ name, on, mode,
 length, bendRatio, minBendRatio }` (mm; the bend ratio is the smallest drum diameter over
 the rope diameter), or `{ name, on, error }` when the source cannot be read. The CLI prints
 `lines: rope 286.51mm, bend 10.0`.
 
+A cable (a `harness` run) has `mode: "slack"` and more readings. `minBend` is its bend
+radius, mm, and `minBendLimit` the limit for that bend, both `null` for a straight cable.
+They describe the bend nearest its own limit. `limits` lists what the line is held to:
+`{ what, value, limit, unit, ok }`, where `what` is `"bend"`, `"twist"`, `"kink"` or `"flip"`.
+The CLI prints `lines: cable 727.06mm, bend R12.0 (min 12.0)`.
+
 **Along a sweep.** Each sweep row gains `lines`, one reading per line: `{ name, lengthMin,
 lengthMinAt, lengthMax, lengthMaxAt, drift, bendMin, bendMinAt, samples }`, where `drift` is
 `lengthMax − lengthMin` over the motion and each `…At` is the swept value where it happens;
 or `{ name, error, at }` at the first value where the source throws. The row says
-`linesSampled: true`: a line is read at 33 even samples (each interior extreme then refined),
+`linesSampled: true` (a line with limits also gets `limits`, the worst reading of each with the
+swept value `at` which it happens): a line is read at 33 even samples (each interior extreme then refined),
 not proved between them. Readings call `derive` only, never the kernel: one `derive` per even
 sample serves every line in the view. They have their own time budget, 2000 ms per measure
 (`LINE_SWEEP_BUDGET_MS`), apart from the sweeps' deadline, so a sweep the deadline stops (or
@@ -5076,7 +5087,7 @@ while the wheels' placements stay fixed. Such a sweep is still read for the view
 the CLI prints `line sweeps: drive skipped (moves no piece), rope drift 20.17mm`). The line
 gates read it with the rows; `sweepContacts` never does.
 
-Two view gates read them:
+Four view gates read them:
 
 - **`lineDrift`**: the largest `drift` over the declared sweeps, mm. `"<=0.2"` is the capstan
   gate ([line-drift](ERROR-PATTERNS.md#line-drift)). A skip with no line in the view or no
@@ -5087,6 +5098,11 @@ Two view gates read them:
   the rope maker's minimum (`lineBend: ">=12"`, [line-bend](ERROR-PATTERNS.md#line-bend)).
   Withheld when any declared line could not be read. A quick lap (no sweeps) reads it at the
   pose alone, so a bend that tightens elsewhere along the motion fails only the full verify.
+- **`lineLimits`**: how many of the lines' own limits are passed, at the pose and along the sweeps
+  (`lineLimits: 0`, [line-limits](ERROR-PATTERNS.md#line-limits)). A cable's limits are its bend,
+  twist, kink and flip; a rope with a `minBendRatio` is held to that. A skip when no line has a
+  limit. Withheld when a line could not be read, unless a limit is already passed. A quick lap
+  reads it at the pose alone.
 - **`lineContacts`**: the number of (line, piece) pairs where a line comes within its `clearance`
   of a piece it does not `allow` (`lineContacts: 0`, [line-contacts](ERROR-PATTERNS.md#line-contacts)).
   A quick lap reads it at the pose alone. Withheld when a clearance could not be read, unless a
@@ -5096,7 +5112,8 @@ Lint adds `line-bad-source` (an error: an entry whose `on`, `line` or `views` ca
 or whose `views: []` shows it in no view —
 [line-bad-source](ERROR-PATTERNS.md#line-bad-source)) and `line-unswept` (a warning: a line
 moves with a slider or number param and no sweep moves it in a view the line shows in; the
-hint gives the sweep and a `lineDrift` gate, and `lineLimits: 0` for a cable —
+hint gives the sweep and a `lineDrift` gate, `lineLimits: 0` for a cable, and `lineContacts: 0` instead for an
+`access:` line —
 [line-unswept](ERROR-PATTERNS.md#line-unswept)). An unswept line is only a warning: it never
 withholds `verify.ok`. A line may also name `clearance` (mm, at least 0) and `allow` (the
 sub-parts it runs on, keys of `parts`), which `line-bad-source` checks too, and `line-unchecked-contacts`
@@ -5226,9 +5243,10 @@ places the pieces, normally the assembly. If another view lays the pieces out di
 (a print layout, an exploded view), give the line `views`, or the rope floats where the
 pieces are not.
 During a pose drag the readout adds one item for each line, such as `rope 286.51 (+0.03)`: the
-length, and how far it moved since the press. A line shows in a red tint when its bend ratio is
-under its minimum, or, during a drag, when its drift passes the view's `lineDrift` bound. The
-tint clears when the drag ends.
+length, and how far it moved since the press. A cable shows its bend instead, `cable bend R20.0 (min 20.0)`:
+the bend nearest its own limit, so often a fixed corner that does not change. A line shows in a red tint when it is past one of its limits
+(a rope's minimum bend ratio, a cable's bend, twist, kink or flip), or, during a drag, when its drift passes the view's `lineDrift` bound. The
+drift tint clears when the drag ends.
 
 ## Probes: measuring geometry into the report
 
