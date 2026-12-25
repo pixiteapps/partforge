@@ -5014,7 +5014,7 @@ Lint adds `line-bad-source` (an error: an entry whose `on`, `line` or `views` ca
 or whose `views: []` shows it in no view —
 [line-bad-source](ERROR-PATTERNS.md#line-bad-source)) and `line-unswept` (a warning: a line
 moves with a slider or number param and no sweep moves it in a view the line shows in; the
-hint gives the sweep and a `lineDrift` gate —
+hint gives the sweep and a `lineDrift` gate, and `lineLimits: 0` for a cable —
 [line-unswept](ERROR-PATTERNS.md#line-unswept)). An unswept line is only a warning: it never
 withholds `verify.ok`. A line may also name `clearance` (mm, at least 0) and `allow` (the
 sub-parts it runs on, keys of `parts`), which `line-bad-source` checks too, and `line-unchecked-contacts`
@@ -6378,6 +6378,13 @@ its declared `lipschitz` — a spot check, not a bound; formulas that read a tex
 skipped) (warning); `implicit-csg-in-disguise` (the tree is only
 boxes, cylinders and halfspaces under sharp booleans — plain CAD the standard ops
 build exactly) (note).
+
+**Wiring** (the wiring domain's rules, `docs/domains/wiring.md`), run on every `harness`
+in `derive`'s output: `flex-unanchored` (a run goes straight from a port into a crossing,
+or from one into a port, so the connector takes the flexing;
+[flex-unanchored](ERROR-PATTERNS.md#flex-unanchored)) (warning); `connector-no-access` (a port
+has no `access`, or no `lines` entry reads its `access:<port>` line, so nothing checks that
+its plug has room; [connector-no-access](ERROR-PATTERNS.md#connector-no-access)) (warning).
 
 **Source rules** — the tenth group, which runs only when the caller hands over
 `sources` (above) — `control-default-not-literal` (a control's `defaults` entry is

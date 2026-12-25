@@ -221,3 +221,14 @@ test("a part with no lines block yields nothing", () => {
   const { lines: _l, ...noLines } = concentricCapstan;
   expect(lineFindings(noLines)).toEqual([]);
 });
+
+test("a slack line's line-unswept hint adds the lineLimits gate; a rope's does not", () => {
+  const moving = cablePart((hinge) => {
+    const c = cable();
+    return { bus: { ...c, points: c.points.map(([x, y, z]) => [x, y, z + hinge]) } };
+  });
+  const f = lineFindings({ ...moving, verify: { expect: GATE } });
+  expect(f.map((x) => x.rule)).toEqual(["line-unswept"]);
+  expect(f[0].hint).toContain('verify.expect._view: { lineDrift: "<=0.2", lineLimits: 0 }');
+  expect(lineFindings(concentricCapstan)[0].hint).not.toContain("lineLimits");
+});

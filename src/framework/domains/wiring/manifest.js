@@ -1,3 +1,5 @@
+import { WIRING_LINT_RULES } from "./lint.js";
+
 export default {
   id: "wiring",
   title: "Wiring",
@@ -6,7 +8,7 @@ export default {
   guide: "docs/domains/wiring.md",
   referenceParts: [],
   kernelOps: [],
-  lintRules: [],
+  lintRules: WIRING_LINT_RULES,
   oracle: { facts: null, metrics: {}, checks: [] },
   processes: [],
   workerSafe: true,

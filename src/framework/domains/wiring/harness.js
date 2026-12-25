@@ -16,6 +16,10 @@
 // BEND POINT: the corner of the path, which the cable rounds on the inside at `minBend`. The
 // cable never reaches a corner (it passes r · (sec(turn / 2) - 1) inside it, millimetres), so
 // a holding clip placed at one would hold air: its kink says so.
+//
+// A port with `access` also has a line of its own, "access:<port>": the straight room its plug
+// needs to be pushed on and pulled off. It is no cable, only a line so that a `lines`
+// entry and `lineContacts` can find the piece that stands in the plug's way.
 import { resolveFrames, xformPoint, xformDir } from "../../geometry/xform.js";
 import { worseLimit } from "../../lines/read.js";
 import { failer, isObj, show, vec3, unit, num } from "./check.js";
@@ -28,6 +32,9 @@ export const KINK_LIMIT_DEG = 5;
 // A fillet is made at exactly its limit, so a limit is compared with room for rounding.
 const REL_TOL = 1e-9;
 const SAME = 1e-9; // mm
+// Where an access line starts, off the port: at the port itself its tube would touch the
+// piece the connector sits in, and every port would read as a contact.
+const ACCESS_GAP = 0.1; // mm
 
 const fail = failer("harness");
 const r3 = (v) => { const x = Math.round(v * 1000) / 1000; return x === 0 ? 0 : x; };
@@ -74,8 +81,9 @@ const limit = (what, value, max, unit, ok) => ({ what, value, limit: max, unit, 
  * `cables`: `{ name: { d, minBend, minBendMoving?, maxTwist? } }`, the numbers on the cable's
  *   data sheet: diameter and least centreline bend radius (mm) at rest and while flexing
  *   (default `minBend`), and the most twist (degrees per metre).
- * `ports`: `{ name: { frame?, at, dir, access? } }`: connectors. `dir` points out of the
- *   connector along its cable; `access` is the straight run a mating plug needs there, mm.
+ * `ports`: `{ name: { frame?, at, dir, access?, accessD? } }`: connectors. `dir` points out of
+ *   the connector along its cable; `access` is the straight run a mating plug needs there, mm,
+ *   and `accessD` the plug's diameter, by default that of the thickest cable on the port.
  * `clips`: `{ name: { frame?, at, dir? } }`. With `dir`, the way the cable goes through (either
  *   way round), a clip that holds the cable: put it on a straight part. Without, a bend point:
  *   put it at the corner, which the cable rounds on the inside.
@@ -122,7 +130,7 @@ export function harness(def, frames) {
     const M = placeOf(frame, `${at}.frame`);
     const p = { kind, name, frame, M, at: vec3(fail, `${at}.at`, q.at), dir: null };
     if (kind === "port" || q.dir != null) p.dir = unit(fail, `${at}.dir`, q.dir);
-    if (kind === "port") p.access = q.access == null ? null : num(fail, `${at}.access`, q.access, { positive: true });
+    if (kind === "port") for (const key of ["access", "accessD"]) p[key] = q[key] == null ? null : num(fail, `${at}.${key}`, q[key], { positive: true });
     points.set(name, p);
   };
   for (const [name, q, at] of entries(def.ports ?? {}, "ports")) point("port", name, q, at);
@@ -133,12 +141,16 @@ export function harness(def, frames) {
 
   const runs = new Map();
   for (const [name, r, at] of entries(def.runs, "runs")) {
+    if (name.includes(":")) fail(at, `a run's name may not contain ":", got ${show(name)}: "access:<port>" names a port's access line`);
     if (typeof r.cable !== "string" || !cables.has(r.cable)) fail(`${at}.cable`, `no cable is named ${show(r.cable)}`);
     runs.set(name, solveRun(r, at, cables.get(r.cable), points, placeOf, (frame) => tree[frame].parent));
   }
 
+  const accesses = new Map();
+  for (const p of points.values()) if (p.kind === "port" && p.access != null) accesses.set(`access:${p.name}`, accessLine(p, runs));
+
   return {
-    /** Each run's centreline at this pose, keyed by the run's name; plain JSON, fresh arrays each call. */
+    /** Each run's centreline at this pose, keyed by the run's name, and `access:<port>` for each port with `access`; plain JSON, fresh arrays each call. */
     lineInfo() {
       const lines = {};
       for (const [name, r] of runs) {
@@ -147,6 +159,13 @@ export function harness(def, frames) {
           bendRatio: r.bendRatio, minBendRatio: null,
           minBend: r.minBend, minBendLimit: r.minBendLimit,
           limits: r.limits.map((l) => ({ ...l })), points: r.points.map((q) => q.slice()),
+        };
+      }
+      for (const [name, a] of accesses) {
+        lines[name] = {
+          mode: "slack", d: a.d, closed: false, length: a.length,
+          bendRatio: null, minBendRatio: null, minBend: null, minBendLimit: null,
+          limits: [], points: a.points.map((q) => q.slice()),
         };
       }
       return { kind: "partforge.lines", lines };
@@ -173,7 +192,7 @@ export function harness(def, frames) {
     /** The harness as declared, for lint: `at` and `dir` (a unit vector) in the port's own frame, a crossing in a path by its declared fields. */
     harnessInfo() {
       const ports = {}, out = {};
-      for (const p of points.values()) if (p.kind === "port") ports[p.name] = { frame: p.frame, at: p.at.slice(), dir: p.dir.slice(), access: p.access };
+      for (const p of points.values()) if (p.kind === "port") ports[p.name] = { frame: p.frame, at: p.at.slice(), dir: p.dir.slice(), access: p.access, accessD: p.accessD };
       for (const [name, r] of runs) out[name] = { cable: r.cableName, path: r.path.map((q) => (typeof q === "string" ? q : structuredClone(q))) };
       return { kind: "partforge.harness", ports, runs: out };
     },
@@ -181,6 +200,16 @@ export function harness(def, frames) {
 }
 
 const inPart = (p, q) => (p.M ? onto(p.M, q) : q.slice());
+
+/** The straight room in front of a port with `access`: `{ d, length, points }`, points in part coordinates. */
+function accessLine(p, runs) {
+  // a port is only ever first or last in a path
+  const on = [...runs.values()].filter((r) => r.path[0] === p.name || r.path[r.path.length - 1] === p.name);
+  if (p.accessD == null && !on.length) fail(`ports.${p.name}.accessD`, "no run uses this port, so its access needs the plug's diameter here, mm");
+  const points = [ACCESS_GAP, ACCESS_GAP + p.access].map((s) => inPart(p, p.at.map((c, i) => c + s * p.dir[i])));
+  if (!points.flat().every(Number.isFinite)) fail(`ports.${p.name}.access`, "its end is too far away to calculate with");
+  return { d: p.accessD ?? Math.max(...on.map((r) => r.cable.d)), length: p.access, points };
+}
 
 /**
  * One run at this pose: `{ cable, cableName, path, segments, points, length, minBend,

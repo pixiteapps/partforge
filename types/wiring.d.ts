@@ -38,8 +38,13 @@ export interface HarnessPort {
   at: Point3;
   /** Out of the connector, along its cable. A run ending here travels against it. */
   dir: Point3;
-  /** The straight room a mating plug needs along `dir`, mm. */
+  /**
+   * The straight room a mating plug needs along `dir` to be pushed on and pulled off, mm. It is
+   * the line `access:<port>`: read it from a `hidden` entry of `lines`, with `lineContacts: 0`.
+   */
   access?: number;
+  /** The plug's diameter there, mm. Default the thickest cable on the port; needed when no run uses the port. */
+  accessD?: number;
 }
 
 /**
@@ -253,12 +258,12 @@ export interface HarnessReport {
 export interface HarnessInfo {
   kind: "partforge.harness";
   /** `at` and `dir` (a unit vector) in the port's own frame. */
-  ports: Record<string, { frame: string | null; at: Point3; dir: Point3; access: number | null }>;
+  ports: Record<string, { frame: string | null; at: Point3; dir: Point3; access: number | null; accessD: number | null }>;
   runs: Record<string, { cable: string; path: Array<string | Crossing> }>;
 }
 
 export interface Harness {
-  /** One slack line per run, keyed by the run's name. */
+  /** One slack line per run, keyed by the run's name, and a straight one, `access:<port>`, per port with `access`. */
   lineInfo(): MechanismLines;
   /** What each cable is doing at this pose; a probe can return it unchanged. */
   report(): HarnessReport;
@@ -270,7 +275,7 @@ export interface Harness {
 /**
  * The cables of a part at this pose. Consecutive points of a run sit on one frame, or have a
  * crossing between them. Throws a SpecError starting `harness:` and naming the field: an
- * unknown cable, point or frame, a name with a "." in it, a corner with no room for the
+ * unknown cable, point or frame, a name with a "." in it (or a run's with a ":"), a corner with no room for the
  * cable's `minBend`.
  */
 export function harness(def: {

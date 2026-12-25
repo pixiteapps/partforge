@@ -289,7 +289,7 @@ test("harnessInfo carries the ports and paths as declared, handleInfo each point
   const h = harness(def, ARM.pose({}));
   expect(h.harnessInfo()).toEqual({
     kind: "partforge.harness",
-    ports: { board: { frame: "arm.elbow", at: [0, 1, 0], dir: [0, 1, 0], access: 25 } },
+    ports: { board: { frame: "arm.elbow", at: [0, 1, 0], dir: [0, 1, 0], access: 25, accessD: null } },
     runs: { bus: { cable: "bus", path: ["board", "c1"] } },
   });
   expect(h.handleInfo()).toEqual({ kind: "partforge.points", points: { board: [0, 61, 0], c1: [0, 91, 0] }, axes: {}, lines: [] });

@@ -1204,13 +1204,25 @@ Some `k.implicit` results carry a few folded triangles on rims and tapers, for e
 
 - **Symptom:** Lint warns `line "rope" moves with "motorAngle" in view "assembly" and no sweep reads it along that motion`. The part loads, builds and measures as before.
 - **Cause:** A declared line's points change when a slider or number param moves across its range (sampled at its min, middle and max, the others at their defaults), and no `verify.sweeps` entry moves that param in a view the line shows in. Its length is then read only at the measured pose, so a rope that goes slack or tight along the motion is never seen. A warning, never an error: verify does not withhold its verdict for it.
-- **Fix:** Declare the sweep and the gate the hint gives: `verify.sweeps: { motorAngle: { param: "motorAngle" } }` and `verify.expect._view: { lineDrift: "<=0.2" }`. Any sweep that moves the param in that view covers it (a handle, a path, a preset pair or an animation). A failing gate is then [line-drift](#line-drift).
+- **Fix:** Declare the sweep and the gate the hint gives: `verify.sweeps: { motorAngle: { param: "motorAngle" } }` and `verify.expect._view: { lineDrift: "<=0.2" }`, with `lineLimits: 0` beside it for a cable (a `harness` run), so its bend and twist are held to their limits along the motion too. Any sweep that moves the param in that view covers it (a handle, a path, a preset pair or an animation). A failing gate is then [line-drift](#line-drift).
 
 ## line-unchecked-contacts
 
 - **Symptom:** Lint warns `line "rope" runs among "post" and no \`lineContacts\` expectation checks that it clears them`, on `verify.expect._view`. The part loads, builds and measures as before.
 - **Cause:** A declared line shows in a view that holds a sub-part it is not allowed to touch (any piece not in the line's `allow`, reference and non-exportable pieces included, as the oracle reads them), the part declares `verify.sweeps`, and no `lineContacts` expectation sits under `verify.expect._view`. The rope's clearance to those pieces is then never gated, so a rope that rubs a frame or post along the motion passes verify. A warning, never an error.
 - **Fix:** Add `verify.expect._view: { lineContacts: 0 }`, and list the pieces the rope runs on (a drum, a pulley) in the line's `allow` (`lines: { rope: { on: "drive", allow: ["drum", "pulley"] } }`) so they do not count as contacts. A failing gate is then [line-contacts](#line-contacts).
+
+## flex-unanchored
+
+- **Symptom:** Lint warns `run "bus" goes straight from port "board" into a serviceLoop, so the connector takes the flexing` (or `… straight from a serviceLoop into port "motor" …`). The part loads, builds and measures as before.
+- **Cause:** A crossing (`serviceLoop`, `throughBore`, `wrap`) in a `harness` run's path starts or ends at a port. The cable flexes each time the joint moves, and with no clip between the crossing and the connector that motion works on the plug and its wires, which break there first. A warning, never an error: the cable's path is calculated as declared.
+- **Fix:** Add a clip with a `dir` on the port's own `frame`, near the port, and put it between the two: `path: ["board", "boardClip", serviceLoop({ … }), "armClip", "motor"]`. The crossing then ends at the clip, and the stretch from the clip to the connector does not move. The clip is where the crossing now starts, so for a `throughBore` it must be on the joint's axis, and for a `wrap` at its `inner` or `outer` radius.
+
+## connector-no-access
+
+- **Symptom:** Lint warns `port "board" has no access, so nothing checks that its plug can be pushed on and pulled off`, or `port "board" has 20 mm of access that no lines entry reads, so nothing checks …`. The part loads, builds and measures as before.
+- **Cause:** A `harness` port's `access` is how much straight room its plug needs in front of it, along `dir`. The harness gives that room as a line, `access:<port>`, but a line is checked against the part's pieces only when a `lines` entry reads it (an entry with no `line` reads the line of its own name). Without both, a wall or a post in front of the connector passes verify and the plug cannot be fitted.
+- **Fix:** Give the port `access` (mm), read the line and gate it: `lines: { boardAccess: { on: "wiring", line: "access:board", hidden: true } }` with `verify.expect._view: { lineContacts: 0 }`. `hidden` checks the line without drawing it. The line is as thick as the thickest cable on the port; give the port `accessD` (mm) for a plug that is fatter, or when no run uses the port. A piece in the way then fails [line-contacts](#line-contacts). For a connector nobody unplugs, leave the warning.
 
 ## handle-source-unread
 

@@ -16,7 +16,7 @@ const POINT_EPS = 1e-6;
 // Where along each continuous control's range a param is sampled (fractions of the range).
 const SAMPLES = [0, 0.5, 1];
 
-const BLOCK_SHAPE = "Declare each line as `lines: { rope: { on: \"drive\" } }`: `on` names a key of `derive`'s output whose value has `lineInfo()` (a `capstan` from `partforge/mechanisms`, or a `line()` from `partforge/lines`), `line` picks one of its lines (default: the entry's own name), `views` (optional) lists the views it shows in, `display: { color: 0xRRGGBB }` (optional) sets its colour, `clearance` (optional, mm, default 0) is how close it may come to a piece, and `allow` (optional) lists the sub-parts it runs on (a drum, a pulley), which its clearance ignores, and `hidden: true` (optional) checks the line without drawing it.";
+const BLOCK_SHAPE = "Declare each line as `lines: { rope: { on: \"drive\" } }`: `on` names a key of `derive`'s output whose value has `lineInfo()` (a `capstan` from `partforge/mechanisms`, or a `line()` from `partforge/lines`), `line` picks one of its lines (default: the entry's own name), `views` (optional) lists the views it shows in, `display: { color: 0xRRGGBB }` (optional) sets its colour, `clearance` (optional, mm, default 0) is how close it may come to a piece, `allow` (optional) lists the sub-parts it runs on (a drum, a pulley), which its clearance ignores, and `hidden: true` (optional) checks the line without drawing it.";
 
 const show = (v) => (typeof v === "string" ? JSON.stringify(v) : JSON.stringify(v) ?? String(v));
 
@@ -153,13 +153,20 @@ function unswept({ part, p, d, deriveError }) {
   const out = [];
   for (const decl of lines) {
     const shown = viewNames.filter((v) => decl.views == null || decl.views.includes(v));
-    for (const param of moving.get(decl.name) ?? []) {
+    const params = moving.get(decl.name) ?? [];
+    // a cable (a slack line) carries limits of its own, bend, twist, kink and flip; a param is
+    // only listed for a line that reads at the defaults, so this read does not throw
+    const slack = params.length > 0 && readLine(d, decl).mode === "slack";
+    const gate = slack
+      ? "verify.expect._view: { lineDrift: \"<=0.2\", lineLimits: 0 }, so the cable is read along the motion and one that bends or twists past its limits fails."
+      : "verify.expect._view: { lineDrift: \"<=0.2\" }, so the line's length is read along the motion and a rope that goes slack fails.";
+    for (const param of params) {
       const view = shown.find((v) => !coveredIn(v).has(param));
       if (view === undefined) continue;
       const key = /^[A-Za-z_$][\w$]*$/.test(param) ? param : JSON.stringify(param);
       out.push(warn("line-unswept",
         `line "${decl.name}" moves with "${param}" in view "${view}" and no sweep reads it along that motion`,
-        `Add verify.sweeps: { ${key}: { param: ${JSON.stringify(param)} } } and verify.expect._view: { lineDrift: "<=0.2" }, so the line's length is read along the motion and a rope that goes slack fails.`,
+        `Add verify.sweeps: { ${key}: { param: ${JSON.stringify(param)} } } and ${gate}`,
         "verify.sweeps"));
     }
   }
