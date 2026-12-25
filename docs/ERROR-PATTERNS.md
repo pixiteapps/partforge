@@ -912,7 +912,7 @@ The causes, by the words after `data file: `:
 - `it holds <n> arrays, over the limit of 256`: split it into several files, or stack arrays of one shape into one array.
 - `array "<name>" has the number type "I64"` (or `"F16"`, `"BOOL"`, …): the types read are `F32`, `F64`, `I8`, `U8`, `I16`, `U16`, `I32`, `U32`. NumPy's default whole number is 64-bit; use `astype`.
 - `the array name "<name>" is <n> characters`, `cannot be used as an array name`: a name has 1 to 64 characters and is never `__proto__`, `constructor` or `prototype`.
-- `has a bad shape`: more than 4 dimensions, or a size that is not a whole number.
+- `has a bad shape`: more than 4 dimensions, or a size that is not a whole number from 0 to 4,294,967,295.
 - `has bad data_offsets`, `past the end of the file's … data bytes`, `holds <n> bytes, but … needs`, `overlaps the array before it`, `gap`: the writer's header does not match its bytes. Use the safetensors library rather than a hand-written writer.
 
 ## data-step-faceted

@@ -50,6 +50,14 @@ export async function resolveData(dataDecl) {
   return resolveDecl(dataDecl, resolveOne);
 }
 
+// Forget every resolved source the declaration does not name, so a long-lived worker
+// rebound from one part to another does not keep the first part's arrays for good. A
+// source still declared keeps its entry (and is not fetched again).
+export function releaseData(dataDecl) {
+  const kept = new Set(Object.values(dataDecl ?? {}));
+  for (const source of [...cache.keys()]) if (!kept.has(source)) cache.delete(source);
+}
+
 // Register a part's data on a booted kernel (idempotent per digest). Called in the
 // async phase before the synchronous build, as ensureImages is.
 export async function ensureData(kernel, dataDecl) {

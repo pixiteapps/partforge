@@ -159,6 +159,18 @@ describe("parseDataFile refuses", () => {
     expect(refusal(fileOf({ face: entry }, 1))).toMatch(/"face".*shape/);
   });
 
+  // An array with no numbers is not held to a byte count, so its shape needs a bound of
+  // its own: a loop over shape[0] rows must not be handed 2^53.
+  test.each([[[Number.MAX_SAFE_INTEGER, 0]], [[0, 2 ** 32]]])("an empty array with a dimension no array can have: %j", (shape) => {
+    const entry = { dtype: "U8", shape, data_offsets: [0, 0] };
+    expect(refusal(fileOf({ face: entry }, 0))).toMatch(/"face".*shape/);
+  });
+
+  test("an empty array may keep an ordinary shape", () => {
+    const entry = { dtype: "F32", shape: [0, 3], data_offsets: [0, 0] };
+    expect(parseDataFile(fileOf({ face: entry }, 0)).face.shape).toEqual([0, 3]);
+  });
+
   test("data_offsets past the end of the file", () => {
     expect(refusal(fileOf({ face: u8(0, 9) }, 8))).toMatch(/"face".*data_offsets/);
   });

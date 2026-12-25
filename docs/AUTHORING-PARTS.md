@@ -3278,7 +3278,7 @@ reason ([ERROR-PATTERNS.md#data-file-refused](ERROR-PATTERNS.md#data-file-refuse
 | Header | at most 65,536 bytes |
 | Arrays in a file | at most 256 |
 | Array name | 1 to 64 characters, never `__proto__`, `constructor` or `prototype` |
-| Shape | at most 4 dimensions |
+| Shape | at most 4 dimensions, each from 0 to 4,294,967,295 |
 
 NumPy's default whole number is 64-bit, which is not on the list, so convert with `astype`.
 Offsets stored as `I16` with a fixed scale take half the space of `F32`. To check a file in

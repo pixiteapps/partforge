@@ -11,6 +11,9 @@ const MAX_HEADER_BYTES = 65536;
 const MAX_ARRAYS = 256;
 const MAX_NAME_LENGTH = 64;
 const MAX_DIMENSIONS = 4;
+// No typed array is longer than this, so no real array has a larger dimension. An array
+// with no numbers is not held to its byte count, and this is what bounds its shape.
+const MAX_DIMENSION = 2 ** 32 - 1;
 const RESERVED_NAMES = ["__proto__", "constructor", "prototype"];
 
 /** The number types a data file may hold, by the format's own spelling. */
@@ -31,6 +34,7 @@ const refuse = (message) => {
 
 const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
+const isDimension = (value) => isCount(value) && value <= MAX_DIMENSION;
 
 function readHeader(file) {
   if (file.length < LENGTH_BYTES) refuse(`too short to be a safetensors file (${file.length} bytes)`);
@@ -65,8 +69,8 @@ function readEntry(name, entry, dataBytes) {
   if (!Object.hasOwn(DATA_DTYPES, dtype)) {
     refuse(`array ${JSON.stringify(name)} has the number type ${JSON.stringify(dtype.slice(0, 32))}; the types read are ${Object.keys(DATA_DTYPES).join(", ")}`);
   }
-  if (!Array.isArray(shape) || shape.length > MAX_DIMENSIONS || !shape.every(isCount)) {
-    refuse(`array ${JSON.stringify(name)} has a bad shape; a shape is at most ${MAX_DIMENSIONS} whole numbers, none negative`);
+  if (!Array.isArray(shape) || shape.length > MAX_DIMENSIONS || !shape.every(isDimension)) {
+    refuse(`array ${JSON.stringify(name)} has a bad shape; a shape is at most ${MAX_DIMENSIONS} whole numbers from 0 to ${MAX_DIMENSION}`);
   }
   if (!Array.isArray(offsets) || offsets.length !== 2 || !offsets.every(isCount) || offsets[0] > offsets[1]) {
     refuse(`array ${JSON.stringify(name)} has bad data_offsets; they are [begin, end] in bytes`);

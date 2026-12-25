@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { expect, test } from "vitest";
-import { dataFor, ensureData, isNoDataSource, resolveData } from "../src/framework/data.js";
+import { dataFor, ensureData, isNoDataSource, releaseData, resolveData } from "../src/framework/data.js";
 import { writeSafetensors } from "./helpers/safetensors.js";
 
 // A fresh buffer each call: the resolver's cache is keyed by source identity.
@@ -100,4 +100,17 @@ test("ensureData leaves a kernel without _registerData, or a missing declaration
   const kernel = stubKernel();
   await ensureData(kernel, undefined);
   expect(kernel.registered).toEqual([]);
+});
+
+test("releaseData forgets the sources a declaration no longer names, and keeps the rest", async () => {
+  let fetchedA = 0, fetchedB = 0;
+  const a = () => { fetchedA++; return file(1); };
+  const b = () => { fetchedB++; return file(2); };
+  await resolveData({ a, b });
+  releaseData({ b });
+  await resolveData({ a, b });
+  expect([fetchedA, fetchedB]).toEqual([2, 1]);
+  releaseData(undefined);
+  await resolveData({ b });
+  expect(fetchedB).toBe(2);
 });
