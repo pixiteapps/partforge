@@ -15,6 +15,12 @@ const part = {
   defaults: { a: 2, b: 0, c: 0 },
 };
 
+// Four controls at default 5, and `e` whose default is its min.
+const four = {
+  parameters: [{ id: "s", title: "S", controls: ["a", "b", "c", "d", "e"].map((key) => ({ key, label: key, min: 0, max: 10 })) }],
+  defaults: { a: 5, b: 5, c: 5, d: 5, e: 0 },
+};
+
 const FIRST = ["defaults", "a=min", "a=max", "b=min", "b=max", "all min", "all max"];
 
 describe("rangePoses", () => {
@@ -74,6 +80,46 @@ describe("rangePoses", () => {
     expect(rangePoses(part, { random: 0 }).map((q) => q.name)).toEqual(FIRST);
     const none = { parameters: [{ id: "s", controls: [{ key: "c", type: "checkbox" }] }], defaults: { c: 0 } };
     expect(rangePoses(none).map((q) => q.name)).toEqual(["defaults"]);
+  });
+  it("stamps each pose with its stratum", () => {
+    const poses = rangePoses(part, { random: 2 });
+    expect(poses.map((q) => q.stratum)).toEqual(["defaults", "one", "one", "one", "one", "all", "all", "random", "random"]);
+  });
+
+  it("with ends: 0 gives today's names and values, and ends does not change the random poses", () => {
+    const plain = rangePoses(four, { random: 6, seed: 3 });
+    const withEnds = rangePoses(four, { random: 6, seed: 3, ends: 5 });
+    expect(plain.some((q) => q.name.startsWith("ends"))).toBe(false);
+    expect(plain.filter((q) => q.stratum === "random")).toHaveLength(6);
+    expect(withEnds.filter((q) => q.stratum === "random")).toEqual(plain.filter((q) => q.stratum === "random"));
+  });
+
+  it("adds seeded poses with two, three and four controls at an end, between the single ends and all min", () => {
+    const poses = rangePoses(four, { random: 0, ends: 5, seed: 3 });
+    const names = poses.map((q) => q.name);
+    expect(names.indexOf("ends 2 #1")).toBe(names.indexOf("e=max") + 1);
+    expect(names.indexOf("all min")).toBeGreaterThan(names.indexOf("ends 4 #1"));
+    for (const [k, stratum] of [[2, "two"], [3, "three"], [4, "four"]]) {
+      const group = poses.filter((q) => q.stratum === stratum);
+      expect(group.length).toBeGreaterThan(0);
+      expect(group.length).toBeLessThanOrEqual(5);
+      for (const q of group) {
+        expect(Object.keys(q.params)).toHaveLength(k);           // exactly k values change
+        for (const [key, v] of Object.entries(q.params)) expect([0, 10]).toContain(v);
+        expect(q.params.e).not.toBe(0);                           // e's default is its min
+      }
+      expect(new Set(group.map((q) => JSON.stringify(q.params))).size).toBe(group.length); // no repeats
+    }
+    expect(rangePoses(four, { random: 0, ends: 5, seed: 3 })).toEqual(poses);
+    expect(rangePoses(four, { random: 0, ends: 5, seed: 4 })).not.toEqual(poses);
+  });
+
+  it("returns every distinct pose and stops when there are fewer than asked, and skips a k with too few controls", () => {
+    const poses = rangePoses(part, { random: 0, ends: 12 });   // a: 2 ends, b: 2 ends
+    expect(poses.filter((q) => q.stratum === "two")).toHaveLength(4);
+    expect(poses.some((q) => q.stratum === "three" || q.stratum === "four")).toBe(false);
+    const one = { parameters: [{ id: "s", controls: [{ key: "a", min: 0, max: 10 }] }], defaults: { a: 2 } };
+    expect(rangePoses(one, { ends: 12 }).some((q) => q.name.startsWith("ends"))).toBe(false);
   });
 });
 

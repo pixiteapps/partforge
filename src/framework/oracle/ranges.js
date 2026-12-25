@@ -2,9 +2,13 @@
 // section 4). `partforge measure <part> [view] --ranges` prints it.
 //
 // The poses, in order: the defaults; every ranged control at its min and at its max with
-// the others at their defaults; every ranged control at min at once, and at max at once;
-// then `random` poses from a seeded generator, so the same seed gives the same poses. A
+// the others at their defaults; then up to `ends` poses each with two, three and four
+// controls at an end at once; every ranged control at min at once, and at max at once;
+// then `random` poses. Both the `ends` and the `random` poses come from seeded generators,
+// so the same seed gives the same poses, and `ends` does not change the random ones. A
 // ranged control is one with a finite min and max. Every other control keeps its default.
+// Each pose carries its `stratum`: "defaults", "one", "two", "three", "four", "all" or
+// "random".
 //
 // Each pose builds the view through the same buildView call measure makes, then frees the
 // kernel's objects. A pose that throws is listed with its error, `kind: "error"`. A pose
@@ -64,28 +68,61 @@ function randomValue(c, r) {
   return Math.min(c.max, Math.max(c.min, Number(snapped.toFixed(decimals))));
 }
 
+// Up to `count` distinct choices of k of the `eligible` controls, each at one of its
+// usable ends, as `{ key: value }` with the keys in panel order. It gives up after
+// `count * 20` draws, so fewer come back when there are fewer distinct choices.
+function endChoices(eligible, k, count, next) {
+  const out = new Map();
+  for (let draw = 0; draw < count * 20 && out.size < count; draw++) {
+    const left = eligible.map((_, i) => i);
+    const picked = [];
+    for (let i = 0; i < k; i++) picked.push(left.splice(Math.floor(next() * left.length), 1)[0]);
+    const values = Object.fromEntries(picked.sort((a, b) => a - b).map((i) => {
+      const { key, ends } = eligible[i];
+      return [key, ends[Math.floor(next() * ends.length)]];
+    }));
+    out.set(JSON.stringify(values), values);
+  }
+  return [...out.values()];
+}
+
 /**
  * The poses `--ranges` builds.
- * @returns {Array<{ name: string, params: object }>} `params` holds only the keys that differ from the defaults
+ * @param {{ random?: number, seed?: number, ends?: number }} [options] `ends` is the most
+ *   poses with two controls at an end, and again with three and with four
+ * @returns {Array<{ name: string, params: object, stratum: string }>} `params` holds only the
+ *   keys that differ from the defaults
  */
-export function rangePoses(part, { random = 24, seed = 1 } = {}) {
+export function rangePoses(part, { random = 24, seed = 1, ends = 0 } = {}) {
   const defaults = part?.defaults ?? {};
   const controls = rangedControls(part);
-  const pose = (name, values) => ({
+  const pose = (stratum, name, values) => ({
     name,
     params: Object.fromEntries(Object.entries(values).filter(([k, v]) => v !== defaults[k])),
+    stratum,
   });
-  const poses = [pose("defaults", {})];
+  const poses = [pose("defaults", "defaults", {})];
   if (!controls.length) return poses;
   for (const c of controls) {
-    poses.push(pose(`${c.key}=min`, { [c.key]: c.min }));
-    poses.push(pose(`${c.key}=max`, { [c.key]: c.max }));
+    poses.push(pose("one", `${c.key}=min`, { [c.key]: c.min }));
+    poses.push(pose("one", `${c.key}=max`, { [c.key]: c.max }));
   }
-  poses.push(pose("all min", Object.fromEntries(controls.map((c) => [c.key, c.min]))));
-  poses.push(pose("all max", Object.fromEntries(controls.map((c) => [c.key, c.max]))));
+  // Their own generator, so asking for them leaves the random poses as they were.
+  const nextEnd = mulberry32((seed ^ 0x9e3779b9) >>> 0);
+  const eligible = controls
+    .map((c) => ({ key: c.key, ends: [c.min, c.max].filter((v) => v !== defaults[c.key]) }))
+    .filter((c) => c.ends.length);
+  for (const [k, stratum] of [[2, "two"], [3, "three"], [4, "four"]]) {
+    if (eligible.length < k) break;
+    endChoices(eligible, k, ends, nextEnd).forEach((values, i) => {
+      poses.push(pose(stratum, `ends ${k} #${i + 1}`, values));
+    });
+  }
+  poses.push(pose("all", "all min", Object.fromEntries(controls.map((c) => [c.key, c.min]))));
+  poses.push(pose("all", "all max", Object.fromEntries(controls.map((c) => [c.key, c.max]))));
   const next = mulberry32(seed);
   for (let i = 1; i <= random; i++) {
-    poses.push(pose(`random ${i}`, Object.fromEntries(controls.map((c) => [c.key, randomValue(c, next())]))));
+    poses.push(pose("random", `random ${i}`, Object.fromEntries(controls.map((c) => [c.key, randomValue(c, next())]))));
   }
   return poses;
 }
