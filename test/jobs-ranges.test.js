@@ -2,7 +2,7 @@
 // `ranges-report` message.
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { bootManifoldKernel } from "../src/testing.js";
-import { handle, RANGES_BUDGET_MAX_MS, RANGES_BUDGET_MS } from "../src/framework/jobs.js";
+import { handle, RANGES_BUDGET_MAX_MS, RANGES_BUDGET_MS, RANGES_COUNT_MAX } from "../src/framework/jobs.js";
 import { fullCoreLoaded, setFullCoreForTesting } from "../src/framework/core/core.js";
 import { KernelCapabilityError } from "../src/framework/geometry/errors.js";
 import { sweepRanges } from "../src/framework/oracle/ranges.js";
@@ -55,6 +55,16 @@ describe("ranges job", () => {
     }
     const failed = async (seed) => reportOf(await runJobFor({ type: "ranges", ends: 0, seed })).failed;
     expect(await failed(2)).not.toEqual(await failed(1));
+
+    // Past the cap, a count takes the cap. Ten controls give 3360 choices of four at an end,
+    // so `ends` would show there without it. The clock stops the sweep before it builds.
+    const wide = { ...part, defaults: {}, parameters: [{ id: "s", title: "Size", controls:
+      Array.from({ length: 10 }, (_, i) => ({ key: `c${i}`, label: `C${i}`, min: 0, max: 1 })) }] };
+    tickingClock(RANGES_BUDGET_MAX_MS);
+    const listed = async (msg) => reportOf(await runJobFor({ type: "ranges", ...msg }, wide)).poses;
+    expect(RANGES_COUNT_MAX).toBe(1000);
+    expect(await listed({ ends: 0, random: 1001 })).toBe(23 + 1000);
+    expect(await listed({ ends: 5000, random: 0 })).toBe(23 + 180 + 960 + 1000);
   });
 
   it("stops inside its budget and says so", async () => {
@@ -103,6 +113,21 @@ describe("ranges job", () => {
     const posts = await runJobFor({ type: "ranges", jobId: 11, random: 0, ends: 0 }, needy);
     const inspected = await runJobFor({ type: "inspect", jobId: 11, params: { w: 50 } }, needy);
     expect(posts).toEqual([{ type, jobId: 11, subparts: undefined }]);
+    expect(posts).toEqual(inspected);
+  });
+
+  // A trap leaves the kernel corrupt, so the poses after it would fail falsely.
+  it("posts an error, as inspect does, when a pose traps the kernel", async () => {
+    const trapping = {
+      ...part,
+      parts: { body: { views: { main: true }, build: (k, p) => {
+        if (p.w === 50) throw new WebAssembly.RuntimeError("memory access out of bounds");
+        return k.box({ size: [p.w, 5, 5] });
+      } } },
+    };
+    const posts = await runJobFor({ type: "ranges", jobId: 12, random: 0, ends: 0 }, trapping);
+    const inspected = await runJobFor({ type: "inspect", jobId: 12, params: { w: 50 } }, trapping);
+    expect(posts).toEqual([{ type: "error", jobId: 12, message: "memory access out of bounds" }]);
     expect(posts).toEqual(inspected);
   });
 

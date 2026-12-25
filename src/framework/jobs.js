@@ -56,6 +56,8 @@ const loadRanges = () => import("./oracle/ranges.js");
 export const RANGES_BUDGET_MS = 20000;
 /** The most time a `ranges` job may ask for, in ms. */
 export const RANGES_BUDGET_MAX_MS = 120000;
+/** The most a `ranges` job's `random` and `ends` may be: the whole pose list is made before the first build. */
+export const RANGES_COUNT_MAX = 1000;
 const RANGES_BUDGET_MIN_MS = 1000;
 const rangesBudget = (ms) => (Number.isFinite(ms)
   ? Math.min(RANGES_BUDGET_MAX_MS, Math.max(RANGES_BUDGET_MIN_MS, ms))
@@ -872,14 +874,15 @@ async function runJob(kernel, part, msg, post, opts, retryable) {
       if (!views.includes(view)) throw new Error(`no view "${view}"; the part's views are ${views.join(", ")}`);
       const { sweepRanges } = await loadRanges();
       const result = sweepRanges(kernel, part, view, {
-        random: countOr(msg.random, 24),
+        random: Math.min(RANGES_COUNT_MAX, countOr(msg.random, 24)),
         seed: countOr(msg.seed, 1),
-        ends: countOr(msg.ends, 12),
+        ends: Math.min(RANGES_COUNT_MAX, countOr(msg.ends, 12)),
         reduce: 3,
         deadline: Date.now() + rangesBudget(msg.budgetMs),
-        // These say what the kernel lacks, not that the pose is bad: the catch below answers
-        // them as it does for every job (a rerun, or a reply that sends the host elsewhere).
-        rethrow: (e) => retryable.has(e?.code) || REROUTE_CODES.has(e?.code),
+        // The codes say what the kernel lacks, not that the pose is bad. A WebAssembly trap
+        // leaves the kernel corrupt, so every later pose would fail falsely. The catch below
+        // answers each as it does for every job: a rerun, a reroute reply or an `error`.
+        rethrow: (e) => retryable.has(e?.code) || REROUTE_CODES.has(e?.code) || e instanceof WebAssembly.RuntimeError,
       });
       post({ type: "ranges-report", jobId: msg.jobId, ...result });
     } else if (opts.jobs && Object.hasOwn(opts.jobs, msg.type)) {

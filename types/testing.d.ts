@@ -105,15 +105,16 @@ export interface WorkerJob {
    * `report.changesSkipped` are added; absent, the report is unchanged.
    */
   changesKey?: string;
-  /** `ranges`: how many random poses to build (default 24). */
+  /** `ranges`: how many random poses to build (default 24, at most 1000). */
   random?: number;
   /** `ranges`: the seed of the random and `ends` poses (default 1). */
   seed?: number;
-  /** `ranges`: the most poses with two controls at an end, and again with three and with four (default 12). */
+  /** `ranges`: the most poses with two controls at an end, and again with three and with four (default 12, at most 1000). */
   ends?: number;
   /**
    * `ranges`: the sweep's time in ms (default 20000, held to 1000 to 120000). No build starts
-   * past it; the `ranges-report` then carries `stopped: "timeout"`.
+   * past it; the `ranges-report` then carries `stopped: "timeout"`. One slow build can overrun
+   * it, and a job run again after a core load gets a fresh budget.
    */
   budgetMs?: number;
 }
