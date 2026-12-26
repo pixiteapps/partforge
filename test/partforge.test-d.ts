@@ -39,6 +39,7 @@ import { lintPart, RULES } from "partforge/lint";
 import { runWorker } from "partforge/worker";
 import { encodePreviewGlb, PREVIEW_ENCODER_VERSION } from "partforge/gltf";
 import { limb } from "partforge/kinematics";
+import { harness, serviceLoop, throughBore, wrap } from "partforge/wiring";
 import {
   assemblyOverlaps,
   bootManifoldKernel,
@@ -771,5 +772,36 @@ const thumbFromPoints = limb("thumb", {
   r: [26, 26, 19, 18, 18],
 });
 void thumbFromPoints;
+
+// A harness takes a posed limb as itself, frames by name, a list of both, or nothing.
+const wiringDef = {
+  cables: { bus: { d: 4, minBend: 12 } },
+  clips: { c1: { frame: "thumb.mcp", at: [0, 0, 5] as [number, number, number] } },
+  runs: {},
+};
+const wrist = { wrist: { at: [0, 0, 1] as [number, number, number] } };
+harness(wiringDef, thumbFromPoints.pose({}));
+harness(wiringDef, wrist);
+harness(wiringDef, [wrist, thumbFromPoints.pose({}, wrist)]);
+const wired = harness(wiringDef);
+const busBend: number | null = wired.report().runs.bus.minBend;
+void busBend;
+const hingeLoop = serviceLoop({ center: [0, 0, 0], axis: [0, 0, 1], angle: 0, range: [-90, 90], bulge: [0, 1, 0] });
+harness({ ...wiringDef, runs: { bus: { cable: "bus", path: ["c1", hingeLoop, "c2"] } } });
+for (const s of wired.report().runs.bus.segments) if (s.kind === "serviceLoop") { const at: number | null = s.flipAt; void at; }
+harness({ ...wiringDef, runs: { bus: { cable: "bus", path: [
+  "c1", throughBore({ angle: 0, range: [-90, 90] }), "c2",
+  wrap({ center: [0, 0, 0], axis: [0, 0, 1], angle: 0, range: [-90, 90], inner: 10, outer: 20, turns: -3 }), "c3",
+] } } });
+for (const s of wired.report().runs.bus.segments) {
+  if (s.kind === "throughBore") { const t: number = s.over.twist; void t; }
+  if (s.kind === "wrap") { const t: number = s.turns, gap: number | null = s.over.spacing; void t; void gap; }
+}
+// The limit type is reachable from either entry that hands one out.
+const wiredLimit: import("partforge/wiring").LineLimit | undefined = wired.report().runs.bus.limits.find((l) => l.what === "range");
+const lineLimit: import("partforge/lines").LineLimit | undefined = wiredLimit;
+void lineLimit;
+// @ts-expect-error a wrap needs its radii
+wrap({ center: [0, 0, 0], axis: [0, 0, 1], angle: 0, range: [-90, 90] });
 
 export { singlePhase, steppedSpec, withCue, withCueList, bothForms, neitherForm, badCue };

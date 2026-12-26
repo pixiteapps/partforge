@@ -68,6 +68,7 @@ const RUNTIME = {
   "./organic": () => import("../src/framework/domains/organic/index.js"),
   "./lines": () => import("../src/lines.js"),
   "./mechanisms": () => import("../src/framework/domains/mechanisms/index.js"),
+  "./wiring": () => import("../src/framework/domains/wiring/index.js"),
 };
 
 // Same comment-stripping rule the import-graph walker uses: this codebase

@@ -15,7 +15,7 @@ import { buildCelMaterial } from "./cel/cel-material.js";
 import { CEL_LAYER } from "./cel/cel-ink.js";
 import { lineMeshes } from "./lines/meshes.js";
 
-/** The colour a line takes past a limit: its bend ratio under the rope's minimum, or a limit setLimit turned on. */
+/** The colour a line takes past a limit: its bend ratio under the rope's minimum, one of its own `limits` not ok, or a limit setLimit turned on. */
 export const LINE_LIMIT_COLOR = 0xe5484d;
 
 /**
@@ -25,8 +25,8 @@ export const LINE_LIMIT_COLOR = 0xe5484d;
  * render. `draw` does the same from ready-made lineMeshes-shaped entries (a cached
  * preview's still tubes; `part` is then never read). `readings()` maps each line of the last view drawn to its reading, or null when
  * it could not be read. A line is tinted LINE_LIMIT_COLOR while its bend is past the
- * rope's limit OR setLimit holds it on (a setLimit before the line's first update is kept
- * and applied when it is built). `hide()` hides every line until the next update.
+ * rope's limit, any limit it declares is not ok, OR setLimit holds it on (a setLimit before
+ * the line's first update is kept and applied when it is built). `hide()` hides every line until the next update.
  * While posing: `readout(pressReadings)` is one drag readout item per line readable now and
  * at the press (`pressReadings`, name -> reading or null), and `dragLimits(pressReadings,
  * bound)` tints through setLimit each line whose length has moved by more than `bound` mm
@@ -35,7 +35,7 @@ export const LINE_LIMIT_COLOR = 0xe5484d;
 export function createLineScene(viewer, part) {
   const group = new THREE.Group();
   group.name = "lines";
-  const recs = new Map(); // decl name -> { mesh, cad, cel, celHex, color, limit, bent, unregister, unregisterCel }
+  const recs = new Map(); // decl name -> { mesh, cad, cel, celHex, color, limit, past, unregister, unregisterCel }
   const pendingLimits = new Set(); // setLimit(name, true) for a line not built yet
   let current = new Map();
   let disposed = false;
@@ -86,14 +86,14 @@ export function createLineScene(viewer, part) {
     mesh.visible = false;
     group.add(mesh);
     const unregister = viewer.registerCutawayMaterial?.(cad) ?? (() => {});
-    rec = { mesh, cad, cel: null, celHex: null, color: cad.color.getHex(), limit: pendingLimits.has(name), bent: false, unregister, unregisterCel: () => {} };
+    rec = { mesh, cad, cel: null, celHex: null, color: cad.color.getHex(), limit: pendingLimits.has(name), past: false, unregister, unregisterCel: () => {} };
     pendingLimits.delete(name);
     recs.set(name, rec);
     applyLook(rec);
     return rec;
   }
 
-  const shownHex = (rec) => (rec.limit || rec.bent ? LINE_LIMIT_COLOR : rec.color);
+  const shownHex = (rec) => (rec.limit || rec.past ? LINE_LIMIT_COLOR : rec.color);
   function paint(rec) {
     rec.cad.color.setHex(shownHex(rec));
     if (look === "cel") applyLook(rec); // a new tint is a new band material
@@ -129,7 +129,8 @@ export function createLineScene(viewer, part) {
       rec.mesh.geometry = drawable ? geometryOf(entry.mesh) : new THREE.BufferGeometry();
       rec.mesh.visible = !!drawable;
       const r = entry.reading ?? null;
-      rec.bent = r != null && r.bendRatio != null && r.minBendRatio != null && r.bendRatio < r.minBendRatio;
+      const tight = r != null && r.bendRatio != null && r.minBendRatio != null && r.bendRatio < r.minBendRatio;
+      rec.past = tight || !!r?.limits?.some((l) => !l.ok);
       paint(rec);
       next.set(entry.line, r);
     }
@@ -189,14 +190,20 @@ export function createLineScene(viewer, part) {
     for (const [name, r] of current) {
       const at = pressReadings?.get(name);
       if (!r || !Number.isFinite(r.length) || !Number.isFinite(at?.length)) continue;
-      out.push({ name, length: r.length, drift: r.length - at.length });
+      out.push({ name, reading: r, length: r.length, drift: r.length - at.length });
     }
     return out;
   }
 
-  // A drag readout item per line: its length now, and its drift since the press, 2 dp.
+  // A drag readout item per line: its length now, and its drift since the press, 2 dp. A
+  // slack line's length is fixed, so it shows its bend radius against its cable's minimum
+  // instead; a straight one has no bend and shows its length.
   function readout(pressReadings) {
-    return drifts(pressReadings).map(({ name, length, drift }) => {
+    return drifts(pressReadings).map(({ name, reading, length, drift }) => {
+      if (reading.mode === "slack" && reading.minBend != null) {
+        const min = reading.minBendLimit != null ? ` (min ${reading.minBendLimit.toFixed(1)})` : "";
+        return { key: `line:${name}`, label: name, unit: "mm", value: reading.minBend, text: `bend R${reading.minBend.toFixed(1)}${min}` };
+      }
       const d = drift.toFixed(2);
       const signed = Number(d) === 0 ? "+0.00" : drift > 0 ? `+${d}` : d;
       return { key: `line:${name}`, label: name, unit: "mm", value: length, text: `${length.toFixed(2)} (${signed})` };

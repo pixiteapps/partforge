@@ -173,11 +173,11 @@ import { viewAnimations, evaluate } from "./animation.js";
 import { resolveDerived } from "./derive.js";
 import { createLineScene } from "./line-scene.js";
 import { linesInView } from "./lines/read.js";
-import { lineReadings, lineDriftBound } from "./lines/meshes.js";
+import { drawnLines, lineReadings, lineDriftBound } from "./lines/meshes.js";
 
-// Whether `part` declares a line `view` shows (a bad declaration shows none).
+// Whether `part` declares a line `view` draws (a `hidden` one is none, and a bad declaration shows none).
 function showsLines(part, view) {
-  try { return linesInView(part, view).length > 0; } catch { return false; }
+  try { return drawnLines(part, view).length > 0; } catch { return false; }
 }
 
 // A value the option does not know is a host bug: say so at the call rather
@@ -634,7 +634,9 @@ export function mountPreview(container, options = {}) {
     if ((decoded.lines?.length && !partView) || partLines) {
       const own = lineScene = createLineScene(viewer, part ?? {});
       cleanups.push(() => own.dispose());
-      own.draw(decoded.lines ?? []);
+      // the part may hide a line the file still carries
+      const hidden = new Set(partLines ? linesInView(part, view).filter((l) => l.hidden).map((l) => l.name) : []);
+      own.draw((decoded.lines ?? []).filter((l) => !hidden.has(l.line)));
     }
     viewer.showAssembly(decoded.meshes.map((m) => m.name), { frame: true });
     // The opening framing restart() returns to: the file's default view

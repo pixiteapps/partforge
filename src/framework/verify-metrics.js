@@ -19,7 +19,7 @@
 import { PROCESSES } from "./process/registry.js";
 import { DOMAINS } from "./domains/registry.js";
 import { sweepContactBlocks } from "./collide/pairs.js";
-import { lineErrorWhy } from "./lines/read.js";
+import { lineErrorWhy, limitNumbers, worseLimit, hasLimit, rangeText } from "./lines/read.js";
 
 // `bounds` is written the way measure() reports it — `bounds: { min: [x,y,z], max:
 // [x,y,z] }` — so a reader who copies the shape of a measurement gets a legal
@@ -340,6 +340,52 @@ function lineBend(r) {
   return ratios.length ? Math.min(...ratios) : null;
 }
 
+// A reading's limits for the gate: the ones the line declares, and a rope's least bend ratio
+// (`minBendRatio`) as a `bend` limit in ratios. A line's own `bend` limit (a cable's, in mm)
+// stands in for the ratio, so one bend is never judged twice.
+function limitsOf(reading, ratio, at) {
+  const own = reading.limits ?? [];
+  const min = reading.minBendRatio;
+  if (own.some((l) => l.what === "bend") || typeof ratio !== "number" || typeof min !== "number") return own;
+  return [...own, { what: "bend", value: ratio, limit: min, unit: "ratio", ok: ratio >= min, at }];
+}
+// Each (line, what) pair past its limit, at the measured pose or along a sweep, with its worst
+// reading: `[{ line, limit }]`, the pose's lines first.
+function limitsPast(r) {
+  const past = new Map();
+  const add = (line, limits) => {
+    for (const limit of limits) {
+      if (limit.ok) continue;
+      const k = `${line}\u0000${limit.what}`;
+      if (!past.has(k) || worseLimit(limit, past.get(k).limit)) past.set(k, { line, limit });
+    }
+  };
+  for (const l of r.lines ?? []) add(l.name, limitsOf(l, l.bendRatio));
+  for (const { reading } of lineReadings(r)) add(reading.name, limitsOf(reading, reading.bendMin, reading.bendMinAt));
+  return [...past.values()];
+}
+// A limit known to be past wins over an unread line, as a known contact does in lineContacts
+// (a reading that stopped partway along a sweep keeps the limits it had read).
+function lineLimits(r) {
+  if (!r.lines && !lineReadings(r).length) return null;
+  const n = limitsPast(r).length;
+  if (n) return n;
+  if (poseLineUnread(r) || sweepLineUnread(r)) return null;
+  return limitDeclared(r) ? 0 : null;
+}
+// Whether any line has something to be judged on. With none, 0 would say that a rope nobody
+// gave a limit, or the clear way in front of a connector, had met its limits.
+const limitDeclared = (r) => [...(r.lines ?? []), ...lineReadings(r).map(({ reading }) => reading)].some(hasLimit);
+// "bend 9.8 mm, limit 12 mm (at 90)", "kink 20°, limit 5°", "bend ratio 15, limit 18",
+// "12.5° outside a joint's range (at 0)".
+function limitText({ what, value, limit, unit, at }) {
+  const where = at != null ? ` (at ${+at.toFixed(2)})` : "";
+  if (what === "range") return rangeText({ value, limit, unit }) + where;
+  const ratio = unit === "ratio";
+  const [v, max] = limitNumbers({ value, limit, unit: ratio ? "" : unit });
+  return `${what}${ratio ? " ratio" : ""} ${v}, limit ${max}${where}`;
+}
+
 // The (line, piece) pairs a declared line is in contact with: at the measured pose
 // (`r.lines[i].contact`, which measure() stamps from the line's own `clearance` limit through
 // oracle/line-contacts.js's inContact, so no BVH is imported here) and in every sweep row's
@@ -430,6 +476,28 @@ export const VIEW_METRICS = {
     hint: "the line bends round a drum or pulley too small for its diameter (the ratio is sheave diameter over line diameter) — it wears and loses strength there; enlarge that drum or pulley, or use a thinner, more flexible line",
     skipMessage: "not measured — no declared line in this view wraps a drum or pulley with a bend ratio",
     pattern: "line-bend" },
+  // The number of distinct (line, limit) pairs a declared line is past, each judged against
+  // what that line itself declares (`limits`, or a rope's `minBendRatio`), so a rope and two
+  // cables can share a view, which one `lineBend` number cannot serve. Read at the measured
+  // pose and along the declared sweeps; from the pose alone without sweeps, a quick lap
+  // included. Withheld when a line could not be read, as lineBend is, unless a limit is
+  // already known to be past, which fails it, and when no line in the view has a limit
+  // (hasLimit). Beside one that has, a line without counts nothing. The note words the first pair's worst reading.
+  lineLimits: { kind: "gate", extract: lineLimits,
+    withheld: (r) => {
+      if (lineLimits(r) !== null) return null;
+      const bad = unreadText(r, { pose: true });
+      if (bad) return `not evaluated — ${bad}`;
+      return r.lines || lineReadings(r).length ? "not evaluated — no line in this view has a limit to be held to" : null;
+    },
+    withheldHint: (r) => (unreadText(r, { pose: true }) ? LINE_UNREAD_HINT : "give the line a limit (a rope's `minBendRatio`; a `harness` cable always has its `minBend`), or leave lineLimits out of this part"),
+    note: (r) => {
+      const p = limitsPast(r)[0];
+      return p ? `line "${p.line}": ${limitText(p.limit)}` : null;
+    },
+    hint: "a line is past a limit it declares — bend: lengthen the loop or move its clips apart; twist: lengthen the run along the axis; kink: turn the clip's dir along the cable; flip: head the cable toward the loop's bulge as it leaves the first clip, and back from the bulge side as it arrives at the second; range: the joint turns further than the crossing's `range`, where nothing was sized or looked for — make `range` the joint's whole travel",
+    skipMessage: "not measured — no declared line in this view",
+    pattern: "line-limits" },
   // The number of distinct (line, piece) pairs where a declared line comes within its
   // `clearance` of a piece it does not `allow`: at the measured pose and at every sampled
   // value along the declared sweeps (oracle/line-contacts.js). From the pose alone on a case

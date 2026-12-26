@@ -29,8 +29,8 @@ import { createGeometryService } from "./geometry-service.js";
 import { viewSubParts, resolveParams } from "./part-model.js";
 import { resolveDerived } from "./derive.js";
 import { withDeriveMemo } from "./derive-memo.js";
-import { normalizeLines, linesInView } from "./lines/read.js";
-import { lineMeshes } from "./lines/meshes.js";
+import { normalizeLines } from "./lines/read.js";
+import { drawnLines, lineMeshes } from "./lines/meshes.js";
 import { createLineScene } from "./line-scene.js";
 import { lineReadings, lineDriftBound } from "./lines/meshes.js";
 import { createBackendPolicy, organicExportParts, exactExportParts } from "./backend-select.js";
@@ -2902,9 +2902,9 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
         // Posing has no toggle to turn back on: the preview gate suppresses it
         // (syncPoseSuppression) and lets it go when the live build lands.
         previewGate.start();
-        // The file's tubes for the lines this view declares, shown with its meshes.
+        // The file's tubes for the lines this view draws (never a `hidden` one), shown with its meshes.
         if (lineScene) {
-          const declared = new Set(linesInView(part, current).map((l) => l.name));
+          const declared = new Set(drawnLines(part, current).map((l) => l.name));
           previewLines = fileLines.filter((l) => declared.has(l.line));
           if (!previewLines.length) previewLines = null;
           lineView = null; // the showView below draws them

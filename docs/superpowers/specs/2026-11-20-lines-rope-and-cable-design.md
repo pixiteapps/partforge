@@ -430,8 +430,84 @@ Deviations from the plan, and details:
   from `oracle/measure.js` and `oracle/sweep.js`. It builds a small world per query (the tube
   first, the caller's piece indexes borrowed) and frees it.
 - **Out of scope, as planned.** `capstan()` still requires parallel axes. A drag does not
-  stop at a line and the viewer draws no contact tint (section 5). Still to come: phase 4
-  (`partforge/wiring`, slack lines) and phase 5.
+  stop at a line and the viewer draws no contact tint (section 5). Phase 4
+  (`partforge/wiring`, slack lines) is below; phase 5 is still to come.
+
+Phase 4 as built (0.238.0): `partforge/wiring` routes electrical cables between ports, through
+clips and across joints. `lines/slack.js` solves a loop's shape, `domains/wiring/` holds `harness`
+and the three crossings, and a cable is an ordinary entry of the part's `lines` block, so the
+drawing, the cached preview, the sweeps and `lineContacts` of phases 2 and 3 apply to it. The
+guide is `docs/domains/wiring.md`, the reference part `src/parts/cable-arm.js`. The plan
+(`docs/superpowers/plans/2026-12-24-lines-phase4-wiring.md`) settled eight points:
+
+1. **Newton on the bending energy, not `solve/dls.js`.** The system is tridiagonal, so a solve
+   costs about 0.02 ms against 26 ms, and nothing holds a last shape: an unsettled pose throws.
+2. **The author says which way a loop bulges.** Both sides are often stable.
+3. **A snap-through is real, so it is reported** as the limit `flip`, not hidden.
+4. **A loop's length and a wrap's turns are found when left out**, and cached by layout.
+5. **`bend`, `kink` and `twist` are judged at the pose**, so a sweep finds where they fail; `over` gives a
+   crossing's worst over its range. `flip` belongs to the range and is judged there. A pose outside a
+   crossing's `range` fails a fifth limit, `range`, since no flip was looked for there.
+6. **One gate, `lineLimits: 0`**, for every line's own limits, a rope's `minBendRatio` included. It is withheld when no line in the view has one.
+7. **Connector access is a declared volume**: a hidden straight line `access:<port>`, read by
+   `lineContacts`. `connector-no-access` warns when it is not declared or not read.
+8. **Cables are a domain of their own**, over the shared `lines/` core.
+
+What differs from the plan, or was settled while building:
+
+- **Clips.** A clip with a `dir` holds the cable, and its kink is the worse of the angles to the
+  legs on either side (limit 5°). One without is a bend point, rounded on the inside. A crossing must start
+  and end at a clip with a `dir`. The sign of a `dir` follows the fixed leg beside it.
+- **Access runs along the port's `dir`**, where the plan had it opposite, and starts 0.1 mm off the
+  port. `flex-unanchored` means a crossing that starts or ends at a port.
+- **`angle` is the turn of the point after the crossing against the one before.** The end-turn rule is symmetric,
+  so a loop listed from either end is the same loop. In a random sample the symmetric rule
+  newly refused 3 loops in 2581, and 6 in 6000 differ slightly between the two listings; accepted.
+- **`serviceLoop`'s `frame` must be one of its two clips' frames**, and a loop that hangs away from `bulge`
+  at every angle is refused. The range is at most 720°.
+- **The loop's length is the shortest found, not proved.** A ladder of 16 geometric steps from 1.02 to 3 times the
+  reach, then 8 halvings, skipping lengths that hang on the wrong side. Longer is not always gentler.
+- **The slack solver has a second, lopsided seed** for ends that mirror each other, where every step from
+  the symmetric bow stays symmetric and closes in on a saddle. Its last resort accepts a looser
+  settling. A pose that still fails is retried slightly longer (1e-6, then 1e-4 of the length);
+  fewer than 1 in 15,000 stay "could not be calculated". A shape that jumps and returns is not a flip.
+- **The wrap's curve is t⁶(7 − 6t)**, tangent at both ends. The plan's t³ failed its own kink limit.
+- **`spacing` is reported and is no limit.** The automatic turns are the fewest whose `over.spacing` is at least the cable's
+  diameter, else the fewest that take up the range. A wrap has at most 100 turns.
+- **`minBendMoving`** holds the crossings, `minBend` the fixed corners.
+- **A malformed limit makes the line unreadable** (a `SpecError`), so it withholds the gate rather
+  than passing without it.
+
+Cost. A layout's first solve is about 31 ms for a ±90° loop and 277 ms at ±360°; later poses read
+the cache. `npm run bench:pose` on an M1 Max, main-thread script ms a frame, median / p95:
+cable-arm.html 14.9 / 17.6 dragging the tip (65 fps), 6.1 / 9.1 on the elbow's ring (118 fps) and
+0.5 / 1.1 hovering. The arm and the hand match main: robot-arm dragTip 7.4 / 15.1 (main 7.8 / 13), hand
+dragTip 11.5 / 16.6 (main 11.1 / 17.1). The cable arm's default verify takes about 5.4 s, of the
+7 s an inspect may take.
+
+Known limits: loops and wraps are flat; no gravity; nothing reads a cable against itself or
+another; a drag does not stop at a cable; a solid that encloses a connector's whole access length
+reads as clear; and no gate catches a wrong sign on a `throughBore`, whose length never changes.
+
+Follow-ups in the API, from writing the cable arm:
+
+- The wrap's winding, with where the housing sits, decides the automatic turns (1.1 or 1.9 there), and nothing
+  tells the author which is better.
+- A wrong `dir` at a wrap's clip reads only as `kink 180`; it could say that the cable winds against the clip.
+- The hub clip's tangent and the point where the cable turns up are worked out by hand (`RISE`, `HUB`). A helper
+  would remove the hardest lines of the part.
+- `report()`'s `minBend` is the bend nearest its own limit, often a fixed corner. A `minBendMoving`
+  reading would save a walk through `segments`, in the drag readout too.
+- A sweep closes in on the bend nearest its limit, and a rounded corner, always at its limit, can hide a
+  tighter moment of a crossing between two samples (2.3% is the largest miss seen).
+- `domains/wiring/check.js` repeats the input checks of `domains/mechanisms/frame.js`, since a domain
+  may not import another. Moving them to core changes mechanisms too, so it is a change of its own.
+
+After the merge, in partforge-cloud: `partforge/wiring` joins `PARTFORGE_SUBPATHS`, with
+`src/sandbox/wiring-module.js`, a loader entry and a smoke test. Its `DOMAINS` test fails until
+that is done, so the gap cannot pass unnoticed.
+
+Phase 5 still holds: out-of-plane slack, bundles, and the cut list in the kit.
 
 Phase 1 is useful by itself: it answers the capstan joint's design questions at one
 pose and, through a probe sampled by the part, over a range.
@@ -473,6 +549,7 @@ pose and, through a probe sampled by the part, over a range.
    `VIEW_METRICS`.*
 5. **Capstan in mechanisms, cable in a new domain** (recommended), or one
    `partforge/lines` domain holding both.
+   *Taken as recommended in phase 4 (0.238.0): `partforge/wiring`.*
 6. **Withholding the verdict.** Should a line riding a moving frame with no sweep
    hold `verify.ok` at null, as an unswept motion does, or only warn? Recommended:
    warn in phase 2, revisit after the capstan joint has been through it.

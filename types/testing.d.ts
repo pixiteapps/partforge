@@ -10,6 +10,7 @@ import type { GeometryKernel, Mesh, Point2, Point3, Region2D, Solid } from "./ke
 import type { DataSource, Derived, FontSource, PartDefinition, ResolvedParams } from "./part.js";
 import type { KitOptions } from "./index.js";
 import type { LimbFacts } from "./oracle.js";
+import type { LineLimit } from "./mechanisms.js";
 
 export type { Derived, GeometryKernel, Mesh, PartDefinition, ResolvedParams, Solid };
 // Declared in oracle.d.ts (its own surface); testing.js re-exports all of oracle.js.
@@ -710,6 +711,8 @@ export interface SweepRow {
 export type SweepLineReading =
   | {
       name: string;
+      /** Present only for a slack line (a cable). */
+      mode?: "slack";
       /** mm, the shortest and longest the line reads along the motion. */
       lengthMin: number;
       lengthMinAt: number;
@@ -720,6 +723,16 @@ export type SweepLineReading =
       /** The smallest bend ratio read, `null` when the line reports none. */
       bendMin: number | null;
       bendMinAt: number | null;
+      /** The least bend ratio the line allows, present only when it declares one. */
+      minBendRatio?: number;
+      /** The least bend radius a cable allows, mm, present only when it was straight at every reading and so has no "bend" in `limits`. */
+      minBendLimit?: number;
+      /**
+       * The worst reading of each limit the line declares, with the motion value it was read
+       * at: a failing reading over a passing one, then the one furthest past its limit.
+       * Present only when the line declares a limit.
+       */
+      limits?: Array<LineLimit & { at: number }>;
       /** How many readings it took: 33 even ones (one derive each, shared by every line) plus the extremes' refinement. */
       samples: number;
       /**
@@ -740,9 +753,15 @@ export type SweepLineReading =
   /**
    * The line could not be read along the motion: the thrown message, or `"timeout"` when the
    * line pass's own budget (2000 ms per measure() call) ran out first; `at` is the motion
-   * value being read.
+   * value being read. What was read before it stopped stays: the `limits` it had tallied, and
+   * a declared `minBendRatio` with the tightest bend.
    */
-  | { name: string; error: string; at: number | null };
+  | {
+      name: string; error: string; at: number | null;
+      limits?: Array<LineLimit & { at: number }>;
+      minBendRatio?: number; bendMin?: number; bendMinAt?: number;
+      minBendLimit?: number;
+    };
 
 /** A line's distance to one piece: mm, the piece's name, and the nearest point on it. */
 export interface LineClearance { distance: number; b: string; at: [number, number, number] | null }
@@ -842,6 +861,11 @@ export interface MeasureReport {
   lines?: Array<
     | {
         name: string; on: string; mode: string; length: number; bendRatio: number | null; minBendRatio: number | null;
+        /** A slack line only: its smallest bend radius (mm, `null` when straight) and the smallest its cable allows. */
+        minBend?: number | null;
+        minBendLimit?: number | null;
+        /** The limits the line declares, present only when there is one. */
+        limits?: LineLimit[];
         /**
          * The nearest piece to the line's tube at this pose: `null` when no piece is left to
          * query; absent on the quick lap (`gaps: false`) and with `clearanceError`.

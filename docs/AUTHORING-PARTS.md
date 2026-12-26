@@ -49,6 +49,7 @@ description, read that guide first.
 | Kinematics | jointed limbs, fingers, arms, robot hands; posing links about joints; reach and grip | `import { … } from "partforge/kinematics"` | [`docs/domains/kinematics.md`](domains/kinematics.md) |
 | Mechanisms | gears, gear trains, pulleys and belts, capstan rope drives, racks, cranks and sliders; parts that move together | `import { … } from "partforge/mechanisms"` | [`docs/domains/mechanisms.md`](domains/mechanisms.md) |
 | Organic | smooth organic bodies: hands, paws, creatures, blobby or sculpted forms; blended signed-distance shapes with surface detail; one smooth skin box-modelled from a subdivision cage (k.cage, k.subdiv) | `import { … } from "partforge/organic"` | [`docs/domains/organic.md`](domains/organic.md) |
+| Wiring | electrical cables and wires routed through a part: clips, connectors, service loops across hinges, cables through a rotating joint; bend radius and twist over a motion | `import { … } from "partforge/wiring"` | [`docs/domains/wiring.md`](domains/wiring.md) |
 <!-- end generated -->
 
 ---
@@ -5035,7 +5036,8 @@ A rope drive works only if the rope keeps its length as the joint turns: a rope 
 goes slack, and one that shrinks pulls itself tight. A top-level `lines` block names the
 ropes so measure reads them at the pose and along every declared sweep. Each entry names a
 key of `derive`'s output that is a line source (anything with a plain-data `lineInfo()`,
-a `capstan` from `partforge/mechanisms`, [docs/domains/mechanisms.md](domains/mechanisms.md), or a `line()` from `partforge/lines`, below):
+a `capstan` from `partforge/mechanisms`, [docs/domains/mechanisms.md](domains/mechanisms.md), a `line()` from `partforge/lines`, below, or a `harness()` of electrical cables from
+`partforge/wiring`, [docs/domains/wiring.md](domains/wiring.md)):
 
 ```js
 derive: (p) => ({ drive: capstan({ rope: { d: 1.2, material: "uhmwpe" }, … , drive: { member: "drum", angle: p.motorAngle } }) }),
@@ -5047,18 +5049,29 @@ verify: {
 ```
 
 `views: [...]` limits an entry to those views; without it the line is read in every view.
-The reference part is `src/parts/capstan-joint.js`.
+`hidden: true` keeps a line out of the picture and the drag readout. It is still read and
+gated. Use it for a line that is only a check, such as a connector's `access:<port>` line.
+The reference parts are `src/parts/capstan-joint.js` (a rope) and `src/parts/cable-arm.js`
+(a cable).
 
 **At the pose.** `measure().lines` has one entry per line in the view: `{ name, on, mode,
 length, bendRatio, minBendRatio }` (mm; the bend ratio is the smallest drum diameter over
 the rope diameter), or `{ name, on, error }` when the source cannot be read. The CLI prints
 `lines: rope 286.51mm, bend 10.0`.
 
+A cable (a `harness` run) has `mode: "slack"` and more readings. `minBend` is its bend
+radius, mm, and `minBendLimit` the limit for that bend, both `null` for a straight cable.
+They describe the bend nearest its own limit. `limits` lists what the line is held to:
+`{ what, value, limit, unit, ok }`, where `what` is `"bend"`, `"twist"`, `"kink"`, `"flip"` or `"range"`
+(a joint turned past the range its crossing was given).
+The CLI prints `lines: cable 727.06mm, bend R12.0 (min 12.0)`.
+
 **Along a sweep.** Each sweep row gains `lines`, one reading per line: `{ name, lengthMin,
 lengthMinAt, lengthMax, lengthMaxAt, drift, bendMin, bendMinAt, samples }`, where `drift` is
 `lengthMax − lengthMin` over the motion and each `…At` is the swept value where it happens;
 or `{ name, error, at }` at the first value where the source throws. The row says
-`linesSampled: true`: a line is read at 33 even samples (each interior extreme then refined),
+`linesSampled: true` (a line with limits also gets `limits`, the worst reading of each with the
+swept value `at` which it happens): a line is read at 33 even samples (each interior extreme then refined),
 not proved between them. Readings call `derive` only, never the kernel: one `derive` per even
 sample serves every line in the view. They have their own time budget, 2000 ms per measure
 (`LINE_SWEEP_BUDGET_MS`), apart from the sweeps' deadline, so a sweep the deadline stops (or
@@ -5075,7 +5088,7 @@ while the wheels' placements stay fixed. Such a sweep is still read for the view
 the CLI prints `line sweeps: drive skipped (moves no piece), rope drift 20.17mm`). The line
 gates read it with the rows; `sweepContacts` never does.
 
-Two view gates read them:
+Four view gates read them:
 
 - **`lineDrift`**: the largest `drift` over the declared sweeps, mm. `"<=0.2"` is the capstan
   gate ([line-drift](ERROR-PATTERNS.md#line-drift)). A skip with no line in the view or no
@@ -5086,6 +5099,11 @@ Two view gates read them:
   the rope maker's minimum (`lineBend: ">=12"`, [line-bend](ERROR-PATTERNS.md#line-bend)).
   Withheld when any declared line could not be read. A quick lap (no sweeps) reads it at the
   pose alone, so a bend that tightens elsewhere along the motion fails only the full verify.
+- **`lineLimits`**: how many of the lines' own limits are passed, at the pose and along the sweeps
+  (`lineLimits: 0`, [line-limits](ERROR-PATTERNS.md#line-limits)). A cable's limits are its bend,
+  twist, kink and flip, and its joints' ranges; a rope with a `minBendRatio` is held to that. Withheld when no line in the
+  view has a limit, and when a line could not be read, unless a limit is already passed. A quick lap
+  reads it at the pose alone.
 - **`lineContacts`**: the number of (line, piece) pairs where a line comes within its `clearance`
   of a piece it does not `allow` (`lineContacts: 0`, [line-contacts](ERROR-PATTERNS.md#line-contacts)).
   A quick lap reads it at the pose alone. Withheld when a clearance could not be read, unless a
@@ -5093,15 +5111,19 @@ Two view gates read them:
 
 Lint adds `line-bad-source` (an error: an entry whose `on`, `line` or `views` cannot be read,
 or whose `views: []` shows it in no view —
-[line-bad-source](ERROR-PATTERNS.md#line-bad-source)) and `line-unswept` (a warning: a line
-moves with a slider or number param and no sweep moves it in a view the line shows in; the
-hint gives the sweep and a `lineDrift` gate —
+[line-bad-source](ERROR-PATTERNS.md#line-bad-source)) and `line-unswept` (a warning: a line, or
+the value of one of its limits, moves with a slider or number param and no sweep moves it in a view the line shows in; the
+hint gives the sweep and a `lineDrift` gate, `lineLimits: 0` for a cable, and `lineContacts: 0` instead for an
+`access:` line —
 [line-unswept](ERROR-PATTERNS.md#line-unswept)). An unswept line is only a warning: it never
 withholds `verify.ok`. A line may also name `clearance` (mm, at least 0) and `allow` (the
 sub-parts it runs on, keys of `parts`), which `line-bad-source` checks too, and `line-unchecked-contacts`
 (a warning: the line shows among other pieces, the part declares sweeps and no
 `verify.expect._view.lineContacts` gates them —
-[line-unchecked-contacts](ERROR-PATTERNS.md#line-unchecked-contacts)) points at the gate.
+[line-unchecked-contacts](ERROR-PATTERNS.md#line-unchecked-contacts)) points at the gate. Its twin
+`line-unchecked-limits` (a warning: a line has limits and no `verify.expect._view.lineLimits` holds it to
+them; `lineBend` will do for a rope's `minBendRatio` —
+[line-unchecked-limits](ERROR-PATTERNS.md#line-unchecked-limits)) asks for that gate, sweeps or not.
 
 **Where a line may touch.** An entry may also say how close its tube may come to the part's
 other pieces:
@@ -5225,9 +5247,10 @@ places the pieces, normally the assembly. If another view lays the pieces out di
 (a print layout, an exploded view), give the line `views`, or the rope floats where the
 pieces are not.
 During a pose drag the readout adds one item for each line, such as `rope 286.51 (+0.03)`: the
-length, and how far it moved since the press. A line shows in a red tint when its bend ratio is
-under its minimum, or, during a drag, when its drift passes the view's `lineDrift` bound. The
-tint clears when the drag ends.
+length, and how far it moved since the press. A cable shows its bend instead, `cable bend R20.0 (min 20.0)`:
+the bend nearest its own limit, so often a fixed corner that does not change. A line shows in a red tint when it is past one of its limits
+(a rope's minimum bend ratio, a cable's bend, twist, kink, flip or joint range), or, during a drag, when its drift passes the view's `lineDrift` bound. The
+drift tint clears when the drag ends.
 
 ## Probes: measuring geometry into the report
 
@@ -6460,6 +6483,15 @@ its declared `lipschitz` — a spot check, not a bound; formulas that read a tex
 skipped) (warning); `implicit-csg-in-disguise` (the tree is only
 boxes, cylinders and halfspaces under sharp booleans — plain CAD the standard ops
 build exactly) (note).
+
+**Wiring** (the wiring domain's rules, `docs/domains/wiring.md`), run on every `harness`
+in `derive`'s output: `flex-unanchored` (a run goes straight from a port into a crossing,
+or from one into a port, so the connector takes the flexing;
+[flex-unanchored](ERROR-PATTERNS.md#flex-unanchored)) (warning); `connector-no-access` (a port
+has no `access`, or no `lines` entry reads its `access:<port>` line, so nothing checks that
+its plug has room; [connector-no-access](ERROR-PATTERNS.md#connector-no-access)) (warning);
+`cable-unread` (a run that no `lines` entry reads, so its cable is neither drawn nor checked;
+[cable-unread](ERROR-PATTERNS.md#cable-unread)) (warning).
 
 **Source rules** — the tenth group, which runs only when the caller hands over
 `sources` (above) — `control-default-not-literal` (a control's `defaults` entry is
