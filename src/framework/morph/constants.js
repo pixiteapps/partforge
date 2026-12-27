@@ -18,7 +18,11 @@ export const WOBBLE = 0.06;
 export const BALL_COLOR = 0x7fa0bd;
 export const MAX_EDGE = 0.14; // longest triangle edge of a prepared mesh
 export const TURN = 0.25; // rad/s
-export const FILL = 0.8; // of the area's short side, for the ±1 cube's bounding sphere
+export const FILL = 1; // of the area's short side, for the ±1 cube's bounding sphere
+
+// The goo is a little larger than the forge, and near the end of Grow a little off
+// centre, so it may be drawn this much wider than the area.
+export const OVERHANG = 1.25;
 
 export const SECONDS = {
   rest: 0.7, grow: 1.3, color: 0.9, hold: 1.2, ret: 2.2,
@@ -28,5 +32,7 @@ export const SECONDS = {
   glide: 0.2, // to a new area
   retry: 0.7, // from a shape that failed to asking for the next
 };
+
+export const WORKER_FAILURES = 3; // in a row, and no more shapes are asked for
 
 export const LIMITS = { bytes: 1_000_000, triangles: 200_000, prepareMs: 700, frameMs: 12 };

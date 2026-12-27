@@ -1,7 +1,7 @@
 // The morph player's cameras: the idle one, the live viewer's, and the way between.
 import { Matrix4, PerspectiveCamera, OrthographicCamera, Vector3, Vector4 } from "three";
 import { describe, expect, test } from "vitest";
-import { blendPoses, idlePose, modelMatrix, targetPose } from "../src/framework/morph/camera.js";
+import { blendPoses, createGlide, idlePose, modelMatrix, targetPose, widen } from "../src/framework/morph/camera.js";
 
 const AREA = { left: 0, top: 0, width: 800, height: 600 };
 const LIGHTS = [new Vector3(0, 1, 0), new Vector3(8, 14, 10).normalize()];
@@ -30,13 +30,13 @@ const CAMERAS = {
   orthographic: () => new OrthographicCamera(-90, 90, 64, -64, 1, 1000),
 };
 
-test("the ±1 cube's bounding sphere fills 80% of the area's short side", () => {
+test("the ±1 cube's bounding sphere fits the area's short side exactly", () => {
   for (const area of [AREA, { ...AREA, width: 300 }]) {
     const pose = idle({}, area);
     const distance = pose.position.length();
     const edge = Math.tan(Math.asin(Math.sqrt(3) / distance)); // the sphere's outline, per unit of depth
     const { elements } = pose.projection;
-    expect(Math.max(edge * elements[0], edge * elements[5])).toBeCloseTo(0.8, 6);
+    expect(Math.max(edge * elements[0], edge * elements[5])).toBeCloseTo(1, 6);
   }
 });
 
@@ -90,4 +90,97 @@ test("the lights turn with the camera, and blend as directions", () => {
   // The light from above stays above in both.
   expect(start.lights[0].y).toBeGreaterThan(0.8);
   expect(end.lights[0].y).toBeGreaterThan(0.8);
+});
+
+test("a ±1 cube is inside the area at every angle, wide or tall", () => {
+  for (const area of [{ ...AREA, width: 1200, height: 500 }, { ...AREA, width: 400, height: 900 }]) {
+    for (let angle = 0; angle < 2 * Math.PI; angle += 0.02) {
+      const pose = idle({ angle }, area);
+      for (let c = 0; c < 8; c++) {
+        const [x, y] = project(pose, [c & 1 ? 1 : -1, c & 2 ? 1 : -1, c & 4 ? 1 : -1]);
+        expect(Math.max(Math.abs(x), Math.abs(y))).toBeLessThan(1);
+      }
+    }
+  }
+});
+
+test("a widened pose draws the same picture in a larger viewport", () => {
+  const onPage = (pose, point) => {
+    const [x, y] = project(pose, point);
+    const { left, top, width, height } = pose.rect;
+    return [left + ((x + 1) / 2) * width, top + ((1 - y) / 2) * height];
+  };
+  const pose = idle({}, { left: 30, top: 50, width: 400, height: 300 });
+  const wide = widen(pose, 1.25);
+  expect(wide.rect).toEqual({ left: -20, top: 12.5, width: 500, height: 375 });
+  for (const point of [[1, 1, 1], [-1, 0.3, 0]]) {
+    onPage(wide, point).forEach((v, axis) => expect(v).toBeCloseTo(onPage(pose, point)[axis], 9));
+  }
+  expect(widen(pose, 1).projection.elements).toEqual(pose.projection.elements);
+});
+
+describe("the glide to a new area", () => {
+  const FRAME = 1 / 60;
+  const at = (left) => ({ left, top: 10, width: 400, height: 300 });
+  // A glide already drawn at `at(0)`, at time 0.
+  const started = () => {
+    const glide = createGlide();
+    glide.to(at(0));
+    glide.at(0);
+    return glide;
+  };
+
+  test("the first area is taken at once", () => {
+    const glide = createGlide();
+    glide.to(at(100));
+    glide.to(at(200)); // nothing has been drawn yet
+    expect(glide.at(5)).toEqual(at(200));
+  });
+
+  test("one change takes 0.2 s, without going back or past", () => {
+    const glide = started();
+    glide.to(at(100));
+    const seen = Array.from({ length: 12 }, (_, i) => glide.at((i + 1) * FRAME).left);
+    expect(seen[0]).toBeGreaterThan(0);
+    expect(seen[10]).toBeLessThan(100);
+    expect(seen[11]).toBe(100);
+    expect(seen).toEqual([...seen].sort((a, b) => a - b));
+  });
+
+  test("a change on every frame keeps up", () => {
+    const glide = started();
+    const behind = [];
+    for (let i = 1; i <= 60; i++) {
+      glide.to(at((400 * i) / 60));
+      behind.push((400 * i) / 60 - glide.at(i * FRAME).left);
+    }
+    expect(Math.max(...behind)).toBeLessThan(25);
+    expect(glide.at(1.2).left).toBe(400);
+  });
+
+  test("the same area again on every frame does not hold it up", () => {
+    const glide = started();
+    for (let i = 1; i <= 12; i++) {
+      glide.to(at(100));
+      glide.at(i * FRAME);
+    }
+    expect(glide.at(12 * FRAME)).toEqual(at(100));
+  });
+
+  test("a change midway carries on from where it is", () => {
+    const glide = started();
+    glide.to(at(100));
+    const before = glide.at(0.1).left;
+    glide.to(at(0));
+    const after = glide.at(0.1 + 1e-6).left;
+    expect(Math.abs(after - before)).toBeLessThan(0.1);
+    expect(glide.at(0.31)).toEqual(at(0));
+  });
+
+  test("under reduced motion it is there at once", () => {
+    const glide = started();
+    glide.to(at(100));
+    expect(glide.at(0, true)).toEqual(at(100));
+    expect(glide.at(0.01)).toEqual(at(100));
+  });
 });

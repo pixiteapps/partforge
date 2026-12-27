@@ -12,7 +12,7 @@
 // animation so far, and `still`, true under reduced motion.
 import { decodePreviewGlb } from "../gltf/decode-preview.js";
 import { cadAppearance } from "../materials/resolve.js";
-import { LIMITS, SECONDS } from "./constants.js";
+import { LIMITS, SECONDS, WORKER_FAILURES } from "./constants.js";
 import { createTimeline, MAX_DT } from "./timeline.js";
 
 export function createController({ createWorker, nextShape, onShape }, { scene, now, raf, reducedMotion }) {
@@ -35,14 +35,16 @@ export function createController({ createWorker, nextShape, onShape }, { scene, 
   const growCost = { ms: 0, frames: 0 };
 
   let loading = false; // from asking for a shape until it is ready or has failed
-  let noMore = false; // nextShape() answered null
+  let noMore = false; // nextShape() answered null, or the worker keeps failing
   let askAfter = 0;
   let load = 0; // counts up to drop whatever is loading
   let prepared = null; // a shape the timeline has not taken yet
+  let waking = null; // resolves when active again; what a load waits for
 
   let worker = null;
   let job = null; // the one preparation in the worker: { id, resolve, reject }
   let jobs = 0;
+  let workerFailures = 0; // since its last answer
 
   let becoming = null; // become()'s { promise, resolve, calledAt, preparing }
   let finishing = null; // finish()'s { promise, resolve }
@@ -122,25 +124,36 @@ export function createController({ createWorker, nextShape, onShape }, { scene, 
   async function loadShape() {
     const mine = load;
     const dropped = () => disposed || mine !== load;
+    // Nothing is decoded or prepared while inactive.
+    const goOn = async () => {
+      while (!active) await (waking ??= deferred()).promise;
+      return !dropped();
+    };
     loading = true;
     try {
       const next = await nextShape();
-      if (next === null) noMore = true;
-      if (noMore || dropped()) return;
-      const meshes = await previewMeshes(next.glb);
       if (dropped()) return;
+      if (next === null) {
+        noMore = true;
+        return;
+      }
+      if (!await goOn()) return;
+      const meshes = await previewMeshes(next.glb);
+      if (!await goOn()) return;
       const shape = await prepare(meshes);
       if (!dropped()) prepared = { ...shape, name: next.name };
     } catch {
       // A shape that fails is skipped.
       if (!dropped()) askAfter = now() + SECONDS.retry * 1000;
     } finally {
-      loading = false;
+      if (!dropped()) loading = false; // else another may be loading by now
     }
   }
 
+  // Whatever is loading is dropped, even a nextShape() that never answers.
   function stopLoading() {
     load++;
+    loading = false;
     prepared = null;
     if (job) dropWorker();
   }
@@ -163,14 +176,30 @@ export function createController({ createWorker, nextShape, onShape }, { scene, 
   }
 
   function startWorker() {
-    const started = createWorker();
+    let started;
+    try {
+      started = createWorker();
+    } catch (error) {
+      countFailure();
+      throw error;
+    }
     started.onmessage = ({ data }) => {
-      if (started !== worker || data.id !== job?.id) return;
+      if (started !== worker) return;
+      workerFailures = 0; // it works, even if it could not prepare this one
+      if (data.id !== job?.id) return;
       if (data.shape) job.resolve(data.shape);
       else job.reject(new Error(data.error));
     };
-    started.onerror = started.onmessageerror = () => { if (started === worker) dropWorker(); };
+    started.onerror = started.onmessageerror = () => {
+      if (started !== worker) return;
+      countFailure();
+      dropWorker();
+    };
     return started;
+  }
+
+  function countFailure() {
+    if (++workerFailures >= WORKER_FAILURES) noMore = true;
   }
 
   function dropWorker() {
@@ -199,9 +228,10 @@ export function createController({ createWorker, nextShape, onShape }, { scene, 
   function become(target) {
     if (becoming) return becoming.promise;
     if (disposed) return Promise.resolve("faded");
+    const tooMuch = triangles(target.meshes) > LIMITS.triangles; // first, as it throws for a malformed target
     becoming = { ...deferred(), calledAt: now(), preparing: false };
     if (fading) return becoming.promise;
-    if (still || ballOnly || triangles(target.meshes) > LIMITS.triangles) {
+    if (still || ballOnly || tooMuch) {
       fade();
       return becoming.promise;
     }
@@ -241,6 +271,8 @@ export function createController({ createWorker, nextShape, onShape }, { scene, 
     if (disposed || on === active) return;
     active = on;
     if (!on) return stopFrames();
+    waking?.resolve();
+    waking = null;
     if (resizePending) scene.resize();
     if (resizePending || redrawPending) redraw();
     resizePending = redrawPending = false;

@@ -5,8 +5,8 @@ import * as THREE from "three";
 import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
 import { cadAppearance } from "../materials/resolve.js";
 import { addViewerLights } from "../viewer-lighting.js";
-import { blendPoses, blendRects, idlePose, modelMatrix, targetPose } from "./camera.js";
-import { BALL_COLOR, N, SECONDS, TURN } from "./constants.js";
+import { blendPoses, createGlide, idlePose, modelMatrix, targetPose, widen } from "./camera.js";
+import { BALL_COLOR, N, OVERHANG, SECONDS, TURN } from "./constants.js";
 import { ballRadius, growField, shrinkField } from "./field.js";
 import { createNets } from "./nets.js";
 
@@ -16,7 +16,6 @@ const INVISIBLE = 0.004;
 // Grow's share of the way from the ball to the finished forge.
 const GROW_SHARE = SECONDS.grow / (SECONDS.grow + SECONDS.color);
 
-const clamp01 = (t) => Math.max(0, Math.min(1, t));
 const smoothstep = (t) => t * t * (3 - 2 * t);
 const smootherstep = (t) => t * t * t * (t * (6 * t - 15) + 10);
 
@@ -80,10 +79,9 @@ export function createScene(element) {
   let ending = null; // its pose for the current shape
   let angle = 0;
   let width = 0, height = 0; // the canvas, in CSS px
-  let area = null; // where it is going; null for the whole canvas
-  let glide = null; // { from, start } until it gets there
-  let drawnRect = null; // the area as last drawn
+  const area = createGlide();
   let opacity = 1;
+  let drawn = null; // the last frame
 
   function resize() {
     width = element.clientWidth;
@@ -98,17 +96,6 @@ export function createScene(element) {
       mesh.geometry.dispose();
       mesh.material.dispose();
     }
-  }
-
-  function currentArea({ time, still }) {
-    const to = area ?? { left: 0, top: 0, width, height };
-    if (glide && !still) {
-      glide.start ??= time;
-      const t = clamp01((time - glide.start) / SECONDS.glide);
-      if (t < 1) return blendRects(glide.from, to, smoothstep(t));
-    }
-    glide = null;
-    return to;
   }
 
   function drawGoo(opacityNow) {
@@ -161,6 +148,7 @@ export function createScene(element) {
   }
 
   function draw(frame) {
+    drawn = frame;
     if (frame.opacity !== opacity) canvas.style.opacity = opacity = frame.opacity; // the whole layer, as one
     if (!width || !height) return;
     const { grow, color, blend, time } = frame;
@@ -169,15 +157,17 @@ export function createScene(element) {
     const way = grow === 1 && color === 1 ? 1 : GROW_SHARE * grow + (1 - GROW_SHARE) * color;
     setObjects(way, time);
 
-    drawnRect = currentArea(frame);
-    if (!(drawnRect.width > 0 && drawnRect.height > 0)) return renderer.clear();
+    const areaNow = area.at(time, frame.still) ?? { left: 0, top: 0, width, height };
+    if (!(areaNow.width > 0 && areaNow.height > 0)) return renderer.clear();
     if (blend === 0) angle = TURN * time;
     const middle = ball.visible ? [0, 0, 0] : shape.middle;
-    let pose = idlePose({ angle, middle, home: 1 - smootherstep(way), lights: lightDirections }, drawnRect);
+    let pose = idlePose({ angle, middle, home: 1 - smootherstep(way), lights: lightDirections }, areaNow);
     if (blend > 0 && target) {
       ending ??= targetPose(target, shape, lightDirections);
       pose = blendPoses(pose, ending, smoothstep(blend));
     }
+    // Gone at the end, where the viewport must be the live viewer's to the pixel.
+    pose = widen(pose, 1 + (OVERHANG - 1) * (1 - smoothstep(blend)));
     stage.matrix.copy(modelMatrix(pose));
     camera.projectionMatrix.copy(pose.projection);
     camera.projectionMatrixInverse.copy(pose.projection).invert();
@@ -187,6 +177,11 @@ export function createScene(element) {
     renderer.render(scene, camera);
   }
 
+  // A restored context starts out blank. three's own listener came first and has set
+  // it up again.
+  const onRestored = () => { if (drawn) draw(drawn); };
+  canvas.addEventListener("webglcontextrestored", onRestored);
+
   resize();
   element.append(canvas);
 
@@ -194,11 +189,7 @@ export function createScene(element) {
     draw,
     resize,
 
-    // The first area, and any under reduced motion, is taken at once.
-    setArea(rect) {
-      glide = area && drawnRect ? { from: drawnRect, start: null } : null;
-      area = { ...rect };
-    },
+    setArea: area.to,
 
     setShape(next) {
       clearForge();
@@ -224,6 +215,7 @@ export function createScene(element) {
     },
 
     dispose() {
+      canvas.removeEventListener("webglcontextrestored", onRestored);
       clearForge();
       for (const mesh of [ball, goo, fadingGoo]) {
         mesh.geometry.dispose();
@@ -241,7 +233,8 @@ export function createScene(element) {
 //
 // Out on the goo a few small triangles are folded over, on thin edges mostly. Their
 // normals are the goo's and still right, but three would take the side seen for a
-// back and turn them round, which shows as dark specks.
+// back and turn them round, which shows as dark specks. The finished forge is drawn
+// as the live viewer draws it.
 function slimAndTint(shader, uniforms) {
   Object.assign(shader.uniforms, uniforms);
   shader.vertexShader = shader.vertexShader
@@ -249,8 +242,8 @@ function slimAndTint(shader, uniforms) {
     .replace("#include <beginnormal_vertex>", "vec3 objectNormal = normalize(mix(normal, gooNormals, thick) + vec3(1e-5));")
     .replace("#include <begin_vertex>", "vec3 transformed = mix(position, gooPositions, thick);");
   shader.fragmentShader = shader.fragmentShader
-    .replace("#include <common>", "#include <common>\nuniform float tint;\nuniform vec3 gooColor;")
+    .replace("#include <common>", "#include <common>\nuniform float thick, tint;\nuniform vec3 gooColor;")
     .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb = mix(gooColor, diffuseColor.rgb, tint);")
     .replace("#include <normal_fragment_begin>", `#include <normal_fragment_begin>
-if (!gl_FrontFacing && dot(normalize(vNormal), normalize(vViewPosition)) > 0.0) normal = nonPerturbedNormal = normalize(vNormal);`);
+if (thick > 0.0 && !gl_FrontFacing && dot(normalize(vNormal), normalize(vViewPosition)) > 0.0) normal = nonPerturbedNormal = normalize(vNormal);`);
 }

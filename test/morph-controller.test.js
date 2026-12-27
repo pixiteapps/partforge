@@ -41,7 +41,7 @@ const DENSE = glbOf({
 // Lets promises, and the decoder's own, run. No fake time passes.
 const settleTasks = async () => { for (let i = 0; i < 15; i++) await new Promise((done) => setTimeout(done, 0)); };
 
-function setup({ next = () => ({ name: "Box", glb: box }), answer = true, reduced = false, drawMs = () => 1 } = {}) {
+function setup({ next = () => ({ name: "Box", glb: box }), answer = true, createFails = false, reduced = false, drawMs = () => 1 } = {}) {
   let clock = 1000;
   let frame = null;
   let listener = null;
@@ -50,7 +50,7 @@ function setup({ next = () => ({ name: "Box", glb: box }), answer = true, reduce
     addEventListener: (_type, fn) => { listener = fn; },
     removeEventListener: () => { listener = null; },
   };
-  const log = { draws: [], shapes: [], targets: [], areas: [], resizes: 0, sceneDisposed: 0, asked: [], names: [], workers: [] };
+  const log = { draws: [], shapes: [], targets: [], areas: [], resizes: 0, prepared: 0, sceneDisposed: 0, asked: [], names: [], workers: [] };
   const scene = {
     draw(state) { log.draws.push(state); clock += drawMs(state); },
     setArea: (rect) => log.areas.push(rect),
@@ -63,9 +63,10 @@ function setup({ next = () => ({ name: "Box", glb: box }), answer = true, reduce
     const worker = {
       posted: [], terminated: false, onmessage: null, onerror: null,
       postMessage(message) { worker.posted.push(message); if (answer) queueMicrotask(() => worker.reply()); },
-      reply() { worker.onmessage?.({ data: { id: worker.posted.at(-1).id, shape: { meshes: worker.posted.at(-1).meshes } } }); },
+      reply() { log.prepared++; worker.onmessage?.({ data: { id: worker.posted.at(-1).id, shape: { meshes: worker.posted.at(-1).meshes } } }); },
       terminate() { worker.terminated = true; },
     };
+    if (createFails) throw new Error("no worker");
     log.workers.push(worker);
     return worker;
   };
@@ -116,7 +117,23 @@ function watch(promise) {
 }
 
 describe("loading shapes", () => {
-  test("asks for one at a time, the second at the first Hold, and never holds more than two", async () => {
+  test("never holds more than two prepared shapes: the one drawn and the next", async () => {
+    const t = setup();
+    const held = () => {
+      const taken = t.log.shapes.filter(Boolean).length;
+      return t.log.prepared - taken + (t.log.shapes.at(-1) ? 1 : 0);
+    };
+    const seen = new Set();
+    for (let i = 0; i < 60 * 14; i++) { // two cycles and more
+      t.tick();
+      if (i % 10 === 0) await settleTasks();
+      seen.add(held());
+    }
+    expect(t.log.prepared).toBeGreaterThan(2);
+    expect(Math.max(...seen)).toBe(2);
+  });
+
+  test("asks for one at a time, the second at the first Hold", async () => {
     const t = setup();
     t.tick();
     expect(t.log.asked).toHaveLength(1);
@@ -209,6 +226,34 @@ describe("loading shapes", () => {
     expect(t.log.workers).toHaveLength(2);
   });
 
+  test("three worker failures in a row leave the ball alone", async () => {
+    const t = setup({ createFails: true });
+    for (let i = 0; i < 6; i++) { t.run(1); await settleTasks(); }
+    expect(t.log.asked).toHaveLength(3);
+    expect(t.log.draws.at(-1).phase).toBe("rest");
+  });
+
+  test("an answer between worker failures, even that a mesh is bad, starts the count again", async () => {
+    const t = setup({ answer: false });
+    const next = async () => { await settleTasks(); t.run(0.8); await settleTasks(); return t.log.workers.at(-1); };
+    for (let i = 0; i < 2; i++) (await next()).onerror({ message: "gone" });
+    await settleTasks();
+    for (let i = 0; i < 4; i++) {
+      const worker = await next();
+      worker.onmessage({ data: { id: worker.posted.at(-1).id, error: "morph: empty mesh" } });
+      await settleTasks();
+    }
+    for (let i = 0; i < 2; i++) (await next()).onerror({ message: "gone" });
+    await settleTasks();
+    await next();
+    expect(t.log.asked).toHaveLength(9);
+    t.log.workers.at(-1).onerror({ message: "gone" });
+    await settleTasks();
+    t.run(3);
+    await settleTasks();
+    expect(t.log.asked).toHaveLength(9);
+  });
+
   test("null stops asking", async () => {
     const t = setup({ next: () => null });
     t.tick();
@@ -245,20 +290,25 @@ describe("settle and resume", () => {
     await t.until(inPhase("grow"));
   });
 
-  test("a shape still being fetched when settle came is dropped", async () => {
-    let deliver;
-    const t = setup({ next: (count) => (count === 1 ? new Promise((done) => { deliver = done; }) : null) });
+  test("a shape still being fetched when settle came is abandoned, and resume asks again", async () => {
+    const late = [];
+    const t = setup({ next: (count) => (count < 3 ? new Promise((done) => { late.push(done); }) : { name: "Box", glb: box }) });
     t.tick();
     t.player.settle();
     t.player.resume();
+    t.run(0.1);
+    expect(t.log.asked).toHaveLength(2);
+    late[0]({ name: "Late", glb: box });
+    await settleTasks();
     t.run(1);
-    expect(t.log.asked).toHaveLength(1); // still one at a time
-    deliver({ name: "Late", glb: box });
-    await settleTasks();
-    t.run(3);
-    await settleTasks();
     expect(t.log.workers).toHaveLength(0);
-    expect(t.log.shapes.filter(Boolean)).toEqual([]);
+    expect(t.log.asked).toHaveLength(2); // the second is still on its way
+    t.player.settle();
+    t.player.resume();
+    late[1](null); // too late to mean there are no more
+    await settleTasks();
+    await t.until(inPhase("grow"));
+    expect(t.log.shapes.filter(Boolean).map((shape) => shape.name)).toEqual(["Box"]);
   });
 
   test("a shape waiting its turn is dropped, and an idle worker is kept", async () => {
@@ -334,6 +384,17 @@ describe("become", () => {
     t.player.become(TARGET);
     t.tick();
     expect(t.log.draws.at(-1).phase).toBe("settle");
+  });
+
+  test("a malformed target throws, and the player goes on", async () => {
+    const t = setup({ next: () => null });
+    t.run(0.1);
+    expect(() => t.player.become({ ...TARGET, meshes: null })).toThrow();
+    const done = watch(t.player.become(TARGET));
+    await settleTasks();
+    t.run(3);
+    await settleTasks();
+    expect(done.value).toBe("became");
   });
 
   const fades = async (t, done) => {
@@ -455,6 +516,43 @@ describe("setActive", () => {
     expect(after.phase).toBe("grow");
     expect(after.grow).toBeCloseTo(before.grow, 6);
     expect(after.time).toBeCloseTo(before.time, 6);
+  });
+
+  test("a shape that arrives while inactive is prepared only when active again", async () => {
+    let deliver;
+    const t = setup({ next: () => new Promise((done) => { deliver = done; }) });
+    t.tick();
+    t.player.setActive(false);
+    let decoded = 0;
+    deliver({ name: "Box", get glb() { decoded++; return box; } });
+    await settleTasks();
+    expect(decoded).toBe(0);
+    expect(t.log.workers).toHaveLength(0);
+    t.player.setActive(true);
+    await settleTasks();
+    expect(t.log.workers[0].posted).toHaveLength(1);
+    await t.until(inPhase("grow"));
+  });
+
+  test("a shape being decoded when it goes inactive is not prepared until active again", async () => {
+    const t = setup({ next: () => ({ name: "Box", get glb() { t.player.setActive(false); return box; } }) });
+    t.tick();
+    await settleTasks();
+    expect(t.log.workers).toHaveLength(0);
+    t.player.setActive(true);
+    await settleTasks();
+    expect(t.log.workers).toHaveLength(1);
+  });
+
+  test("a shape that arrived while inactive is dropped by settle", async () => {
+    const t = setup();
+    t.tick();
+    t.player.setActive(false);
+    await settleTasks();
+    t.player.settle();
+    t.player.setActive(true);
+    await settleTasks();
+    expect(t.log.workers).toHaveLength(0);
   });
 });
 

@@ -6,7 +6,7 @@
 //   rect                 the viewport, in CSS px of the player's element
 // Lengths are the shape's own units, where its longest half-side is 1. No DOM.
 import { MathUtils, Matrix4, Quaternion, Vector3 } from "three";
-import { FILL } from "./constants.js";
+import { FILL, SECONDS } from "./constants.js";
 
 // The CAD viewer's opening view: from this direction, with this field of view.
 const VIEW_DIRECTION = new Vector3(18, 12, 18);
@@ -89,3 +89,42 @@ export function blendRects(from, to, t) {
 }
 
 export const modelMatrix = ({ position, rotation }) => new Matrix4().compose(position, rotation, new Vector3(1, 1, 1));
+
+// The same picture in a viewport `by` times as large, about the same centre, so what
+// reaches past the area is not cut off.
+export function widen(pose, by) {
+  const { left, top, width, height } = pose.rect;
+  return {
+    ...pose,
+    projection: new Matrix4().makeScale(1 / by, 1 / by, 1).multiply(pose.projection),
+    rect: { left: left - (width * (by - 1)) / 2, top: top - (height * (by - 1)) / 2, width: width * by, height: height * by },
+  };
+}
+
+// The area on its way to where the host last put it. It starts fast and slows down,
+// so that an area moved on every frame, each time a new start, is followed closely.
+export function createGlide() {
+  let from = null; // null once it is there
+  let to = null;
+  let start = 0;
+  let drawn = null; // { rect, time } of the last at()
+
+  return {
+    // The first area is taken at once, and the same one again changes nothing.
+    to({ left, top, width, height }) {
+      if (to && to.left === left && to.top === top && to.width === width && to.height === height) return;
+      to = { left, top, width, height };
+      from = drawn && drawn.rect;
+      start = drawn ? drawn.time : 0;
+    },
+    // The area to draw at `time`, in seconds; null before the first to().
+    at(time, atOnce = false) {
+      if (!to) return null;
+      const left = 1 - (time - start) / SECONDS.glide; // of the way, 1 to 0
+      if (atOnce || left < 1e-6) from = null;
+      const rect = from ? blendRects(from, to, 1 - left ** 3) : to;
+      drawn = { rect, time };
+      return rect;
+    },
+  };
+}
