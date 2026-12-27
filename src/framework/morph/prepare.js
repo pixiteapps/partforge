@@ -2,7 +2,7 @@
 // mesh with a second set of positions that lie on the goo, where the mesh takes
 // over. Runs in a Web Worker: no DOM, no three.js, no Node.
 import { FAT, H, HALF, MAX_EDGE, N } from "./constants.js";
-import { blurGrid, MIDDLE_LIMIT, sampleGrid, sealGrid } from "./field.js";
+import { blurGrid, findWays, MIDDLE_LIMIT, sampleGrid, sealGrid } from "./field.js";
 import { normalizeMeshes, signedGrid } from "./grid.js";
 import { sumOverCells } from "./nets.js";
 
@@ -34,7 +34,8 @@ export function prepareShape(meshes) {
     const { color, metalness, roughness } = normalized[m];
     return { ...mesh, ...goo[m], color, metalness, roughness };
   });
-  return { meshes: prepared, grid, sealed, blurred: blurGrid(sealed), bend: bend.map(sumOverCells), middle: areaCentre(prepared), center, scale };
+  const middle = areaCentre(prepared);
+  return { meshes: prepared, grid, sealed, blurred: blurGrid(sealed), ...findWays(sealed, middle), bend: bend.map(sumOverCells), middle, center, scale };
 }
 
 // The mesh un-indexed, with triangles small enough to bend onto the goo: one with an edge

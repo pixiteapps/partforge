@@ -196,6 +196,12 @@ captures. Text, layout and the choice of forges belong to the host. It reads
    - A *sealed* copy of the field: openings narrower than 0.3 are closed and hollows are
      filled with their true depth from the outside. Without it a half-grown box shows its
      empty inside through slits. A blurred copy of that is used for the melting ball.
+   - For every point of the grid, its *way*: how far the goo goes from the middle to get
+     there. It goes straight to the wall nearest the middle and from there on through the
+     sealed forge. In a solid forge that is about the plain distance. In a thin box or a
+     crate, whose middle is empty air, going straight would meet each wall at a spot of its
+     own, as separate islands. Where the nearest wall is within the ball, as in a pot, the
+     goo goes straight to all of the wall about as near, so it grows evenly all round.
    - For every vertex of the real mesh, its *puffed* position and normal: move `FAT` along
      the vertex's averaged normal, then step along the field onto the fattened surface.
      Vertices that share a position move together so no cracks open. Large triangles are
@@ -203,8 +209,11 @@ captures. Text, layout and the choice of forges belong to the host. It reads
    - The forge's middle is the area-weighted centre of its surface, not its bounding box.
      The ball sits on that point, and the model slides so the ball starts mid-stage.
 2. *Grow.* The surface is the smooth union of two fields: the ball melting into the
-   blurred forge, and the sealed forge cut off at a reach that grows from 0.4 to 1.9. This
-   is what makes thin blades flow outwards instead of popping in late. The sealed field
+   blurred forge, and the sealed forge as far as the ways are shorter than a reach that
+   grows from 0.4 to 1.9. This is what makes thin blades flow outwards instead of popping in
+   late. Goo that is one piece at the end is one piece all along: the ball also moves from
+   the middle to the nearest wall by `k = 0.6`, so it does not lose touch as it melts, and
+   the melting may not show a thick part far ahead of the reach. The sealed field
    eases to the true one as `k⁵`, so real openings are back before the hand-over. The
    wobble must fade out smoothly away from the ball's surface or it leaves pits.
 3. *Color.* The real mesh appears in its puffed position, in the goo's color, exactly under

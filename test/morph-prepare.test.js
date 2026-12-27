@@ -1,4 +1,6 @@
+import { readFile } from "node:fs/promises";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import { decodePreviewGlb } from "../src/framework/gltf/decode-preview.js";
 import { BALL_COLOR, FAT, H, HALF, MAX_EDGE, N } from "../src/framework/morph/constants.js";
 import { ballRadius, growField, sampleGrid, sealGrid, shrinkField } from "../src/framework/morph/field.js";
 import { signedGrid } from "../src/framework/morph/grid.js";
@@ -59,6 +61,15 @@ const BUTTED = [
   { ...box([-1, -0.25, -0.25], [0, 0.25, 0.25]), color: 0xff0000 },
   { ...box([0, -0.25, -0.25], [1, 0.25, 0.25]), color: 0x0000ff },
 ];
+// Thin walls around an empty middle: a box open at the top, with walls 0.08 thick, and a
+// crate, which has a window through each side as well.
+const WALL = 0.92;
+const openBox = (cuts, filled) => [blocks(cuts, (x, y, z) => (
+  (Math.max(Math.abs(x), Math.abs(y)) > WALL || z < -WALL) && filled(x, y, z)))];
+const OPEN_BOX = openBox([[-1, -WALL, WALL, 1], [-1, -WALL, WALL, 1], [-1, -WALL, 1]], () => true);
+const crateCuts = [-1, -WALL, -0.4, 0.4, WALL, 1];
+const CRATE = openBox([crateCuts, crateCuts, [-1, -WALL, -0.3, 0.3, 1]], (x, y, z) => (
+  Math.min(Math.abs(x), Math.abs(y)) > 0.4 || Math.abs(z) > 0.3));
 const INPUTS = { "solid box": SOLID, "slit box": SLIT, propeller: PROPELLER, "butted boxes": BUTTED };
 const NAMES = Object.keys(INPUTS);
 
@@ -81,6 +92,29 @@ function pieces({ vertices, indexCount }) {
     parent[root(nets.indices[t])] = root(nets.indices[t + 2]);
   }
   return new Set(Array.from(parent, (_, i) => root(i))).size;
+}
+
+// How many separate bodies a field holds. Two grid points inside it are joined when they
+// are corners of one cell, since the goo's surface has one vertex there for both.
+function islands(field) {
+  const left = new Uint8Array(field.length);
+  for (let o = 0; o < field.length; o++) if (field[o] < 0) left[o] = 1;
+  const queue = new Int32Array(field.length);
+  const near = [-1, 0, 1], around = near.flatMap((k) => near.flatMap((j) => near.map((i) => i + N * j + N * N * k)));
+  let count = 0;
+  for (let start = left.indexOf(1); start >= 0; start = left.indexOf(1, start)) {
+    count++;
+    left[start] = 0;
+    queue[0] = start;
+    // The goo never reaches the grid's edge, so every point here has all its neighbours.
+    for (let head = 0, queued = 1; head < queued; head++) for (let n = 0; n < around.length; n++) {
+      const next = queue[head] + around[n];
+      if (!left[next]) continue;
+      left[next] = 0;
+      queue[queued++] = next;
+    }
+  }
+  return count;
 }
 
 // How many edges of a triangle list are not shared by exactly two triangles.
@@ -158,6 +192,24 @@ describe("the goo surface", () => {
     });
     expect(count).toBeGreaterThan(1000);
     expect(worst).toBeLessThan(1e-3);
+  });
+
+  const fixture = async (name) => (await decodePreviewGlb(await readFile(new URL(`fixtures/morph/${name}.glb`, import.meta.url)))).meshes;
+  test.each([
+    ["open box", () => OPEN_BOX],
+    ["crate", () => CRATE],
+    ...["planter", "gearbox", "propeller", "lattice-box"].map((name) => [name, () => fixture(name)]),
+  ])("%s: grows in one piece", async (_, meshes) => {
+    const shape = prepareShape(await meshes());
+    const broken = [];
+    // The goo comes to the walls in the first part of Grow. The wobble differs from step
+    // to step.
+    for (let step = 8; step <= 25; step++) {
+      growField(shape, step / 40, step % 2 ? 0 : 2.3, field);
+      const count = islands(field);
+      if (count !== 1) broken.push(`${count} at k = ${step / 40}`);
+    }
+    expect(broken).toEqual([]);
   });
 
   test("a half-grown box with a slit is one closed skin that never shows its empty inside", () => {

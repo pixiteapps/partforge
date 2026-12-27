@@ -122,7 +122,7 @@ export function createScene(element) {
   // frame of Grow. So the ball's first frames run it on fields nobody sees, a few
   // layers at a time.
   let warmed = 0; // layers
-  const nothing = { grid: field, sealed: field, blurred: field, bend: [field, field, field], middle: [0.01, 0.01, 0.01] };
+  const nothing = { grid: field, sealed: field, blurred: field, way: field, bend: [field, field, field], middle: [0.01, 0.01, 0.01], entry: [0.01, 0.01, 0.01], leaves: 0 };
   function warmUp(time) {
     if (warmed === N) return;
     growField(nothing, 0.5, time, field, warmed, warmed += WARM_LAYERS);
