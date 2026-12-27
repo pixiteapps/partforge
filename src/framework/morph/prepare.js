@@ -26,10 +26,9 @@ export function prepareShape(meshes) {
   const { meshes: normalized, center, scale } = normalizeMeshes(meshes);
   const grid = signedGrid(normalized);
   const sealed = sealGrid(grid);
-  const prepared = normalized.map((mesh) => {
-    const { positions, normals } = splitLargeTriangles(mesh);
-    return { positions, normals, ...puff(positions, grid), color: mesh.color };
-  });
+  const split = normalized.map(splitLargeTriangles);
+  const goo = puff(split.map((mesh) => mesh.positions), grid);
+  const prepared = split.map((mesh, m) => ({ ...mesh, ...goo[m], color: normalized[m].color }));
   return { meshes: prepared, grid, sealed, blurred: blurGrid(sealed), middle: areaCentre(prepared), center, scale };
 }
 
@@ -45,88 +44,97 @@ function splitLargeTriangles({ positions, normals, indices }) {
   return { positions: position.array, normals: normal.array };
 }
 
-// Where each vertex of the real mesh sits on the goo, and the goo's normal there.
-// Vertices at one position get one answer, so no crack opens between them.
-function puff(positions, grid) {
-  const count = positions.length / 3;
-  const { pointOf, points } = weld(positions);
-  const outward = pointNormals(positions, pointOf, points);
-  const pointGoo = new Float32Array(3 * points);
-  const pointNormal = new Float32Array(3 * points);
-  const done = new Uint8Array(points);
-  const gooPositions = new Float32Array(3 * count);
-  const gooNormals = new Float32Array(3 * count);
+// Where each vertex of the real meshes sits on the goo, and the goo's normal there:
+// { gooPositions, gooNormals } for each array of `soups`. Vertices at one position
+// get one answer, whichever mesh they are in, so no crack opens inside a mesh and
+// two meshes that touch do not grow into each other.
+function puff(soups, grid) {
+  const { pointsOf, places } = weld(soups);
+  const outward = pointNormals(soups, pointsOf, places.length);
+  const pointGoo = new Float32Array(places.length);
+  const pointNormal = new Float32Array(places.length);
   const at = new Float64Array(4); // the grid's value and gradient
-  for (let vertex = 0; vertex < count; vertex++) {
-    const v = 3 * vertex, p = 3 * pointOf[vertex];
-    if (!done[pointOf[vertex]]) {
-      done[pointOf[vertex]] = 1;
-      let length = Math.hypot(outward[p], outward[p + 1], outward[p + 2]);
-      if (length < CANCELLED) {
-        // Two faces back to back, as in a fold of no thickness: what is left of
-        // their sum is rounding, and could point into the forge. Ask the grid.
-        sampleGrid(grid, positions[v], positions[v + 1], positions[v + 2], at);
-        const steepness = Math.hypot(at[1], at[2], at[3]);
-        if (steepness > STEEP) {
-          for (let axis = 0; axis < 3; axis++) outward[p + axis] = at[axis + 1];
-          length = steepness;
-        }
-      }
-      length ||= 1;
-      let nx = outward[p] / length, ny = outward[p + 1] / length, nz = outward[p + 2] / length;
-      let x = positions[v] + nx * FAT, y = positions[v + 1] + ny * FAT, z = positions[v + 2] + nz * FAT;
-      // Step along the gradient onto the surface where the grid is FAT.
-      for (let step = 0; step < PUFF_STEPS; step++) {
-        sampleGrid(grid, x, y, z, at);
-        const off = at[0] - FAT;
-        const slope = at[1] ** 2 + at[2] ** 2 + at[3] ** 2;
-        // Too deep, so inside another piece; or too flat to say which way is out.
-        if (off < -PUFF_STEP || slope < 0.1) break;
-        const move = Math.max(-PUFF_STEP, Math.min(PUFF_STEP, off / slope));
-        x -= at[1] * move;
-        y -= at[2] * move;
-        z -= at[3] * move;
-      }
-      sampleGrid(grid, x, y, z, at);
+  for (let p = 0; p < places.length; p += 3) {
+    let length = Math.hypot(outward[p], outward[p + 1], outward[p + 2]);
+    if (length < CANCELLED) {
+      // Faces back to back, as in a fold of no thickness or a joint between two
+      // meshes: what is left of their sum is rounding, and could point into the
+      // forge. Ask the grid.
+      sampleGrid(grid, places[p], places[p + 1], places[p + 2], at);
       const steepness = Math.hypot(at[1], at[2], at[3]);
       if (steepness > STEEP) {
-        nx = at[1] / steepness;
-        ny = at[2] / steepness;
-        nz = at[3] / steepness;
+        for (let axis = 0; axis < 3; axis++) outward[p + axis] = at[axis + 1];
+        length = steepness;
       }
-      pointGoo[p] = x; pointGoo[p + 1] = y; pointGoo[p + 2] = z;
-      pointNormal[p] = nx; pointNormal[p + 1] = ny; pointNormal[p + 2] = nz;
     }
-    for (let axis = 0; axis < 3; axis++) {
-      gooPositions[v + axis] = pointGoo[p + axis];
-      gooNormals[v + axis] = pointNormal[p + axis];
+    length ||= 1;
+    let nx = outward[p] / length, ny = outward[p + 1] / length, nz = outward[p + 2] / length;
+    let x = places[p] + nx * FAT, y = places[p + 1] + ny * FAT, z = places[p + 2] + nz * FAT;
+    // Step along the gradient onto the surface where the grid is FAT.
+    for (let step = 0; step < PUFF_STEPS; step++) {
+      sampleGrid(grid, x, y, z, at);
+      const off = at[0] - FAT;
+      const slope = at[1] ** 2 + at[2] ** 2 + at[3] ** 2;
+      // Too deep, so inside another piece; or too flat to say which way is out.
+      if (off < -PUFF_STEP || slope < 0.1) break;
+      const move = Math.max(-PUFF_STEP, Math.min(PUFF_STEP, off / slope));
+      x -= at[1] * move;
+      y -= at[2] * move;
+      z -= at[3] * move;
     }
+    sampleGrid(grid, x, y, z, at);
+    const steepness = Math.hypot(at[1], at[2], at[3]);
+    if (steepness > STEEP) {
+      nx = at[1] / steepness;
+      ny = at[2] / steepness;
+      nz = at[3] / steepness;
+    }
+    pointGoo[p] = x; pointGoo[p + 1] = y; pointGoo[p + 2] = z;
+    pointNormal[p] = nx; pointNormal[p + 1] = ny; pointNormal[p + 2] = nz;
   }
-  return { gooPositions, gooNormals };
+  // Gives every vertex its point's three numbers.
+  const spread = (values, pointOf) => {
+    const out = new Float32Array(3 * pointOf.length);
+    for (let i = 0; i < out.length; i++) out[i] = values[pointOf[(i / 3) | 0] + (i % 3)];
+    return out;
+  };
+  return pointsOf.map((pointOf) => ({ gooPositions: spread(pointGoo, pointOf), gooNormals: spread(pointNormal, pointOf) }));
 }
 
-// Numbers the distinct positions: pointOf[vertex] is its position's number.
-function weld(positions) {
-  const pointOf = new Uint32Array(positions.length / 3);
+// The distinct positions of all the soups, in `places`, three numbers each.
+// pointsOf[mesh][vertex] is where in `places` that vertex's position starts.
+function weld(soups) {
   const seen = new Map();
+  const places = [];
   const step = (v) => Math.round(v * WELD) + WELD + 1;
-  for (let vertex = 0; vertex < pointOf.length; vertex++) {
-    const v = 3 * vertex;
-    const key = step(positions[v]) + WELD_SPAN * (step(positions[v + 1]) + WELD_SPAN * step(positions[v + 2]));
-    let point = seen.get(key);
-    if (point === undefined) {
-      point = seen.size;
-      seen.set(key, point);
+  const pointsOf = soups.map((positions) => {
+    const pointOf = new Uint32Array(positions.length / 3);
+    for (let vertex = 0; vertex < pointOf.length; vertex++) {
+      const x = positions[3 * vertex], y = positions[3 * vertex + 1], z = positions[3 * vertex + 2];
+      const key = step(x) + WELD_SPAN * (step(y) + WELD_SPAN * step(z));
+      let point = seen.get(key);
+      if (point === undefined) {
+        point = places.length;
+        seen.set(key, point);
+        places.push(x, y, z);
+      }
+      pointOf[vertex] = point;
     }
-    pointOf[vertex] = point;
-  }
-  return { pointOf, points: seen.size };
+    return pointOf;
+  });
+  return { pointsOf, places };
 }
 
 // The sum of the face normals around each point, weighted by the faces' angles
 // there, so that how a surface is split into triangles does not matter.
-function pointNormals(positions, pointOf, points) {
-  const sums = new Float64Array(3 * points);
+// Laid out like weld's `places`.
+function pointNormals(soups, pointsOf, size) {
+  const sums = new Float64Array(size);
+  soups.forEach((positions, mesh) => addFaceNormals(sums, positions, pointsOf[mesh]));
+  return sums;
+}
+
+function addFaceNormals(sums, positions, pointOf) {
   for (let t = 0; t < pointOf.length; t += 3) {
     const a = 3 * t, b = a + 3, c = a + 6;
     const abx = positions[b] - positions[a], aby = positions[b + 1] - positions[a + 1], abz = positions[b + 2] - positions[a + 2];
@@ -136,7 +144,7 @@ function pointNormals(positions, pointOf, points) {
     const length = Math.sqrt(fx * fx + fy * fy + fz * fz);
     if (!(length > 0)) continue;
     const add = (corner, angle) => {
-      const p = 3 * pointOf[t + corner];
+      const p = pointOf[t + corner];
       sums[p] += (fx / length) * angle;
       sums[p + 1] += (fy / length) * angle;
       sums[p + 2] += (fz / length) * angle;
@@ -145,7 +153,6 @@ function pointNormals(positions, pointOf, points) {
     add(1, angleBetween(bcx, bcy, bcz, -abx, -aby, -abz));
     add(2, angleBetween(-acx, -acy, -acz, -bcx, -bcy, -bcz));
   }
-  return sums;
 }
 
 function angleBetween(ux, uy, uz, vx, vy, vz) {

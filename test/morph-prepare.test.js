@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { BALL_COLOR, FAT, H, HALF, MAX_EDGE, N } from "../src/framework/morph/constants.js";
-import { ballRadius, growField, sampleGrid, shrinkField } from "../src/framework/morph/field.js";
+import { ballRadius, growField, sampleGrid, sealGrid, shrinkField } from "../src/framework/morph/field.js";
+import { signedGrid } from "../src/framework/morph/grid.js";
 import { createNets } from "../src/framework/morph/nets.js";
 import { prepareShape } from "../src/framework/morph/prepare.js";
 import { boxSoup } from "./helpers/preview-glb.js";
@@ -53,7 +54,12 @@ const PROPELLER = PROPELLER_BOXES.map(([min, max]) => box(min, max));
 // A cube with one long thin blade, from x = `root` to 1.
 const oneBlade = (root) => [blocks([[-1, root, 1], [-0.25, -0.02, 0.02, 0.25], [-0.25, -0.02, 0.02, 0.25]],
   (x, y, z) => x < root || Math.max(Math.abs(y), Math.abs(z)) < 0.02)];
-const INPUTS = { "solid box": SOLID, "slit box": SLIT, propeller: PROPELLER };
+// Two pieces of different colors that meet at x = 0.
+const BUTTED = [
+  { ...box([-1, -0.25, -0.25], [0, 0.25, 0.25]), color: 0xff0000 },
+  { ...box([0, -0.25, -0.25], [1, 0.25, 0.25]), color: 0x0000ff },
+];
+const INPUTS = { "solid box": SOLID, "slit box": SLIT, propeller: PROPELLER, "butted boxes": BUTTED };
 const NAMES = Object.keys(INPUTS);
 
 const field = new Float32Array(N ** 3);
@@ -140,6 +146,20 @@ describe("the goo surface", () => {
     expect(inHollow).toBe(0);
   });
 
+  test("the goo never fills out to the grid's edge", () => {
+    // Rounding can leave a normalized face a hair past 1, and so a hair under SEAL
+    // from the grid's edge.
+    const cube = SOLID[0].positions.map((v) => v * (1 + 1.2e-7));
+    expect(Math.max(...cube)).toBeGreaterThan(1);
+    const sealed = sealGrid(signedGrid([{ positions: cube, indices: Uint32Array.from({ length: cube.length / 3 }, (_, i) => i) }]));
+    let least = Infinity;
+    sealed.forEach((value, o) => {
+      const onEdge = [o % N, Math.floor(o / N) % N, Math.floor(o / (N * N))].some((i) => i === 0 || i === N - 1);
+      if (onEdge) least = Math.min(least, value);
+    });
+    expect(least).toBeGreaterThan(0);
+  });
+
   test("shrinks from the goo's thickness to the forge itself", () => {
     const shape = shapes["solid box"];
     shrinkField(shape, 1, field);
@@ -157,13 +177,12 @@ describe("the goo surface", () => {
 });
 
 describe("createNets", () => {
-  test("meshes a ball with outward triangles and normals, reusing its buffers", () => {
+  test("meshes a ball with outward triangles and normals", () => {
     const { positions, normals, indices } = nets;
     for (let k = 0, o = 0; k < N; k++) for (let j = 0; j < N; j++) for (let i = 0; i < N; i++, o++) {
       field[o] = Math.hypot(-HALF + i * H, -HALF + j * H, -HALF + k * H) - 0.7;
     }
     const { vertices, indexCount } = nets.run(field);
-    expect(nets.positions).toBe(positions);
     let worst = 0;
     eachPoint(positions, (x, y, z, i) => {
       const r = Math.hypot(x, y, z);
@@ -178,6 +197,22 @@ describe("createNets", () => {
       volume += a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
     }
     expect(volume / 6).toBeCloseTo((4 / 3) * Math.PI * 0.7 ** 3, 1);
+  });
+
+  test("writes every run into the same buffers", () => {
+    const { positions, run } = createNets();
+    const farthest = (radius) => {
+      for (let k = 0, o = 0; k < N; k++) for (let j = 0; j < N; j++) for (let i = 0; i < N; i++, o++) {
+        field[o] = Math.hypot(-HALF + i * H, -HALF + j * H, -HALF + k * H) - radius;
+      }
+      const { vertices } = run(field);
+      let far = 0;
+      eachPoint(positions, (x, y, z) => { far = Math.max(far, Math.hypot(x, y, z)); }, vertices);
+      return far;
+    };
+    // Read through the array taken before any run.
+    expect(farthest(0.4)).toBeCloseTo(0.4, 1);
+    expect(farthest(0.9)).toBeCloseTo(0.9, 1);
   });
 });
 
@@ -237,18 +272,53 @@ describe("prepareShape", () => {
     expect(found).toBe(6);
   });
 
-  test.each(NAMES)("%s: vertices that share a position move together", (name) => {
+  test.each(NAMES)("%s: vertices that share a position move together, whichever mesh they are in", (name) => {
+    const goo = new Map();
+    let vertices = 0, torn = 0;
     for (const { positions, gooPositions } of shapes[name].meshes) {
-      const goo = new Map();
-      let torn = 0;
+      vertices += positions.length / 3;
       eachPoint(positions, (x, y, z, i) => {
         const key = `${x},${y},${z}`, value = gooPositions.slice(3 * i, 3 * i + 3).join();
         if (goo.has(key) && goo.get(key) !== value) torn++;
         goo.set(key, value);
       });
-      expect(goo.size).toBeLessThan(positions.length / 3);
-      expect(torn).toBe(0);
     }
+    expect(goo.size).toBeLessThan(vertices);
+    expect(torn).toBe(0);
+  });
+
+  test("the seam between two pieces goes straight out onto the goo", () => {
+    let seam = 0, worst = 0, sideways = 0;
+    const at = new Float64Array(4);
+    const { meshes, grid } = shapes["butted boxes"];
+    for (const { positions, gooPositions } of meshes) eachPoint(positions, (x, y, z, i) => {
+      if (x !== 0 || Math.max(Math.abs(y), Math.abs(z)) < 0.25) return;
+      seam++;
+      const [gx, gy, gz] = gooPositions.subarray(3 * i, 3 * i + 3);
+      sampleGrid(grid, gx, gy, gz, at);
+      worst = Math.max(worst, Math.abs(at[0] - FAT));
+      sideways = Math.max(sideways, Math.abs(gx));
+    });
+    expect(seam).toBeGreaterThan(20);
+    expect(worst).toBeLessThan(H / 2);
+    expect(sideways).toBeLessThan(1e-3);
+  });
+
+  test("the goo's normals point outwards", () => {
+    let flat = 0;
+    for (const { positions, gooPositions, gooNormals } of shapes["solid box"].meshes) eachPoint(positions, (x, y, z, i) => {
+      const normal = gooNormals.subarray(3 * i, 3 * i + 3);
+      const out = [x, y, z].map((v, axis) => gooPositions[3 * i + axis] - v);
+      const dot = normal.reduce((sum, v, axis) => sum + v * out[axis], 0);
+      expect(Math.hypot(...normal)).toBeCloseTo(1, 5);
+      expect(dot / Math.hypot(...out)).toBeGreaterThan(0.9);
+      // Away from the box's edges it is the face's own normal.
+      const face = [x, y, z].findIndex((v) => Math.abs(v) === 1);
+      if ([x, y, z].some((v, axis) => axis !== face && Math.abs(v) > 0.9)) return;
+      flat++;
+      expect(normal[face] * [x, y, z][face]).toBeGreaterThan(0.999);
+    });
+    expect(flat).toBeGreaterThan(100);
   });
 
   test("the middle is the centre of the surface's area, not of its box", () => {

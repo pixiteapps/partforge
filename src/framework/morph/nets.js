@@ -43,6 +43,8 @@ export function createNets() {
         insideCorners = (insideCorners >> 1) & LEFT_CORNERS | rightCorners(field, cell + 1);
         if (insideCorners === 0 || insideCorners === 255) continue;
         for (let c = 0; c < 8; c++) corner[c] = field[cell + CORNER_OFFSET[c]];
+        // Out of room: the surface is left incomplete, but quads skip the missing
+        // vertices, so nothing out of range is drawn.
         if (vertices === MAX_VERTICES) return vertices;
 
         // The vertex is the average of the points where the surface cuts the cell's edges.

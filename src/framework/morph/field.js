@@ -44,17 +44,23 @@ export function sealGrid(grid) {
 }
 
 // 1 where a point can be reached from the edge of the grid without coming within
-// SEAL of the surface.
+// SEAL of the surface. The edge itself always counts: a normalized forge ends
+// exactly SEAL short of it, so testing it there would be left to rounding.
 function floodOutside(grid) {
   const outside = new Uint8Array(CELLS);
   const queue = new Int32Array(CELLS);
-  let queued = 1;
-  outside[0] = 1;
-  const reach = (o) => {
-    if (outside[o] || !(grid[o] > SEAL)) return;
+  let queued = 0;
+  const add = (o) => {
+    if (outside[o]) return;
     outside[o] = 1;
     queue[queued++] = o;
   };
+  for (let a = 0; a < N; a++) for (let b = 0; b < N; b++) for (const side of [0, N - 1]) {
+    add(side + N * a + SLICE * b);
+    add(a + N * side + SLICE * b);
+    add(a + N * b + SLICE * side);
+  }
+  const reach = (o) => { if (grid[o] > SEAL) add(o); };
   for (let head = 0; head < queued; head++) {
     const o = queue[head];
     const i = o % N, j = ((o / N) | 0) % N, k = (o / SLICE) | 0;
@@ -68,7 +74,8 @@ function floodOutside(grid) {
   return outside;
 }
 
-// Distance to the nearest outside point, swept forwards then backwards.
+// Distance to the nearest outside point, swept forwards then backwards. The grid's
+// edge is all outside, so every point swept has all its neighbours.
 function depthBelow(outside) {
   const depth = Float32Array.from(outside, (isOutside) => (isOutside ? 0 : UNREACHED));
   const behind = [];
@@ -81,7 +88,7 @@ function depthBelow(outside) {
       const o = direction > 0 ? step : CELLS - 1 - step;
       if (outside[o]) continue;
       for (const { offset, length } of behind) {
-        const through = depth[o + direction * offset] + length; // NaN off the grid
+        const through = depth[o + direction * offset] + length;
         if (through < depth[o]) depth[o] = through;
       }
     }
