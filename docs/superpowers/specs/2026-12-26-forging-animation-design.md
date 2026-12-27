@@ -197,11 +197,13 @@ captures. Text, layout and the choice of forges belong to the host. It reads
      filled with their true depth from the outside. Without it a half-grown box shows its
      empty inside through slits. A blurred copy of that is used for the melting ball.
    - For every point of the grid, its *way*: how far the goo goes from the middle to get
-     there. It goes straight to the wall nearest the middle and from there on through the
-     sealed forge. In a solid forge that is about the plain distance. In a thin box or a
-     crate, whose middle is empty air, going straight would meet each wall at a spot of its
-     own, as separate islands. Where the nearest wall is within the ball, as in a pot, the
-     goo goes straight to all of the wall about as near, so it grows evenly all round.
+     there. It is the plain distance wherever a ball growing from the middle gets to the
+     point through the sealed forge. In a thin box or a crate, whose middle is empty air,
+     such a ball would meet each wall at a spot of its own, as separate islands. There a
+     point waits for the goo to come through the forge from the wall nearest the middle.
+     Where that wall is within the ball, as in a pot, the goo starts on all of the wall
+     about as near, so it grows evenly all round. Each separate piece of a forge starts at
+     its own nearest point. No way is longer than 1.8, so all of the forge shows by the end.
    - For every vertex of the real mesh, its *puffed* position and normal: move `FAT` along
      the vertex's averaged normal, then step along the field onto the fattened surface.
      Vertices that share a position move together so no cracks open. Large triangles are
@@ -212,10 +214,14 @@ captures. Text, layout and the choice of forges belong to the host. It reads
    blurred forge, and the sealed forge as far as the ways are shorter than a reach that
    grows from 0.4 to 1.9. This is what makes thin blades flow outwards instead of popping in
    late. Goo that is one piece at the end is one piece all along: the ball also moves from
-   the middle to the nearest wall by `k = 0.6`, so it does not lose touch as it melts, and
-   the melting may not show a thick part far ahead of the reach. The sealed field
-   eases to the true one as `k⁵`, so real openings are back before the hand-over. The
-   wobble must fade out smoothly away from the ball's surface or it leaves pits.
+   the middle to a far nearest wall, or half of the way to a near one, by `k = 0.6`, so it
+   does not lose touch as it melts, and the melting may not show a thick part far ahead of
+   the reach. Among many pieces of like size the ball stays in the middle. One exception
+   is accepted: a drop of a few cells can form between the ball and a wall just before they
+   meet, one grid point off, for a few frames (seen in made-up tubes, in no real forge).
+   The sealed field eases to the true one as `k⁵`, so real openings are back before the
+   hand-over. The wobble must fade out smoothly away from the ball's surface or it leaves
+   pits.
 3. *Color.* The real mesh appears in its puffed position, in the goo's color, exactly under
    the goo. It slims to true size while its colors blend in evenly over the whole step. The
    goo keeps shrinking with it and fades off over the first 45%, so small holes open softly.

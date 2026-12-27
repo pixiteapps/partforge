@@ -11,26 +11,31 @@ const BLUR_REACH = 3; // cells each way, in each of the two passes
 // The wobble fades to nothing this far from the ball's surface. Cut off sharply,
 // it would leave pits in the goo.
 const WOBBLE_REACH = 0.4;
-// How far along the ways from the middle the forge shows, from the start of Grow to its end.
+// How far along the ways the forge shows, from the start of Grow to its end.
 const REACH_START = 0.4;
 const REACH_GAIN = 1.5;
+const REACH_END = REACH_START + REACH_GAIN;
 const SOFTNESS = 0.2; // width of the smooth joins at the start of Grow
 
-// No way is longer than this, so the reach is past them all by the end. The straight ones
-// to the corners of the frame are 1.73.
+// No way is longer than this, so the reach is past them all by the end. A corner of the
+// frame can be 2.4 from an off-centre middle.
 const LONGEST_WAY = 1.8;
-// Where the forge's nearest wall is within the ball, the goo goes straight to all of the
-// wall around it up to this many times as far, so a pot grows evenly all round. The
-// corners of a hexagonal one are 1.15 times as far as its sides. Farther walls, which the
-// ball does not touch, would come out as islands that way.
+// Where the forge's nearest wall is within the ball, the goo starts on all of the wall
+// around it up to this many times as far, so a pot grows evenly all round. The corners of a
+// hexagonal one are 1.15 times as far as its sides. Farther walls, which the ball does not
+// touch, would come out as islands that way.
 const ENTRANCE = 1.2;
-// Such a wall also counts as this share nearer, so it shows before the ball draws back.
-const HEAD_START = 0.06;
+// How much longer the way gets for each unit through the forge, where a sphere would get
+// there before the goo. More would make the front follow the grid's directions, with
+// corners; less would let whole walls pop in at once.
+const CATCH_UP = 0.25;
 // When in Grow the ball sets off from the middle to the forge's nearest point, and when it
-// gets there. It has to touch a far wall by the time that shows, but stay between near ones
-// until they have joined up.
+// gets there. It has to touch a far wall by the time that shows. Between near walls it has
+// to stay until they have joined up, and then need only go this share of the way; any
+// farther and it shows as a bulge on that wall.
 const LEAVES_FOR_FAR = 0.12;
 const LEAVES_FOR_NEAR = 0.25;
+const SHARE_FOR_NEAR = 0.5;
 const ARRIVES = 0.6;
 
 // The most ballRadius can add to BALL_R.
@@ -129,30 +134,24 @@ function depthBelow(outside) {
 // How far each point of the forge is from its middle for the goo, in `way`, and where and
 // when the ball goes: { way, entry, leaves }.
 //
-// A thin box has its middle in the empty inside, and going straight from there the goo
-// would meet each wall at a spot of its own. So it goes straight only to the part of the
-// forge around its nearest point, `entry`, and from there on through the forge. Where
-// nothing is in the way that is just the distance. Each separate piece has its own.
+// The way is the plain distance wherever a sphere growing from the middle gets to a point
+// through the forge. But a thin box has its middle in the empty inside, and the sphere would
+// meet each wall at a spot of its own. There a point waits for the goo to come through the
+// forge from the point nearest the middle. Each separate piece has its own nearest point.
 export function findWays(sealed, middle) {
   const position = (o) => [coordinate(o % N), coordinate(((o / N) | 0) % N), coordinate((o / SLICE) | 0)];
-  // Ways are measured in steps between grid points, which come out a little longer than
-  // straight lines. So only how much longer they are than free steps from the middle is used.
-  const centre = middle.map((v) => Math.round((v + HALF) / H));
   // Not rounded: that would pick another of the planter's equal walls as the nearest, one
-  // in front, where the ball shows as a bulge.
+  // in front, where the ball shows.
   const radius = new Float64Array(CELLS);
-  const freeSteps = new Float32Array(CELLS);
+  const way = new Float32Array(CELLS);
   for (let k = 0, o = 0; k < N; k++) for (let j = 0; j < N; j++) for (let i = 0; i < N; i++, o++) {
-    const dx = coordinate(i) - middle[0], dy = coordinate(j) - middle[1], dz = coordinate(k) - middle[2];
-    radius[o] = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    const x = Math.abs(i - centre[0]), y = Math.abs(j - centre[1]), z = Math.abs(k - centre[2]);
-    const most = Math.max(x, y, z), least = Math.min(x, y, z);
-    const between = x + y + z - most - least;
-    freeSteps[o] = H * (most - between + (between - least) * Math.SQRT2 + least * Math.sqrt(3));
+    const x = coordinate(i) - middle[0], y = coordinate(j) - middle[1], z = coordinate(k) - middle[2];
+    radius[o] = Math.sqrt(x * x + y * y + z * z);
+    way[o] = Math.min(LONGEST_WAY, radius[o]);
   }
 
-  const way = new Float32Array(radius);
-  const steps = new Float32Array(CELLS).fill(Infinity);
+  const soonest = new Float32Array(CELLS); // the reach that shows a point if its way is the plain distance
+  const shows = new Float32Array(CELLS).fill(Infinity); // the reach that does show it
   const known = new Uint8Array(CELLS);
   const queue = new Int32Array(CELLS); // the forge's points, piece after piece
   let queued = 0, largest = 0, entry = middle, leaves = 0;
@@ -164,6 +163,7 @@ export function findWays(sealed, middle) {
     let nearest = first;
     for (let head = from; head < queued; head++) {
       const o = queue[head];
+      soonest[o] = showsAt(radius[o], -sealed[o]);
       if (radius[o] < radius[nearest]) nearest = o;
       for (let side = 0; side < 6; side++) {
         const next = o + SIDES[side];
@@ -172,39 +172,37 @@ export function findWays(sealed, middle) {
         queue[queued++] = next;
       }
     }
+
     const start = radius[nearest];
     const isNear = start <= BALL_R;
-    const straightTo = isNear ? start * ENTRANCE : start;
-    const headStart = isNear ? start * HEAD_START : 0;
     const entrance = [nearest];
-    steps[nearest] = freeSteps[nearest];
+    shows[nearest] = soonest[nearest];
     for (const o of entrance) for (const side of SIDES) {
       const next = o + side;
-      if (!(sealed[next] < 0) || steps[next] < Infinity || radius[next] > straightTo) continue;
-      steps[next] = freeSteps[next];
+      if (!(sealed[next] < 0) || shows[next] < Infinity || radius[next] > (isNear ? start * ENTRANCE : start)) continue;
+      shows[next] = soonest[next];
       entrance.push(next);
     }
-    walkThrough(sealed, steps, entrance);
+    walkThrough(sealed, soonest, shows, entrance);
 
+    // Ways that are too long are drawn in, all alike, from the ball outwards.
     let longest = 0;
+    for (let at = from; at < queued; at++) longest = Math.max(longest, shows[queue[at]]);
+    const squeeze = Math.min(1, (LONGEST_WAY - BALL_R) / (longest - BALL_R));
     for (let at = from; at < queued; at++) {
-      const o = queue[at];
-      way[o] = radius[o] + steps[o] - freeSteps[o] - headStart;
-      longest = Math.max(longest, way[o]);
-    }
-    if (longest > LONGEST_WAY) {
-      const squeeze = (LONGEST_WAY - straightTo) / (longest - straightTo);
-      for (let at = from; at < queued; at++) {
-        const beyond = way[queue[at]] - straightTo;
-        if (beyond > 0) way[queue[at]] = straightTo + beyond * squeeze;
-      }
+      const o = queue[at], beyond = shows[o] - BALL_R;
+      const reach = beyond > 0 && longest > LONGEST_WAY ? BALL_R + beyond * squeeze : shows[o];
+      way[o] = reach === soonest[o] ? radius[o] : wayFor(reach, -sealed[o]);
     }
     if (queued - from > largest) {
       largest = queued - from;
-      entry = freeSteps[nearest] === 0 ? middle : position(nearest);
+      const share = isNear ? SHARE_FOR_NEAR : 1;
+      entry = start < H ? middle : position(nearest).map((v, axis) => mix(middle[axis], v, share));
       leaves = isNear ? LEAVES_FOR_NEAR : LEAVES_FOR_FAR;
     }
   }
+  // Among many pieces no one of them is where the ball belongs.
+  if (largest < queued / 2) entry = middle;
 
   // Around the forge each point takes after the one it is reached from, so that the goo's
   // surface, which lies between points inside and outside, is even. Farther out than the
@@ -218,30 +216,49 @@ export function findWays(sealed, middle) {
       const next = o + SIDES[side];
       if (known[next] || !(sealed[next] < SOFTNESS)) continue;
       known[next] = 1;
-      way[next] = radius[next] + extra;
+      way[next] = Math.min(LONGEST_WAY, radius[next] + extra);
       queue[queued++] = next;
     }
   }
   return { way, entry, leaves };
 }
 
-// Lowers `steps` to the shortest way on through the forge from the points `starts`. The points
-// are taken in layers one cell deep, nearest first, so that each is final when its turn
-// comes. A sealed forge never touches the grid's edge, so its points have all neighbours.
-function walkThrough(sealed, steps, starts) {
+// The smooth join in growField takes a little off the forge's edges, so a point less deep
+// than the join is wide shows only when the reach is past its way by
+// (sqrt(soft) - sqrt(depth))^2. Left out, thin necks would show after what is behind them.
+function wayFor(reach, depth) {
+  const soft = Math.max(0, SOFTNESS * (REACH_END - reach) / REACH_GAIN);
+  return depth < soft ? reach - (Math.sqrt(soft) - Math.sqrt(depth)) ** 2 : reach;
+}
+
+// The other way round: the reach that shows a point. The join narrows as the reach grows, so
+// this solves for the square root of its width.
+function showsAt(way, depth) {
+  const rate = REACH_GAIN / SOFTNESS;
+  const root = (Math.sqrt(depth) + Math.sqrt(Math.max(0, depth + (1 + rate) * (REACH_END - way - depth)))) / (1 + rate);
+  return depth < root * root ? REACH_END - rate * root * root : way;
+}
+
+// Finds when each point of the forge shows, going out from the points `starts`: at its
+// soonest, or when the goo gets there from a point beside it. The points are taken in layers
+// one cell deep, soonest first. A sealed forge never touches the grid's edge, so its points
+// have all neighbours.
+function walkThrough(sealed, soonest, shows, starts) {
   const layers = [];
-  const add = (o) => (layers[(steps[o] / H) | 0] ??= []).push(o);
+  const add = (o) => (layers[(shows[o] / H) | 0] ??= []).push(o);
   starts.forEach(add);
   for (let layer = 0; layer < layers.length; layer++) {
     const points = layers[layer] ?? [];
     for (let at = 0; at < points.length; at++) { // it can grow on the way
-      const o = points[at], here = steps[o];
-      if (((here / H) | 0) !== layer) continue; // moved to a nearer layer since
+      const o = points[at], here = shows[o];
+      if (((here / H) | 0) !== layer) continue; // moved to a sooner layer since
       for (let n = 0; n < AROUND.length; n++) {
-        const next = o + AROUND[n], through = here + LENGTHS[n];
+        const next = o + AROUND[n];
+        if (shows[next] === soonest[next] || !(sealed[next] < 0)) continue;
+        const through = Math.max(soonest[next], here + CATCH_UP * LENGTHS[n]);
         // Equal ways can differ by their rounding. Taking those in turn might never end.
-        if (through > steps[next] - 1e-6 || !(sealed[next] < 0)) continue;
-        steps[next] = through;
+        if (through > shows[next] - 1e-6) continue;
+        shows[next] = through;
         add(next);
       }
     }
