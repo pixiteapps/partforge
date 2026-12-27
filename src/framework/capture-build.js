@@ -66,6 +66,10 @@ export function createCaptureBuild({ send }) {
     // Passing it on would let mount's switch read an "error" as a failed build
     // and a needs-import-mesh as a live crossover.
     if (jobId == null || !pending.has(jobId)) return typeof jobId === "string" && CAPTURE_JOB_ID.test(jobId);
+    // A capture job's progress is never the live build's: passed on, mount would raise the
+    // busy overlay for it, and nothing lowers it again, since this job answers with
+    // capture-meshes and no live `meshes` follows.
+    if (data.type === "progress") return true;
     if (data.type === "capture-meshes") {
       pending.get(jobId)(data.meshes);
     } else if (data.type === "error" || data.type === "needs-occt" || data.type === "needs-import-mesh") {

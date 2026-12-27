@@ -541,7 +541,10 @@ async function runJob(kernel, part, msg, post, opts, retryable, startedAt) {
     const declaredData = setDataSources(dataFor(part), (name) =>
       onProgress(`no data source declared for "${name}" — skipping`));
     if (Object.keys(declaredData).length) {
-      onProgress("resolving data");
+      // Said only while a name is new to this kernel, as "resolving fonts" is: a job the
+      // host sends beside the live build (an inspect) must not raise the busy overlay
+      // for data that is already here, since no live build follows to lower it.
+      if (Object.keys(declaredData).some((name) => kernel._dataDigest?.(name) == null)) onProgress("resolving data");
       await ensureData(kernel, declaredData);
     }
     kernel._pruneData?.(new Set(Object.keys(declaredData)));

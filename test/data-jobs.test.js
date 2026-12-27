@@ -32,6 +32,25 @@ test("a declared data file is registered before the build", async () => {
   expect(phases).toContain("resolving data");
 });
 
+// A host sends jobs beside the live build (a capture, an inspect). Their progress reaches
+// the same viewer, so a file this kernel already holds must not be announced again: the
+// "forging" overlay it raises would have no build to lower it.
+test("data already on the kernel is not announced again", async () => {
+  expect((await generate(cagePart)).error).toBeUndefined();
+  const again = await generate(cagePart);
+  expect(again.error).toBeUndefined();
+  expect(again.phases).not.toContain("resolving data");
+  for (const msg of [
+    { type: "capture-generate", jobId: "cap-1-1", subparts: ["body"], view: "v", params: {} },
+    { type: "inspect", view: "v", params: {} },
+  ]) {
+    const posts = [];
+    await handle(kernel, cagePart, msg, (m) => posts.push(m));
+    expect(posts.some((m) => m.type === "capture-meshes" || m.type === "report")).toBe(true);
+    expect(posts.filter((m) => m.type === "progress")).toEqual([]);
+  }
+});
+
 test("an unset source is skipped with a note, and reading it is the unknown-name error", async () => {
   const { meshes, error, phases } = await generate({ ...fixture, data: { cage: "" } });
   expect(phases).toContain('no data source declared for "cage" — skipping');

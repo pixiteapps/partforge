@@ -152,3 +152,16 @@ test("request() after dispose resolves null and does not send", async () => {
   await expect(cb.request({ subparts: ["a"], view: "assembly", params: {}, backend: "manifold" })).resolves.toBeNull();
   expect(sent).toHaveLength(0);
 });
+
+// A capture job's progress must not reach mount's switch: it would raise the busy
+// overlay, and the job's capture-meshes reply never lowers it.
+test("a pending capture's progress is claimed and leaves the request pending", async () => {
+  const sent = [];
+  const cb = createCaptureBuild({ send: (msg) => sent.push(msg) });
+  const p = cb.request({ subparts: ["a"], view: "assembly", params: {}, backend: "manifold" });
+  const { jobId } = sent[0];
+  expect(cb.handleMessage({ type: "progress", phase: "resolving data", jobId })).toBe(true);
+  expect(cb.handleMessage({ type: "progress", phase: "generating" })).toBe(false); // the live build's
+  expect(cb.handleMessage({ type: "capture-meshes", jobId, meshes: [] })).toBe(true);
+  await expect(p).resolves.toEqual([]);
+});
