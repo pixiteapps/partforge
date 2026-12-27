@@ -18,12 +18,15 @@ export const WOBBLE = 0.06;
 export const BALL_COLOR = 0x7fa0bd;
 export const MAX_EDGE = 0.14; // longest triangle edge of a prepared mesh
 export const TURN = 0.25; // rad/s
+export const FILL = 0.8; // of the area's short side, for the ±1 cube's bounding sphere
 
 export const SECONDS = {
   rest: 0.7, grow: 1.3, color: 0.9, hold: 1.2, ret: 2.2,
   settle: 0.4,
   endGrow: 0.9, endColor: 0.7, crossFade: 0.2,
   fade: 0.3,
+  glide: 0.2, // to a new area
+  retry: 0.7, // from a shape that failed to asking for the next
 };
 
 export const LIMITS = { bytes: 1_000_000, triangles: 200_000, prepareMs: 700, frameMs: 12 };

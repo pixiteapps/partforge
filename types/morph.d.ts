@@ -1,0 +1,76 @@
+// partforge/morph — a ball of goo that grows into forges while someone waits, and at
+// the end into their own model. Main thread; it draws on a canvas of its own and
+// never touches a mounted viewer.
+
+/** A rectangle in CSS px, from the top left of the element given to `mountMorph`. */
+export interface MorphRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** One forge to grow into. */
+export interface MorphShape {
+  /** Its title, handed back through `onShape`. */
+  name: string;
+  /** Its cached preview, a GLB written by `partforge/gltf`. Over 1,000,000 bytes or 200,000 triangles it is skipped. */
+  glb: ArrayBuffer | Uint8Array;
+}
+
+export interface MorphMesh {
+  positions: Float32Array;
+  normals: Float32Array | null;
+  indices: Uint32Array | null;
+  /** 0xRRGGBB. */
+  color: number;
+}
+
+/** The live viewer's model and camera, for the goo to grow into. Matrices are column-major. */
+export interface MorphTarget {
+  meshes: MorphMesh[];
+  /** Model to world: rigid, or with one scale for all axes. */
+  matrix: number[];
+  /** World to camera. */
+  view: number[];
+  projection: number[];
+  /** The viewer's canvas. */
+  rect: MorphRect;
+}
+
+export interface MorphOptions {
+  /** Starts a module worker that imports `"partforge/morph/worker"`. */
+  createWorker: () => Worker;
+  /** Asked for one shape at a time; `null` when there are no more. One that fails is skipped. */
+  nextShape: () => Promise<MorphShape | null>;
+  /** The shape's name from when its color comes in until it melts, else null. */
+  onShape?: (name: string | null) => void;
+}
+
+export interface MorphPlayer {
+  /** false stops all work and keeps the pose, a running `become()` or `finish()` included; true goes on from there. */
+  setActive(on: boolean): void;
+  /** The part of the element to be centred in; the whole element until this is called. */
+  setArea(rect: MorphRect): void;
+  /** Melts to the ball within 0.4 s and starts no more shapes. */
+  settle(): void;
+  /** Starts the shapes again after `settle()`. */
+  resume(): void;
+  /**
+   * Grows into the person's own model, then disposes. `"faded"` when it was a plain
+   * fade instead: a model too large or too slow to prepare, a slow device, reduced
+   * motion, or `finish()` or `dispose()` meanwhile.
+   */
+  become(target: MorphTarget): Promise<"became" | "faded">;
+  /** Fades out over 0.3 s, then disposes. */
+  finish(): Promise<void>;
+  /** Removes everything at once. Pending promises resolve. */
+  dispose(): void;
+}
+
+/**
+ * Starts the player in `element`, which must be positioned (its canvas is absolute
+ * and covers it). Throws, leaving nothing behind, if WebGL is unavailable. Under
+ * `prefers-reduced-motion` it draws a still ball and loads no shapes.
+ */
+export function mountMorph(element: HTMLElement, options: MorphOptions): MorphPlayer;

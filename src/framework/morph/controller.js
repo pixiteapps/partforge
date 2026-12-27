@@ -1,0 +1,320 @@
+// Decides what the morph player draws and when: it runs the frames, fetches and
+// prepares shapes one at a time, and sees every ending through. It holds no
+// three.js and no DOM; the scene, clock, frame request and motion preference are
+// handed in, so tests can run it on fakes.
+//
+//   scene          { draw(frame), setArea(rect), setShape(shape), setTarget(target), resize(), dispose() }
+//   now()          milliseconds
+//   raf(callback)  asks for one frame and returns a function that cancels it
+//   reducedMotion  a MediaQueryList, or anything with its matches and change event
+//
+// A frame is what the timeline's step() returned, plus `time`, the seconds of
+// animation so far, and `still`, true under reduced motion.
+import { decodePreviewGlb } from "../gltf/decode-preview.js";
+import { cadAppearance } from "../materials/resolve.js";
+import { LIMITS, SECONDS } from "./constants.js";
+import { createTimeline, MAX_DT } from "./timeline.js";
+
+export function createController({ createWorker, nextShape, onShape }, { scene, now, raf, reducedMotion }) {
+  let timeline = createTimeline();
+  let active = true;
+  let disposed = false;
+  let settled = false; // the host asked for the ball alone
+  let ballOnly = false; // this device is too slow for goo
+  let still = reducedMotion.matches;
+
+  let cancelFrame = null;
+  let last = null; // when the last frame began; null after a pause
+  let time = 0;
+  let shown = null; // the shape the scene has
+  let saidName = null;
+  // What came while inactive, put off until active again: a resize, which clears the
+  // canvas, and under reduced motion anything else that needs a draw.
+  let resizePending = false;
+  let redrawPending = false;
+  const growCost = { ms: 0, frames: 0 };
+
+  let loading = false; // from asking for a shape until it is ready or has failed
+  let noMore = false; // nextShape() answered null
+  let askAfter = 0;
+  let load = 0; // counts up to drop whatever is loading
+  let prepared = null; // a shape the timeline has not taken yet
+
+  let worker = null;
+  let job = null; // the one preparation in the worker: { id, resolve, reject }
+  let jobs = 0;
+
+  let becoming = null; // become()'s { promise, resolve, calledAt, preparing }
+  let finishing = null; // finish()'s { promise, resolve }
+  let fading = false;
+
+  // ---- frames
+
+  const running = () => active && !disposed && (!still || fading);
+
+  function schedule() {
+    if (running()) cancelFrame ??= raf(frame);
+  }
+
+  function stopFrames() {
+    cancelFrame?.();
+    cancelFrame = null;
+    last = null;
+  }
+
+  function frame() {
+    cancelFrame = null;
+    schedule(); // first, so that a throw below does not end the animation
+    const began = now();
+    const dt = last === null ? 0 : (began - last) / 1000;
+    last = began;
+    if (!still) time += Math.min(dt, MAX_DT);
+    if (becoming?.preparing && began - becoming.calledAt > LIMITS.prepareMs) fade();
+    const state = timeline.step(dt);
+    timeGrow(state.phase, show(state));
+    if (state.phase === "done") return end(fading ? "faded" : "became");
+    if (state.wantsShape && !still) supply();
+    say(state.name);
+  }
+
+  // Draws a state and returns how long that took, in ms.
+  function show(state) {
+    if (state.shape !== shown) scene.setShape(shown = state.shape);
+    const began = now();
+    scene.draw({ ...state, time, still });
+    return now() - began;
+  }
+
+  // Draws the current moment again.
+  const redraw = () => show(timeline.step(0));
+
+  // After a Grow that was too slow, the shape goes on but no other follows it.
+  function timeGrow(phase, ms) {
+    if (phase === "grow") {
+      growCost.ms += ms;
+      growCost.frames++;
+      return;
+    }
+    if (phase === "color" && growCost.ms > LIMITS.frameMs * growCost.frames) {
+      ballOnly = true;
+      timeline.setBallOnly();
+      stopLoading();
+      dropWorker(); // nothing will need it again
+    }
+    growCost.ms = growCost.frames = 0;
+  }
+
+  function say(name) {
+    if (name === saidName) return;
+    saidName = name;
+    onShape?.(name);
+  }
+
+  // ---- shapes
+
+  function supply() {
+    if (prepared) {
+      timeline.offer(prepared);
+      prepared = null;
+    } else if (!loading && !noMore && now() >= askAfter) loadShape();
+  }
+
+  async function loadShape() {
+    const mine = load;
+    const dropped = () => disposed || mine !== load;
+    loading = true;
+    try {
+      const next = await nextShape();
+      if (next === null) noMore = true;
+      if (noMore || dropped()) return;
+      const meshes = await previewMeshes(next.glb);
+      if (dropped()) return;
+      const shape = await prepare(meshes);
+      if (!dropped()) prepared = { ...shape, name: next.name };
+    } catch {
+      // A shape that fails is skipped.
+      if (!dropped()) askAfter = now() + SECONDS.retry * 1000;
+    } finally {
+      loading = false;
+    }
+  }
+
+  function stopLoading() {
+    load++;
+    prepared = null;
+    if (job) dropWorker();
+  }
+
+  // ---- the worker
+
+  async function prepare(meshes) {
+    const mine = job = { id: ++jobs, ...deferred() };
+    try {
+      worker ??= startWorker();
+      // Copied, not transferred: a target's arrays belong to the live viewer.
+      worker.postMessage({
+        id: mine.id,
+        meshes: meshes.map(({ positions, normals, indices, color }) => ({ positions, normals, indices, color })),
+      });
+      return await mine.promise;
+    } finally {
+      if (job === mine) job = null; // else another has begun since this one was stopped
+    }
+  }
+
+  function startWorker() {
+    const started = createWorker();
+    started.onmessage = ({ data }) => {
+      if (started !== worker || data.id !== job?.id) return;
+      if (data.shape) job.resolve(data.shape);
+      else job.reject(new Error(data.error));
+    };
+    started.onerror = started.onmessageerror = () => { if (started === worker) dropWorker(); };
+    return started;
+  }
+
+  function dropWorker() {
+    worker?.terminate();
+    worker = null;
+    job?.reject(new Error("morph: preparation stopped"));
+  }
+
+  // ---- endings
+
+  function fade() {
+    if (fading) return;
+    fading = true;
+    if (becoming) becoming.preparing = false;
+    stopLoading();
+    timeline.finish();
+    schedule();
+  }
+
+  function end(result) {
+    dispose();
+    becoming?.resolve(result);
+    finishing?.resolve();
+  }
+
+  function become(target) {
+    if (becoming) return becoming.promise;
+    if (disposed) return Promise.resolve("faded");
+    becoming = { ...deferred(), calledAt: now(), preparing: false };
+    if (fading) return becoming.promise;
+    if (still || ballOnly || triangles(target.meshes) > LIMITS.triangles) {
+      fade();
+      return becoming.promise;
+    }
+    stopLoading();
+    timeline.settle();
+    becoming.preparing = true;
+    prepare(target.meshes).then((shape) => {
+      if (disposed || fading) return;
+      if (now() - becoming.calledAt > LIMITS.prepareMs) return fade();
+      becoming.preparing = false;
+      scene.setTarget(target);
+      timeline.become(shape);
+    }).catch(() => { if (!disposed) fade(); });
+    return becoming.promise;
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    stopFrames();
+    stopLoading();
+    dropWorker();
+    reducedMotion.removeEventListener("change", onMotionChange);
+    scene.dispose();
+  }
+
+  // ---- what the host calls
+
+  function settle() {
+    if (disposed || becoming || fading) return;
+    settled = true;
+    stopLoading();
+    timeline.settle();
+  }
+
+  function setActive(on) {
+    if (disposed || on === active) return;
+    active = on;
+    if (!on) return stopFrames();
+    if (resizePending) scene.resize();
+    if (resizePending || redrawPending) redraw();
+    resizePending = redrawPending = false;
+    schedule();
+  }
+
+  function onMotionChange() {
+    if (disposed || reducedMotion.matches === still) return;
+    still = reducedMotion.matches;
+    if (!still) return schedule();
+    if (becoming) fade();
+    if (fading) return;
+    stopFrames();
+    stopLoading();
+    timeline = createTimeline();
+    if (ballOnly) timeline.setBallOnly();
+    if (settled) timeline.settle();
+    if (active) redraw();
+    else redrawPending = true;
+    say(null);
+  }
+  reducedMotion.addEventListener("change", onMotionChange);
+  schedule();
+
+  return {
+    setActive,
+    setArea(rect) {
+      if (disposed) return;
+      scene.setArea(rect);
+      if (running()) return; // the next frame shows it
+      if (active) redraw();
+      else redrawPending = still;
+    },
+    // Not public: the host's element changed size. Resizing clears the canvas, so
+    // it is drawn again at once.
+    resize() {
+      if (disposed) return;
+      if (!active) { resizePending = true; return; }
+      scene.resize();
+      redraw();
+    },
+    settle,
+    resume() {
+      if (disposed || becoming || fading) return;
+      settled = false;
+      timeline.resume();
+    },
+    become,
+    finish() {
+      if (finishing) return finishing.promise;
+      if (disposed) return Promise.resolve();
+      finishing = deferred();
+      fade();
+      return finishing.promise;
+    },
+    dispose() {
+      end("faded");
+    },
+  };
+}
+
+function deferred() {
+  const out = {};
+  out.promise = new Promise((resolve, reject) => { out.resolve = resolve; out.reject = reject; });
+  return out;
+}
+
+// A preview file's meshes, in the colors the CAD viewer gives them. Throws for one
+// that should be skipped.
+async function previewMeshes(glb) {
+  if (glb.byteLength > LIMITS.bytes) throw new Error("morph: preview too large");
+  const { meshes } = await decodePreviewGlb(glb);
+  if (!meshes.length || triangles(meshes) > LIMITS.triangles) throw new Error("morph: nothing to show, or too much");
+  return meshes.map((mesh) => ({ ...mesh, color: cadAppearance(mesh.display).color }));
+}
+
+const triangles = (meshes) => meshes.reduce((sum, { positions, indices }) => sum + (indices ?? positions).length / (indices ? 3 : 9), 0);

@@ -15,7 +15,7 @@
 //   blend        0..1 over endGrow: the move to the real camera
 import { SECONDS } from "./constants.js";
 
-const MAX_DT = 0.05;
+export const MAX_DT = 0.05; // the longest step taken, in seconds, however late a frame is
 const EPSILON = 1e-9; // so frame times that add up to a length end that phase
 
 // How much of the return takes the color off; the rest shrinks to the ball.
@@ -39,6 +39,8 @@ export function createTimeline() {
 
   const ending = () => target !== null || phase === "fade" || phase === "done";
   const enter = (next) => { phase = next; t = 0; };
+  // Settled: the melt is over and only the ball shows, until resume() or become().
+  const atBall = () => phase === "settle" && t === SECONDS.settle;
 
   function pose() {
     const p = { grow: 0, color: 0, opacity: 1, blend: 0 };
@@ -64,6 +66,16 @@ export function createTimeline() {
   function startEnding() {
     shape = target;
     enter("endGrow");
+  }
+
+  function settle() {
+    if (ending()) return;
+    waiting = null;
+    resuming = false;
+    if (phase === "settle") return;
+    held = pose();
+    enter("settle");
+    if (held.grow === 0 && held.color === 0) { t = SECONDS.settle; shape = null; }
   }
 
   // Moves on from a phase whose time is up. False where the timeline waits.
@@ -120,27 +132,19 @@ export function createTimeline() {
       waiting = next;
     },
 
-    settle() {
-      if (ending()) return;
-      waiting = null;
-      resuming = false;
-      if (phase === "settle") return;
-      held = pose();
-      enter("settle");
-      if (held.grow === 0 && held.color === 0) { t = SECONDS.settle; shape = null; }
-    },
+    settle,
 
     resume() {
       if (ending() || phase !== "settle") return;
-      if (t === SECONDS.settle) enter("rest");
+      if (atBall()) enter("rest");
       else resuming = true;
     },
 
     become(next) {
       if (ending()) return;
-      this.settle();
+      settle();
       target = next;
-      if (t === SECONDS.settle) startEnding();
+      if (atBall()) startEnding();
     },
 
     finish() {
