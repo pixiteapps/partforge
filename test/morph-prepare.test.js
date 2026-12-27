@@ -1,0 +1,316 @@
+import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import { BALL_COLOR, FAT, H, HALF, MAX_EDGE, N } from "../src/framework/morph/constants.js";
+import { ballRadius, growField, sampleGrid, shrinkField } from "../src/framework/morph/field.js";
+import { createNets } from "../src/framework/morph/nets.js";
+import { prepareShape } from "../src/framework/morph/prepare.js";
+import { boxSoup } from "./helpers/preview-glb.js";
+
+const HOLLOW = 0.6; // half-side of the empty inside of the slit box
+const box = (min, max) => boxSoup("box", min, max);
+
+// The skin of a solid made of blocks: `filled(x, y, z)` says whether the block
+// around a point is solid, and `cuts` are the planes between blocks on each axis.
+// One closed mesh, with no faces inside the solid.
+function blocks(cuts, filled) {
+  const positions = [];
+  const middleOf = (axis, i) => (cuts[axis][i] + cuts[axis][i + 1]) / 2;
+  const solidAt = (cell) => cell.every((i, axis) => i >= 0 && i < cuts[axis].length - 1)
+    && filled(...cell.map((i, axis) => middleOf(axis, i)));
+  for (let i = 0; i < cuts[0].length - 1; i++) for (let j = 0; j < cuts[1].length - 1; j++) for (let k = 0; k < cuts[2].length - 1; k++) {
+    const cell = [i, j, k];
+    if (!solidAt(cell)) continue;
+    for (let axis = 0; axis < 3; axis++) for (const side of [0, 1]) {
+      const beside = cell.with(axis, cell[axis] + (side ? 1 : -1));
+      if (solidAt(beside)) continue;
+      const next = (axis + 1) % 3, last = (axis + 2) % 3;
+      const corner = (a, b) => {
+        const at = [...cell];
+        at[axis] += side; at[next] += a; at[last] += b;
+        return at.map((c, ax) => cuts[ax][c]);
+      };
+      const quad = [corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 1)];
+      if (!side) quad.reverse();
+      for (const c of [0, 1, 2, 0, 2, 3]) positions.push(...quad[c]);
+    }
+  }
+  return { positions: Float32Array.from(positions) };
+}
+
+const SOLID = [box([-1, -1, -1], [1, 1, 1])];
+// A box with walls 0.4 thick and a slit 0.1 wide through its top wall.
+const wallCuts = [-1, -HOLLOW, HOLLOW, 1];
+const SLIT = [blocks([[-1, -HOLLOW, -0.05, 0.05, HOLLOW, 1], wallCuts, wallCuts], (x, y, z) => {
+  const inHollow = Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) < HOLLOW;
+  const inSlit = Math.abs(x) < 0.05 && Math.abs(y) < HOLLOW && z > 0;
+  return !inHollow && !inSlit;
+})];
+const PROPELLER_BOXES = [
+  [[-1, -0.12, -0.02], [1, 0.12, 0.02]],
+  [[-0.12, -1, -0.02], [0.12, 1, 0.02]],
+  [[-0.2, -0.2, -0.15], [0.2, 0.2, 0.15]],
+];
+const PROPELLER = PROPELLER_BOXES.map(([min, max]) => box(min, max));
+// A cube with one long thin blade, from x = `root` to 1.
+const oneBlade = (root) => [blocks([[-1, root, 1], [-0.25, -0.02, 0.02, 0.25], [-0.25, -0.02, 0.02, 0.25]],
+  (x, y, z) => x < root || Math.max(Math.abs(y), Math.abs(z)) < 0.02)];
+const INPUTS = { "solid box": SOLID, "slit box": SLIT, propeller: PROPELLER };
+const NAMES = Object.keys(INPUTS);
+
+const field = new Float32Array(N ** 3);
+const nets = createNets();
+const surfaceAt = (shape, k, time = 0) => {
+  growField(shape, k, time, field);
+  return nets.run(field);
+};
+// Calls visit(x, y, z, i) for the first `count` points of an array of them.
+function eachPoint(array, visit, count = array.length / 3) {
+  for (let i = 0; i < count; i++) visit(array[3 * i], array[3 * i + 1], array[3 * i + 2], i);
+}
+// How many separate surfaces a triangle list makes.
+function pieces({ vertices, indexCount }) {
+  const parent = Uint32Array.from({ length: vertices }, (_, i) => i);
+  const root = (i) => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
+  for (let t = 0; t < indexCount; t += 3) {
+    parent[root(nets.indices[t])] = root(nets.indices[t + 1]);
+    parent[root(nets.indices[t])] = root(nets.indices[t + 2]);
+  }
+  return new Set(Array.from(parent, (_, i) => root(i))).size;
+}
+
+// How many edges of a triangle list are not shared by exactly two triangles.
+// `corner(i)` names the point at corner i. Edges of no length do not count.
+function oddEdges(corners, corner) {
+  const uses = new Map();
+  for (let i = 0; i < corners; i++) {
+    const a = corner(i), b = corner(i % 3 === 2 ? i - 2 : i + 1);
+    if (a === b) continue;
+    const edge = a < b ? `${a}|${b}` : `${b}|${a}`;
+    uses.set(edge, (uses.get(edge) ?? 0) + 1);
+  }
+  return [...uses.values()].filter((count) => count !== 2).length;
+}
+
+const shapes = {};
+beforeAll(() => { for (const name of NAMES) shapes[name] = prepareShape(INPUTS[name]); });
+
+describe("the goo surface", () => {
+  test.each(NAMES)("%s: starts as a wobbling ball on the forge's middle", (name) => {
+    const { middle } = shapes[name];
+    for (const time of [0, 2.3]) {
+      const { vertices } = surfaceAt(shapes[name], 0, time);
+      expect(vertices).toBeGreaterThan(1000);
+      let worst = 0;
+      eachPoint(nets.positions, (x, y, z) => {
+        worst = Math.max(worst, Math.abs(Math.hypot(x - middle[0], y - middle[1], z - middle[2]) - 0.66));
+      }, vertices);
+      expect(worst).toBeLessThan(0.12);
+    }
+  });
+
+  test("a lopsided forge still starts as a whole ball, not one cut off by the grid", () => {
+    const shape = prepareShape(oneBlade(-0.5)); // its area centre is at x = -0.61
+    for (const time of [0, 0.9, 2.3, 4.1, 7.7]) {
+      const { indexCount } = surfaceAt(shape, 0, time);
+      expect(indexCount).toBeGreaterThan(1000);
+      expect(oddEdges(indexCount, (i) => nets.indices[i])).toBe(0);
+    }
+  });
+
+  test.each(NAMES)("%s: ends as the forge grown by FAT", (name) => {
+    const { grid } = shapes[name];
+    growField(shapes[name], 1, 1.7, field);
+    let worst = 0, count = 0;
+    field.forEach((value, o) => {
+      const fat = grid[o] - FAT;
+      if (Math.abs(fat) >= 0.1) return;
+      count++;
+      worst = Math.max(worst, Math.abs(value - fat));
+    });
+    expect(count).toBeGreaterThan(1000);
+    expect(worst).toBeLessThan(1e-3);
+  });
+
+  test("a half-grown box with a slit is one closed skin that never shows its empty inside", () => {
+    const { vertices, indexCount } = surfaceAt(shapes["slit box"], 0.6);
+    expect(pieces({ vertices, indexCount })).toBe(1);
+    let inHollow = 0;
+    eachPoint(nets.positions, (x, y, z) => {
+      if (Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) < HOLLOW) inHollow++;
+    }, vertices);
+    expect(inHollow).toBe(0);
+  });
+
+  test("shrinks from the goo's thickness to the forge itself", () => {
+    const shape = shapes["solid box"];
+    shrinkField(shape, 1, field);
+    expect(field[0]).toBeCloseTo(shape.grid[0] - FAT, 6);
+    shrinkField(shape, 0, field);
+    expect(field).toEqual(shape.grid);
+  });
+
+  test("the wobble stays small and moves", () => {
+    expect(ballRadius(0, 0, 1, 0)).not.toBeCloseTo(ballRadius(0, 0, 1, 1), 3);
+    for (let time = 0; time < 20; time += 0.37) {
+      expect(Math.abs(ballRadius(0.6, 0, 0.8, time) - 0.66)).toBeLessThan(0.1);
+    }
+  });
+});
+
+describe("createNets", () => {
+  test("meshes a ball with outward triangles and normals, reusing its buffers", () => {
+    const { positions, normals, indices } = nets;
+    for (let k = 0, o = 0; k < N; k++) for (let j = 0; j < N; j++) for (let i = 0; i < N; i++, o++) {
+      field[o] = Math.hypot(-HALF + i * H, -HALF + j * H, -HALF + k * H) - 0.7;
+    }
+    const { vertices, indexCount } = nets.run(field);
+    expect(nets.positions).toBe(positions);
+    let worst = 0;
+    eachPoint(positions, (x, y, z, i) => {
+      const r = Math.hypot(x, y, z);
+      worst = Math.max(worst, Math.abs(r - 0.7));
+      expect((x * normals[3 * i] + y * normals[3 * i + 1] + z * normals[3 * i + 2]) / r).toBeGreaterThan(0.99);
+    }, vertices);
+    expect(worst).toBeLessThan(H / 4);
+    // Six times the enclosed volume: positive only when the triangles face outwards.
+    let volume = 0;
+    for (let t = 0; t < indexCount; t += 3) {
+      const [a, b, c] = [0, 1, 2].map((e) => positions.subarray(3 * indices[t + e], 3 * indices[t + e] + 3));
+      volume += a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+    }
+    expect(volume / 6).toBeCloseTo((4 / 3) * Math.PI * 0.7 ** 3, 1);
+  });
+});
+
+describe("prepareShape", () => {
+  // How far each puffed vertex is outside the goo, negative inside it, given to
+  // visit(off, x, y, z, mesh) with the vertex's place on the real mesh.
+  function eachPuffed({ meshes, grid }, visit) {
+    const at = new Float64Array(4);
+    meshes.forEach(({ positions, gooPositions }, mesh) => {
+      eachPoint(gooPositions, (x, y, z, i) => {
+        sampleGrid(grid, x, y, z, at);
+        visit(at[0] - FAT, positions[3 * i], positions[3 * i + 1], positions[3 * i + 2], mesh);
+      });
+    });
+  }
+
+  test("solid box: the puffed mesh lies on the goo it takes over from", () => {
+    let worst = 0;
+    eachPuffed(shapes["solid box"], (off) => { worst = Math.max(worst, Math.abs(off)); });
+    expect(worst).toBeLessThan(H / 2);
+  });
+
+  // Faces buried in another piece, and corners of openings the goo closes, stay
+  // under the goo, where nobody sees them. Nothing may stick out of it.
+  test.each(["slit box", "propeller"])("%s: no puffed vertex sticks out of the goo", (name) => {
+    let furthest = -Infinity;
+    eachPuffed(shapes[name], (off) => { furthest = Math.max(furthest, off); });
+    expect(furthest).toBeLessThan(H / 2);
+  });
+
+  test("propeller: every vertex outside the other pieces is puffed onto the goo", () => {
+    let worst = 0, exposed = 0;
+    eachPuffed(shapes.propeller, (off, x, y, z, mesh) => {
+      const buried = PROPELLER_BOXES.some(([min, max], other) => other !== mesh
+        && [x, y, z].every((v, axis) => v >= min[axis] && v <= max[axis]));
+      if (buried) return;
+      exposed++;
+      worst = Math.max(worst, Math.abs(off));
+    });
+    expect(exposed).toBeGreaterThan(1000);
+    expect(worst).toBeLessThan(H / 2);
+  });
+
+  test("a point whose faces cancel out still goes outwards", () => {
+    // A flap of no thickness lying on a cube's top, as some previews have.
+    const flap = [[-0.03, -0.02, 1], [0.03, -0.02, 1], [0, 0.04, 1]];
+    const cube = SOLID[0].positions;
+    const { meshes: [{ positions, gooPositions }] } = prepareShape([
+      { positions: Float32Array.of(...cube, ...[0, 1, 2, 0, 2, 1].flatMap((c) => flap[c])) },
+    ]);
+    let found = 0;
+    eachPoint(positions, (x, y, z, i) => {
+      if (!flap.some((corner) => Math.hypot(x - corner[0], y - corner[1], z - corner[2]) < 1e-6)) return;
+      found++;
+      expect(gooPositions[3 * i + 2]).toBeCloseTo(1 + FAT, 3);
+    });
+    expect(found).toBe(6);
+  });
+
+  test.each(NAMES)("%s: vertices that share a position move together", (name) => {
+    for (const { positions, gooPositions } of shapes[name].meshes) {
+      const goo = new Map();
+      let torn = 0;
+      eachPoint(positions, (x, y, z, i) => {
+        const key = `${x},${y},${z}`, value = gooPositions.slice(3 * i, 3 * i + 3).join();
+        if (goo.has(key) && goo.get(key) !== value) torn++;
+        goo.set(key, value);
+      });
+      expect(goo.size).toBeLessThan(positions.length / 3);
+      expect(torn).toBe(0);
+    }
+  });
+
+  test("the middle is the centre of the surface's area, not of its box", () => {
+    const { middle, center, scale } = prepareShape(oneBlade(0.5));
+    expect(center[0]).toBeCloseTo(0, 6);
+    expect(scale).toBeCloseTo(1, 6);
+    // Each face's area times its centre: the block's two ends and four sides, the
+    // blade's four sides and its tip.
+    const end = 0.5 * 0.5, side = 0.5 * 1.5, tip = 0.04 * 0.04, blade = 0.04 * 0.5;
+    const moment = end * -1 + (end - tip) * 0.5 + 4 * side * -0.25 + 4 * blade * 0.75 + tip * 1;
+    expect(middle[0]).toBeCloseTo(moment / (end + (end - tip) + 4 * side + 4 * blade + tip), 4);
+    expect(middle[1]).toBeCloseTo(0, 5);
+    expect(middle[2]).toBeCloseTo(0, 5);
+  });
+
+  test("splits large triangles", () => {
+    let longest = 0;
+    const [{ positions }] = shapes["solid box"].meshes;
+    for (let t = 0; t < positions.length; t += 9) for (const [a, b] of [[0, 3], [3, 6], [6, 0]]) {
+      longest = Math.max(longest, Math.hypot(...[0, 1, 2].map((c) => positions[t + a + c] - positions[t + b + c])));
+    }
+    expect(longest).toBeLessThanOrEqual(MAX_EDGE);
+  });
+
+  test("splits both sides of every edge alike, so puffing opens no cracks", () => {
+    // The slit's long walls meet much narrower faces. Vertices that share a
+    // position share a puffed one, so whole edges here are whole edges there.
+    const [{ positions }] = shapes["slit box"].meshes;
+    const corner = (i) => [0, 1, 2].map((c) => Math.round(positions[3 * i + c] * 8000)).join();
+    expect(oddEdges(positions.length / 3, corner)).toBe(0);
+  });
+
+  test("gives plain un-indexed arrays, in the input's frame scaled, and the ball color by default", () => {
+    const shape = prepareShape([{ ...box([10, 10, 10], [14, 12, 12]), color: 0x123456 }, box([10, 10, 12], [12, 12, 13])]);
+    expect(shape.center).toEqual([12, 11, 11.5]);
+    expect(shape.scale).toBe(0.5);
+    expect(shape.meshes.map((mesh) => mesh.color)).toEqual([0x123456, BALL_COLOR]);
+    for (const mesh of shape.meshes) {
+      for (const key of ["positions", "normals", "gooPositions", "gooNormals"]) {
+        expect(mesh[key]).toBeInstanceOf(Float32Array);
+        expect(mesh[key].length).toBe(mesh.positions.length);
+        expect(mesh[key].every(Number.isFinite)).toBe(true);
+      }
+    }
+    for (const key of ["grid", "sealed", "blurred"]) expect(shape[key].length).toBe(N ** 3);
+  });
+});
+
+describe("the worker", () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
+
+  test("answers a bad mesh with an error, and still answers the next one", async () => {
+    const answers = [];
+    // Cloning with the transfer list is what postMessage does; a buffer listed twice throws.
+    const self = { postMessage: (message, transfer) => answers.push(structuredClone(message, { transfer })) };
+    vi.stubGlobal("self", self);
+    await import("../src/framework/morph/worker.js");
+    self.onmessage({ data: { id: 1, meshes: [{ positions: new Float32Array(9) }] } });
+    self.onmessage({ data: { id: 2, meshes: null } });
+    self.onmessage({ data: { id: 3, meshes: SOLID } });
+    expect(answers[0]).toEqual({ id: 1, error: "morph: empty mesh" });
+    expect(answers[1]).toEqual({ id: 2, error: expect.any(String) });
+    expect(answers[2]).toEqual({ id: 3, shape: shapes["solid box"] });
+  });
+});

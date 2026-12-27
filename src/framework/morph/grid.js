@@ -2,8 +2,13 @@
 // sample. Runs in a Web Worker: no DOM, no three.js, no Node.
 //
 // A grid point is addressed i + N*j + N*N*k and sits at -HALF + i*H on each
-// axis. Values are negative inside any of the meshes, exact within BAND of the
+// axis. Values are negative inside any of the meshes, exact within BAND of a
 // surface, approximate beyond, and clamped to ±CLAMP.
+//
+// The distance is to the nearest face of ANY mesh, faces buried where meshes
+// overlap included. So the sign says whether a point is inside, but the size of
+// a negative value is not always the depth below the outside. An inside point
+// exactly on a face is -0.
 import { BALL_COLOR, BAND, CLAMP, H, HALF, N } from "./constants.js";
 
 const SLICE = N * N;
