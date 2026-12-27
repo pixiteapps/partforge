@@ -1,0 +1,29 @@
+// Every number of the morph animation (spec
+// docs/superpowers/specs/2026-12-26-forging-animation-design.md). Distances are
+// in model units, where a model's longest half-side is 1. Imports nothing.
+
+// The distance grid: N points a side from -HALF to HALF, H apart. Distances are
+// clamped to ±CLAMP, and exact within BAND of the surface.
+export const N = 64;
+export const HALF = 1.15;
+export const H = (2 * HALF) / (N - 1);
+export const CLAMP = 0.4;
+export const BAND = 0.09;
+
+export const FAT = 0.05; // the goo grows a forge this much too thick
+export const SEAL = 0.15; // openings narrower than twice this stay shut while the goo grows
+
+export const BALL_R = 0.66;
+export const WOBBLE = 0.06;
+export const BALL_COLOR = 0x7fa0bd;
+export const MAX_EDGE = 0.14; // longest triangle edge of a prepared mesh
+export const TURN = 0.25; // rad/s
+
+export const SECONDS = {
+  rest: 0.7, grow: 1.3, color: 0.9, hold: 1.2, ret: 2.2,
+  settle: 0.4,
+  endGrow: 0.9, endColor: 0.7, crossFade: 0.2,
+  fade: 0.3,
+};
+
+export const LIMITS = { bytes: 1_000_000, triangles: 200_000, prepareMs: 700, frameMs: 12 };
