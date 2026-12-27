@@ -169,7 +169,8 @@ jobs:
 
   # Pose mode: drag handles in real Chromium (ghost path, regen hold, one commit),
   # then the capture-frame runtime (renderCurrent, onRendered, seek's camera,
-  # whenSettled, the picking switch). Its own job because pose alone takes ~4.5 min.
+  # whenSettled, the picking switch), then the morph player's cycle and its ending in
+  # the live viewer. Its own job because pose alone takes ~4.5 min.
   pose:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -184,6 +185,7 @@ jobs:
         timeout-minutes: 10
       - run: CHECK_PORT=5191 npm run check:pose
       - run: CHECK_PORT=5192 npm run check:frames
+      - run: CHECK_PORT=5193 npm run check:morph
 
   # The `main` ruleset requires a check named "test". This job keeps that one name
   # standing for every job above, so adding or splitting a job never needs a

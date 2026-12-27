@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Morph: goo that grows into forges</title>
+    <!-- Dev-only page (not in vite.config.js's rollupOptions.input) for partforge/morph.
+         `npm run dev`, then open /morph.html. The planter's live viewer is under the
+         layer the goo is drawn on; Become grows the goo into it. Drop preview GLBs on
+         the page to see those instead. scripts/check-morph.mjs drives it. -->
+    <style>
+      html, body { height: 100%; margin: 0; }
+      body { display: flex; flex-direction: column; height: 100dvh; background: var(--pf-bg); font-family: var(--pf-sans); }
+      main { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+      #stage { position: absolute; inset: 0; isolation: isolate; }
+      /* The CAD viewer's own backgrounds (renderStyles.js), so nothing jumps at the end. */
+      #morph { position: absolute; inset: 0; pointer-events: none; background: #15181d; transition: background-color 0.2s linear; }
+      :root[data-theme="light"] #morph { background: #e9edf2; }
+      #morph.clear { background: transparent !important; }
+      #caption { position: absolute; left: 0; right: 0; bottom: 12px; z-index: 1; margin: 0; text-align: center; font-size: 13px; color: var(--pf-muted); }
+      #morph.ending #caption { display: none; }
+      footer { display: flex; justify-content: center; gap: 4px; padding: 4px 8px max(4px, env(safe-area-inset-bottom)); border-top: 1px solid var(--pf-border); }
+      footer button { min-height: 40px; padding: 0 10px; border: 0; border-radius: var(--pf-radius-control); background: transparent; color: var(--pf-muted); font: 13px var(--pf-sans); cursor: pointer; }
+      footer button:hover { background: var(--pf-surface-2); color: var(--pf-text); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div id="stage"></div>
+      <div id="morph" aria-hidden="true"><p id="caption"></p></div>
+    </main>
+    <footer>
+      <button id="settle">Settle</button>
+      <button id="resume">Resume</button>
+      <button id="become">Become</button>
+      <button id="finish">Finish</button>
+      <button id="theme">Theme</button>
+    </footer>
+    <script type="module" src="/src/app-morph.js"></script>
+  </body>
+</html>

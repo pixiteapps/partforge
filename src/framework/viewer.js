@@ -12,7 +12,7 @@ import { grainAxisFor, setGrainAxis } from "./materials/patterns.js";
 import { ensureBoxUVs } from "./materials/uv.js";
 import { loadEnvironmentRig } from "./materials/environment.js";
 import { assetUrl } from "./materials/assets.js";
-import { resolveEnvironmentId } from "./materials/resolve.js";
+import { cadAppearance, resolveEnvironmentId } from "./materials/resolve.js";
 import { boxPlyFrame, burnsFor, realisticDisplay } from "./materials/sheet-look.js";
 import { effectiveDisplay, mergeOverride, sanitizeDisplayPatch, subPartVisibility, APPEARANCE_OVERRIDE_KEYS, VIEWING_KEYS } from "./materials/overrides.js";
 import { neutralToneMapToSrgb8 } from "./materials/tonemap-readback.js";
@@ -2372,6 +2372,24 @@ export function createViewer(container, part, {
     };
   }
 
+  // What is on screen as partforge/morph's become() takes it: the visible sub-parts,
+  // posed, in their CAD colours, and the camera. A camera that has moved since the
+  // last frame is read as it is now. Changes nothing but matrices the next frame
+  // would bring up to date anyway.
+  function getMorphTarget() {
+    partsGroup.updateWorldMatrix(true, false);
+    activeCamera.updateMatrixWorld();
+    return {
+      meshes: effectiveVisible().filter((name) => subCache[name]).map((name) => {
+        const { positions, normals, indices } = getSubMeshPayload(name);
+        return { positions, normals, indices, color: cadAppearance(effectiveDisplayOf(name)).color };
+      }),
+      matrix: partsGroup.matrixWorld.toArray(),
+      view: activeCamera.matrixWorldInverse.toArray(),
+      projection: activeCamera.projectionMatrix.toArray(),
+    };
+  }
+
   // Which params each face was built from, as delivered: `{ originIds, origins }`
   // or null (no geometry, or a delivery that carried none). Deliberately NOT part
   // of getSubMeshPayload, whose consumer (the cached preview) has no use for it.
@@ -4156,6 +4174,7 @@ export function createViewer(container, part, {
     hasSubMesh,
     subTriangles,
     getSubMeshPayload,
+    getMorphTarget,
     getSubOrigins,
     getSubBounds,
     getSubMeshLocal,

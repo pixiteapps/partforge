@@ -13,6 +13,7 @@ import { createNets } from "./nets.js";
 const BALL_DETAIL = 15; // 2,562 vertices
 const GOO_FADED = 0.45; // how far into Color the last of the goo is gone
 const INVISIBLE = 0.004;
+const WARM_LAYERS = 4; // each frame; a divisor of N
 // Grow's share of the way from the ball to the finished forge.
 const GROW_SHARE = SECONDS.grow / (SECONDS.grow + SECONDS.color);
 
@@ -112,6 +113,17 @@ export function createScene(element) {
     fadingGoo.material.opacity = opacityNow;
   }
 
+  // The browser compiles the goo's code as it first runs, and that held up the first
+  // frame of Grow. So the ball's first frames run it on fields nobody sees, a few
+  // layers at a time.
+  let warmed = 0; // layers
+  const nothing = { grid: field, sealed: field, blurred: field, middle: [0.01, 0.01, 0.01] };
+  function warmUp(time) {
+    if (warmed === N) return;
+    growField(nothing, 0.5, time, field, warmed, warmed += WARM_LAYERS);
+    if (warmed === N) nets.run(field);
+  }
+
   function drawBall(time) {
     const { position } = sphere.attributes;
     for (let i = 0; i < directions.length; i += 3) {
@@ -129,7 +141,10 @@ export function createScene(element) {
   function setObjects(way, time) {
     goo.visible = fadingGoo.visible = forge.visible = false;
     ball.visible = !shape || way === 0;
-    if (ball.visible) return drawBall(time);
+    if (ball.visible) {
+      warmUp(time);
+      return drawBall(time);
+    }
     if (way < GROW_SHARE) {
       const u = way / GROW_SHARE;
       growField(shape, u * u * (1.7 - 0.7 * u), time, field);

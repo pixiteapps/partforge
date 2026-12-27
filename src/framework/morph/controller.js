@@ -228,7 +228,8 @@ export function createController({ createWorker, nextShape, onShape }, { scene, 
   function become(target) {
     if (becoming) return becoming.promise;
     if (disposed) return Promise.resolve("faded");
-    const tooMuch = triangles(target.meshes) > LIMITS.triangles; // first, as it throws for a malformed target
+    checkView(target); // first, and this too: both throw for a malformed target
+    const tooMuch = triangles(target.meshes) > LIMITS.triangles;
     becoming = { ...deferred(), calledAt: now(), preparing: false };
     if (fading) return becoming.promise;
     if (still || ballOnly || tooMuch) {
@@ -347,6 +348,16 @@ async function previewMeshes(glb) {
   const { meshes } = await decodePreviewGlb(glb);
   if (!meshes.length || triangles(meshes) > LIMITS.triangles) throw new Error("morph: nothing to show, or too much");
   return meshes.map((mesh) => ({ ...mesh, color: cadAppearance(mesh.display).color }));
+}
+
+// A target the scene could not draw from would otherwise throw on every frame of the ending.
+function checkView(target) {
+  for (const key of ["matrix", "view", "projection"]) {
+    const numbers = target[key];
+    if (numbers?.length !== 16 || !Array.from(numbers).every(Number.isFinite)) throw new TypeError(`morph: target.${key} must be 16 numbers`);
+  }
+  const { left, top, width, height } = target.rect ?? {};
+  if (![left, top, width, height].every(Number.isFinite)) throw new TypeError("morph: target.rect must be { left, top, width, height }");
 }
 
 const triangles = (meshes) => meshes.reduce((sum, { positions, indices }) => sum + (indices ?? positions).length / (indices ? 3 : 9), 0);

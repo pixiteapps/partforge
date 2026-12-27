@@ -1,0 +1,152 @@
+// @vitest-environment happy-dom
+// runtime.getMorphTarget(): the live view as the morph player's become() takes it,
+// read from the real viewer on a stand-in WebGLRenderer.
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { Matrix4, Vector3 } from "three";
+
+vi.mock("three", async (importOriginal) => ({
+  ...(await importOriginal()),
+  WebGLRenderer: class {
+    constructor() {
+      this.domElement = document.createElement("canvas");
+      this.compileAsync = async () => {};
+      this.capabilities = { maxTextureSize: 8192, textureTypeReadable: () => true };
+    }
+    getContext() { return { getContextAttributes: () => ({ stencil: true }) }; }
+    setPixelRatio() {}
+    getPixelRatio() { return 1; }
+    setSize() {}
+    getSize(size) { return size.set(400, 300); }
+    setAnimationLoop() {}
+    render() {}
+    setRenderTarget() {}
+    getRenderTarget() { return null; }
+    getClearAlpha() { return 1; }
+    setClearAlpha() {}
+    dispose() {}
+  },
+}));
+
+const viewers = vi.hoisted(() => []);
+vi.mock("../src/framework/viewer.js", async (importOriginal) => {
+  const real = await importOriginal();
+  return { ...real, createViewer: (...args) => { viewers.push(real.createViewer(...args)); return viewers.at(-1); } };
+});
+
+import { cadAppearance } from "../src/framework/materials/resolve.js";
+import { mount } from "../src/framework/mount.js";
+import { boundsOf, boxSoup, previewGlbFor } from "./helpers/preview-glb.js";
+
+const cube = (k, p) => k.box({ min: [0, 0, 0], max: [p.h, p.h, p.h] });
+// `body` is delivered at the origin and stood 10 mm along X by the viewer.
+const part = () => ({
+  meta: { title: "Morph target", backend: "manifold" },
+  defaults: { h: 4 },
+  views: { main: { label: "Main" } },
+  parts: {
+    body: { label: "Body", views: ["main"], display: { color: 0x22aa44 }, build: cube, place: (s) => s.translate([10, 0, 0]) },
+    knob: { label: "Knob", views: ["main"], build: cube },
+  },
+  parameters: [{ id: "size", title: "Size", advanced: [{ key: "h", label: "Height", min: 1, max: 10, step: 1 }] }],
+});
+const DELIVERY = [
+  { ...boxSoup("body", [0, 0, 0], [4, 4, 4]), reads: ["h"], frame: "canonical" },
+  { ...boxSoup("knob", [0, 6, 0], [2, 8, 2]), reads: ["h"], frame: "canonical" },
+];
+const CORNER = [14, 4, 4]; // one of body's, where it stands
+
+let worker, runtime;
+const reply = (data) => worker.onmessage({ data });
+function start(options) {
+  const el = (tag = "div") => document.body.appendChild(document.createElement(tag));
+  const viewer = el();
+  Object.defineProperties(viewer, { clientWidth: { value: 400 }, clientHeight: { value: 300 } });
+  runtime = mount(part(), {
+    createWorker: () => (worker = { postMessage() {}, terminate() {}, onmessage: null }),
+    elements: { viewer, controls: el(), rail: el(), tabs: el(), status: { status: el(), busy: el(), phase: el() } },
+    ...options,
+  });
+}
+async function build() {
+  start();
+  reply({ type: "ready" });
+  reply({ type: "meshes", ms: 1, meshes: DELIVERY });
+  await runtime.ready;
+}
+
+beforeEach(() => {
+  viewers.length = 0;
+  localStorage.clear();
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+});
+afterEach(() => {
+  runtime.dispose();
+  document.body.innerHTML = "";
+  vi.unstubAllGlobals();
+});
+
+describe("there is no target", () => {
+  test("before the first build, while a piece is missing, or after dispose()", async () => {
+    start();
+    expect(runtime.getMorphTarget()).toBeNull();
+    reply({ type: "ready" });
+    reply({ type: "meshes", ms: 1, meshes: DELIVERY.slice(0, 1) });
+    expect(runtime.getMorphTarget()).toBeNull();
+    reply({ type: "meshes", ms: 1, meshes: DELIVERY.slice(1) });
+    expect(runtime.getMorphTarget()).not.toBeNull();
+    runtime.dispose();
+    expect(runtime.getMorphTarget()).toBeNull();
+  });
+
+  test("while a rebuild is pending", async () => {
+    await build();
+    runtime.setParams({ h: 5 });
+    expect(runtime.getMorphTarget()).toBeNull();
+  });
+
+  test("while a cached preview is showing", async () => {
+    start({ preview: await previewGlbFor(DELIVERY, part(), "main") });
+    await vi.waitFor(() => expect(runtime.previewActive).toBe(true));
+    expect(runtime.getMorphTarget()).toBeNull();
+  });
+});
+
+test.each(["perspective", "orthographic"])("a corner lands where the %s camera shows it, before the next frame is drawn", async (projection) => {
+  await build();
+  const [viewer] = viewers;
+  viewer.setCameraState({ pos: [40, 2, 3], target: [1, 2, 3] }); // face on, or it leaves orthographic
+  runtime.projection.set(projection);
+  viewer.setCameraState({ pos: [30, 2, 3], target: [1, 2, 3] });
+  expect(runtime.projection.get()).toBe(projection);
+  const before = runtime.getViewerState();
+  const { matrix, view, projection: lens } = runtime.getMorphTarget();
+  expect(runtime.getViewerState()).toEqual(before);
+
+  const through = [matrix, view, lens].reduce((p, m) => p.applyMatrix4(new Matrix4().fromArray(m)), new Vector3(...CORNER));
+  const camera = viewer.camera.clone();
+  camera.updateMatrixWorld(true);
+  const mesh = viewer.__subMesh("body"); // still where it was delivered
+  mesh.updateWorldMatrix(true, false);
+  const live = new Vector3(...CORNER).sub(new Vector3(10, 0, 0)).applyMatrix4(mesh.matrixWorld).project(camera);
+  expect(Math.abs(live.x) + Math.abs(live.y)).toBeGreaterThan(0.01);
+  for (const axis of ["x", "y", "z"]) expect(Math.abs(through[axis] - live[axis])).toBeLessThan(1e-4);
+});
+
+test("the meshes are posed, and in the colors on screen", async () => {
+  await build();
+  let [body, knob] = runtime.getMorphTarget().meshes;
+  expect(boundsOf(body.positions)).toEqual({ min: [10, 0, 0], max: [14, 4, 4] });
+  expect(Object.keys(body).sort()).toEqual(["color", "indices", "normals", "positions"]);
+  expect([body.color, knob.color]).toEqual([0x22aa44, cadAppearance(null).color]);
+  runtime.setSubPartDisplay("knob", { color: 0xcc3311 });
+  [body, knob] = runtime.getMorphTarget().meshes;
+  expect(knob.color).toBe(0xcc3311);
+});
+
+test("a hidden sub-part is left out", async () => {
+  await build();
+  runtime.setSubPartDisplay("body", { hidden: true });
+  const { meshes } = runtime.getMorphTarget();
+  expect(meshes).toHaveLength(1);
+  expect(boundsOf(meshes[0].positions).min).toEqual([0, 6, 0]);
+});

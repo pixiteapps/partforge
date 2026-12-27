@@ -1,6 +1,6 @@
 {
   "name": "partforge",
-  "version": "0.238.0",
+  "version": "0.239.0",
   "description": "Turn a declarative part definition into a parametric-CAD web app (three.js + Manifold/Replicad). Requires a Vite-based consumer.",
   "type": "module",
   "license": "MIT",
@@ -169,6 +169,7 @@
     "check:softrender": "node scripts/check-softrender-parity.mjs",
     "check:pose": "node scripts/check-pose.mjs",
     "check:frames": "node scripts/check-frames.mjs",
+    "check:morph": "node scripts/check-morph.mjs",
     "bench:pose": "node scripts/bench-pose.mjs",
     "bench:core": "vitest run --config scripts/bench-core/vitest.config.js",
     "bench:implicit": "node scripts/bench-implicit.mjs",

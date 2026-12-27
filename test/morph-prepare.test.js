@@ -122,6 +122,14 @@ describe("the goo surface", () => {
     }
   });
 
+  test("a few layers at a time make the same field", () => {
+    const shape = shapes["slit box"];
+    growField(shape, 0.6, 1.7, field);
+    const inParts = new Float32Array(N ** 3);
+    for (const [first, end] of [[0, 5], [5, 40], [40, N]]) growField(shape, 0.6, 1.7, inParts, first, end);
+    expect(inParts).toEqual(field);
+  });
+
   test.each(NAMES)("%s: ends as the forge grown by FAT", (name) => {
     const { grid } = shapes[name];
     growField(shapes[name], 1, 1.7, field);

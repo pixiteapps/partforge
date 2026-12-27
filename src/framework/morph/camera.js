@@ -6,14 +6,14 @@
 //   rect                 the viewport, in CSS px of the player's element
 // Lengths are the shape's own units, where its longest half-side is 1. No DOM.
 import { MathUtils, Matrix4, Quaternion, Vector3 } from "three";
-import { FILL, SECONDS } from "./constants.js";
+import { FAT, FILL, SECONDS } from "./constants.js";
 
 // The CAD viewer's opening view: from this direction, with this field of view.
 const VIEW_DIRECTION = new Vector3(18, 12, 18);
 const FOV_SLOPE = Math.tan(MathUtils.degToRad(45 / 2));
 const NEAR = 0.1;
 const FAR = 100;
-const CUBE_RADIUS = Math.sqrt(3); // the ±1 cube's bounding sphere, so every shape fits in it
+const RADIUS = Math.sqrt(3) + FAT; // of the sphere around a full ±1 cube and its goo, so every shape fits in it
 
 const Z_AXIS = new Vector3(0, 0, 1);
 // Models are Z-up; the world the camera and lights stand in is Y-up.
@@ -29,7 +29,7 @@ const mix = (from, to, t) => from + (to - from) * t;
 export function idlePose({ angle, middle, home, lights }, rect) {
   const aspect = rect.width / rect.height;
   const slope = FILL * FOV_SLOPE * Math.min(1, aspect); // of the sphere's outline
-  const distance = CUBE_RADIUS / Math.sin(Math.atan(slope));
+  const distance = RADIUS / Math.sin(Math.atan(slope));
   const rotation = new Quaternion().setFromAxisAngle(Z_AXIS, angle).premultiply(UPRIGHT).premultiply(TO_CAMERA);
   const position = new Vector3(...middle).multiplyScalar(-home).applyQuaternion(rotation);
   position.z -= distance;

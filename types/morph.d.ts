@@ -59,7 +59,8 @@ export interface MorphPlayer {
   /**
    * Grows into the person's own model, then disposes. `"faded"` when it was a plain
    * fade instead: a model too large or too slow to prepare, a slow device, reduced
-   * motion, or `finish()` or `dispose()` meanwhile.
+   * motion, or `finish()` or `dispose()` meanwhile. Throws for a malformed target, and
+   * the player goes on as if it had not been called.
    */
   become(target: MorphTarget): Promise<"became" | "faded">;
   /** Fades out over 0.3 s, then disposes. */

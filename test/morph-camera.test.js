@@ -2,6 +2,7 @@
 import { Matrix4, PerspectiveCamera, OrthographicCamera, Vector3, Vector4 } from "three";
 import { describe, expect, test } from "vitest";
 import { blendPoses, createGlide, idlePose, modelMatrix, targetPose, widen } from "../src/framework/morph/camera.js";
+import { FAT } from "../src/framework/morph/constants.js";
 
 const AREA = { left: 0, top: 0, width: 800, height: 600 };
 const LIGHTS = [new Vector3(0, 1, 0), new Vector3(8, 14, 10).normalize()];
@@ -30,11 +31,11 @@ const CAMERAS = {
   orthographic: () => new OrthographicCamera(-90, 90, 64, -64, 1, 1000),
 };
 
-test("the ±1 cube's bounding sphere fits the area's short side exactly", () => {
+test("the sphere around a full cube's goo fits the area's short side exactly", () => {
   for (const area of [AREA, { ...AREA, width: 300 }]) {
     const pose = idle({}, area);
     const distance = pose.position.length();
-    const edge = Math.tan(Math.asin(Math.sqrt(3) / distance)); // the sphere's outline, per unit of depth
+    const edge = Math.tan(Math.asin((Math.sqrt(3) + FAT) / distance)); // the sphere's outline, per unit of depth
     const { elements } = pose.projection;
     expect(Math.max(edge * elements[0], edge * elements[5])).toBeCloseTo(1, 6);
   }
@@ -92,12 +93,13 @@ test("the lights turn with the camera, and blend as directions", () => {
   expect(end.lights[0].y).toBeGreaterThan(0.8);
 });
 
-test("a ±1 cube is inside the area at every angle, wide or tall", () => {
+test("a ±1 cube and its goo are inside the area at every angle, wide or tall", () => {
   for (const area of [{ ...AREA, width: 1200, height: 500 }, { ...AREA, width: 400, height: 900 }]) {
     for (let angle = 0; angle < 2 * Math.PI; angle += 0.02) {
       const pose = idle({ angle }, area);
       for (let c = 0; c < 8; c++) {
-        const [x, y] = project(pose, [c & 1 ? 1 : -1, c & 2 ? 1 : -1, c & 4 ? 1 : -1]);
+        const goo = 1 + FAT / Math.sqrt(3); // the rounded corner's farthest point
+        const [x, y] = project(pose, [c & 1 ? goo : -goo, c & 2 ? goo : -goo, c & 4 ? goo : -goo]);
         expect(Math.max(Math.abs(x), Math.abs(y))).toBeLessThan(1);
       }
     }

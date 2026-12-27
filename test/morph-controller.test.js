@@ -7,9 +7,10 @@ import { createController } from "../src/framework/morph/controller.js";
 import { boxSoup } from "./helpers/preview-glb.js";
 
 const FRAME_MS = 1000 / 60;
+const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const TARGET = {
   meshes: [{ positions: new Float32Array(9), normals: null, indices: null, color: 0xff0000 }],
-  matrix: [], view: [], projection: [], rect: { left: 0, top: 0, width: 10, height: 10 },
+  matrix: IDENTITY, view: IDENTITY, projection: IDENTITY, rect: { left: 0, top: 0, width: 10, height: 10 },
 };
 const HUGE = { ...TARGET, meshes: [{ ...TARGET.meshes[0], indices: new Uint32Array(3 * (LIMITS.triangles + 1)) }] };
 
@@ -386,10 +387,20 @@ describe("become", () => {
     expect(t.log.draws.at(-1).phase).toBe("settle");
   });
 
-  test("a malformed target throws, and the player goes on", async () => {
+  test.each([
+    ["no meshes", { meshes: null }],
+    ["no matrix", { matrix: undefined }],
+    ["a short view", { view: IDENTITY.slice(1) }],
+    ["a projection with a hole in it", { projection: IDENTITY.with(5, NaN) }],
+    ["no rect", { rect: undefined }],
+    ["a rect without a height", { rect: { left: 0, top: 0, width: 10 } }],
+  ])("a target with %s throws, and the player goes on", async (_what, wrong) => {
     const t = setup({ next: () => null });
     t.run(0.1);
-    expect(() => t.player.become({ ...TARGET, meshes: null })).toThrow();
+    expect(() => t.player.become({ ...TARGET, ...wrong })).toThrow();
+    t.run(0.1);
+    expect(t.log.workers).toEqual([]);
+    expect(t.log.draws.at(-1).phase).toBe("rest");
     const done = watch(t.player.become(TARGET));
     await settleTasks();
     t.run(3);

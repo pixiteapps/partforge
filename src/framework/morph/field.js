@@ -143,15 +143,16 @@ export function ballRadius(dx, dy, dz, time) {
 }
 
 // The goo's field at `k` of the way through Grow, written to `out`: at 0 the ball
-// on the forge's middle, at 1 the forge grown by FAT.
-export function growField(shape, k, time, out) {
+// on the forge's middle, at 1 the forge grown by FAT. It fills the grid's layers
+// from `first` up to `end`.
+export function growField(shape, k, time, out, first = 0, end = N) {
   const { grid, sealed, blurred, middle } = shape;
   const [middleX, middleY, middleZ] = middle;
   const reach = REACH_START + REACH_GAIN * k;
   const soft = SOFTNESS * (1 - k) + 1e-4;
   const sharp = k * k * k;
   const open = k ** 5; // real openings are back just before the mesh takes over
-  for (let c = 0, o = 0; c < N; c++) {
+  for (let c = first, o = SLICE * first; c < end; c++) {
     const z = coordinate(c) - middleZ;
     for (let b = 0; b < N; b++) {
       const y = coordinate(b) - middleY;

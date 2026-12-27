@@ -18,10 +18,10 @@ export const WOBBLE = 0.06;
 export const BALL_COLOR = 0x7fa0bd;
 export const MAX_EDGE = 0.14; // longest triangle edge of a prepared mesh
 export const TURN = 0.25; // rad/s
-export const FILL = 1; // of the area's short side, for the ±1 cube's bounding sphere
+export const FILL = 1; // of the area's short side, for the sphere around a full ±1 cube and its goo
 
-// The goo is a little larger than the forge, and near the end of Grow a little off
-// centre, so it may be drawn this much wider than the area.
+// The goo of a lopsided forge is off centre while it grows, so it may be drawn this
+// much wider than the area.
 export const OVERHANG = 1.25;
 
 export const SECONDS = {

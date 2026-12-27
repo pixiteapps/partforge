@@ -119,6 +119,7 @@ npx vitest run -t "assembly has no interpenetrating"   # a single test by name
 npm run check      # headless smoke test: boots an app in real Chromium (needs Playwright)
 node scripts/check-app.mjs demo.html         # smoke-test a specific app entry
 npm run bench:pose                           # posing frame times in real Chromium (robot-arm.html, hand.html; --preview for a production build)
+npm run check:morph                          # the morph player's cycle and ending in real Chromium (morph.html)
 node scripts/time-sheet-inspect.mjs [--browser]    # inspect timing for the sheet-part stress cases (docs/research/sheet-inspect-timing.md)
 node scripts/capture-contact-sheet.mjs --out <dir> # realistic captures of materials.html in every environment + the laser-burn diffs
 npm run bench:implicit [-- --core on|off|both]     # CPU ms per k.implicit engine stage on the hand and vase fixtures
@@ -530,6 +531,19 @@ the installed package, so let the publish finish before bumping the dep there.
   crops the live framing to cover (`coverRenderFrame`, capture-frame.js — the same
   viewOffset mechanism as the recentred crop) and whose `type` picks the data
   URL's format. `runtime.exportPreview()` still bakes only the autoplay animation.
+- **`src/framework/morph/`** (`partforge/morph`, `partforge/morph/worker`; spec
+  `docs/superpowers/specs/2026-12-26-forging-animation-design.md`) - the waiting
+  animation: a ball of goo that grows into preview GLBs and at the end into the live
+  model. It has a canvas and a renderer of its own and never touches the viewer; the one
+  thing they share is `runtime.getMorphTarget()`, a read-only snapshot (the visible
+  posed meshes, CAD colours, camera matrices) that `become()` takes. Call it `morph` in
+  names, never `goo`: `goo` is an organic helper (`partforge/organic`). `controller.js`
+  (no three.js, no DOM) decides what is drawn and when, `timeline.js` the phases,
+  `scene.js` draws, `camera.js` holds the poses, and `prepare.js` with `grid.js` and
+  `field.js` runs in the worker. Every number is in `constants.js`. `morph.html` is the
+  dev-only demo (its previews are in `test/fixtures/morph/`); `npm run check:morph`
+  holds the last goo frame to the viewer's silhouette within 1 px in real Chromium, and
+  `node scripts/bench-morph.mjs <glb…>` times it.
 - **`src/framework/sheet/`** + **`src/framework/process/`** - sheet parts
   (laser-cut flat stock). `sheet/constants.js` (the vocabulary, importing
   nothing) and `sheet/pose.js` (SheetPose frames: `poseSteps`, `sheetToWorld`,
