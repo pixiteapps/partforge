@@ -36,7 +36,9 @@ export function sealGrid(grid) {
     const fat = grid[o] - FAT;
     const shut = SEAL - FAT - depth[o];
     let value;
-    if (fat <= 0) value = Math.min(fat, shut);
+    // `depth` is only right to a cell. Taken as it is, it would make ripples just under
+    // the outside, where `fat` is exact.
+    if (fat <= 0) value = Math.min(fat, shut + H / 2);
     else value = depth[o] <= SEAL - FAT + H ? fat : shut;
     sealed[o] = Math.max(-CLAMP, value);
   }

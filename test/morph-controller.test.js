@@ -42,7 +42,7 @@ const DENSE = glbOf({
 // Lets promises, and the decoder's own, run. No fake time passes.
 const settleTasks = async () => { for (let i = 0; i < 15; i++) await new Promise((done) => setTimeout(done, 0)); };
 
-function setup({ next = () => ({ name: "Box", glb: box }), answer = true, createFails = false, reduced = false, drawMs = () => 1 } = {}) {
+function setup({ next = () => ({ name: "Box", glb: box }), answer = true, createFails = false, reduced = false, drawMs = () => 1, onFade } = {}) {
   let clock = 1000;
   let frame = null;
   let listener = null;
@@ -51,7 +51,7 @@ function setup({ next = () => ({ name: "Box", glb: box }), answer = true, create
     addEventListener: (_type, fn) => { listener = fn; },
     removeEventListener: () => { listener = null; },
   };
-  const log = { draws: [], shapes: [], targets: [], areas: [], resizes: 0, prepared: 0, sceneDisposed: 0, asked: [], names: [], workers: [] };
+  const log = { draws: [], shapes: [], targets: [], areas: [], resizes: 0, prepared: 0, sceneDisposed: 0, asked: [], names: [], fades: [], workers: [] };
   const scene = {
     draw(state) { log.draws.push(state); clock += drawMs(state); },
     setArea: (rect) => log.areas.push(rect),
@@ -75,6 +75,7 @@ function setup({ next = () => ({ name: "Box", glb: box }), answer = true, create
     createWorker,
     nextShape: async () => { log.asked.push(clock); return next(log.asked.length); },
     onShape: (name) => log.names.push(name),
+    onFade: () => { log.fades.push(log.draws.at(-1)); onFade?.(); },
   }, {
     scene,
     now: () => clock,
@@ -150,14 +151,15 @@ describe("loading shapes", () => {
     expect(t.log.workers).toHaveLength(1);
   });
 
-  test("gives the worker each mesh in its CAD color", async () => {
+  test("gives the worker each mesh in its CAD color and finish", async () => {
     const t = setup();
     t.tick();
     await settleTasks();
     const [mesh] = t.log.workers[0].posted[0].meshes;
     expect(mesh.color).toBe(0x22aa44);
     expect(mesh.positions).toBeInstanceOf(Float32Array);
-    expect(Object.keys(mesh).sort()).toEqual(["color", "indices", "normals", "positions"]);
+    expect(Object.keys(mesh).sort()).toEqual(["color", "indices", "metalness", "normals", "positions", "roughness"]);
+    expect([mesh.metalness, mesh.roughness]).toEqual([expect.any(Number), expect.any(Number)]);
   });
 
   test("a shape that is late keeps the ball going, then grows", async () => {
@@ -695,5 +697,56 @@ describe("finish and dispose", () => {
     for (let i = 0; i < 200 && !t.log.sceneDisposed; i++) { t.tick(); if (i % 20 === 0) await settleTasks(); }
     expect(t.log.sceneDisposed).toBe(1);
     expect(t.pending()).toBe(false);
+  });
+});
+
+describe("onFade", () => {
+  const startsToFade = (t) => {
+    expect(t.log.fades).toHaveLength(1);
+    const { draws, fades: [first] } = t.log;
+    expect(first.opacity).toBeLessThan(1);
+    expect(draws[draws.indexOf(first) - 1].opacity).toBe(1);
+  };
+
+  test("become() calls it once, on the first frame of the cross-fade", async () => {
+    const t = setup({ next: () => null });
+    t.run(0.1);
+    const done = t.player.become(TARGET);
+    await t.until((state) => state.phase === "endColor");
+    expect(t.log.fades).toEqual([]);
+    await t.until((state) => state.phase === "done");
+    expect(await done).toBe("became");
+    startsToFade(t);
+    expect(t.log.fades[0].phase).toBe("crossFade");
+  });
+
+  test.each([["finish()", false], ["become()'s plain fade", false], ["a fade under reduced motion", true]])("%s calls it once", async (how, reduced) => {
+    const t = setup({ next: () => null, reduced });
+    t.player.setArea(TARGET.rect); // under reduced motion, a draw to compare with
+    t.run(0.1);
+    if (how === "finish()") t.player.finish();
+    else t.player.become(HUGE);
+    expect(t.log.fades).toEqual([]);
+    t.run(1);
+    startsToFade(t);
+  });
+
+  test("dispose() does not call it", () => {
+    const t = setup();
+    t.run(0.1);
+    t.player.dispose();
+    t.run(0.1);
+    expect(t.log.fades).toEqual([]);
+  });
+
+  test("one that throws does not stop the fade", async () => {
+    const t = setup({ next: () => null, onFade: () => { throw new Error("host"); } });
+    t.run(0.1);
+    const done = t.player.finish();
+    let thrown = 0;
+    for (let i = 0; i < 60; i++) try { t.tick(); } catch { thrown++; }
+    await done;
+    expect(thrown).toBe(1);
+    expect(t.log.sceneDisposed).toBe(1);
   });
 });

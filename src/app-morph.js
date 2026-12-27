@@ -57,12 +57,8 @@ function start() {
       return { name, glb: await files.get(name)() };
     },
     onShape: (name) => { names.push(name); say(name); },
+    onFade: () => layer.classList.add("clear"), // the layer hides the viewer until then
   });
-  // The layer hides the viewer until the goo starts to fade off it.
-  const canvas = layer.querySelector("canvas");
-  new MutationObserver(() => {
-    if (Number(canvas.style.opacity) < 1) layer.classList.add("clear");
-  }).observe(canvas, { attributeFilter: ["style"] });
 }
 start();
 
@@ -122,7 +118,7 @@ async function sheet(rows = cycle, steps = STEPS) {
   try {
     for (const [row, name] of rows.entries()) {
       const { meshes } = await decodePreviewGlb(await files.get(name)());
-      const shape = prepareShape(meshes.map((mesh) => ({ ...mesh, color: cadAppearance(mesh.display).color })));
+      const shape = prepareShape(meshes.map((mesh) => ({ ...mesh, ...cadAppearance(mesh.display) })));
       scene.setShape(shape);
       for (const [column, [grow, color]] of steps.entries()) {
         scene.draw({ grow, color, opacity: 1, blend: 0, time: 2, shape, still: false });

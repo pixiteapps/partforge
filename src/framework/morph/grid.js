@@ -51,19 +51,25 @@ export function normalizeMeshes(meshes) {
   const center = min.map((low, axis) => (low + max[axis]) / 2);
   const scale = 2 / size;
   return {
-    meshes: indexed.map(({ positions, indices, normals, color }) => ({
+    meshes: indexed.map(({ positions, indices, normals, color, metalness, roughness }) => ({
       positions: Float32Array.from(positions, (v, i) => (v - center[i % 3]) * scale),
       indices,
       normals: normals ? Float32Array.from(normals) : null,
       color: color ?? BALL_COLOR,
+      metalness,
+      roughness,
     })),
     center,
     scale,
   };
 }
 
-// The signed distance grid of normalized, indexed meshes.
-export function signedGrid(meshes) {
+// The signed distance grid of normalized, indexed meshes. `nearest`, when given, is
+// filled with the triangle nearest to each point within BAND, counted through all the
+// meshes, and -1 elsewhere.
+export function signedGrid(meshes, nearest = new Int32Array(CELLS)) {
+  nearest.fill(-1);
+  let triangle = 0;
   const distance = new Float32Array(CELLS).fill(UNREACHED);
   const inside = new Uint8Array(CELLS);
   // Inside and outside are decided one mesh at a time, so that overlapping
@@ -72,7 +78,7 @@ export function signedGrid(meshes) {
     const columns = new Array(SLICE); // where each vertical grid line crosses this mesh
     for (let t = 0; t < indices.length; t += 3) {
       const a = 3 * indices[t], b = 3 * indices[t + 1], c = 3 * indices[t + 2];
-      measureTriangle(distance, columns, positions, a, b, c);
+      measureTriangle(distance, nearest, triangle++, columns, positions, a, b, c);
     }
     markInside(inside, columns);
   }
@@ -85,9 +91,10 @@ export function signedGrid(meshes) {
 }
 
 // Lowers `distance` to the exact distance from one triangle at the grid points
-// within BAND of it, and records where the vertical grid lines cross it.
+// within BAND of it, notes it as the nearest there, and records where the vertical
+// grid lines cross it.
 // a, b, c are the offsets of its corners in `positions`.
-function measureTriangle(distance, columns, positions, a, b, c) {
+function measureTriangle(distance, nearest, triangle, columns, positions, a, b, c) {
   const ax = positions[a], ay = positions[a + 1], az = positions[a + 2];
   const bx = positions[b], by = positions[b + 1], bz = positions[b + 2];
   const cx = positions[c], cy = positions[c + 1], cz = positions[c + 2];
@@ -129,7 +136,10 @@ function measureTriangle(distance, columns, positions, a, b, c) {
       const alongBC = bcLength ? clampUnit((p1 - p0 + e00 - e01) / bcLength) : 0;
       d = Math.sqrt(Math.max(0, Math.min(squared(alongAB, 0), squared(0, alongAC), squared(1 - alongBC, alongBC))));
     }
-    if (d < distance[o]) distance[o] = d;
+    if (d < distance[o]) {
+      distance[o] = d;
+      nearest[o] = triangle;
+    }
   }
 
   if (Math.abs(nz) <= 1e-14) return; // seen edge on: no vertical line crosses it

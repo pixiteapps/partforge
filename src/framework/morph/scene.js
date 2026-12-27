@@ -70,8 +70,13 @@ export function createScene(element) {
   const fadingGoo = add(gooGeometry, surface({ ...ahead, transparent: true }));
 
   // The forge itself. `thick` is how much of the goo's thickness is left on it, and
-  // `tint` how much of its own color has come in.
-  const uniforms = { thick: { value: 0 }, tint: { value: 1 }, gooColor: { value: new THREE.Color(BALL_COLOR) } };
+  // `tint` how much of its own color and finish has come in.
+  const uniforms = {
+    thick: { value: 0 },
+    tint: { value: 1 },
+    gooColor: { value: new THREE.Color(BALL_COLOR) },
+    gooFinish: { value: new THREE.Vector2(metalness, roughness) },
+  };
   const forge = new THREE.Group();
   stage.add(forge);
 
@@ -100,7 +105,7 @@ export function createScene(element) {
   }
 
   function drawGoo(opacityNow) {
-    const { vertices, indexCount } = nets.run(field);
+    const { vertices, indexCount } = nets.run(field, shape.bend);
     gooGeometry.setDrawRange(0, indexCount);
     const { position, normal } = gooGeometry.attributes;
     for (const [attribute, count] of [[position, 3 * vertices], [normal, 3 * vertices], [gooGeometry.index, indexCount]]) {
@@ -117,11 +122,11 @@ export function createScene(element) {
   // frame of Grow. So the ball's first frames run it on fields nobody sees, a few
   // layers at a time.
   let warmed = 0; // layers
-  const nothing = { grid: field, sealed: field, blurred: field, middle: [0.01, 0.01, 0.01] };
+  const nothing = { grid: field, sealed: field, blurred: field, bend: [field, field, field], middle: [0.01, 0.01, 0.01] };
   function warmUp(time) {
     if (warmed === N) return;
     growField(nothing, 0.5, time, field, warmed, warmed += WARM_LAYERS);
-    if (warmed === N) nets.run(field);
+    if (warmed === N) nets.run(field, nothing.bend);
   }
 
   function drawBall(time) {
@@ -211,13 +216,18 @@ export function createScene(element) {
       shape = next;
       ending = null;
       if (!shape) return;
-      for (const { positions, normals, gooPositions, gooNormals, color } of shape.meshes) {
+      for (const { positions, normals, gooPositions, gooNormals, color, ...finish } of shape.meshes) {
         const geometry = new THREE.BufferGeometry();
         geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
         geometry.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
         geometry.setAttribute("gooPositions", new THREE.BufferAttribute(gooPositions, 3));
         geometry.setAttribute("gooNormals", new THREE.BufferAttribute(gooNormals, 3));
-        const material = surface({ color, side: THREE.DoubleSide });
+        const material = surface({
+          color,
+          metalness: finish.metalness ?? metalness,
+          roughness: finish.roughness ?? roughness,
+          side: THREE.DoubleSide,
+        });
         material.onBeforeCompile = (shader) => slimAndTint(shader, uniforms);
         add(geometry, material, forge);
       }
@@ -244,7 +254,8 @@ export function createScene(element) {
 }
 
 // The forge's vertices move from the goo's surface to their own places as `thick`
-// goes from 1 to 0, and its color from the goo's to its own as `tint` goes to 1.
+// goes from 1 to 0, and its color and finish from the goo's to its own as `tint` goes
+// to 1.
 //
 // Out on the goo a few small triangles are folded over, on thin edges mostly. Their
 // normals are the goo's and still right, but three would take the side seen for a
@@ -257,8 +268,10 @@ function slimAndTint(shader, uniforms) {
     .replace("#include <beginnormal_vertex>", "vec3 objectNormal = normalize(mix(normal, gooNormals, thick) + vec3(1e-5));")
     .replace("#include <begin_vertex>", "vec3 transformed = mix(position, gooPositions, thick);");
   shader.fragmentShader = shader.fragmentShader
-    .replace("#include <common>", "#include <common>\nuniform float thick, tint;\nuniform vec3 gooColor;")
+    .replace("#include <common>", "#include <common>\nuniform float thick, tint;\nuniform vec3 gooColor;\nuniform vec2 gooFinish; // metalness, roughness")
     .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb = mix(gooColor, diffuseColor.rgb, tint);")
+    .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor = mix(gooFinish.x, metalnessFactor, tint);")
+    .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = mix(gooFinish.y, roughnessFactor, tint);")
     .replace("#include <normal_fragment_begin>", `#include <normal_fragment_begin>
 if (thick > 0.0 && !gl_FrontFacing && dot(normalize(vNormal), normalize(vViewPosition)) > 0.0) normal = nonPerturbedNormal = normalize(vNormal);`);
 }

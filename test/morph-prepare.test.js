@@ -130,6 +130,22 @@ describe("the goo surface", () => {
     expect(inParts).toEqual(field);
   });
 
+  test.each(["solid box", "propeller"])("%s: outside faces are where they will end from the start, not off by part of a cell", (name) => {
+    // The outside is what a point well clear of the surface can be reached from.
+    const { grid, sealed } = shapes[name];
+    let worst = 0, count = 0;
+    sealed.forEach((value, o) => {
+      const at = [o % N, Math.floor(o / N) % N, Math.floor(o / (N * N))].map((i) => -HALF + i * H);
+      const beyond = Math.max(...at.map(Math.abs)) > 1; // over a face of the box, or a blade's end
+      const fat = grid[o] - FAT;
+      if (!beyond || Math.abs(fat) >= H) return;
+      count++;
+      worst = Math.max(worst, Math.abs(value - fat));
+    });
+    expect(count).toBeGreaterThan(50);
+    expect(worst).toBeLessThan(1e-6);
+  });
+
   test.each(NAMES)("%s: ends as the forge grown by FAT", (name) => {
     const { grid } = shapes[name];
     growField(shapes[name], 1, 1.7, field);
@@ -264,6 +280,52 @@ describe("prepareShape", () => {
     expect(worst).toBeLessThan(H / 2);
   });
 
+  test("beside a small piece on a large face, no triangle shows through the goo", () => {
+    const plate = [box([-1, -1, -0.4], [1, 1, 0]), box([-0.45, -0.25, 0], [0.45, 0.25, 0.1])];
+    const { meshes, grid } = prepareShape(plate);
+    const at = new Float64Array(4);
+    let furthest = -Infinity;
+    for (const { gooPositions: goo } of meshes) for (let t = 0; t < goo.length; t += 9) for (const [a, b] of [[0, 3], [3, 6], [6, 0]]) {
+      sampleGrid(grid, ...[0, 1, 2].map((axis) => (goo[t + a + axis] + goo[t + b + axis]) / 2), at);
+      furthest = Math.max(furthest, at[0] - FAT);
+    }
+    expect(furthest).toBeLessThan(0.005);
+  });
+
+  test("a curved face made of flat triangles has smooth normals on the goo, and the same ones on the puffed mesh", () => {
+    // A 12-sided post whose normals make it look round.
+    const positions = [], normals = [];
+    const corner = (i, z) => { const turn = (i * Math.PI) / 6; return [Math.cos(turn), Math.sin(turn), z]; };
+    for (let i = 0; i < 12; i++) {
+      for (const [side, z] of [[i, -1], [i + 1, -1], [i + 1, 1], [i, -1], [i + 1, 1], [i, 1]]) {
+        const [x, y] = corner(side, z);
+        positions.push(x, y, z);
+        normals.push(x, y, 0);
+      }
+      for (const z of [-1, 1]) {
+        positions.push(0, 0, z, ...corner(z > 0 ? i : i + 1, z), ...corner(z > 0 ? i + 1 : i, z));
+        normals.push(0, 0, z, 0, 0, z, 0, 0, z);
+      }
+    }
+    const shape = prepareShape([{ positions: Float32Array.from(positions), normals: Float32Array.from(normals) }]);
+    const lean = (points, directions, count) => { // the most a normal is off the round post's, in degrees
+      let most = 0, seen = 0;
+      eachPoint(points, (x, y, z, i) => {
+        if (Math.abs(z) > 0.7) return;
+        seen++;
+        const dot = (x * directions[3 * i] + y * directions[3 * i + 1]) / Math.hypot(x, y);
+        most = Math.max(most, (Math.acos(Math.min(1, dot)) * 180) / Math.PI);
+      }, count);
+      expect(seen).toBeGreaterThan(200);
+      return most;
+    };
+    growField(shape, 1, 0, field);
+    const { vertices } = nets.run(field, shape.bend);
+    expect(lean(nets.positions, nets.normals, vertices)).toBeLessThan(5); // a flat side's own is off by up to 15
+    const [{ gooPositions, gooNormals }] = shape.meshes;
+    expect(lean(gooPositions, gooNormals)).toBeLessThan(5);
+  });
+
   test("a point whose faces cancel out still goes outwards", () => {
     // A flap of no thickness lying on a cube's top, as some previews have.
     const flap = [[-0.03, -0.02, 1], [0.03, -0.02, 1], [0, 0.04, 1]];
@@ -359,11 +421,12 @@ describe("prepareShape", () => {
     expect(oddEdges(positions.length / 3, corner)).toBe(0);
   });
 
-  test("gives plain un-indexed arrays, in the input's frame scaled, and the ball color by default", () => {
-    const shape = prepareShape([{ ...box([10, 10, 10], [14, 12, 12]), color: 0x123456 }, box([10, 10, 12], [12, 12, 13])]);
+  test("gives plain un-indexed arrays, in the input's frame scaled, with their finish, and the ball color by default", () => {
+    const shape = prepareShape([{ ...box([10, 10, 10], [14, 12, 12]), color: 0x123456, metalness: 0.5, roughness: 0.4 }, box([10, 10, 12], [12, 12, 13])]);
     expect(shape.center).toEqual([12, 11, 11.5]);
     expect(shape.scale).toBe(0.5);
     expect(shape.meshes.map((mesh) => mesh.color)).toEqual([0x123456, BALL_COLOR]);
+    expect(shape.meshes.map((mesh) => [mesh.metalness, mesh.roughness])).toEqual([[0.5, 0.4], [undefined, undefined]]);
     for (const mesh of shape.meshes) {
       for (const key of ["positions", "normals", "gooPositions", "gooNormals"]) {
         expect(mesh[key]).toBeInstanceOf(Float32Array);

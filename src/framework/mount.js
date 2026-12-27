@@ -575,8 +575,8 @@ function createCleanupStack() {
 //                          // previewActive, before the view is fully built (a pending
 //                          // rebuild counts), for a view other than the one on screen,
 //                          // and after dispose
-//   runtime.getMorphTarget();  // the visible sub-parts, posed and in their CAD colours, and
-//                          // the camera as they are now: partforge/morph's MorphTarget
+//   runtime.getMorphTarget();  // the visible sub-parts, posed and in their CAD look, and the
+//                          // camera as they are now: partforge/morph's MorphTarget
 //                          // without its `rect`. Null while previewActive, before the
 //                          // view is fully built and after dispose. Changes nothing
 // onBuild fires per completed build, so it does NOT fire for a pose-only edit —

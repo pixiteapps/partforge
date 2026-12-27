@@ -45,7 +45,7 @@ for (const path of paths) {
   const prepare = time(PREPARE_RUNS, () => prepareShape(meshes));
   const frame = time(FRAME_RUNS, (run) => {
     growField(prepare.result, 0.5, run / 60, field);
-    return nets.run(field);
+    return nets.run(field, prepare.result.bend);
   });
   rows.push({
     forge: basename(path, ".glb"),

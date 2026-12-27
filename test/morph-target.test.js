@@ -136,11 +136,22 @@ test("the meshes are posed, and in the colors on screen", async () => {
   await build();
   let [body, knob] = runtime.getMorphTarget().meshes;
   expect(boundsOf(body.positions)).toEqual({ min: [10, 0, 0], max: [14, 4, 4] });
-  expect(Object.keys(body).sort()).toEqual(["color", "indices", "normals", "positions"]);
+  expect(Object.keys(body).sort()).toEqual(["color", "indices", "metalness", "normals", "positions", "roughness"]);
   expect([body.color, knob.color]).toEqual([0x22aa44, cadAppearance(null).color]);
   runtime.setSubPartDisplay("knob", { color: 0xcc3311 });
   [body, knob] = runtime.getMorphTarget().meshes;
   expect(knob.color).toBe(0xcc3311);
+});
+
+test("each mesh has the finish the CAD view gives it", async () => {
+  await build();
+  const finishes = () => runtime.getMorphTarget().meshes.map(({ metalness, roughness }) => ({ metalness, roughness }));
+  const finishOf = ({ metalness, roughness }) => ({ metalness, roughness });
+  const plain = finishOf(cadAppearance(null)), printed = finishOf(cadAppearance({ material: "pla-print" }));
+  expect(printed).not.toEqual(plain);
+  expect(finishes()).toEqual([plain, plain]);
+  runtime.setSubPartDisplay("knob", { material: "pla-print" });
+  expect(finishes()).toEqual([plain, printed]);
 });
 
 test("a hidden sub-part is left out", async () => {

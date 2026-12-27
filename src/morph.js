@@ -5,9 +5,9 @@
 import { createController } from "./framework/morph/controller.js";
 import { createScene } from "./framework/morph/scene.js";
 
-export function mountMorph(element, { createWorker, nextShape, onShape }) {
+export function mountMorph(element, { createWorker, nextShape, onShape, onFade }) {
   const scene = createScene(element);
-  const { resize, dispose, ...player } = createController({ createWorker, nextShape, onShape }, {
+  const { resize, dispose, ...player } = createController({ createWorker, nextShape, onShape, onFade }, {
     scene: { ...scene, dispose() { sizes.disconnect(); scene.dispose(); } },
     now: () => performance.now(),
     raf: (callback) => {

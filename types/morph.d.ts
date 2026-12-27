@@ -24,6 +24,9 @@ export interface MorphMesh {
   indices: Uint32Array | null;
   /** 0xRRGGBB. */
   color: number;
+  /** 0 to 1, as in three's MeshStandardMaterial. Without them it has the plain CAD finish. */
+  metalness?: number;
+  roughness?: number;
 }
 
 /** The live viewer's model and camera, for the goo to grow into. Matrices are column-major. */
@@ -45,6 +48,11 @@ export interface MorphOptions {
   nextShape: () => Promise<MorphShape | null>;
   /** The shape's name from when its color comes in until it melts, else null. */
   onShape?: (name: string | null) => void;
+  /**
+   * Called once, as the canvas starts to fade out at the end of `become()` or in
+   * `finish()`: a background of the host's own can go now. `dispose()` does not call it.
+   */
+  onFade?: () => void;
 }
 
 export interface MorphPlayer {

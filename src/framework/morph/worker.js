@@ -3,8 +3,8 @@
 // { id, error }. A forge that fails does not stop the next one.
 import { prepareShape } from "./prepare.js";
 
-const buffersOf = ({ meshes, grid, sealed, blurred }) => [
-  grid, sealed, blurred,
+const buffersOf = ({ meshes, grid, sealed, blurred, bend }) => [
+  grid, sealed, blurred, ...bend,
   ...meshes.flatMap((mesh) => [mesh.positions, mesh.normals, mesh.gooPositions, mesh.gooNormals]),
 ].map((array) => array.buffer);
 

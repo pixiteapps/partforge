@@ -15,7 +15,7 @@ import { cadAppearance } from "../materials/resolve.js";
 import { LIMITS, SECONDS, WORKER_FAILURES } from "./constants.js";
 import { createTimeline, MAX_DT } from "./timeline.js";
 
-export function createController({ createWorker, nextShape, onShape }, { scene, now, raf, reducedMotion }) {
+export function createController({ createWorker, nextShape, onShape, onFade }, { scene, now, raf, reducedMotion }) {
   let timeline = createTimeline();
   let active = true;
   let disposed = false;
@@ -49,6 +49,7 @@ export function createController({ createWorker, nextShape, onShape }, { scene, 
   let becoming = null; // become()'s { promise, resolve, calledAt, preparing }
   let finishing = null; // finish()'s { promise, resolve }
   let fading = false;
+  let saidFade = false;
 
   // ---- frames
 
@@ -77,6 +78,12 @@ export function createController({ createWorker, nextShape, onShape }, { scene, 
     if (state.phase === "done") return end(fading ? "faded" : "became");
     if (state.wantsShape && !still) supply();
     say(state.name);
+    // Last: a host may throw or dispose in it. The first of a fade's frames is never
+    // its last, since a step is shorter than a fade.
+    if (state.opacity < 1 && !saidFade && !disposed) {
+      saidFade = true;
+      onFade?.();
+    }
   }
 
   // Draws a state and returns how long that took, in ms.
@@ -167,7 +174,7 @@ export function createController({ createWorker, nextShape, onShape }, { scene, 
       // Copied, not transferred: a target's arrays belong to the live viewer.
       worker.postMessage({
         id: mine.id,
-        meshes: meshes.map(({ positions, normals, indices, color }) => ({ positions, normals, indices, color })),
+        meshes: meshes.map(({ positions, normals, indices, color, metalness, roughness }) => ({ positions, normals, indices, color, metalness, roughness })),
       });
       return await mine.promise;
     } finally {
@@ -341,13 +348,13 @@ function deferred() {
   return out;
 }
 
-// A preview file's meshes, in the colors the CAD viewer gives them. Throws for one
+// A preview file's meshes, in the colors and finish the CAD viewer gives them. Throws for one
 // that should be skipped.
 async function previewMeshes(glb) {
   if (glb.byteLength > LIMITS.bytes) throw new Error("morph: preview too large");
   const { meshes } = await decodePreviewGlb(glb);
   if (!meshes.length || triangles(meshes) > LIMITS.triangles) throw new Error("morph: nothing to show, or too much");
-  return meshes.map((mesh) => ({ ...mesh, color: cadAppearance(mesh.display).color }));
+  return meshes.map((mesh) => ({ ...mesh, ...cadAppearance(mesh.display) }));
 }
 
 // A target the scene could not draw from would otherwise throw on every frame of the ending.

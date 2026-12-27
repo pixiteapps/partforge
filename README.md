@@ -273,6 +273,7 @@ const player = mountMorph(layer, {         // layer: a positioned element over t
   createWorker: () => new Worker(new URL("./morph-worker.js", import.meta.url), { type: "module" }),
   nextShape: async () => ({ name, glb }),  // one at a time; null when there are no more
   onShape: (name) => {},                   // the model being shown, null for the ball
+  onFade: () => {},                        // it starts to fade out: uncover the viewer
 });
 player.setArea({ left, top, width, height }); // where to play in the layer; all of it by default
 player.setActive(false);                   // stop while hidden; true goes on
@@ -290,14 +291,15 @@ if (target) {
 `become()` and `finish()` dispose of the player when they are done; `dispose()`
 does it at once. `become()` ends with the goo in the viewer's exact place, then
 fades it off the viewer in 0.2 s. A background of your own on the layer has to
-stay until then: that fade is the canvas's own opacity going from 1 to 0.
+stay until that fade starts: `onFade` tells you when, once. `finish()` calls it too,
+`dispose()` does not.
 
-`getMorphTarget()` carries the sub-parts shown now, in the colors the CAD viewer
-gives them, a person's own color choices included. It does not carry the rest of
-the look: a translucent sub-part is solid until the fade, a metal or glossy one has
-the plain finish, and the realistic and cel looks, a cutaway, edge lines and
-declared lines only come in with the fade. Reading it changes nothing in the
-viewer. Take it right before `become()`, since it holds the camera of that moment.
+`getMorphTarget()` carries the sub-parts shown now, in the colors and finish the CAD
+viewer gives them, a person's own choices included. It does not carry the rest of
+the look: a translucent sub-part is solid until the fade, and the realistic and cel
+looks, a cutaway, edge lines and declared lines only come in with the fade. Reading
+it changes nothing in the viewer. Take it right before `become()`, since it holds
+the camera of that moment.
 
 Under `prefers-reduced-motion` the player shows a still ball and `become()` fades.
 On a device too slow for the goo only the ball goes on. `npm run dev` and

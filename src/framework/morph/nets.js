@@ -19,9 +19,21 @@ const LEFT_CORNERS = 0b01010101; // the four with x = 0
 const rightCorners = (field, o) => (field[o] < 0 ? 2 : 0) | (field[o + N] < 0 ? 8 : 0)
   | (field[o + SLICE] < 0 ? 32 : 0) | (field[o + SLICE + N] < 0 ? 128 : 0);
 
+// Turns a field of what to add to unit normals, in place, into what run() adds to its
+// own in each cell. Those are 4 * H long where the field is a distance.
+export function sumOverCells(field) {
+  for (let o = 0; o < CELLS; o++) {
+    let sum = 0;
+    for (const offset of CORNER_OFFSET) sum += field[o + offset] ?? 0;
+    field[o] = (sum / 8) * 4 * H;
+  }
+  return field;
+}
+
 // Returns { positions, normals, indices, run }. run(field) fills the three arrays
 // with the field's surface, negative side in, and returns how much of them it
 // used: { vertices, indexCount }. The next run overwrites them, and that object.
+// `bend` is a prepared shape's, and smooths the normals.
 export function createNets() {
   const positions = new Float32Array(MAX_VERTICES * 3);
   const normals = new Float32Array(MAX_VERTICES * 3);
@@ -30,7 +42,7 @@ export function createNets() {
   const corner = new Float64Array(8); // the field at the current cell's corners
   const used = { vertices: 0, indexCount: 0 };
 
-  function placeVertices(field) {
+  function placeVertices(field, bend) {
     vertexOfCell.fill(-1);
     let vertices = 0;
     for (let k = 0; k < N - 1; k++) for (let j = 0; j < N - 1; j++) {
@@ -66,9 +78,14 @@ export function createNets() {
         positions[at + 2] = -HALF + (k + z / cuts) * H;
 
         // The normal is the field's gradient across the cell.
-        const gx = corner[1] - corner[0] + corner[3] - corner[2] + corner[5] - corner[4] + corner[7] - corner[6];
-        const gy = corner[2] - corner[0] + corner[3] - corner[1] + corner[6] - corner[4] + corner[7] - corner[5];
-        const gz = corner[4] - corner[0] + corner[5] - corner[1] + corner[6] - corner[2] + corner[7] - corner[3];
+        let gx = corner[1] - corner[0] + corner[3] - corner[2] + corner[5] - corner[4] + corner[7] - corner[6];
+        let gy = corner[2] - corner[0] + corner[3] - corner[1] + corner[6] - corner[4] + corner[7] - corner[5];
+        let gz = corner[4] - corner[0] + corner[5] - corner[1] + corner[6] - corner[2] + corner[7] - corner[3];
+        if (bend) {
+          gx += bend[0][cell];
+          gy += bend[1][cell];
+          gz += bend[2][cell];
+        }
         const length = Math.sqrt(gx * gx + gy * gy + gz * gz) || 1;
         normals[at] = gx / length;
         normals[at + 1] = gy / length;
@@ -109,8 +126,8 @@ export function createNets() {
     positions,
     normals,
     indices,
-    run(field) {
-      used.vertices = placeVertices(field);
+    run(field, bend = null) {
+      used.vertices = placeVertices(field, bend);
       used.indexCount = joinVertices(field);
       return used;
     },

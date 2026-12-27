@@ -2373,7 +2373,7 @@ export function createViewer(container, part, {
   }
 
   // What is on screen as partforge/morph's become() takes it: the visible sub-parts,
-  // posed, in their CAD colours, and the camera. A camera that has moved since the
+  // posed, in their CAD colours and finish, and the camera. A camera that has moved since the
   // last frame is read as it is now. Changes nothing but matrices the next frame
   // would bring up to date anyway.
   function getMorphTarget() {
@@ -2382,7 +2382,8 @@ export function createViewer(container, part, {
     return {
       meshes: effectiveVisible().filter((name) => subCache[name]).map((name) => {
         const { positions, normals, indices } = getSubMeshPayload(name);
-        return { positions, normals, indices, color: cadAppearance(effectiveDisplayOf(name)).color };
+        const { color, metalness, roughness } = cadAppearance(effectiveDisplayOf(name));
+        return { positions, normals, indices, color, metalness, roughness };
       }),
       matrix: partsGroup.matrixWorld.toArray(),
       view: activeCamera.matrixWorldInverse.toArray(),

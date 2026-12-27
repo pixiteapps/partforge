@@ -1046,8 +1046,8 @@ export interface PartRuntime {
    * player's element. Null while `previewActive`, before the view is fully built at the
    * current params (a pending rebuild counts) and after `dispose()`. Changes nothing.
    *
-   * Each sub-part has one color, the one the CAD view shows, the user's own choice
-   * included. Opacity, finish, the realistic and cel looks, a cutaway, edge lines and
+   * Each sub-part has the color and finish the CAD view shows, the user's own choices
+   * included. Opacity, the realistic and cel looks, a cutaway, edge lines and
    * declared `lines` are not carried.
    */
   getMorphTarget(): Omit<MorphTarget, "rect"> | null;
