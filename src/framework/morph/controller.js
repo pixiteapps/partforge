@@ -235,7 +235,8 @@ export function createController({ createWorker, nextShape, onShape, onFade }, {
   function become(target) {
     if (becoming) return becoming.promise;
     if (disposed) return Promise.resolve("faded");
-    checkView(target); // first, and this too: both throw for a malformed target
+    // These two lines throw for a malformed target, so they come before anything changes.
+    checkView(target);
     const tooMuch = triangles(target.meshes) > LIMITS.triangles;
     becoming = { ...deferred(), calledAt: now(), preparing: false };
     if (fading) return becoming.promise;

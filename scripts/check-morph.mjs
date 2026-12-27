@@ -31,6 +31,7 @@ const ENTRY = "morph.html";
 const SLOWER = 4;
 const TOLERANCE = 1; // px
 const TIMEOUT = 120_000;
+const ENDING_TIMEOUT = 30_000; // become() takes about three seconds
 
 let vite;
 let viteState = null;
@@ -141,7 +142,7 @@ async function run(page) {
   console.log(`  cycle: ${names[0]}, the ball, ${names[2]}`);
 
   // 2. The ending. The canvas starts to fade right after its last full frame is drawn.
-  const { result, goo, live } = await page.evaluate(async () => {
+  const { result, goo, live } = await page.evaluate(async (limit) => {
     const canvas = document.querySelector("#morph canvas");
     const last = new Promise((resolve) => {
       new MutationObserver(() => {
@@ -149,10 +150,12 @@ async function run(page) {
       }).observe(canvas, { attributeFilter: ["style"] });
     });
     const { become, runtime } = window.__morph;
-    const result = await become();
-    const goo = await last;
+    const stalled = new Promise((_, reject) => {
+      setTimeout(() => reject(new Error(`become() did not finish within ${limit / 1000} s`)), limit);
+    });
+    const [result, goo] = await Promise.race([Promise.all([become(), last]), stalled]);
     return { result, goo, live: window.__silhouette(runtime.renderCurrent({ width: goo.width, height: goo.height, hideGrid: true })) };
-  });
+  }, ENDING_TIMEOUT);
   console.log(`  goo:  ${JSON.stringify(goo)}\n  live: ${JSON.stringify(live)}`);
   if (result !== "became") throw new Error(`become() ended as "${result}"`);
   if (goo.right <= goo.left || live.right <= live.left) throw new Error("a silhouette is empty");

@@ -540,7 +540,9 @@ the installed package, so let the publish finish before bumping the dep there.
   names, never `goo`: `goo` is an organic helper (`partforge/organic`). `controller.js`
   (no three.js, no DOM) decides what is drawn and when, `timeline.js` the phases,
   `scene.js` draws, `camera.js` holds the poses, and `prepare.js` with `grid.js` and
-  `field.js` runs in the worker. Every number is in `constants.js`. `morph.html` is the
+  `field.js` runs in the worker (no three.js there either). `nets.js` turns a field into
+  the goo's triangles on every frame. The sizes, times and limits are in `constants.js`; a
+  number that only one step uses is at the top of that step's file. `morph.html` is the
   dev-only demo (its previews are in `test/fixtures/morph/`); `npm run check:morph`
   holds the last goo frame to the viewer's silhouette within 1 px in real Chromium, and
   `node scripts/bench-morph.mjs <glb…>` times it.

@@ -1,6 +1,7 @@
-// Every number of the morph animation (spec
-// docs/superpowers/specs/2026-12-26-forging-animation-design.md). Distances are
-// in model units, where a model's longest half-side is 1. Imports nothing.
+// The morph animation's sizes, times and limits (spec
+// docs/superpowers/specs/2026-12-26-forging-animation-design.md). A number that only
+// one step of the work uses is at the top of that step's file. Distances are in model
+// units, where a model's longest half-side is 1. Imports nothing.
 
 // The distance grid: N points a side from -HALF to HALF, H apart. Distances are
 // clamped to ±CLAMP, and exact within BAND of the surface.

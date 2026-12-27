@@ -292,7 +292,8 @@ if (target) {
 does it at once. `become()` ends with the goo in the viewer's exact place, then
 fades it off the viewer in 0.2 s. A background of your own on the layer has to
 stay until that fade starts: `onFade` tells you when, once. `finish()` calls it too,
-`dispose()` does not.
+`dispose()` does not. Make that background the CAD viewer's own, `#15181d` in the dark
+theme and `#e9edf2` in the light one, or its color jumps when it goes.
 
 `getMorphTarget()` carries the sub-parts shown now, in the colors and finish the CAD
 viewer gives them, a person's own choices included. It does not carry the rest of

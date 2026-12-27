@@ -13,6 +13,7 @@ import { BALL_COLOR, BAND, CLAMP, H, HALF, N } from "./constants.js";
 
 const SLICE = N * N;
 const CELLS = N * N * N;
+const ROUNDING = 1e-9; // more than squared distances here are ever rounded by
 const UNREACHED = 9; // farther than any distance in the grid
 // The vertical lines that decide inside and outside are nudged off the grid, by
 // different amounts in x and y, so none of them hits a triangle edge exactly.
@@ -20,6 +21,7 @@ const LINE_NUDGE_X = 1.7e-5;
 const LINE_NUDGE_Y = 2.9e-5;
 
 const coordinate = (i) => -HALF + i * H;
+const COORDINATES = Float64Array.from({ length: N }, (_, i) => coordinate(i));
 const gridIndex = (v) => (v + HALF) / H;
 const clampUnit = (s) => (s < 0 ? 0 : s > 1 ? 1 : s);
 
@@ -54,7 +56,7 @@ export function normalizeMeshes(meshes) {
     meshes: indexed.map(({ positions, indices, normals, color, metalness, roughness }) => ({
       positions: Float32Array.from(positions, (v, i) => (v - center[i % 3]) * scale),
       indices,
-      normals: normals ? Float32Array.from(normals) : null,
+      normals: normals ? Float32Array.from(normals, (v) => (Number.isFinite(v) ? v : 0)) : null,
       color: color ?? BALL_COLOR,
       metalness,
       roughness,
@@ -116,29 +118,47 @@ function measureTriangle(distance, nearest, triangle, columns, positions, a, b, 
   const i0 = first(ax, bx, cx), i1 = last(ax, bx, cx);
   const j0 = first(ay, by, cy), j1 = last(ay, by, cy);
   const k0 = first(az, bz, cz), k1 = last(az, bz, cz);
-  for (let k = k0; k <= k1; k++) for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-    const o = i + N * j + SLICE * k;
-    const px = coordinate(i) - ax, py = coordinate(j) - ay, pz = coordinate(k) - az;
-    const planeDistance = Math.abs(px * nx + py * ny + pz * nz) / normalLength;
-    if (planeDistance >= BAND || planeDistance >= distance[o]) continue;
-    const p0 = px * e0x + py * e0y + pz * e0z;
-    const p1 = px * e1x + py * e1y + pz * e1z;
-    // Barycentric coordinates of the point's foot on the plane.
-    const u = det > 1e-20 ? (e11 * p0 - e01 * p1) / det : -1;
-    const v = det > 1e-20 ? (e00 * p1 - e01 * p0) / det : -1;
-    let d = planeDistance;
-    if (!(u >= 0 && v >= 0 && u + v <= 1)) {
-      // The foot is outside the triangle: the nearest point is on an edge.
-      const pp = px * px + py * py + pz * pz;
-      const squared = (s, t) => pp - 2 * (s * p0 + t * p1) + s * s * e00 + 2 * s * t * e01 + t * t * e11;
-      const alongAB = e00 ? clampUnit(p0 / e00) : 0;
-      const alongAC = e11 ? clampUnit(p1 / e11) : 0;
-      const alongBC = bcLength ? clampUnit((p1 - p0 + e00 - e01) / bcLength) : 0;
-      d = Math.sqrt(Math.max(0, Math.min(squared(alongAB, 0), squared(0, alongAC), squared(1 - alongBC, alongBC))));
-    }
-    if (d < distance[o]) {
-      distance[o] = d;
-      nearest[o] = triangle;
+  // Most triangles are far smaller than BAND, and most points near one already have a
+  // nearer one. The distance to the triangle's box, which is never more than the
+  // distance to the triangle, passes over those points cheaply.
+  const minX = Math.min(ax, bx, cx), maxX = Math.max(ax, bx, cx);
+  const minY = Math.min(ay, by, cy), maxY = Math.max(ay, by, cy);
+  const minZ = Math.min(az, bz, cz), maxZ = Math.max(az, bz, cz);
+  for (let k = k0; k <= k1; k++) for (let j = j0; j <= j1; j++) {
+    const y = COORDINATES[j], z = COORDINATES[k];
+    const py = y - ay, pz = z - az;
+    const boxY = y < minY ? minY - y : y > maxY ? y - maxY : 0;
+    const boxZ = z < minZ ? minZ - z : z > maxZ ? z - maxZ : 0;
+    const boxRow = boxY * boxY + boxZ * boxZ;
+    const row = N * j + SLICE * k;
+    const planeRow = py * ny + pz * nz;
+    for (let i = i0; i <= i1; i++) {
+      const o = row + i;
+      const x = COORDINATES[i], soFar = distance[o];
+      const boxX = x < minX ? minX - x : x > maxX ? x - maxX : 0;
+      if (boxX * boxX + boxRow > soFar * soFar + ROUNDING) continue;
+      const px = x - ax;
+      const planeDistance = Math.abs(px * nx + planeRow) / normalLength;
+      if (planeDistance >= BAND || planeDistance >= soFar) continue;
+      const p0 = px * e0x + py * e0y + pz * e0z;
+      const p1 = px * e1x + py * e1y + pz * e1z;
+      // Barycentric coordinates of the point's foot on the plane.
+      const u = det > 1e-20 ? (e11 * p0 - e01 * p1) / det : -1;
+      const v = det > 1e-20 ? (e00 * p1 - e01 * p0) / det : -1;
+      let d = planeDistance;
+      if (!(u >= 0 && v >= 0 && u + v <= 1)) {
+        // The foot is outside the triangle: the nearest point is on an edge.
+        const pp = px * px + py * py + pz * pz;
+        const squared = (s, t) => pp - 2 * (s * p0 + t * p1) + s * s * e00 + 2 * s * t * e01 + t * t * e11;
+        const alongAB = e00 ? clampUnit(p0 / e00) : 0;
+        const alongAC = e11 ? clampUnit(p1 / e11) : 0;
+        const alongBC = bcLength ? clampUnit((p1 - p0 + e00 - e01) / bcLength) : 0;
+        d = Math.sqrt(Math.max(0, Math.min(squared(alongAB, 0), squared(0, alongAC), squared(1 - alongBC, alongBC))));
+      }
+      if (d < soFar) {
+        distance[o] = d;
+        nearest[o] = triangle;
+      }
     }
   }
 

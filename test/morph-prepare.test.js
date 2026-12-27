@@ -404,6 +404,20 @@ describe("prepareShape", () => {
     expect(middle[2]).toBeCloseTo(0, 5);
   });
 
+  test.each([0, NaN])("a vertex normal of %s leaves every number finite", (bad) => {
+    const mesh = box([-1, -1, -1], [1, 1, 1]);
+    for (const vertex of [0, 7, 20]) mesh.normals.fill(bad, 3 * vertex, 3 * vertex + 3);
+    const { meshes: [puffed], ...shape } = prepareShape([mesh]);
+    const arrays = {
+      grid: shape.grid, sealed: shape.sealed, blurred: shape.blurred, middle: shape.middle,
+      bendX: shape.bend[0], bendY: shape.bend[1], bendZ: shape.bend[2],
+      positions: puffed.positions, normals: puffed.normals, gooPositions: puffed.gooPositions, gooNormals: puffed.gooNormals,
+    };
+    for (const [name, array] of Object.entries(arrays)) {
+      expect([name, Array.from(array).filter((v) => !Number.isFinite(v)).length]).toEqual([name, 0]);
+    }
+  });
+
   test("splits large triangles", () => {
     let longest = 0;
     const [{ positions }] = shapes["solid box"].meshes;

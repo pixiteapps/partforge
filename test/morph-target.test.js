@@ -67,10 +67,10 @@ function start(options) {
     ...options,
   });
 }
-async function build() {
+async function build(meshes = DELIVERY) {
   start();
   reply({ type: "ready" });
-  reply({ type: "meshes", ms: 1, meshes: DELIVERY });
+  reply({ type: "meshes", ms: 1, meshes });
   await runtime.ready;
 }
 
@@ -129,7 +129,45 @@ test.each(["perspective", "orthographic"])("a corner lands where the %s camera s
   mesh.updateWorldMatrix(true, false);
   const live = new Vector3(...CORNER).sub(new Vector3(10, 0, 0)).applyMatrix4(mesh.matrixWorld).project(camera);
   expect(Math.abs(live.x) + Math.abs(live.y)).toBeGreaterThan(0.01);
-  for (const axis of ["x", "y", "z"]) expect(Math.abs(through[axis] - live[axis])).toBeLessThan(1e-4);
+  for (const axis of ["x", "y"]) expect(Math.abs(through[axis] - live[axis])).toBeLessThan(1e-4);
+});
+
+// Nothing has been drawn at this point, and drawing is what fits the planes to the model.
+describe("a large part is not cut off by the depth range", () => {
+  const SIZE = 500;
+  const large = [
+    { ...boxSoup("body", [0, 0, 0], [SIZE, SIZE, SIZE]), reads: ["h"], frame: "canonical" },
+    { ...boxSoup("knob", [0, 0, 0], [2, 2, 2]), reads: ["h"], frame: "canonical" },
+  ];
+  const lensOf = ({ near, far, projectionMatrix }) => ({ near, far, matrix: projectionMatrix.toArray() });
+  // The depths of body's corners through a target, each inside -1 to 1 if it is drawn.
+  const depths = ({ matrix, view, projection }) => [0, 1, 2, 3, 4, 5, 6, 7].map((c) => {
+    const corner = new Vector3(10 + (c & 1 ? SIZE : 0), c & 2 ? SIZE : 0, c & 4 ? SIZE : 0);
+    return [matrix, view, projection].reduce((p, m) => p.applyMatrix4(new Matrix4().fromArray(m)), corner).z;
+  });
+  const check = (camera) => {
+    const before = lensOf(camera);
+    const target = runtime.getMorphTarget();
+    for (const depth of depths(target)) expect(Math.abs(depth)).toBeLessThan(1);
+    expect(lensOf(camera)).toEqual(before);
+    return { before, target };
+  };
+
+  test("straight after ready", async () => {
+    await build(large);
+    const { before } = check(viewers[0].camera);
+    expect([before.near, before.far]).toEqual([0.1, 1000]); // still what no frame has touched
+  });
+
+  test.each(["perspective", "orthographic"])("after zooming out in %s", async (projection) => {
+    await build(large);
+    const [viewer] = viewers;
+    viewer.setCameraState({ pos: [1500, 0, 0], target: [0, 0, 0] });
+    runtime.projection.set(projection);
+    viewer.setCameraState({ pos: [9000, 0, 0], target: [0, 0, 0] });
+    expect(runtime.projection.get()).toBe(projection);
+    check(viewer.camera);
+  });
 });
 
 test("the meshes are posed, and in the colors on screen", async () => {

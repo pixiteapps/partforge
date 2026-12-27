@@ -765,18 +765,24 @@ export function createViewer(container, part, {
   // one may legitimately be negative, which would be a broken perspective
   // matrix), and setProjection re-runs this on the camera it swaps in.
   function updateDepthRange() {
+    const range = liveDepthRange();
+    if (!range) return; // nothing shown — leave the planes where they are
+    const { near, far } = range;
+    if (activeCamera.near === near && activeCamera.far === far) return;
+    activeCamera.near = near;
+    activeCamera.far = far;
+    activeCamera.updateProjectionMatrix();
+  }
+
+  // The planes the live camera should have now, or null with nothing shown.
+  function liveDepthRange() {
     const bounds = sceneDepthBounds({ withGrid: grid.visible });
-    if (!bounds) return; // nothing shown — leave the planes where they are
-    const { near, far } = depthRangeFor({
+    return bounds && depthRangeFor({
       // _depthCenter is the vector sceneDepthBounds just wrote its centre into.
       distance: activeCamera.position.distanceTo(_depthCenter),
       radius: bounds.radius,
       projection: projectionMode,
     });
-    if (activeCamera.near === near && activeCamera.far === far) return;
-    activeCamera.near = near;
-    activeCamera.far = far;
-    activeCamera.updateProjectionMatrix();
   }
 
   const cutaway = createCutaway({
@@ -2379,6 +2385,10 @@ export function createViewer(container, part, {
   function getMorphTarget() {
     partsGroup.updateWorldMatrix(true, false);
     activeCamera.updateMatrixWorld();
+    // The live camera's planes were fitted to the last frame drawn, so a copy gets the
+    // ones that fit now.
+    const camera = Object.assign(activeCamera.clone(false), liveDepthRange());
+    camera.updateProjectionMatrix();
     return {
       meshes: effectiveVisible().filter((name) => subCache[name]).map((name) => {
         const { positions, normals, indices } = getSubMeshPayload(name);
@@ -2387,7 +2397,7 @@ export function createViewer(container, part, {
       }),
       matrix: partsGroup.matrixWorld.toArray(),
       view: activeCamera.matrixWorldInverse.toArray(),
-      projection: activeCamera.projectionMatrix.toArray(),
+      projection: camera.projectionMatrix.toArray(),
     };
   }
 

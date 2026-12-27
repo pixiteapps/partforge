@@ -1,18 +1,15 @@
 // Prepares a forge for the goo to grow into: its distance fields, and its real
 // mesh with a second set of positions that lie on the goo, where the mesh takes
-// over. Runs in a Web Worker: no DOM, no Node.
-import { BufferAttribute, BufferGeometry } from "three";
-import { TessellateModifier } from "three/addons/modifiers/TessellateModifier.js";
+// over. Runs in a Web Worker: no DOM, no three.js, no Node.
 import { FAT, H, HALF, MAX_EDGE, N } from "./constants.js";
 import { blurGrid, MIDDLE_LIMIT, sampleGrid, sealGrid } from "./field.js";
 import { normalizeMeshes, signedGrid } from "./grid.js";
 import { sumOverCells } from "./nets.js";
 
-// Each pass halves one edge of a triangle. Stopping before every edge is short
-// enough leaves edges split on one side only, which open as cracks when puffed.
-// The largest triangles that fit the normalized frame need 11 passes. A mesh stops
-// as soon as nothing is left to split.
-const SPLIT_PASSES = 12;
+// The most times a triangle is halved. Stopping before every edge is short enough
+// leaves edges split on one side only, which open as cracks when puffed. The largest
+// triangles that fit the normalized frame need 11.
+const SPLITS = 12;
 const WELD = 8000; // vertices are one point when they agree to 1/WELD
 const WELD_SPAN = 2 * WELD + 3; // weld steps across the normalized frame, and to spare
 // Face normals that add up to less than this around a point cancel out.
@@ -40,16 +37,56 @@ export function prepareShape(meshes) {
   return { meshes: prepared, grid, sealed, blurred: blurGrid(sealed), bend: bend.map(sumOverCells), middle: areaCentre(prepared), center, scale };
 }
 
-// The mesh un-indexed, with triangles small enough to bend onto the goo.
+// The mesh un-indexed, with triangles small enough to bend onto the goo: one with an edge
+// longer than MAX_EDGE is halved across its longest. The triangles on both sides of an
+// edge measure the same length, so both split it, or neither does.
 function splitLargeTriangles({ positions, normals, indices }) {
-  const indexed = new BufferGeometry();
-  indexed.setAttribute("position", new BufferAttribute(positions, 3));
-  if (normals) indexed.setAttribute("normal", new BufferAttribute(normals, 3));
-  indexed.setIndex(new BufferAttribute(indices, 1));
-  const soup = indexed.toNonIndexed();
-  if (!normals) soup.computeVertexNormals(); // un-indexed, so these are the faces' own
-  const { position, normal } = new TessellateModifier(MAX_EDGE, SPLIT_PASSES).modify(soup).attributes;
-  return { positions: position.array, normals: normal.array };
+  const outPositions = [], outNormals = [];
+  const squared = (p, q) => (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2;
+  const between = (p, q) => p.map((v, i) => v + (q[i] - v) * 0.5);
+  // Each corner is its position and normal, six numbers.
+  const add = (a, b, c, splits) => {
+    const ab = squared(a, b), bc = squared(b, c), ac = squared(a, c);
+    if (splits > 0 && Math.max(ab, bc, ac) > MAX_EDGE * MAX_EDGE) {
+      if (ab >= bc && ab >= ac) {
+        const middle = between(a, b);
+        add(a, middle, c, splits - 1);
+        add(middle, b, c, splits - 1);
+      } else if (bc >= ac) {
+        const middle = between(b, c);
+        add(a, b, middle, splits - 1);
+        add(middle, c, a, splits - 1);
+      } else {
+        const middle = between(a, c);
+        add(a, b, middle, splits - 1);
+        add(middle, b, c, splits - 1);
+      }
+      return;
+    }
+    outPositions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+    outNormals.push(a[3], a[4], a[5], b[3], b[4], b[5], c[3], c[4], c[5]);
+  };
+  const corner = (vertex, normal) => {
+    const at = 3 * vertex;
+    return normal
+      ? [positions[at], positions[at + 1], positions[at + 2], ...normal]
+      : [positions[at], positions[at + 1], positions[at + 2], normals[at], normals[at + 1], normals[at + 2]];
+  };
+  for (let t = 0; t < indices.length; t += 3) {
+    const own = normals ? null : faceNormal(positions, 3 * indices[t], 3 * indices[t + 1], 3 * indices[t + 2]);
+    add(corner(indices[t], own), corner(indices[t + 1], own), corner(indices[t + 2], own), SPLITS);
+  }
+  return { positions: Float32Array.from(outPositions), normals: Float32Array.from(outNormals) };
+}
+
+// The unit normal of the triangle with corners at a, b and c in `positions`, or zeros
+// when it has no area.
+function faceNormal(positions, a, b, c) {
+  const e0x = positions[b] - positions[a], e0y = positions[b + 1] - positions[a + 1], e0z = positions[b + 2] - positions[a + 2];
+  const e1x = positions[c] - positions[a], e1y = positions[c + 1] - positions[a + 1], e1z = positions[c + 2] - positions[a + 2];
+  const x = e0y * e1z - e0z * e1y, y = e0z * e1x - e0x * e1z, z = e0x * e1y - e0y * e1x;
+  const length = Math.sqrt(x * x + y * y + z * z) || 1;
+  return [x / length, y / length, z / length];
 }
 
 // Where each vertex of the real meshes sits on the goo, and the goo's normal there:
@@ -62,6 +99,7 @@ function puff(soups, grid, bend) {
   const pointGoo = new Float32Array(places.length);
   const pointNormal = new Float32Array(places.length);
   const at = new Float64Array(4); // the grid's value and gradient
+  const cell = new Float64Array(6);
   for (let p = 0; p < places.length; p += 3) {
     let length = Math.hypot(outward[p], outward[p + 1], outward[p + 2]);
     if (length < CANCELLED) {
@@ -92,18 +130,8 @@ function puff(soups, grid, bend) {
     }
     // The normal as the goo's own are made: from the corners of a cell, here one with
     // the point in its middle.
-    let gx = 0, gy = 0, gz = 0, bx = 0, by = 0, bz = 0;
-    for (let c = 0; c < 8; c++) {
-      const sx = c & 1 ? 1 : -1, sy = c & 2 ? 1 : -1, sz = c & 4 ? 1 : -1;
-      const cx = x + sx * H / 2, cy = y + sy * H / 2, cz = z + sz * H / 2;
-      const value = valueAt(grid, cx, cy, cz, at) / (4 * H);
-      gx += sx * value;
-      gy += sy * value;
-      gz += sz * value;
-      bx += valueAt(bend[0], cx, cy, cz, at) / 8;
-      by += valueAt(bend[1], cx, cy, cz, at) / 8;
-      bz += valueAt(bend[2], cx, cy, cz, at) / 8;
-    }
+    readCell(grid, bend, x, y, z, cell);
+    const [gx, gy, gz, bx, by, bz] = cell;
     if (Math.hypot(gx, gy, gz) > STEEP) {
       nx = gx;
       ny = gy;
@@ -135,16 +163,21 @@ function puff(soups, grid, bend) {
 function tuckIn(pointGoo, pointNormal, pointsOf, grid) {
   const depth = new Float32Array(pointGoo.length / 3);
   const at = new Float64Array(4);
-  const weights = [[1 / 2, 1 / 2, 0], [0, 1 / 2, 1 / 2], [1 / 2, 0, 1 / 2], [1 / 3, 1 / 3, 1 / 3]];
   for (const pointOf of pointsOf) for (let t = 0; t < pointOf.length; t += 3) {
     const a = pointOf[t], b = pointOf[t + 1], c = pointOf[t + 2];
-    for (const [wa, wb, wc] of weights) {
-      const along = (axis) => wa * pointGoo[a + axis] + wb * pointGoo[b + axis] + wc * pointGoo[c + axis];
-      sampleGrid(grid, along(0), along(1), along(2), at);
-      const out = at[0] - FAT;
-      if (out <= SHOWS) continue;
-      for (const p of [a, b, c]) depth[p / 3] = Math.max(depth[p / 3], out);
-    }
+    const ax = pointGoo[a], ay = pointGoo[a + 1], az = pointGoo[a + 2];
+    const bx = pointGoo[b], by = pointGoo[b + 1], bz = pointGoo[b + 2];
+    const cx = pointGoo[c], cy = pointGoo[c + 1], cz = pointGoo[c + 2];
+    const out = Math.max(
+      valueAt(grid, (ax + bx) / 2, (ay + by) / 2, (az + bz) / 2, at),
+      valueAt(grid, (bx + cx) / 2, (by + cy) / 2, (bz + cz) / 2, at),
+      valueAt(grid, (ax + cx) / 2, (ay + cy) / 2, (az + cz) / 2, at),
+      valueAt(grid, (ax + bx + cx) / 3, (ay + by + cy) / 3, (az + bz + cz) / 3, at),
+    ) - FAT;
+    if (out <= SHOWS) continue;
+    if (out > depth[a / 3]) depth[a / 3] = out;
+    if (out > depth[b / 3]) depth[b / 3] = out;
+    if (out > depth[c / 3]) depth[c / 3] = out;
   }
   for (let i = 0; i < pointGoo.length; i++) pointGoo[i] -= pointNormal[i] * depth[(i / 3) | 0];
 }
@@ -153,6 +186,42 @@ const valueAt = (field, x, y, z, at) => {
   sampleGrid(field, x, y, z, at);
   return at[0];
 };
+
+// Reads the grid and the bend at the eight corners of a cell-sized cube around a point:
+// out[0..2] is the grid's gradient across it and out[3..5] the bend's average. Every
+// corner is a mix of eight grid points, and together they are 27, three along each axis,
+// so those are read once and weighted.
+const averages = new Float64Array(9), slopes = new Float64Array(9); // three weights for each axis
+function readCell(grid, bend, x, y, z, out) {
+  const [bendX, bendY, bendZ] = bend;
+  const middleX = weigh(x, 0), middleY = weigh(y, 3), middleZ = weigh(z, 6);
+  out.fill(0);
+  for (let c = 0; c < 3; c++) for (let b = 0; b < 3; b++) {
+    const row = middleX - 1 + N * (middleY - 1 + b) + N * N * (middleZ - 1 + c);
+    const averageYZ = averages[3 + b] * averages[6 + c];
+    const slopeY = slopes[3 + b] * averages[6 + c], slopeZ = averages[3 + b] * slopes[6 + c];
+    for (let a = 0; a < 3; a++) {
+      const value = grid[row + a], weight = averages[a] * averageYZ;
+      out[0] += slopes[a] * averageYZ * value;
+      out[1] += averages[a] * slopeY * value;
+      out[2] += averages[a] * slopeZ * value;
+      out[3] += weight * bendX[row + a];
+      out[4] += weight * bendY[row + a];
+      out[5] += weight * bendZ[row + a];
+    }
+  }
+}
+
+// Weights of the grid points before, at and after the one nearest to `v` on an axis, from
+// linear mixes half a cell to each side of v. Returns that nearest one.
+function weigh(v, at) {
+  const position = (v + HALF) / H;
+  const middle = Math.max(1, Math.min(N - 2, Math.round(position)));
+  const after = Math.max(0, Math.min(1, position - middle + 0.5)), before = 1 - after;
+  averages[at] = before / 2; averages[at + 1] = 1 / 2; averages[at + 2] = after / 2;
+  slopes[at] = -before / H; slopes[at + 1] = (before - after) / H; slopes[at + 2] = after / H;
+  return middle;
+}
 
 // A model's curved faces are flat triangles that its normals make look smooth. The goo
 // takes its normals from distances, which know nothing of that, so each triangle would
@@ -191,6 +260,7 @@ function smoothing(meshes, nearest) {
     const mixed = (axis) => normals[a + axis] * (1 - u - v) + normals[b + axis] * u + normals[c + axis] * v;
     const nx = mixed(0), ny = mixed(1), nz = mixed(2);
     const length = Math.sqrt(nx * nx + ny * ny + nz * nz), area = Math.sqrt(squared);
+    if (length === 0) continue; // models do have such normals
     if (nx * fx + ny * fy + nz * fz < SMOOTH * length * area) continue;
     const qx = nx / length - fx / area, qy = ny / length - fy / area, qz = nz / length - fz / area;
     // Off a triangle's edge the distance leans by itself; only the rest is missing.

@@ -22,10 +22,14 @@ const rightCorners = (field, o) => (field[o] < 0 ? 2 : 0) | (field[o + N] < 0 ? 
 // Turns a field of what to add to unit normals, in place, into what run() adds to its
 // own in each cell. Those are 4 * H long where the field is a distance.
 export function sumOverCells(field) {
-  for (let o = 0; o < CELLS; o++) {
-    let sum = 0;
-    for (const offset of CORNER_OFFSET) sum += field[o + offset] ?? 0;
-    field[o] = (sum / 8) * 4 * H;
+  for (let k = 0; k < N - 1; k++) for (let j = 0; j < N - 1; j++) {
+    const row = N * j + SLICE * k;
+    let left = field[row] + field[row + N] + field[row + SLICE] + field[row + SLICE + N];
+    for (let o = row; o < row + N - 1; o++) {
+      const right = field[o + 1] + field[o + N + 1] + field[o + SLICE + 1] + field[o + SLICE + N + 1];
+      field[o] = ((left + right) / 8) * 4 * H;
+      left = right;
+    }
   }
   return field;
 }

@@ -20,11 +20,12 @@ test("partforge/morph reaches no viewer, mount, kernel or oracle", () => {
   for (const name of bare) expect(KERNELS.test(name), chainTo(name, importer, ROOT)).toBe(false);
 });
 
-test("the morph worker touches no DOM global", () => {
-  const { files, importer } = walk(`${ROOT}/src/framework/morph/worker.js`, "morph worker walk");
+test("the morph worker touches no DOM global and loads no package", () => {
+  const { files, bare, importer } = walk(`${ROOT}/src/framework/morph/worker.js`, "morph worker walk");
   for (const file of files) {
     const src = stripComments(readFileSync(file, "utf8"));
     const hit = DOM_GLOBALS.find((name) => new RegExp(`\\b${name}\\b`).test(src));
     expect(hit, hit && `${hit} in ${chainTo(file, importer, ROOT)}`).toBeUndefined();
   }
+  expect([...bare]).toEqual([]);
 });
