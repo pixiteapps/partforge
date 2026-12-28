@@ -847,7 +847,8 @@ the installed package, so let the publish finish before bumping the dep there.
   `{ type: "fit-report", jobId, values, photos, rmsPx, iterations, stopped? }` or
   `{ type: "fit-report", jobId, error }`, also for a message with no `photos` list. `jobs.js`
   loads it lazily, so neither it nor the solver is in worker boot
-  (`test/worker-layering.test.js`). `fitPhotos` obeys a `deadline` and caps nothing; the JOB
+  (`test/worker-layering.test.js`). `fitPhotos` refuses more than
+  `FIT_MAX_PHOTOS` (16) photos with `{ error }` and obeys a `deadline` with no cap; the JOB
   holds the budget to 0 to `FIT_BUDGET_MAX_MS` (60 s, default `FIT_BUDGET_MS`, 20 s) from the
   job's start, file loading included. `points` reads files through `kernel.data`, which the
   job's prologue has filled. The code knows no subject: which points, and who finds them on a

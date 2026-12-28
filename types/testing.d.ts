@@ -21,7 +21,7 @@ export {
   dragHandle, type DragRequest, type DragResult,
   rangePoses, sweepRanges, type RangePose, type RangesResult,
   type RangePosesOptions, type SweepRangesOptions,
-  fitPhotos, FIT_HUBER, FIT_REST_PULL, FIT_MIN_POINTS, FIT_BUDGET_MS,
+  fitPhotos, FIT_HUBER, FIT_REST_PULL, FIT_MIN_POINTS, FIT_MAX_PHOTOS, FIT_BUDGET_MS,
   type FitPhoto, type FitPhotosRequest, type FitPhotoResult, type FitResult,
   limbFacts, sectionAt, type LimbFacts, type LimbJointFacts, type SectionFrame,
 } from "./oracle.js";

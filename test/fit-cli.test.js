@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { fitPhotos } from "../src/framework/oracle/fit.js";
+import { FIT_MAX_PHOTOS, fitPhotos } from "../src/framework/oracle/fit.js";
 import part, { table } from "./fixtures/fit-part.js";
 import { fitPhoto } from "./helpers/fit-photo.js";
 
@@ -69,6 +69,15 @@ describe("partforge measure --fit", () => {
     const json = measure(NO_FIT, "--fit", path, "--json");
     expect(json.status).toBe(1);
     expect(JSON.parse(json.stdout)).toEqual({ error: "the part declares no fit" });
+  });
+
+  it("exits 1 on more photos than a fit takes", () => {
+    const many = (n) => file(`many-${n}.json`, Array.from({ length: n }, () => few));
+    const over = measure(PART, "--fit", many(FIT_MAX_PHOTOS + 1));
+    expect(over.status).toBe(1);
+    expect(over.stdout).toContain("fit: ✗ 17 photos were given; a fit takes at most 16");
+    const most = measure(PART, "--fit", many(FIT_MAX_PHOTOS));
+    expect(most.status, most.stderr).toBe(0);
   });
 
   it.each([

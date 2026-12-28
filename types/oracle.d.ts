@@ -298,7 +298,7 @@ export interface FitPhoto {
 
 /** What `fitPhotos` takes. */
 export interface FitPhotosRequest {
-  /** None, or left out: the rest values, with `stopped: "no-photos"`. */
+  /** At most `FIT_MAX_PHOTOS`. None, or left out: the rest values, with `stopped: "no-photos"`. */
   photos?: FitPhoto[] | null;
   /** Values for the parameters the fit does not solve, over the part's defaults. */
   params?: Record<string, ParamValue>;
@@ -315,13 +315,16 @@ export type FitPhotoResult =
   | { id?: string; values: Record<string, number>; pointsUsed: number; rmsPx: number }
   | { id?: string; skipped: string };
 
-/** What `fitPhotos` found. Values are on each control's step and inside its range. */
+/**
+ * What `fitPhotos` found. Values are inside each control's range and snapped to its step; the
+ * top of the range is given as it is, even when it is off the step.
+ */
 export interface FitResult {
   /** The `shared` sliders. */
   values: Record<string, number>;
   /** One entry per photo given, in order. */
   photos: FitPhotoResult[];
-  /** Root mean square distance over every point used, in pixels, before the values are put on their steps; null when no photo was used. */
+  /** Root mean square distance over every point used, in pixels, before the values are snapped to their steps; null when no photo was used. */
   rmsPx: number | null;
   iterations: number;
   /** Absent when the fit ran to its end. */
@@ -334,13 +337,16 @@ export const FIT_HUBER: number;
 export const FIT_REST_PULL: number;
 /** A photo with fewer usable points than this is skipped. */
 export const FIT_MIN_POINTS: number;
+/** More photos than this are refused with an `error`. */
+export const FIT_MAX_PHOTOS: number;
 /** The fit's default budget, in ms. */
 export const FIT_BUDGET_MS: number;
 
 /**
  * Solve a part's `fit` sliders, and a camera per photo, from named points found on photos.
  * Builds nothing and changes nothing. Never throws: a photo it cannot use is listed with
- * `skipped`; a bad declaration, or a `fit.points` that fails at any pose, returns `{ error }`.
+ * `skipped`; a bad declaration, more than `FIT_MAX_PHOTOS` photos, or a `fit.points` that fails
+ * at any pose, returns `{ error }`.
  */
 export function fitPhotos(part: PartDefinition, request?: FitPhotosRequest | null): FitResult | { error: string };
 

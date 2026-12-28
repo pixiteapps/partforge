@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { fitPhotos, FIT_HUBER, FIT_REST_PULL, FIT_MIN_POINTS, FIT_BUDGET_MS } from "../src/framework/oracle/fit.js";
+import { fitPhotos, FIT_HUBER, FIT_REST_PULL, FIT_MIN_POINTS, FIT_MAX_PHOTOS, FIT_BUDGET_MS } from "../src/framework/oracle/fit.js";
 import * as oracle from "../src/oracle.js";
 import fitPart, { table } from "./fixtures/fit-part.js";
 
@@ -45,8 +45,8 @@ const nearTrue = (out, photo = out.photos[0]) => {
 
 describe("fitPhotos", () => {
   it("has the documented constants, and is exported from partforge/oracle", () => {
-    expect([FIT_HUBER, FIT_REST_PULL, FIT_MIN_POINTS, FIT_BUDGET_MS]).toEqual([2, 100, 12, 20000]);
-    for (const [name, value] of Object.entries({ fitPhotos, FIT_HUBER, FIT_REST_PULL, FIT_MIN_POINTS, FIT_BUDGET_MS })) {
+    expect([FIT_HUBER, FIT_REST_PULL, FIT_MIN_POINTS, FIT_MAX_PHOTOS, FIT_BUDGET_MS]).toEqual([2, 100, 12, 16, 20000]);
+    for (const [name, value] of Object.entries({ fitPhotos, FIT_HUBER, FIT_REST_PULL, FIT_MIN_POINTS, FIT_MAX_PHOTOS, FIT_BUDGET_MS })) {
       expect(oracle[name]).toBe(value);
     }
   });
@@ -160,6 +160,14 @@ describe("fitPhotos", () => {
     expect(fitPhotos(fitPart, { photos }).error).toContain('"table"'); // no data given
   });
 
+  it("gives an error, not a throw, for a thrown value with no text", () => {
+    const photos = [shoot(fitPart, TRUE)];
+    const thrown = () => { throw Object.create(null); };
+    // From `points` itself, and from a getter read after `points` has returned.
+    expect(fitPhotos(withFit({ points: thrown }), { photos, data })).toEqual({ error: "fit.points threw: a value with no text" });
+    expect(fitPhotos(withFit({ points: () => ({ get p0() { return thrown(); } }) }), { photos, data })).toEqual({ error: "a value with no text" });
+  });
+
   it("gives an error for a point that is not finite, or not a point", () => {
     const photos = [shoot(fitPart, TRUE)];
     const bad = (when, value) => withFit({ points: (p, d) => {
@@ -198,6 +206,22 @@ describe("fitPhotos", () => {
     expect(fitPhotos(withFit({ shared: ["a", "nope"] }), { photos: [], data }).error).toContain('"nope"');
     expect(fitPhotos({ ...fitPart, fit: undefined }, { photos: [], data })).toEqual({ error: "the part declares no fit" });
     expect(fitPhotos(fitPart, { photos: "one.jpg", data }).error).toContain("photos");
+  });
+
+  it("takes FIT_MAX_PHOTOS photos, and refuses one more without solving", () => {
+    const most = Array.from({ length: FIT_MAX_PHOTOS }, (_, i) => shoot(fitPart, TRUE, { turn: 5 * i }));
+    given.length = 0;
+    expect(fitPhotos(fitPart, { photos: [...most, most[0]], data })).toEqual({ error: "17 photos were given; a fit takes at most 16" });
+    expect(given).toHaveLength(0);
+    const out = fitPhotos(fitPart, { photos: most, data });
+    expect(out.photos).toHaveLength(FIT_MAX_PHOTOS);
+    near(out.values, { a: TRUE.a, b: TRUE.b });
+  });
+
+  it("gives the top of the range when that is off the step", () => {
+    const part = { ...fitPart, parameters: [{ id: "s", title: "S", controls: fitPart.parameters[0].controls.map((c) => (
+      c.key === "a" ? { ...c, min: -2, max: 1.1, step: 0.4 } : c)) }] };
+    expect(fitPhotos(part, { photos: [shoot(fitPart, TRUE, { turn: 20 })], data }).values.a).toBe(1.1);
   });
 
   it("reads data once per name, and keeps the part's writes out of the caller's", () => {

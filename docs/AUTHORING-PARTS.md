@@ -3522,7 +3522,7 @@ block with an `error`. A parameter that is not listed keeps its default.
 - **The same shape as the body.** Compute the points from the same numbers as `build`, or the
   values will fit the points and not the part.
 
-**The photos.** A JSON file, `{ "photos": [...] }` or the list itself:
+**The photos.** A JSON file, `{ "photos": [...] }` or the list itself, with at most 16 photos:
 
 ```json
 { "photos": [
@@ -3537,7 +3537,8 @@ sigma for a point that is easy to place and a large one for a point that is not.
 further than 2 sigmas from the part's stops pulling harder, so a few wrong points do little
 harm. A point is left out when the part has no such name, when a number is not finite, or
 when sigma is 0 or less. Each photo needs at least 12 points that match; one with fewer is
-skipped, and the others are still fitted. Do not crop the photos: the fit takes the middle of
+skipped, and the others are still fitted. More than 16 photos are refused with an `error`,
+and nothing is fitted. Do not crop the photos: the fit takes the middle of
 the photo as the middle of the lens, and the longer side as the focal length.
 
 **Running it.**
@@ -3557,16 +3558,17 @@ error   1.84 px over 1 of 2 photos
 It exits 1 on an `error` or a file it cannot read, and 0 otherwise. `--json` and `--out` give
 the result as JSON:
 
-- `values`: the `shared` sliders, on their steps and inside their ranges.
+- `values`: the `shared` sliders, inside their ranges and snapped to their steps. The top of a
+  range is given as it is, even when it is off the step.
 - `photos`: one entry for each photo, in order: `{ id, values, pointsUsed, rmsPx }`, where
   `values` holds its `perPhoto` sliders, or `{ id, skipped }` with the reason.
 - `rmsPx`: the typical distance between the part's points and the photos', in pixels, before
-  the values were put on their steps. `null` when no photo was used.
+  the values were snapped to their steps. `null` when no photo was used.
 - `iterations`: how many steps the fit took.
 - `stopped`: only when the fit did not run to its end. `"timeout"`: it stops after 20 seconds,
   with the best values so far. `"iterations"`: it did not settle. `"no-photos"`: every photo
   was skipped, so the values are the ones it started from.
-- `{ error }` alone, when the `fit` block or `points` cannot be used.
+- `{ error }` alone, when the `fit` block or `points` cannot be used, or there are too many photos.
 
 In code, `fitPhotos(part, { photos, params, data })` from `partforge/oracle` or
 `partforge/testing` returns the same object. `params` gives values for parameters the fit does

@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { lintPart } from "../src/lint.js";
-import { FIT_BUDGET_MS, FIT_HUBER, FIT_MIN_POINTS, fitPhotos } from "../src/framework/oracle/fit.js";
+import { FIT_BUDGET_MS, FIT_HUBER, FIT_MAX_PHOTOS, FIT_MIN_POINTS, fitPhotos } from "../src/framework/oracle/fit.js";
 import { table } from "./fixtures/fit-part.js";
 import { fitPhoto } from "./helpers/fit-photo.js";
 
@@ -20,6 +20,7 @@ test("the guide has the section, right after Numeric data", () => {
 test("it states the fit's own limits", () => {
   const prose = section.replace(/\s+/g, " ");
   expect(prose).toContain(`at least ${FIT_MIN_POINTS} `);
+  expect(prose).toContain(`at most ${FIT_MAX_PHOTOS} photos`);
   expect(prose).toContain(`${FIT_BUDGET_MS / 1000} seconds`);
   expect(prose).toContain(`${FIT_HUBER} sigmas`);
 });

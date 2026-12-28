@@ -2,7 +2,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { bootManifoldKernel } from "../src/testing.js";
 import { FIT_BUDGET_MAX_MS, handle } from "../src/framework/jobs.js";
-import { FIT_BUDGET_MS, fitPhotos } from "../src/framework/oracle/fit.js";
+import { FIT_BUDGET_MS, FIT_MAX_PHOTOS, fitPhotos } from "../src/framework/oracle/fit.js";
 import part, { table } from "./fixtures/fit-part.js";
 import { fitPhoto } from "./helpers/fit-photo.js";
 
@@ -55,6 +55,15 @@ describe("fit job", () => {
       expect(answerOf(await runJobFor({ jobId: 9, photos: given })))
         .toEqual([{ type: "fit-report", jobId: 9, error: "the message holds no `photos` list" }]);
     });
+
+  it("answers more photos than a fit takes with an error report", async () => {
+    const many = (n) => Array.from({ length: n }, () => photos[0]);
+    expect(answerOf(await runJobFor({ jobId: 11, photos: many(FIT_MAX_PHOTOS + 1) })))
+      .toEqual([{ type: "fit-report", jobId: 11, error: "17 photos were given; a fit takes at most 16" }]);
+    const [report] = answerOf(await runJobFor({ jobId: 12, photos: many(FIT_MAX_PHOTOS), budgetMs: 0 }));
+    expect(report.error).toBeUndefined();
+    expect(report.photos).toHaveLength(FIT_MAX_PHOTOS);
+  });
 
   it("names the data file the part does not declare", async () => {
     const [report] = answerOf(await runJobFor({ jobId: 10, photos }, { ...part, data: undefined }));

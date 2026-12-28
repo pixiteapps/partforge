@@ -12,10 +12,11 @@
 // The part's frame is its own; the camera's turn absorbs the difference.
 //
 // Nothing here builds geometry or changes the part. It never throws: a photo it cannot use
-// is listed with `skipped`, and a bad declaration or a `points` that fails is `{ error }`.
+// is listed with `skipped`; a bad declaration, too many photos or a `points` that fails is
+// `{ error }`.
 // DOM-free, three-free and node:-free like the rest of the oracle.
 
-import { readFit } from "../fit/declaration.js";
+import { readFit, thrownText } from "../fit/declaration.js";
 import { solveLM } from "../solve/lm.js";
 import { snapValues } from "../pose/param-solve.js";
 import { eigen3 } from "./flex-root.js";
@@ -26,6 +27,8 @@ export const FIT_HUBER = 2;
 export const FIT_REST_PULL = 100;
 /** A photo with fewer usable points than this is skipped. */
 export const FIT_MIN_POINTS = 12;
+/** A fit given more photos than this is refused: its time and memory grow with the square of their number. */
+export const FIT_MAX_PHOTOS = 16;
 /** How long a fit may take when no deadline is given, ms. */
 export const FIT_BUDGET_MS = 20000;
 
@@ -34,7 +37,7 @@ const DIFF_STEP = 1e-4; // of a slider's range: big enough for a part that round
 const CAMERA = 6; // unknowns per camera: a rotation vector, then a move in units of the first depth
 const REST_ROW = Math.sqrt(FIT_REST_PULL); // each slider unknown is one more residual, this times it
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);
-const firstLine = (e) => String(e?.message ?? e).split("\n")[0].slice(0, 160);
+const firstLine = (e) => thrownText(e).split("\n")[0].slice(0, 160);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -187,8 +190,9 @@ function readPhoto(photo, rest) {
  * @param part a PartDefinition with `fit`
  * @param {{ photos: Array<{ id?: string, width: number, height: number, points: Record<string, [number, number, number]> }>,
  *   params?: object, data?: (name: string) => object, deadline?: number, now?: () => number }} req
- *   `points` are `[x, y, sigma]` in pixels from the top left. `params` are values for the keys the
- *   fit does not solve, over the part's defaults. `data(name)` gives what `k.data(name)` does.
+ *   At most FIT_MAX_PHOTOS photos. `points` are `[x, y, sigma]` in pixels from the top left.
+ *   `params` are values for the keys the fit does not solve, over the part's defaults.
+ *   `data(name)` gives what `k.data(name)` does.
  *   `deadline` is a time on `now`'s clock, read between iterations (default FIT_BUDGET_MS from now).
  *   A field that is missing or null is its default; no `photos` is an empty list.
  * @returns `{ values, photos, rmsPx, iterations, stopped? }` or `{ error }`
@@ -202,6 +206,7 @@ export function fitPhotos(part, req) {
     const read = readFit(part);
     if (!read.ok) return { error: read.problems.join("; ") };
     if (!Array.isArray(photos)) return { error: "photos must be a list" };
+    if (photos.length > FIT_MAX_PHOTOS) return { error: `${photos.length} photos were given; a fit takes at most ${FIT_MAX_PHOTOS}` };
     return solve(part, read, photos, { params, data: dataReader(data), deadline, now });
   } catch (e) {
     return { error: firstLine(e) };

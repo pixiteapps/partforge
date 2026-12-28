@@ -27,7 +27,7 @@ test("the entry exports the oracle surface", async () => {
     // Profile probes drawn as PNGs (profile-draw/), the `inspect` job's `profileDrawings`
     "drawProfileSheets",
     // Sliders fitted to named points on photos
-    "fitPhotos", "FIT_HUBER", "FIT_REST_PULL", "FIT_MIN_POINTS", "FIT_BUDGET_MS",
+    "fitPhotos", "FIT_HUBER", "FIT_REST_PULL", "FIT_MIN_POINTS", "FIT_MAX_PHOTOS", "FIT_BUDGET_MS",
   ]) expect(oracle[name], name).toBeDefined();
 });
 
