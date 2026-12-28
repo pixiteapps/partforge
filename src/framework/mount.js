@@ -38,6 +38,7 @@ import { createDebugOverlay } from "./debug-overlay.js";
 import { createRegenLoop } from "./regen-loop.js";
 import { createPoseFastPath } from "./pose-fast-path.js";
 import { createSkinDrag, SKIN_PAUSE_MS } from "./skin/skin-drag.js";
+import { createProbeData } from "./probe-data.js";
 import { createStatusUi } from "./status-ui.js";
 import { createViewTabs } from "./view-tabs.js";
 import { attachPickToggle, attachHoverLabels, attachPicker, formatSelection } from "./selection/index.js";
@@ -1082,6 +1083,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
           onParamChange({ interactive: skinned || cageDrag !== null });
           if (skinned) skin.endDrag();
           loop.kick();
+          takeProbeData();
         }),
         visibleHandles: () => poseVisible ?? handleIds,
         // a handle's `showOn`: the sub-part the hover tooltip's pick found under the mouse
@@ -1701,10 +1703,21 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
     }
     cleanup.defer(() => { for (const resolve of settleWaiters.splice(0)) resolve(false); });
 
+    // The fast path's and the skin's build probes read the part's `data` once it has been
+    // resolved here (probe-data.js). Taken up between handle drags, never during one: a
+    // handle's guard is chosen when it is pressed, so a base made mid-drag would have none.
+    const probeData = createProbeData(part, { onReady: () => takeProbeData() });
+    cleanup.defer(() => probeData.dispose());
+    function takeProbeData() {
+      if (poseHold || !probeData.take()) return;
+      fastPath.dataArrived();
+      skin.dataArrived();
+    }
+
     // Pose fast path (Layer 0): a param edit that only re-poses a sub-part is
     // repaired synchronously in the viewer — no debounce, no worker job.
     const fastPath = createPoseFastPath(part, viewer, cache, {
-      params, getView: view, getParamsVersion: () => loop.version(),
+      params, getView: view, getParamsVersion: () => loop.version(), probe: probeData.probe,
     });
     if (poseMode) {
       const pc = createPoseCollide({
@@ -1724,7 +1737,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
     // release or after SKIN_PAUSE_MS without input. Every setSubGeometry below either
     // records the delivery as a skin base or forgets the old one.
     const skin = createSkinDrag(part, viewer, {
-      params, getView: view, getParamsVersion: () => loop.version(),
+      params, getView: view, getParamsVersion: () => loop.version(), probe: probeData.probe,
     });
     let lastSkinInputAt = 0; // Date.now() of the last slider input that skinned
     // The params as the last change left them: where a cage drag that begins with the next

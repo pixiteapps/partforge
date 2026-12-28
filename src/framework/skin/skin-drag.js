@@ -71,6 +71,9 @@
 // the LIVE params just before its first deform: deform({ before }) is handed them, never
 // a base's dispatch record, whose values for keys the cage does not read can be older than
 // the live ones (another sub-part's edit), and putting those back would undo that edit.
+// A build that reads the part's data (k.data) can be probed only once the main thread has that
+// data too (probe-data.js). A delivery that lands before it has no trusted entry, so no base;
+// it is kept (a reference to what the viewer shows) and recorded when dataArrived() says so.
 import { viewSubParts } from "../part-model.js";
 import { probePoses } from "../pose-probe.js";
 import { framesOnlyChange } from "./frames-only.js";
@@ -111,6 +114,7 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
   //         unchecked: the pose drawn now was not checked
   const bases = new Map();
   const deformed = new Set();
+  const awaitingData = new Map(); // name -> { mesh, at }: a delivery whose probe was refused the part's data
   let dragging = false;
   // Cage bases held at an invalid live pose by the last deform(), and the params of the
   // last pose a cage base drew (where the drag began, before it drew one).
@@ -195,7 +199,7 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
   }
   // The probe at a dispatch record's params. One record is shared by every sub-part of
   // its dispatch, so it is memoized by identity.
-  const atMemo = new WeakMap();
+  let atMemo = new WeakMap();
   const probeAt = (at) => {
     let m = atMemo.get(at);
     if (!m) { m = probe(part, at.view ?? getView(), at.params, { scope: "build" }); atMemo.set(at, m); }
@@ -203,6 +207,7 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
   };
 
   function forget(name) {
+    awaitingData.delete(name);
     bases.delete(name);
     deformed.delete(name);
     invalid.delete(name);
@@ -210,6 +215,22 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
   }
 
   function recordDelivered(name, mesh, at) {
+    awaitingData.delete(name);
+    record(name, mesh, at);
+    if (!bases.has(name) && (mesh?.ties || mesh?.bindings) && mesh.frame === "canonical" && at?.params
+      && probeAt(at).get(name)?.dataRefused) awaitingData.set(name, { mesh, at });
+  }
+
+  // The probe can now read the part's data: forget what it answered without it, and record
+  // the deliveries that were waiting.
+  function dataArrived() {
+    liveKey = null;
+    checked = null;
+    atMemo = new WeakMap();
+    for (const [name, { mesh, at }] of [...awaitingData]) recordDelivered(name, mesh, at);
+  }
+
+  function record(name, mesh, at) {
     if (mesh?.ties && recordCage(name, mesh, at)) return;
     const b = mesh?.bindings;
     if (!b || mesh.frame !== "canonical" || !at?.params || !mesh.positions || !mesh.normals
@@ -236,7 +257,7 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
   }
 
   // A delivery with ties becomes a cage base when its probe entry is cage-posable and
-  // the ties carry that entry's cage topologies. False records nothing (recordDelivered goes
+  // the ties carry that entry's cage topologies. False records nothing (record goes
   // on to the implicit rule, which forgets a delivery without bindings). Nothing is built
   // or copied here (see the header): prepareCage does that when a drag needs it.
   function recordCage(name, mesh, at) {
@@ -481,7 +502,7 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
   }
 
   return {
-    recordDelivered, forget, canSkin, canRebase, deform, restore, restoreAll,
+    recordDelivered, dataArrived, forget, canSkin, canRebase, deform, restore, restoreAll,
     hasBase: (name) => bases.has(name),
     isDeformed: (name) => deformed.has(name),
     anyDeformed: () => deformed.size > 0,

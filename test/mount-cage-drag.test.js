@@ -10,6 +10,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 
 const fakeViewers = [];
+const realTimeout = globalThis.setTimeout;   // the tests run on fake timers
 vi.mock("../src/framework/viewer.js", () => ({
   createViewer: vi.fn(() => {
     const built = new Set();
@@ -192,6 +193,7 @@ import { probeSubPartPose } from "../src/framework/pose-probe-core.js";
 import { createSkinDrag } from "../src/framework/skin/skin-drag.js";
 import { decodePreviewGlb } from "../src/framework/gltf/decode-preview.js";
 import twoCage from "./fixtures/two-cage.js";
+import { twoCageBytes, twoCageData } from "./fixtures/two-cage-data.js";
 
 // A box with an arm out of +x; `swing` turns the arm's last segment about its hinge. At 60°
 // it is clear; at 140° it is back through the arm, and the drag check refuses it; at 120°
@@ -258,6 +260,8 @@ beforeAll(async () => {
   built.s22swing3 = await gen(makePart(), { swing: 3, size: 22 });
   built.two = await gen(twoCage, { ...twoCage.defaults });
   built.twoTall = await gen(twoCage, { ...twoCage.defaults, tall: 1.3 });
+  built.data = await gen(twoCageData(), { ...twoCageData().defaults });
+  built.dataTall = await gen(twoCageData(), { ...twoCageData().defaults, tall: 1.2 });
   built.plain = await gen(plainPart(), { swing: 0 });
   built.push = await gen(pushPart(), { swing: 0 });
 }, 120_000);
@@ -616,6 +620,108 @@ describe("a slider drag on a body made of two cages", () => {
     expect(generates(w).at(-1)[0].params.extra).toBeTruthy();
     // Nothing deformed was drawn for the new faces.
     expect(drawsSince(v, drawn).some((d) => d.opts.deformed)).toBe(false);
+  });
+});
+
+// The cages come from k.data and the body is labelled: the viewer's own probes need the file.
+describe("a slider drag on a body whose cages come from a data file", () => {
+  // Resolving hashes the bytes off this thread, so real time has to pass.
+  const landed = () => new Promise((done) => realTimeout(done, 40));
+  // A source the test settles, counting how often it is asked for.
+  const held = () => {
+    let settle;
+    const promise = new Promise((resolve, reject) => { settle = { resolve, reject }; });
+    return { source: vi.fn(() => promise), ...settle };
+  };
+  const open = (source) => setup({ part: twoCageData(source), first: delivery("data") });
+
+  test("once the data has resolved every move draws and posts no build; the release posts one and commits it", async () => {
+    const source = vi.fn(() => twoCageBytes());
+    const { v, w, input, release, reply, onParamsCommit } = open(source);
+    await landed();
+    const n = generates(w).length, drawn = v.setSubVertices.mock.calls.length;
+    for (const tall of [1.05, 1.1, 1.15, 1.2]) input(tall);
+    expect(generates(w).length).toBe(n);
+    const draws = drawsSince(v, drawn);
+    expect(draws).toHaveLength(4);
+    expect(draws.every((d) => d.opts.deformed)).toBe(true);
+    release();
+    expect(generates(w).slice(n).map(([m]) => m.params.tall)).toEqual([1.2]);
+    reply([delivery("dataTall")]);
+    vi.runAllTimers();
+    expect(commits(onParamsCommit)).toEqual([{ changed: ["tall"], params: expect.objectContaining({ tall: 1.2 }) }]);
+    // The new delivery is a base at once, and nothing is resolved again.
+    input(1.25);
+    expect(drawsSince(v, 0).at(-1).opts).toEqual({ deformed: true });
+    expect(source).toHaveBeenCalledTimes(1);
+  });
+
+  test("before it resolves a move rebuilds; the delivery that landed first gets its base when it does", async () => {
+    const { source, resolve } = held();
+    const { v, w, input, release, reply } = open(source);
+    const n = generates(w).length;
+    input(1.2);
+    release();
+    vi.advanceTimersByTime(DEBOUNCE);
+    expect(generates(w).slice(n).map(([m]) => m.params.tall)).toEqual([1.2]);
+    reply([delivery("dataTall")]);
+    expect(v.setSubVertices).not.toHaveBeenCalled();
+    resolve(twoCageBytes());
+    await landed();
+    input(1.25);
+    expect(generates(w).length).toBe(n + 1);
+    expect(drawsSince(v, 0).map((d) => d.opts)).toEqual([{ deformed: true }]);
+    expect(source).toHaveBeenCalledTimes(1);
+  });
+
+  test("a file that cannot be read is asked for once, and every move goes on rebuilding", async () => {
+    const { source, reject } = held();
+    const { v, w, input, reply } = open(source);
+    reject(new Error("offline"));
+    await landed();
+    for (const [i, tall] of [1.2, 1.25, 1.2].entries()) {
+      const n = generates(w).length;
+      input(tall);
+      vi.advanceTimersByTime(DEBOUNCE);
+      expect(generates(w).length, `move ${i}`).toBe(n + 1);
+      reply([delivery("dataTall")]);
+      await landed();
+    }
+    expect(v.setSubVertices).not.toHaveBeenCalled();
+    expect(source).toHaveBeenCalledTimes(1);
+  });
+
+  test("a mount disposed while the file is on its way takes nothing from it", async () => {
+    const { source, resolve } = held();
+    const { runtime, v } = open(source);
+    runtime.dispose();
+    resolve(twoCageBytes());
+    await landed();
+    expect(source).toHaveBeenCalledTimes(1);
+    expect(v.setSubVertices).not.toHaveBeenCalled();
+  });
+
+  test("a file that arrives while a handle is held is taken up when it is let go", async () => {
+    const { source, resolve } = held();
+    const part = { ...twoCageData(source), handles: { arm: { point: () => [0, 0, 0], drag: "point", params: ["tall"] } } };
+    const { v, input, reply, pose } = setup({ part, first: delivery("data") });
+    pose.opts.hold(true);
+    resolve(twoCageBytes());
+    await landed();
+    pose.opts.write({ tall: 1.2 });
+    expect(v.setSubVertices).not.toHaveBeenCalled();   // this drag has no guard: no base mid-way
+    pose.opts.hold(false);
+    reply([delivery("dataTall")]);
+    input(1.25);
+    expect(drawsSince(v, 0).map((d) => d.opts)).toEqual([{ deformed: true }]);
+  });
+
+  test("a part that declares data its builds never read resolves nothing", async () => {
+    const source = vi.fn(() => twoCageBytes());
+    const { input } = setup({ part: { ...makePart(), data: { cages: source } } });
+    input(5);
+    await landed();
+    expect(source).not.toHaveBeenCalled();
   });
 });
 

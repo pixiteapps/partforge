@@ -10,6 +10,8 @@ import { probeSubPartPose } from "../src/framework/pose-probe-core.js";
 import { probePoses } from "../src/framework/pose-probe.js";
 import { bootManifoldKernel } from "../src/testing.js";
 import twoCage from "./fixtures/two-cage.js";
+import { twoCageData } from "./fixtures/two-cage-data.js";
+import { resolveData } from "../src/framework/data.js";
 
 const id = implicitCallId(TWO_BONE(0), []);
 const frames = [null, `${id}:root`, `${id}:child`];
@@ -424,5 +426,62 @@ describe("the validity check's budget", () => {
     g.release();
     // A slider drag after it starts afresh.
     expect([53, 54, 55, 56, 57].map(move)).toEqual([true, true, false, false, true]);
+  });
+});
+
+// A probe refused its data has nothing to make a base from. The controller keeps the
+// delivery until mount says the data is here (dataArrived), then records it.
+describe("a delivery that lands before the part's data", () => {
+  const part = twoCageData();
+  let mesh, data;
+  beforeAll(async () => {
+    data = await resolveData(part.data);
+    const k = await bootManifoldKernel({ quality: "preview", data: part.data });
+    const m = part.parts.body.build(k, part.defaults, {}).toMesh({ quality: "preview", ties: true });
+    mesh = { frame: "canonical", positions: m.positions, normals: m.normals, ties: m.ties };
+  }, 120_000);
+
+  function controller() {
+    const params = { ...part.defaults };
+    let version = 0, given;
+    const viewer = { setSubVertices: vi.fn(() => true), hasSubMesh: () => true };
+    const probe = (p, view, q, opts) => probePoses(p, view, q, given ? { ...opts, data: given } : opts);
+    const skin = createSkinDrag(part, viewer, { params, getView: () => "v", getParamsVersion: () => version, probe });
+    const record = (at = params) => skin.recordDelivered("body", { ...mesh, positions: mesh.positions.slice(), normals: mesh.normals.slice() }, { view: "v", params: { ...at } });
+    const move = (tall) => { params.tall = tall; version++; return skin.deform(); };
+    return { skin, viewer, record, move, arrive: () => { given = data; skin.dataArrived(); } };
+  }
+
+  test("has no base, then one at the params it was built at, though the live ones moved on", () => {
+    const { skin, record, move, arrive } = controller();
+    record();
+    expect(skin.hasBase("body")).toBe(false);
+    expect(move(1.1)).toEqual([]);
+    arrive();
+    expect(skin.hasBase("body")).toBe(true);
+    // The same params version: the probe that was refused is not remembered.
+    expect(skin.deform()).toEqual(["body"]);
+    expect(move(1.2)).toEqual(["body"]);
+    expect(skin.holdsInvalid()).toBe(false);
+  });
+
+  test("a delivery forgotten or replaced meanwhile is not brought back", () => {
+    const a = controller();
+    a.record();
+    a.skin.forget("body");
+    a.arrive();
+    expect(a.skin.hasBase("body")).toBe(false);
+    const b = controller();
+    b.record();
+    b.skin.recordDelivered("body", { ...mesh, ties: undefined }, { view: "v", params: { ...part.defaults } });
+    b.arrive();
+    expect(b.skin.hasBase("body")).toBe(false);
+  });
+
+  test("with the data already here a delivery is a base at once", () => {
+    const { skin, record, arrive } = controller();
+    arrive();
+    record();
+    expect(skin.hasBase("body")).toBe(true);
   });
 });

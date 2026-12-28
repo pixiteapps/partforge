@@ -27,8 +27,9 @@ function assetSources(part, p) {
 }
 
 // Probe every subpart the view shows. Never throws; a failing/queried/weird
-// subpart yields { trusted: false } and the others still probe.
-export function probePoses(part, view, params, { scope = "full", purpose = "display" } = {}) {
+// subpart yields { trusted: false } and the others still probe. `data` (the Map
+// resolveData returns) is what k.data reads; without it such a build is refused.
+export function probePoses(part, view, params, { scope = "full", purpose = "display", data } = {}) {
   const out = new Map();
   let resolved, assets;
   try {
@@ -42,7 +43,7 @@ export function probePoses(part, view, params, { scope = "full", purpose = "disp
     const sink = newReadSink();
     sink.attribution = resolved.attribution;
     const rec = recordedParams(resolved, sink);
-    const entry = probeSubPartPose(part.parts[name], { view, purpose, p: rec.p, d: rec.d }, { scope });
+    const entry = probeSubPartPose(part.parts[name], { view, purpose, p: rec.p, d: rec.d }, { scope, data });
     // Assets fold in only outside place scope: a place probe hashes nothing
     // geometry-dependent, and the mesh cache's asset reads cover the font case.
     // The pose drag's shapeHash (the build less what a drag moves: implicit frames or cage points) takes
