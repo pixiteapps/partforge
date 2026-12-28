@@ -51,6 +51,11 @@
 // build goes out, and a handle drag asks first through validityGuard. An implicit base
 // never runs any of it.
 //
+// A cage that already fails the check at its BASE pose is not checked during drags on that
+// base (cagePoseValidity's excuseRest): the person has to be able to work their way out, and
+// the other cages of the body are not at fault. Its pose is drawn and the exact build
+// decides; mount.js asks cageDragCrossed, so that build is not undone either.
+//
 // On a large cage that check can cost more than a move can spare, so a SLIDER drag rations
 // it. The ration is the whole drag's, decided once per move: a move's cost is the checks of
 // every cage base it moved, and when the smaller of the last two checked moves' costs is over
@@ -78,7 +83,7 @@ import { viewSubParts } from "../part-model.js";
 import { probePoses } from "../pose-probe.js";
 import { framesOnlyChange } from "./frames-only.js";
 import { frameMotions, skinVertices } from "./deform.js";
-import { makeCageBase, tiesFitCages, tiesAgree, deformCage, cagePoseValidity, cagePosableEntry } from "./cage-deform.js";
+import { makeCageBase, tiesFitCages, tiesAgree, deformCage, cagePoseValidity, cagePosableEntry, restCrosses } from "./cage-deform.js";
 
 /** The pause with no slider input after which a drag's exact build is dispatched. */
 export const SKIN_PAUSE_MS = 150;
@@ -179,7 +184,7 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
   resetPace();
   function timedValidity(drag, cages) {
     const from = now();
-    const verdict = cagePoseValidity(drag.cage, cages);
+    const verdict = cagePoseValidity(drag.cage, cages, { excuseRest: true });
     checkMs = (checkMs ?? 0) + now() - from;
     return verdict;
   }
@@ -494,6 +499,17 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
     return out;
   }
 
+  // Did the drag showing now begin on a base that already fails the check? The answer is a
+  // function of the bases as they are now, for whenever it is needed (a build's reply, after
+  // the drag state or the base itself has gone): it costs a check, and is rarely asked.
+  function cageDragCrossed() {
+    const began = cageDragNames().map((n) => bases.get(n)).filter(Boolean);
+    return () => began.some((base) => {
+      const cage = base.drag?.cage ?? makeCageBase(base.snapshots, base.ties, base.delivered.positions);
+      return !!cage && restCrosses(cage);
+    });
+  }
+
   function restoreAll() {
     const restored = [];
     for (const name of [...deformed]) if (restore(name)) restored.push(name);
@@ -517,6 +533,7 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
     // The cage bases a drag is showing (deformed or held), and where that drag began: the
     // live params just before its first deform (null with none).
     cageDragNames,
+    cageDragCrossed,
     cageDragStart: () => (cageDragNames().length > 0 && dragStart ? { ...dragStart } : null),
     /**
      * A Pose-mode drag guard (pose-session.js's COLLISIONS contract) that refuses a pose an

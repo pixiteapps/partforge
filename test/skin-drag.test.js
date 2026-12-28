@@ -10,6 +10,7 @@ import { probeSubPartPose } from "../src/framework/pose-probe-core.js";
 import { probePoses } from "../src/framework/pose-probe.js";
 import { bootManifoldKernel } from "../src/testing.js";
 import twoCage from "./fixtures/two-cage.js";
+import crossedPart from "./fixtures/two-cage-crossed.js";
 import { twoCageData } from "./fixtures/two-cage-data.js";
 import { resolveData } from "../src/framework/data.js";
 
@@ -483,5 +484,61 @@ describe("a delivery that lands before the part's data", () => {
     arrive();
     record();
     expect(skin.hasBase("body")).toBe(true);
+  });
+});
+
+describe("a drag from a pose that already passes through itself", () => {
+  let k;
+  beforeAll(async () => { k = await bootManifoldKernel({ quality: "preview" }); }, 120_000);
+  function controller(start = {}) {
+    const params = { ...crossedPart.defaults, ...start };
+    let version = 0;
+    const viewer = { setSubVertices: vi.fn(() => true), hasSubMesh: () => true };
+    const skin = createSkinDrag(crossedPart, viewer, { params, getView: () => "v", getParamsVersion: () => version });
+    const m = crossedPart.parts.body.build(k, params).toMesh({ quality: "preview", ties: true });
+    skin.recordDelivered("body", { frame: "canonical", positions: m.positions, normals: m.normals, ties: m.ties }, { view: "v", params: { ...params } });
+    return { skin, viewer, params, move: (patch) => { const before = { ...params }; Object.assign(params, patch); version++; return skin.deform({ before }); } };
+  }
+
+  test("a slider that moves only the other cage is drawn, and its pose is the last valid one", () => {
+    const { skin, viewer, move } = controller();
+    for (const tall of [1.05, 1.1, 1.15]) {
+      expect(move({ tall })).toEqual(["body"]);
+      expect(skin.holdsInvalid()).toBe(false);
+      skin.checkSettled();
+      expect(skin.lastValidParams().tall).toBe(tall);
+    }
+    expect(viewer.setSubVertices).toHaveBeenCalledTimes(3);
+    expect(skin.cageDragCrossed()()).toBe(true);
+  });
+
+  test("a slider that mends the crossed cage is drawn, there and part of the way", () => {
+    const { skin, viewer, move } = controller();
+    move({ poke: 0.5 });
+    move({ poke: 0 });
+    expect(viewer.setSubVertices).toHaveBeenCalledTimes(2);
+    expect(skin.holdsInvalid()).toBe(false);
+    expect(skin.cageDragCrossed()()).toBe(true);   // where it began, not where it is
+  });
+
+  test("the cage that was sound is still refused, and a handle still stops there", () => {
+    const { skin, viewer, params, move } = controller();
+    move({ tall: 1.1 });
+    move({ fold: 1 });
+    expect(viewer.setSubVertices).toHaveBeenCalledTimes(1);
+    expect(skin.holdsInvalid()).toBe(true);
+    expect(skin.lastValidParams()).toMatchObject({ tall: 1.1, fold: 0 });
+    const guard = skin.validityGuard(null);
+    expect(guard.isClear({ ...params, fold: 0, tall: 1.2 })).toBe(true);
+    expect(guard.isClear({ ...params, fold: 1 })).toBe(false);
+  });
+
+  test("from a sound pose the check refuses as before", () => {
+    const { skin, move } = controller({ poke: 0 });
+    move({ tall: 1.1 });
+    expect(skin.cageDragCrossed()()).toBe(false);
+    move({ poke: 1 });
+    expect(skin.holdsInvalid()).toBe(true);
+    expect(skin.lastValidParams()).toMatchObject({ tall: 1.1, poke: 0 });
   });
 });

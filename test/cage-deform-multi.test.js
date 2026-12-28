@@ -10,10 +10,11 @@ import { probeSubPartPose } from "../src/framework/pose-probe-core.js";
 import { applySubdivPlan, subdivPlan, topologyKey } from "../src/framework/geometry/subdiv/surface.js";
 import { MAX_TIED_CAGES, TIE_TOLERANCE } from "../src/framework/geometry/subdiv/ties.js";
 import {
-  cagePosableEntry, oneCagePosableEntry, tiesFitCages, makeCageBase, tiesAgree, cagePoseValidity, deformCage,
+  cagePosableEntry, oneCagePosableEntry, tiesFitCages, makeCageBase, tiesAgree, cagePoseValidity, deformCage, restCrosses,
 } from "../src/framework/skin/cage-deform.js";
 import { resolveParams } from "../src/framework/part-model.js";
 import twoCage from "./fixtures/two-cage.js";
+import crossedPart from "./fixtures/two-cage-crossed.js";
 import { quadSphere } from "./helpers/quad-sphere.js";
 
 let k;
@@ -360,5 +361,44 @@ describe("a labelled body", () => {
     const build = (kk) => kk.union([smooth(kk, A()).translate([1, 0, 0]).label("Head"), smooth(kk, B())]);
     expect(deliver(build).ties).toBeUndefined();
     expect(probeSubPartPose({ build }, { view: "v", p: {}, d: {} }, { scope: "build" }).cagePosable).toBe(false);
+  });
+});
+
+// A cage that already passes through itself where the drag began is no news at the next pose.
+describe("cagePoseValidity({ excuseRest: true })", () => {
+  const entryAt = (params) => probePoses(crossedPart, "v", { ...crossedPart.defaults, ...params }, { scope: "build" }).get("body");
+  const baseAt = (params) => {
+    const mesh = deliver((kk) => crossedPart.parts.body.build(kk, { ...crossedPart.defaults, ...params }));
+    return makeCageBase(entryAt(params).cages, mesh.ties, mesh.positions);
+  };
+  const excused = (base, params) => cagePoseValidity(base, entryAt(params).cages, { excuseRest: true });
+
+  test("excuses only the cage that crosses at the base pose, and only when asked", () => {
+    const base = baseAt({});
+    expect(cagePoseValidity(base, entryAt({ tall: 1.2 }).cages)?.message).toMatch(/passes through itself/);
+    expect(excused(base, { tall: 1.2 })).toBeNull();
+    expect(excused(base, { poke: 0 })).toBeNull();
+    expect(excused(base, { fold: 1 })?.message).toMatch(/passes through itself/);
+    expect(restCrosses(base)).toBe(true);
+  });
+
+  test("a base that is valid at rest excuses nothing", () => {
+    const base = baseAt({ poke: 0 });
+    expect(excused(base, { tall: 1.2, poke: 0 })).toBeNull();
+    expect(excused(base, { poke: 1 })?.message).toMatch(/passes through itself/);
+    expect(restCrosses(base)).toBe(false);
+  });
+
+  test("the base pose is checked once per base, and not at all while every move passes", () => {
+    const base = baseAt({});
+    let reads = 0;   // the base's own points are read for this check alone
+    for (const c of base.cages) {
+      const { points } = c.snapshot;
+      Object.defineProperty(c.snapshot, "points", { get: () => { reads++; return points; } });
+    }
+    excused(base, { poke: 0 });
+    expect(reads).toBe(0);
+    for (const tall of [1.1, 1.2, 1.3]) expect(excused(base, { tall })).toBeNull();
+    expect(reads).toBe(1);
   });
 });

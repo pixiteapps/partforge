@@ -246,16 +246,32 @@ function vertexNormals(P, I, out) {
  * are not the base's topologies (deformCage refuses them, and the exact build takes over);
  * null for a valid pose; else `{ message }`, meshSubdiv's own wording, of the first cage that
  * fails. Each cage is checked against itself only: two cages of one body are meant to overlap.
+ *
+ * `excuseRest` leaves out a cage whose BASE pose already fails the check: refusing its next
+ * pose would only send a slider back to a pose as bad, whichever cage the slider moves, and
+ * leave no way out of it. The exact build then decides.
  */
-export function cagePoseValidity(base, snapshots) {
+export function cagePoseValidity(base, snapshots, { excuseRest = false } = {}) {
   if (!base || !sameCages(base, snapshots)) return undefined;
   for (const c of base.cages) {
+    if (excuseRest && restFails.get(c.snapshot)) continue;
     // The plan's triangles name the BASE snapshot's faces (a pose may list them in another order).
     const bad = dragValidity(c.plan, snapshots[c.source].points, { ids: c.snapshot.ids ?? [] });
-    if (bad) return bad;
+    if (bad && !(excuseRest && cageRestFails(c))) return bad;
   }
   return null;
 }
+
+// Whether a cage's base pose fails the drag check itself: asked once per base snapshot, and
+// only when something needs to know (a refused pose), so a sound body never pays for it.
+const restFails = new WeakMap();   // base snapshot -> boolean
+function cageRestFails({ snapshot, plan }) {
+  if (!restFails.has(snapshot)) restFails.set(snapshot, dragValidity(plan, snapshot.points, { ids: snapshot.ids ?? [] }) !== null);
+  return restFails.get(snapshot);
+}
+
+/** Whether any cage of the base already fails the drag check at the base pose. */
+export const restCrosses = (base) => base.cages.some(cageRestFails);
 
 /**
  * Every delivered vertex of the base, re-posed on the smooth surface of its own cage at the

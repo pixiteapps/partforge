@@ -193,6 +193,7 @@ import { probeSubPartPose } from "../src/framework/pose-probe-core.js";
 import { createSkinDrag } from "../src/framework/skin/skin-drag.js";
 import { decodePreviewGlb } from "../src/framework/gltf/decode-preview.js";
 import twoCage from "./fixtures/two-cage.js";
+import crossedPart from "./fixtures/two-cage-crossed.js";
 import { twoCageBytes, twoCageData } from "./fixtures/two-cage-data.js";
 
 // A box with an arm out of +x; `swing` turns the arm's last segment about its hinge. At 60°
@@ -260,6 +261,10 @@ beforeAll(async () => {
   built.s22swing3 = await gen(makePart(), { swing: 3, size: 22 });
   built.two = await gen(twoCage, { ...twoCage.defaults });
   built.twoTall = await gen(twoCage, { ...twoCage.defaults, tall: 1.3 });
+  for (const [key, patch] of [["crossed", {}], ["crossedTall", { tall: 1.2 }], ["mended", { poke: 0 }]]) {
+    built[key] = await gen(crossedPart, { ...crossedPart.defaults, ...patch });
+  }
+  built[140] = await gen(makePart(), { swing: 140 });
   built.data = await gen(twoCageData(), { ...twoCageData().defaults });
   built.dataTall = await gen(twoCageData(), { ...twoCageData().defaults, tall: 1.2 });
   built.plain = await gen(plainPart(), { swing: 0 });
@@ -723,6 +728,88 @@ describe("a slider drag on a body whose cages come from a data file", () => {
     await landed();
     expect(source).not.toHaveBeenCalled();
   });
+});
+
+describe("a drag from a pose that already passes through itself", () => {
+  // The small cage crosses itself where the drag begins; the first reply says so, or does not
+  // (then the drag check alone knows).
+  const from = (firstWarnings) => setup({ part: crossedPart, first: delivery("crossed"), firstWarnings });
+  const slide = (els, index, value) => {
+    const s = els.controls.querySelectorAll('input[type="range"]')[index];
+    s.value = String(value);
+    s.dispatchEvent(new Event("input"));
+    return s;
+  };
+
+  test.each([["warned", warned.warnings], ["not warned", undefined]])(
+    "a slider that moves the other cage is drawn, built and kept (the first build %s)", (_n, firstWarnings) => {
+      const { v, w, els, reply, onParamsCommit } = from(firstWarnings);
+      const n = generates(w).length;
+      const s = slide(els, 0, 1.2);
+      expect(drawsSince(v, 0).map((d) => d.opts)).toEqual([{ deformed: true }]);
+      s.dispatchEvent(new Event("change"));
+      expect(s.value).toBe("1.2");
+      expect(generates(w).slice(n).map(([m]) => m.params.tall)).toEqual([1.2]);
+      const geo = v.setSubGeometry.mock.calls.length;
+      reply([delivery("crossedTall")], warned);
+      vi.runAllTimers();
+      expect(v.setSubGeometry.mock.calls.length).toBe(geo + 1);
+      expect(s.value).toBe("1.2");
+      expect(commits(onParamsCommit)).toEqual([{ changed: ["tall"], params: expect.objectContaining({ tall: 1.2, poke: 1 }) }]);
+    });
+
+  test("a slider that mends it is drawn and built", () => {
+    const { v, w, els, reply, onParamsCommit } = from(warned.warnings);
+    const s = slide(els, 1, 0);
+    expect(drawsSince(v, 0).map((d) => d.opts)).toEqual([{ deformed: true }]);
+    s.dispatchEvent(new Event("change"));
+    expect(generates(w).at(-1)[0].params.poke).toBe(0);
+    reply([delivery("mended")]);
+    expect(commits(onParamsCommit)).toEqual([{ changed: ["poke"], params: expect.objectContaining({ poke: 0 }) }]);
+    // Sound now: the same slider is refused on the way back.
+    slide(els, 1, 1).dispatchEvent(new Event("change"));
+    expect(s.value).toBe("0");
+  });
+
+  test("a body of one cage: the same rule", () => {
+    const { v, w, els, reply } = setup({ part: { ...makePart(), defaults: { swing: 140, size: 20 } }, first: delivery(140), firstWarnings: warned.warnings });
+    const s = slide(els, 0, 130);
+    expect(drawsSince(v, 0).map((d) => d.opts)).toEqual([{ deformed: true }]);
+    s.dispatchEvent(new Event("change"));
+    expect(generates(w).at(-1)[0].params.swing).toBe(130);
+    reply([delivery(140)], warned);
+    expect(s.value).toBe("130");
+  });
+});
+
+// A preset or a typed value is one interactive change and its commit, as a slider's release is.
+test("a typed value the check refuses goes back to the last good value, and that is what is committed", () => {
+  const { w, els, onParamsCommit } = setup();
+  const n = generates(w).length;
+  const box = els.controls.querySelector('input[type="number"], input.pf-num, .pf-val input');
+  expect(box, "the slider's number box").toBeTruthy();
+  box.value = "140";
+  box.dispatchEvent(new Event("input", { bubbles: true }));
+  box.dispatchEvent(new Event("change", { bubbles: true }));
+  box.dispatchEvent(new Event("blur"));
+  vi.runAllTimers();
+  expect(els.controls.querySelector('input[type="range"]').value).toBe("0");
+  expect(generates(w).slice(n)).toEqual([]);
+  expect(commits(onParamsCommit).at(-1)).toEqual({ changed: ["swing"], params: expect.objectContaining({ swing: 0 }) });
+});
+
+test("a preset the check refuses does the same", () => {
+  const part = makePart();
+  part.parameters[0].presets = { Straight: { swing: 0 }, Through: { swing: 140 } };
+  const { w, els, onParamsCommit } = setup({ part });
+  const n = generates(w).length;
+  const pick = els.controls.querySelector("select.preset");
+  pick.value = "Through";
+  pick.dispatchEvent(new Event("change", { bubbles: true }));
+  vi.runAllTimers();
+  expect(els.controls.querySelector('input[type="range"]').value).toBe("0");
+  expect(generates(w).slice(n)).toEqual([]);
+  expect(commits(onParamsCommit).at(-1).params.swing).toBe(0);
 });
 
 describe("a full build after a cage drag that passes through itself", () => {

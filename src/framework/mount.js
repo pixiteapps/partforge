@@ -977,7 +977,8 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
     // rebases the cage. The build sent while one is recorded carries `cageCycle` (its start
     // is a handle drag's hold start when there is one). When that build's reply warns that the body passes through itself it is not
     // shown: the keys the drag changed go back to their start values, and one build runs
-    // there if their mesh is no longer on screen (revertDragKeys). A drag that began from a pose already warned is not reverted:
+    // there if their mesh is no longer on screen (revertDragKeys). A drag that began from a pose already
+    // bad (its build warned, or the drag check fails at its base pose) is not reverted:
     // the drag did not cause it. The revert's own dispatch is never a cage-drag cycle (it
     // sends at revertVersion, the version the revert wrote), so one release reverts at most
     // once. The drag's commit waits for that answer (pendingCommit, commitParams), so the
@@ -2559,7 +2560,8 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
         if (skinned.length) { lastSkinInputAt = Date.now(); loop.delayKick(SKIN_PAUSE_MS); }
         // The first deform of a cage drag records where it began (see cageDrag).
         if (!cageDrag && skin.cageDragActive()) {
-          cageDrag = { start: skin.cageDragStart(), startWarned: skin.cageDragNames().some((n) => throughWarned.has(n)) };
+          const warned = skin.cageDragNames().some((n) => throughWarned.has(n)), crossed = skin.cageDragCrossed();
+          cageDrag = { start: skin.cageDragStart(), startedBad: () => warned || crossed() };
         }
       } else {
         if (skin.anyDeformed()) skin.restoreAll();
@@ -2602,10 +2604,10 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
 
     // The full build after a cage drag refused the pose: the keys the drag changed go back to
     // their values where it began, and the drag's held commit goes out with them. False,
-    // changing nothing, when the drag began from a pose that already passed through itself,
-    // or changed nothing.
-    function revertDragKeys({ start, startWarned }) {
-      if (startWarned) return false;
+    // changing nothing, when the drag began from a pose that already passed through itself (its
+    // build warned, or the drag check fails there), or changed nothing.
+    function revertDragKeys({ start, startedBad }) {
+      if (startedBad()) return false;
       const keys = writeHeldValues(Object.fromEntries(Object.keys(start).filter((k) => !Object.is(params[k], start[k])).map((k) => [k, start[k]])));
       if (!keys.length) return false;
       revertVersion = loop.version();
