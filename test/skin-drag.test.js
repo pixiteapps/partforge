@@ -1,8 +1,8 @@
 // The pose-drag controller (docs/superpowers/specs/2026-10-31-implicit-pose-drag-design.md §3-4):
 // which delivered meshes become a skin base, when a slider change may deform one, and that a
 // deformation always starts from the base.
-import { expect, test, vi } from "vitest";
-import { createSkinDrag } from "../src/framework/skin/skin-drag.js";
+import { beforeAll, describe, expect, test, vi } from "vitest";
+import { createSkinDrag, VALIDITY_BUDGET_MS } from "../src/framework/skin/skin-drag.js";
 import { frameMotions, skinVertices } from "../src/framework/skin/deform.js";
 import { implicitCallId } from "../src/framework/geometry/implicit/call-id.js";
 import { TWO_BONE } from "./fixtures/skin-fixtures.js";
@@ -256,3 +256,134 @@ test("a body of two cages: each slider moves it from the base, and other faces s
   expect(drawn.at(-1).positions).toEqual(exact);
   expect(skin.isDragging() || skin.cageDragActive() || skin.holdsInvalid()).toBe(false);
 }, 120_000);
+
+// The validity check's budget: a slider move is checked, or drawn unchecked, by what the
+// base's last check cost. A box with an arm; `swing` turns the arm, clear at 60 degrees and
+// back through itself at 140 (test/mount-cage-drag.test.js's part).
+describe("the validity check's budget", () => {
+  const armPart = {
+    meta: { title: "Swing", backend: "manifold" },
+    defaults: { swing: 0 },
+    views: { v: { label: "V" } },
+    parameters: [],
+    parts: { body: { label: "Body", views: ["v"], build: (k, p) => {
+      const c = k.cage({ box: { size: [20, 20, 20] } });
+      let a = c.extrude("+x:0,0", { by: 8 });
+      a = c.extrude(a, { by: 8 });
+      const hinge = c.centroid(a);
+      a = c.extrude(a, { by: 25 });
+      c.rotate(a, { axis: "z", deg: p.swing, about: hinge });
+      return k.subdiv(c);
+    } } },
+  };
+  let mesh;
+  beforeAll(async () => {
+    const k = await bootManifoldKernel({ quality: "preview" });
+    k.beginSubPart("body");
+    mesh = { name: "body", frame: "canonical", ...armPart.parts.body.build(k, armPart.defaults, {}).toMesh({ quality: "preview", ties: true }) };
+    k.endSubPart();
+  }, 120_000);
+
+  // A clock that each check takes `cost.ms` of: the controller reads it before and after.
+  function controller(ms) {
+    const cost = { ms };
+    let t = 0, reads = 0, version = 0;
+    const now = () => { if (reads++ % 2) t += cost.ms; return t; };
+    const params = { swing: 0 };
+    const drawn = [];
+    const viewer = { hasSubMesh: () => true, setSubVertices: vi.fn((_n, { positions }, opts) => { drawn.push({ positions: positions.slice(), ...opts }); return true; }) };
+    const skin = createSkinDrag(armPart, viewer, { params, getView: () => "v", getParamsVersion: () => version, now });
+    skin.recordDelivered("body", { ...mesh, positions: mesh.positions.slice(), normals: mesh.normals.slice() }, { view: "v", params: { swing: 0 } });
+    // Move the slider; true when that move was checked.
+    const move = (swing) => { const before = { ...params }, read = reads; params.swing = swing; version++; skin.deform({ before }); return reads > read; };
+    return { skin, move, drawn, cost };
+  }
+
+  test("a check inside the budget runs on every move", () => {
+    const { move, drawn } = controller(3);
+    expect([1, 2, 3, 4, 5, 6, 7].map(move)).toEqual(Array(7).fill(true));
+    expect(drawn).toHaveLength(7);
+    const at = controller(VALIDITY_BUDGET_MS);   // at the budget is inside it
+    expect([1, 2, 3].map(at.move)).toEqual([true, true, true]);
+  });
+
+  test("a 20 ms check runs on moves 1, 4 and 7, and every move is drawn", () => {
+    const { skin, move, drawn } = controller(20);
+    const valid = [];
+    expect([1, 2, 3, 4, 5, 6, 7].map((s) => { const checked = move(s); valid.push(skin.lastValidParams().swing); return checked; }))
+      .toEqual([true, false, false, true, false, false, true]);
+    expect(drawn).toHaveLength(7);
+    // An unchecked pose is never the last valid one.
+    expect(valid).toEqual([1, 1, 1, 4, 4, 4, 7]);
+  });
+
+  test("the last check sets the pace: a cheaper one goes back to every move", () => {
+    const { move, cost } = controller(20);
+    expect([1, 2, 3].map(move)).toEqual([true, false, false]);
+    cost.ms = 3;
+    expect([4, 5, 6].map(move)).toEqual([true, true, true]);
+  });
+
+  test("a second deform at the same params uses up no move", () => {
+    const { skin, move } = controller(20);
+    move(1); move(2);
+    skin.deform();
+    expect(move(3)).toBe(false);
+    expect(move(4)).toBe(true);
+  });
+
+  test("a new drag starts with a check", () => {
+    const { skin, move } = controller(20);
+    expect([1, 2].map(move)).toEqual([true, false]);
+    skin.restoreAll(); skin.endDrag();
+    expect(move(3)).toBe(true);
+  });
+
+  test("a refused pose holds the drag, and every move is checked until one passes", () => {
+    const { skin, move, drawn } = controller(20);
+    expect(move(140)).toBe(true);
+    expect(skin.holdsInvalid()).toBe(true);
+    expect(drawn).toHaveLength(0);
+    expect(skin.lastValidParams()).toEqual({ swing: 0 });
+    expect([141, 142].map(move)).toEqual([true, true]);
+    expect(drawn).toHaveLength(0);
+    expect(move(60)).toBe(true);
+    expect(skin.holdsInvalid()).toBe(false);
+    expect(drawn).toHaveLength(1);
+    expect(skin.lastValidParams()).toEqual({ swing: 60 });
+  });
+
+  test("a pose refused after unchecked moves puts the last checked pose back on screen", () => {
+    const { skin, move, drawn } = controller(20);
+    move(60);
+    const good = drawn[0].positions;
+    expect([140, 141].map(move)).toEqual([false, false]);   // drawn unchecked, past the crossing
+    expect(drawn).toHaveLength(3);
+    expect(skin.holdsInvalid()).toBe(false);
+    expect(move(142)).toBe(true);
+    expect(skin.holdsInvalid()).toBe(true);
+    expect(drawn).toHaveLength(4);
+    expect(drawn[3].positions).toEqual(good);
+    expect(drawn[3].deformed).toBe(true);
+    expect(skin.lastValidParams()).toEqual({ swing: 60 });
+    move(143);
+    expect(drawn).toHaveLength(4);
+  });
+
+  test("a handle drag's guard checks every pose, however long a check takes", () => {
+    const { skin, move, drawn } = controller(20);
+    move(1);   // the slider's pace is set: the next two slider moves would go unchecked
+    const g = skin.validityGuard(null);
+    let at = { swing: 1 };
+    const frame = (swing) => { at = g.settle(at, { swing }).params; move(at.swing); return at.swing; };
+    expect([20, 60, 140, 150, 50, 145].map(frame)).toEqual([20, 60, 60, 60, 50, 50]);
+    expect(skin.holdsInvalid()).toBe(false);
+    expect(skin.lastValidParams()).toEqual({ swing: 50 });
+    expect(drawn.length).toBeGreaterThan(3);
+    // A pose the guard was not asked about is checked too while the drag is on.
+    expect([51, 52].map(move)).toEqual([true, true]);
+    g.release();
+    // The first slider move after it is checked, and rationing starts again.
+    expect([53, 54, 55, 56].map(move)).toEqual([true, false, false, true]);
+  });
+});
