@@ -79,7 +79,8 @@ function makeProbeSession(data) {
   // Cage flags, the same idea for k.subdiv(cage): `_cage` — derived from any k.subdiv result;
   // `_cageSpace` — the token is still made of cages' smooth surfaces where the cages put them:
   // a subdiv result itself, or a union of such results and plain solids, or one cut by plain
-  // solids.
+  // solids, or any of these with a label (which names faces and moves none; the backend's
+  // ties survive it, test/cage-deform-multi.test.js).
   // Plain means neither an implicit nor a cage result. Kept apart from `_specSpace` so a cage
   // changes no answer the implicit path gave before cages had one.
   const tokensIn = (args) => args.flat(1).filter((a) => a && a.__poseToken);
@@ -91,7 +92,7 @@ function makeProbeSession(data) {
     const _cage = operands.some((o) => o._cage);
     const _cageSpace = _cage && (op === "union"
       ? operands.every((o) => inCageSpace(o) || plain(o))
-      : (op === "cut" || op === "cutAll") && inCageSpace(operands[0]) && operands.slice(1).every(plain));
+      : (op === "cut" || op === "cutAll" || op === "label") && inCageSpace(operands[0]) && operands.slice(1).every(plain));
     return { _implicit, _specSpace, _cage, _cageSpace };
   };
 

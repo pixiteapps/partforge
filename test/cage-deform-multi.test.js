@@ -331,3 +331,34 @@ test("one cage: the arrays a deform wrote before a base could hold several", () 
   expect(deformCage(base, [k.cage({ mesh: tall(1.25) }).snapshot()], P, N)).toBe(true);
   expect([P.length, digest(P), digest(N)]).toEqual([14814, "0db31e2e53cb3c1d", "fdcda40aeca60b6c"]);
 });
+
+// The backend re-stamps a labelled body's runs and keeps their ties, so the probe keeps the
+// cage space: the delivery becomes a base whose rest pose is the delivered mesh.
+describe("a labelled body", () => {
+  const cut = (kk) => kk.box({ min: [-200, -200, -200], max: [200, 200, -5] });
+  const A = () => ball(6, 30), B = () => ball(4, 10, [28, 0, 0]);
+  test.each([
+    ["one cage", 1, (kk) => smooth(kk, A()).cut(cut(kk)).label("Head")],
+    ["the two-cage fixture", 2, (kk) => twoCage.parts.body.build(kk, twoCage.defaults).label("Head")],
+    ["one body of the two, before the union", 2, (kk) => kk.union([smooth(kk, A()).label("Head"), smooth(kk, B())]).cut(cut(kk))],
+    ["both bodies, and the union", 2, (kk) => kk.union([smooth(kk, A()).label("Head"), smooth(kk, B()).label("Ear")]).cut(cut(kk)).label("All")],
+  ])("%s: a base from a real delivery, re-posed to the delivered positions", (_n, count, build) => {
+    const mesh = deliver(build);
+    expect(mesh.ties?.cages?.length ?? 1).toBe(count);
+    const entry = probeSubPartPose({ build }, { view: "v", p: {}, d: {} }, { scope: "build" });
+    expect(cagePosableEntry(entry)).toBe(true);
+    const base = makeCageBase(entry.cages, mesh.ties, mesh.positions);
+    expect(tiesAgree(base, mesh.positions)).toBe(true);
+    const [P, N] = arrays(mesh.positions.length);
+    expect(deformCage(base, entry.cages, P, N)).toBe(true);
+    let worst = 0;
+    for (let v = 0; v < P.length / 3; v++) worst = Math.max(worst, gap(P, mesh.positions, v));
+    expect(worst).toBeLessThanOrEqual(TIE_TOLERANCE);
+  });
+
+  test("a body moved, then labelled: no ties, and no base", () => {
+    const build = (kk) => kk.union([smooth(kk, A()).translate([1, 0, 0]).label("Head"), smooth(kk, B())]);
+    expect(deliver(build).ties).toBeUndefined();
+    expect(probeSubPartPose({ build }, { view: "v", p: {}, d: {} }, { scope: "build" }).cagePosable).toBe(false);
+  });
+});

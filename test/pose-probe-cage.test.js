@@ -98,6 +98,35 @@ describe("a body made of several cages", () => {
   });
 });
 
+describe("a label", () => {
+  const cage = (k, i = 0) => k.subdiv(bentCage(k.cage, i));
+  test.each([
+    ["on one body", (k) => cage(k).label("A")],
+    ["after a cut", (k) => cage(k).cut(k.box([2, 2, 2])).label("A")],
+    ["on one body of a union", (k) => k.union([cage(k).label("A"), cage(k, 10)])],
+    ["on the union", (k) => k.union([cage(k), cage(k, 10)]).cut(k.box([1, 1, 1])).label("A")],
+    ["twice, and on the cutter", (k) => cage(k).label("A").cut(k.box([2, 2, 2]).label("B")).label("C")],
+  ])("%s keeps the body cage-posable", (_n, build) => {
+    expect(probe(build)).toMatchObject({ trusted: true, cagePosable: true, skinnable: false });
+  });
+
+  test.each([
+    ["a moved body", (k) => cage(k).translate([1, 0, 0]).label("A")],
+    ["a labelled body moved after", (k) => cage(k).label("A").translate([1, 0, 0])],
+    ["a mirrored body", (k) => cage(k).mirror("yz").label("A")],
+  ])("%s stays off the drag path", (_n, build) => {
+    expect(probe(build).cagePosable).toBe(false);
+  });
+
+  test("another name is another shape and another body; moved points alone are not a new shape", () => {
+    const at = (deg, name) => probe((k) => cage(k, deg).label(name));
+    expect(at(0, "A").shapeHash).not.toBe(at(0, "B").shapeHash);
+    expect(at(0, "A").baseHash).not.toBe(at(0, "B").baseHash);
+    expect(at(0, "A").shapeHash).toBe(at(20, "A").shapeHash);
+    expect(at(0, "A").shapeHash).not.toBe(probe((k) => cage(k)).shapeHash);
+  });
+});
+
 test("a part with no cage reports no cages", () => {
   const r = probe((k) => k.box([1, 1, 1]));
   expect(r).toMatchObject({ cages: [], cagePosable: false });
