@@ -6,6 +6,7 @@
 // oracle (`describe`) is its own closed package now — its types ship with it, and
 // the direction of this seam is what lets that package consume these helpers.
 import type { CameraCue, Easing, Keyframes, ParamValue, PartDefinition } from "./part.js";
+import type { DataArray } from "./kernel.js";
 import type { GeometryKernel } from "./testing.js";
 export type { GeometryKernel, Mesh, PartDefinition, ResolvedParams, Solid } from "./testing.js";
 export {
@@ -281,6 +282,80 @@ export function rangePoses(part: PartDefinition, opts?: RangePosesOptions): Rang
  * a body passes through itself. Other build warnings are not failures.
  */
 export function sweepRanges(kernel: GeometryKernel, part: PartDefinition, view?: string, opts?: SweepRangesOptions): RangesResult;
+
+/** One photo to fit to: its size in pixels, and where the part's named points were found on it. */
+export interface FitPhoto {
+  id?: string;
+  width: number;
+  height: number;
+  /**
+   * `[x, y, sigma]` by point name: pixels from the top left, y down, and how far off the point may
+   * be. A name the part does not give, or a value that is not finite, or a sigma of 0 or less, is
+   * left out.
+   */
+  points: Record<string, [number, number, number]>;
+}
+
+/** What `fitPhotos` takes. */
+export interface FitPhotosRequest {
+  /** At most `FIT_MAX_PHOTOS`. None, or left out: the values the fit starts from, clamped and snapped like any result, with `stopped: "no-photos"`. */
+  photos?: FitPhoto[] | null;
+  /** Values for the parameters the fit does not solve, over the part's defaults. */
+  params?: Record<string, ParamValue>;
+  /** What `k.data(name)` returns; called once per name. Needed when `fit.points` reads data. */
+  data?: (name: string) => Record<string, DataArray>;
+  /**
+   * A time on `now`'s clock, in ms (default `FIT_BUDGET_MS` from the start). The fit stops at the
+   * first check after it, and checks before each call of `fit.points` that the solve makes. One
+   * call is never interrupted, and one more at the end checks that `points` wrote nothing.
+   */
+  deadline?: number | null;
+  /** The clock `deadline` is read on, in ms (default `Date.now`). */
+  now?: (() => number) | null;
+}
+
+/** One photo's part of a fit: its own slider values, or why it took no part. */
+export type FitPhotoResult =
+  | { id?: string; values: Record<string, number>; pointsUsed: number; rmsPx: number }
+  | { id?: string; skipped: string };
+
+/**
+ * What `fitPhotos` found. Values are inside each control's range and snapped to its step; the
+ * top of the range is given as it is, even when it is off the step.
+ */
+export interface FitResult {
+  /** The `shared` sliders. */
+  values: Record<string, number>;
+  /** One entry per photo given, in order. */
+  photos: FitPhotoResult[];
+  /** Root mean square distance over every point used, in pixels, before the values are snapped to their steps; null when no photo was used. */
+  rmsPx: number | null;
+  iterations: number;
+  /**
+   * Absent when the fit ran to its end. "timeout" and "iterations": the best values so far.
+   * "no-photos": the values the fit starts from, clamped and snapped like any result.
+   */
+  stopped?: "timeout" | "iterations" | "no-photos";
+}
+
+/** Past this many sigmas each of a point's two coordinates, separately, stops pulling harder on the fit. */
+export const FIT_HUBER: number;
+/** The strength of the pull toward each slider's rest value. */
+export const FIT_REST_PULL: number;
+/** A photo with fewer usable points than this is skipped. */
+export const FIT_MIN_POINTS: number;
+/** More photos than this are refused with an `error`. */
+export const FIT_MAX_PHOTOS: number;
+/** The fit's default budget, in ms. */
+export const FIT_BUDGET_MS: number;
+
+/**
+ * Solve a part's `fit` sliders, and a camera per photo, from named points found on photos.
+ * Builds nothing and changes nothing. Never throws: a photo it cannot use is listed with
+ * `skipped`; a bad declaration, more than `FIT_MAX_PHOTOS` photos, or a `fit.points` that fails
+ * at any pose or returns no points, or a fit whose numbers are not finite, returns `{ error }`.
+ */
+export function fitPhotos(part: PartDefinition, request?: FitPhotosRequest | null): FitResult | { error: string };
 
 /** One joint of a posed limb in the measure report's `limbs`. */
 export interface LimbJointFacts {

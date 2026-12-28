@@ -86,6 +86,11 @@ runWorker(part);
 Test your parts headlessly with `partforge/testing`
 (`bootManifoldKernel`, `bootOcctKernel`, `assemblyOverlaps`, `measure`, `verify`, `meshVolume`, `bboxSize`).
 
+A part with a `fit` block can have its sliders set from photos: `partforge measure <part> --fit
+photos.json`, or `fitPhotos` from `partforge/oracle`, finds the values that put the part's named
+points nearest to where they are on the photos. The authoring guide's "Fitting sliders to points
+on a photo" has the format.
+
 **Smoke-test that an app actually boots** (real Chromium, real worker/WASM): `npm run check`
 (or `node scripts/check-app.mjs <entry>.html`) — it loads the app and verifies the kernel
 boots with no errors. Needs Playwright: `npm i -D playwright && npx playwright install chromium`.
