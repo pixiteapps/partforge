@@ -718,8 +718,9 @@ export function createOcctKernel(replicad) {
   const loftAligned = (rings) => {
     const key = h("loftAligned", rings);
     return cached(key, () => wrap(new replicad.Solid(loftSolid(replicad.getOC(), rings,
-      (contour, z) => {
-        const sketch = contourDrawing(contour).sketchOnPlane("XY", z);
+      (contour, z, frame) => {
+        const drawn = contourDrawing(contour);
+        const sketch = frame ? drawn.sketchOnPlane(new Plane(frame.o, frame.x, frame.n)) : drawn.sketchOnPlane("XY", z);
         try { return sketch.face(); } finally { sketch.delete(); }
       })), [], key));
   };

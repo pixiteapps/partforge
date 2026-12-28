@@ -7,6 +7,7 @@
 // amount that changed with the spacing. Here the surface passes through every station by
 // construction. Lifetimes follow occt-subdiv.js: everything made is deleted before return.
 import { solidProblem } from "./occt-subdiv.js";
+import { lift } from "./loft-path.js";
 
 const SEW_TOLERANCE = 1e-5;  // neighbouring columns share their edge's poles exactly
 const FACE_TOLERANCE = 1e-7;
@@ -40,8 +41,9 @@ function columnPoles(pts, ts) {
 
 /**
  * @param oc  the raw OCCT instance
- * @param rings  [{ polygon: all-cubic contour, z, t }]: same segment count, t rising
- * @param capFace  (contour, z) => a planar replicad Face; its wrapper is deleted here, never
+ * @param rings  [{ polygon: all-cubic contour, z, t, frame? }]: same segment count, t rising;
+ *   a ring with a frame (loft-path.js) stands in it instead of at its z
+ * @param capFace  (contour, z, frame) => a planar replicad Face; its wrapper is deleted here, never
  *   the raw handle, which the wrapper would delete again when it is garbage-collected
  * @returns {TopoDS_Solid} the caller's to delete
  */
@@ -58,7 +60,7 @@ export function loftSolid(oc, rings, capFace) {
     const sew = r(new oc.BRepBuilderAPI_Sewing(SEW_TOLERANCE, true, true, true, false));
     // one pole column per ring control point, shared by the two faces that meet there
     const count = rings[0].polygon.segments.length;
-    const column = (pick) => columnPoles(rings.map((q) => [...pick(q.polygon), q.z]), ts);
+    const column = (pick) => columnPoles(rings.map((q) => (q.frame ? lift(q.frame, pick(q.polygon)) : [...pick(q.polygon), q.z])), ts);
     const joints = Array.from({ length: count }, (_, j) => column((c) => (j ? c.segments[j - 1].to : c.start)));
     for (let j = 0; j < count; j++) {
       const net = [joints[j], column((c) => c.segments[j].c1), column((c) => c.segments[j].c2), joints[(j + 1) % count]];
@@ -71,7 +73,7 @@ export function loftSolid(oc, rings, capFace) {
         sew.Add(l(l(new oc.BRepBuilderAPI_MakeFace(surface, FACE_TOLERANCE)).Face()));
       } finally { for (const v of local.reverse()) v.delete(); }
     }
-    for (const q of [rings[0], rings[n - 1]]) sew.Add(r(capFace(q.polygon, q.z)).wrapped);
+    for (const q of [rings[0], rings[n - 1]]) sew.Add(r(capFace(q.polygon, q.z, q.frame)).wrapped);
     sew.Perform(r(new oc.Message_ProgressRange()));
     const sewn = r(sew.SewedShape());
     const open = sew.NbFreeEdges();
