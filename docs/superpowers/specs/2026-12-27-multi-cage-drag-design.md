@@ -113,12 +113,17 @@ A consumer that reads `ties.key` (the preview encoder, `preview-cage.js`,
 
 `dragValidity` was budgeted at 5 ms a move on the cage hand. On 5,300 faces it costs 56 ms.
 First profile `selfIntersections` on a large cage and take any speed-up that leaves its
-answers identical. Then, in `skin-drag.js`: when a base's last check took longer than
-`VALIDITY_BUDGET_MS` (8), the drag checks one move in every `ceil(last / budget)` and draws
-the moves between unchecked. A pause or a release still ends in the exact build, whose
-full check decides, and a refused exact build puts the slider back to
-`lastValidParams()` as today. A body whose check fits the budget is checked every move, as
-today.
+answers identical. Then, in `skin-drag.js`, a slider drag rations the check. (This paragraph
+gives the rule as built.) The ration is decided once per move for the whole drag. A move's
+cost is the sum of the checks it ran, over every body it moved. When the smaller of the last
+two costs is over `VALIDITY_BUDGET_MS` (8), the drag checks one move in every
+`ceil(cost / budget)`, at most `MAX_VALIDITY_SKIP` (8), and draws the moves between
+unchecked. Two readings are needed, so one cold or stalled check rations nothing: a steady
+20 ms check runs on moves 1, 2, 5, 8. A drag's first move is always checked, and so is every
+move while a body is held. The pose is also checked at a release, before a pause build and
+before a capture (`checkSettled()`); a refusal there puts the slider back to
+`lastValidParams()`. The exact build's full check still has the final word. A handle drag is
+never rationed, and a drag whose checks fit the budget is checked every move, as today.
 
 ### 5. Proof
 
@@ -130,6 +135,99 @@ today.
 - The docs' "A drag that moves the cage's points follows the pointer" (in
   `docs/domains/organic.md`) says that several cages joined together qualify, and what
   does not. `AGENTS.md`'s Pose drag paragraph is brought up to date. Version 0.239.0.
+
+## Measured
+
+`npm run bench:cage-drag`, 2026-12-27, Apple M1 Max, macOS 27.0.1, Node 24.19.0, load average
+82 when it started (a test run had just been stopped). The case is generated: a 1,944-quad ball and
+two 1,734-quad ones in its side, unioned and cut, one slider scaling the ball.
+
+```
+CPU ms, median of 12, preview tier, Node v24.19.0
+
+cage-hand: level 3, 370 cage faces, 47360 triangles
+  cage code           5.8
+  levelFor           17.5
+  subdivide           1.4
+  selfIntersect      40.6
+  manifold           32.5
+  cut                36.5
+  toMesh             18.5
+  toMesh+ties        22.0
+  whole build       149.1
+  ties                3.4   (toMesh+ties − toMesh)
+  drag sum           93.4   (cage code + manifold + cut + toMesh)
+
+organic-whale: level 2, 132 cage faces, 4224 triangles
+  cage code           0.9
+  levelFor            1.4
+  subdivide           0.1
+  selfIntersect       2.6
+  manifold            2.5
+  cut                 3.5
+  toMesh              1.0
+  toMesh+ties         1.2
+  whole build        48.7
+  ties                0.3   (toMesh+ties − toMesh)
+  drag sum            7.9   (cage code + manifold + cut + toMesh)
+
+cage-hand drag, CPU ms, median of 20: 141918 delivered vertices, 47360 limit triangles (level 3)
+  deformCage          4.2
+  skin deform()      11.1   (live probe + check + deformCage)
+  first deform       25.5   (the drag state, then a deform)
+    plan             10.8
+    check             4.1
+    copies            0.2
+  bytes held: idle 0 MB (references to the delivery); during a drag 9.9 MB (plan 3.4, copies + scratch 6.5)
+  dragValidity L1      1.9   (the drag's level)
+  dragValidity L2      7.4
+  first curl refused (knuckles 90°, thumb 60°): full check 69°, drag check 69.5°
+
+three-cage drag, main-thread CPU ms, median of 24 moves, every move checked: 1,944 + 1,734 + 1,734 cage faces, 84,282 delivered vertices
+  probe              12.7
+  validity           22.9
+  deform              3.0
+  total              38.7
+  slowest total      45.1
+  wall total         38.7
+  first move         61.5   (also makes the drag state)
+  exact build       127.2   (process CPU ms, median of 6)
+  PASS: a checked move costs 38.7 ms against the 40 ms goal
+  budget rule        22.8   (mean per move; checks over 8 ms leave the next moves unchecked: 31 of 93 checked, one in 3.0)
+```
+
+The real head, measured through the skin controller in Node on the same machine (the forge's
+rewritten build, 83,688 triangles):
+
+| Work | Time |
+| --- | --- |
+| Exact preview build | 656 ms |
+| Probe, per move | 17.2 ms |
+| Validity, per checked move | 31.7 ms |
+| Deform, per move | 7.4 ms |
+| Total with a check on every move | 56.3 ms |
+| Average at one check in four | about 33 ms |
+| `makeCageBase`, once per drag | 31.7 ms |
+
+- **The head misses the 40 ms goal on a checked move** (56.3 ms). Its average under the budget
+  rule is inside it. A handle drag checks every move, so it pays the full cost.
+- **The bench's case meets the goal on the median move, with little to spare.** Its slowest
+  move does not. The validity check is over half of each move.
+- Under the budget rule, two of the bench's moves in three skip the check.
+- These are warm moves: the bench runs one whole drag before it times one. The first moves
+  after a page loads cost more, and so does the first move of each drag.
+- The bench's exact build is much faster than the head's. Why was not looked into, so do not
+  read that row as the head's saving.
+- No browser was measured.
+- `first curl refused` starts from 0° now. It started at 90° and so reported 90° for both
+  checks, once the hand's thumb could reach the index finger earlier than that.
+
+One matching rule was built differently from section 3. Cages that share a topology key make
+a base only when each one's vertices lie on exactly one unused snapshot; an ambiguous match
+makes none.
+
+Known limit: the probe drops cage space at `.label()`, so a labelled cage body rebuilds on
+every move.
 
 ## Left to the builder
 
