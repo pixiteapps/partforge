@@ -2135,6 +2135,8 @@ no solid already built, so you can build, change and build again.
   can differ slightly, until the exact build lands. This is not the approximate bend of a
   `k.implicit` drag ("Dragging a pose"): the re-posed skin lies on the smooth surface of
   the moved cage.
+  The cage's points may come from a data file (`k.data`), and `label` on the body or on a
+  piece of it changes nothing here.
 - **A body made of several cages follows the pointer too.** Smooth each cage, join them
   with `k.union`, then cut the result with plain solids if you need to: a head and its
   two rows of teeth, for example. The rules above hold for every cage, and these too:
@@ -2197,12 +2199,16 @@ smoothBox([2, 2, 2]).max[0];   // 10
   last valid pose. A panel slider's thumb can move past it, but the body holds, and the
   value returns to the last valid one. On a body with many cage faces a slider drag checks
   only some of its moves, so a bad pose can show for a moment. The pose the drag pauses or
-  is released on is always checked.
+  is released on is always checked. A preset or a typed value works the same way: when it
+  makes the body pass through itself, the controls go back to the last good value.
+- **A body that already passes through itself can still be changed.** When a drag starts
+  from such a pose, the cage at fault is not checked, so you can drag or type your way out
+  of it, and the build's warning stays until you do. The other cages are still checked.
 - **Each cage is checked against itself only.** Two cages of one body may overlap, as teeth
   buried in a jaw do, and no check reports it when a drag pushes one through the other.
 - **The build has the final word.** The drag's check is coarser than the build's. If
   the exact build after the drag refuses the pose, the params the drag changed go back to
-  where the drag began.
+  where the drag began, unless the body already passed through itself there.
 - **A body with no volume throws** at both qualities, and so does one turned inside out.
   When it also passes through itself, the error names the crossing instead.
 - **Two faces lying exactly flat on each other are not detected.** Keep separate parts

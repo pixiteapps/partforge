@@ -1286,11 +1286,18 @@ the installed package, so let the publish finish before bumping the dep there.
   bodies moved) is over `VALIDITY_BUDGET_MS` (8), one move in every ceil(cost / budget), at most
   `MAX_VALIDITY_SKIP` (8), is checked. A drag's first move, and every move while a body is held,
   is checked, and `checkSettled()` checks the pose at a release, before a pause build and before
-  a capture. The probe drops cage space at `.label()`, so a labelled cage body rebuilds on every
-  move. A refused pose
+  a capture. A cage whose BASE pose already fails that check is not checked on that base
+  (`cagePoseValidity`'s `excuseRest`; asked once per base, on the first refusal). `.label()`
+  keeps cage space in the probe, since the backend's ties survive it. A build that reads
+  `k.data` is probed with the part's data, which mount resolves on the main thread
+  (`probe-data.js`): lazily, on the first probe refused it, once per mount and never again
+  after a failure, through the page's own `fetch`; deliveries recorded before it lands are
+  re-probed then (`dataArrived()` on the fast path and the skin), but not during a handle
+  drag. Until then, or without it, every move of such a body rebuilds. A refused pose
   is held, a handle stops there (`validityGuard`), a slider's value goes back to
   `lastValidParams()`, and if the exact build after the drag still reports the body
-  passing through itself the drag's keys go back to where it began. The drag's commit
+  passing through itself the drag's keys go back to where it began, unless it was already bad
+  there (`cageDragCrossed`, or that build's own warning). The drag's commit
   is held until that build answers. `npm run bench:cage-drag` times it in Node; in
   Chromium (Metal) on the cage hand a later move costs about 24 ms of JS, and the first
   move, which builds the drag state, about 95 ms.
