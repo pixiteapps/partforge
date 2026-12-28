@@ -32,6 +32,8 @@ export { verify } from "./framework/oracle/verify.js";
 export { dragHandle } from "./framework/oracle/drag.js";
 // Which poses of a part do not build: the poses `measure --ranges` builds, and the sweep.
 export { rangePoses, sweepRanges } from "./framework/oracle/ranges.js";
+// A part's `fit` sliders solved from named points found on photos: values only, nothing built.
+export { fitPhotos, FIT_HUBER, FIT_REST_PULL, FIT_MIN_POINTS, FIT_BUDGET_MS } from "./framework/oracle/fit.js";
 // Bone lengths and body sizes at each joint of a posed limb: the `limbs` measure reports.
 export { limbFacts, sectionAt } from "./framework/oracle/limb-sections.js";
 // Change tracking — the `inspect` job's opt-in "what changed since my last

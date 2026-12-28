@@ -107,7 +107,7 @@ function rayTri(P, o, d, a, b, c) {
 
 // The eigenvectors of a symmetric 3×3 (cyclic Jacobi), columns of `v`, with the
 // eigenvalues in `w` — a handful of sweeps on a 3×3 converges to machine precision.
-function eigen3(m) {
+export function eigen3(m) {
   const a = m.map((r) => r.slice());
   const v = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
   for (let sweep = 0; sweep < 32; sweep++) {
