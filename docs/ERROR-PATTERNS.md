@@ -696,6 +696,12 @@ Variant literal for a curve-adjacent corner: `filletProfile: corner <i> at (<x>,
 - **Cause:** a guide is a curve the surface runs along, so it has to meet the outline of every control section at that section's `z`. The outline is the one after the section's own `rotate` and `scale`, and an untagged corner of a point section is rounded by the spline.
 - **Fix:** move the guide's point at that `z` to the nearest outline point the message names, or add a guide point there if it has none. To change the width between sections, move the guide's other points; to change it at a section, change the section. See "Smooth organic lofts" in [AUTHORING-PARTS.md](AUTHORING-PARTS.md).
 
+## loftsmooth-path-too-tight
+
+- **Symptom:** `loftSmooth: the path bends too tightly for the section near [12.0, 0.0, -3.0]: its radius there is 8.0 mm and the section reaches 12.0 mm toward the inside; widen the bend or shrink the section`
+- **Cause:** with a `path`, each section stands square to it. Where the bend's radius is smaller than the section's reach toward the inside of the bend, neighbouring sections cross and the surface folds through itself. Two path points very close together, or one off the line of its neighbours, make such a bend by accident.
+- **Fix:** widen the bend, shrink the section there, or draw the outline further to the outside of the bend. If the path should be gentle there, remove or move the stray point the message is nearest to. See "Smooth organic lofts" in [AUTHORING-PARTS.md](AUTHORING-PARTS.md).
+
 ## loftsmooth-wall-undercut
 
 - **Symptom:** build warning `loftSmooth: startTangent "wall" spreads outward onto section 0, but section 1 reaches past it, so the surface undercuts there; …` (or the same for `endTangent`), often with a pinched or lipped base in the render.
