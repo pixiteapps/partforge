@@ -155,19 +155,25 @@ async function run(page) {
   };
   const viewerCamera = () => page.evaluate(() => JSON.stringify(window.__morph.runtime.getViewerState().camera));
   const [camera, start] = [await viewerCamera(), await ball()];
+  // The view glides to a stop a share per frame, so a slow machine takes longer over it.
+  const glided = () => page.evaluate(() => new Promise((resolve) => {
+    let left = 60;
+    const next = () => (left-- ? requestAnimationFrame(next) : resolve());
+    next();
+  }));
   const drag = async (button, dx, dy) => {
     await page.mouse.move(640, 380);
     await page.mouse.down({ button });
     await page.mouse.move(640 + dx, 380 + dy, { steps: 5 });
     await page.mouse.up({ button });
-    await sleep(700);
+    await glided();
   };
   await drag("left", 220, 90);
   await drag("right", 120, -60);
   const moved = await ball();
   if (Math.abs(moved.x - start.x - 120) > 25 || Math.abs(moved.y - start.y + 60) > 25) throw new Error(`the ball did not follow the pointer: ${JSON.stringify({ start, moved })}`);
   await page.mouse.wheel(0, -400);
-  await sleep(700);
+  await glided();
   const zoomed = await ball();
   if (!(zoomed.size > moved.size * 1.1)) throw new Error(`the ball did not grow: ${JSON.stringify({ moved, zoomed })}`);
   if (await viewerCamera() !== camera) throw new Error("the viewer below moved with the goo's view");
