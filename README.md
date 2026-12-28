@@ -308,7 +308,7 @@ The person can turn, move and zoom the shapes with the main viewer's gestures. T
 player's canvas takes those presses itself, so give the layer `pointer-events: none`.
 Once `become()` or `finish()` is called the canvas lets them through to what is below,
 and `become()` carries the view from where the person left it to the viewer's camera. A
-wheel still turning then would move the viewer's camera: hold such events back until it
+gesture still going on then would move the viewer's camera: hold its events back until it
 stops.
 
 Under `prefers-reduced-motion` the player shows a still ball and `become()` fades.

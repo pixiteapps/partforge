@@ -21,10 +21,6 @@ export const MAX_EDGE = 0.14; // longest triangle edge of a prepared mesh
 export const TURN = 0.25; // rad/s
 export const FILL = 1; // of the area's short side, for the sphere around a full ±1 cube and its goo
 
-// The goo of a lopsided forge is off centre while it grows, so it may be drawn this
-// much wider than the area.
-export const OVERHANG = 1.25;
-
 export const SECONDS = {
   rest: 0.7, grow: 1.3, color: 0.9, hold: 1.2, ret: 2.2,
   settle: 0.4,

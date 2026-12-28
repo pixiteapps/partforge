@@ -22,22 +22,23 @@ const TO_CAMERA = new Quaternion()
   .setFromRotationMatrix(new Matrix4().lookAt(VIEW_DIRECTION, new Vector3(), new Vector3(0, 1, 0))).invert();
 
 // The opening view, before the person moves it: look.js gives the others.
-const OPENING = { toCamera: TO_CAMERA, from: VIEW_DIRECTION.clone().normalize() };
+const OPENING = { toCamera: TO_CAMERA, distance: 1, move: { x: 0, y: 0 } };
 
 const mix = (from, to, t) => from + (to - from) * t;
 
 // The idle camera. `angle` turns the shape about its own Z axis. `home` is how much
 // of the way its `middle`, where the ball sits, is moved to the centre: 1 for the
 // ball, 0 for the finished shape. `lights` are world directions. `look` is where it is
-// seen from: `toCamera` turns the world into the camera's frame, and `from` is the
-// camera's place, where 1 is the distance that fits the shape in the area.
+// seen from: `toCamera` turns the world into the camera's frame, `distance` is from the
+// shape, and `move` is how far that is right and up of the camera's line of sight. In
+// both, 1 is the distance that fits the shape in the area.
 export function idlePose({ angle, middle, home, lights, look = OPENING }, rect) {
   const aspect = rect.width / rect.height;
   const slope = FILL * FOV_SLOPE * Math.min(1, aspect); // of the sphere's outline
   const distance = RADIUS / Math.sin(Math.atan(slope));
   const rotation = new Quaternion().setFromAxisAngle(Z_AXIS, angle).premultiply(UPRIGHT).premultiply(look.toCamera);
   const position = new Vector3(...middle).multiplyScalar(-home).applyQuaternion(rotation);
-  position.addScaledVector(look.from.clone().applyQuaternion(look.toCamera), -distance);
+  position.addScaledVector(new Vector3(look.move.x, look.move.y, -look.distance), distance);
   const top = NEAR * FOV_SLOPE;
   return {
     position,
@@ -93,16 +94,20 @@ export function blendRects(from, to, t) {
   };
 }
 
+// How many times as large a side of the area must be, about its middle, to reach both
+// ends of the canvas's side.
+export const reach = (start, size, canvas) => Math.max(1, (2 * Math.max(start + size / 2, canvas - start - size / 2)) / size);
+
 export const modelMatrix = ({ position, rotation }) => new Matrix4().compose(position, rotation, new Vector3(1, 1, 1));
 
-// The same picture in a viewport `by` times as large, about the same centre, so what
-// reaches past the area is not cut off.
-export function widen(pose, by) {
+// The same picture in a viewport `x` times as wide and `y` times as high, about the same
+// centre, so what reaches past the area is not cut off.
+export function widen(pose, x, y) {
   const { left, top, width, height } = pose.rect;
   return {
     ...pose,
-    projection: new Matrix4().makeScale(1 / by, 1 / by, 1).multiply(pose.projection),
-    rect: { left: left - (width * (by - 1)) / 2, top: top - (height * (by - 1)) / 2, width: width * by, height: height * by },
+    projection: new Matrix4().makeScale(1 / x, 1 / y, 1).multiply(pose.projection),
+    rect: { left: left - (width * (x - 1)) / 2, top: top - (height * (y - 1)) / 2, width: width * x, height: height * y },
   };
 }
 

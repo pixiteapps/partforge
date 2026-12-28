@@ -1,7 +1,7 @@
 // The morph player's cameras: the idle one, the live viewer's, and the way between.
 import { Matrix4, PerspectiveCamera, OrthographicCamera, Quaternion, Vector3, Vector4 } from "three";
 import { describe, expect, test } from "vitest";
-import { blendPoses, createGlide, idlePose, modelMatrix, targetPose, VIEW_DIRECTION, widen } from "../src/framework/morph/camera.js";
+import { blendPoses, createGlide, idlePose, modelMatrix, reach, targetPose, VIEW_DIRECTION, widen } from "../src/framework/morph/camera.js";
 import { FAT } from "../src/framework/morph/constants.js";
 
 const AREA = { left: 0, top: 0, width: 800, height: 600 };
@@ -113,12 +113,22 @@ test("a widened pose draws the same picture in a larger viewport", () => {
     return [left + ((x + 1) / 2) * width, top + ((1 - y) / 2) * height];
   };
   const pose = idle({}, { left: 30, top: 50, width: 400, height: 300 });
-  const wide = widen(pose, 1.25);
+  const wide = widen(pose, 1.25, 1.25);
   expect(wide.rect).toEqual({ left: -20, top: 12.5, width: 500, height: 375 });
   for (const point of [[1, 1, 1], [-1, 0.3, 0]]) {
     onPage(wide, point).forEach((v, axis) => expect(v).toBeCloseTo(onPage(pose, point)[axis], 9));
   }
-  expect(widen(pose, 1).projection.elements).toEqual(pose.projection.elements);
+  expect(widen(pose, 1, 1).projection.elements).toEqual(pose.projection.elements);
+});
+
+test("a viewport widened by its reach covers the canvas, on both sides of an area at one end", () => {
+  const area = { left: 30, top: 50, width: 400, height: 300 };
+  const { rect } = widen(idle({}, area), reach(30, 400, 1200), reach(50, 300, 400));
+  expect(rect.left).toBeLessThanOrEqual(0);
+  expect(rect.left + rect.width).toBeCloseTo(1200, 9);
+  expect(rect.top).toBeCloseTo(0, 9);
+  expect(rect.top + rect.height).toBeCloseTo(400, 9);
+  expect(reach(0, 400, 400)).toBe(1);
 });
 
 describe("the glide to a new area", () => {
@@ -188,7 +198,7 @@ describe("the glide to a new area", () => {
 });
 
 test("a look half as far away draws the middle in the same place, larger", () => {
-  const near = { toCamera: idleTurn(), from: VIEW_DIRECTION.clone().normalize().multiplyScalar(0.5) };
+  const near = { toCamera: idleTurn(), distance: 0.5, move: { x: 0, y: 0 } };
   const [x, y] = project(idle({ look: near }), [0, 0, 0]);
   expect(Math.hypot(x, y)).toBeLessThan(1e-9);
   const height = (pose) => project(pose, [0, 0, 0.5])[1] - project(pose, [0, 0, -0.5])[1];
@@ -198,7 +208,7 @@ test("a look half as far away draws the middle in the same place, larger", () =>
 test("the ending gets to the live viewer's camera from any look", () => {
   const target = liveView(CAMERAS.perspective());
   const end = targetPose(target, SHAPE, LIGHTS);
-  const look = { toCamera: new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), 3), from: new Vector3(0.6, -0.3, 1.2) };
+  const look = { toCamera: new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), 3), distance: 0.7, move: { x: 0.2, y: -0.1 } };
   const point = [1, 0.5, -0.3];
   project(blendPoses(idle({ look }), end, 1), point).forEach((v, axis) => expect(v).toBeCloseTo(project(end, point)[axis], 9));
 });

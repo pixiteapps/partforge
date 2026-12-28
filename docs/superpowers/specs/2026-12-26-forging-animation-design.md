@@ -185,7 +185,8 @@ real viewer line up. `become` falls back to `finish` by the rules above.
 
 **The person's view** (asked for by Scott after the first build). While the goo plays, a
 drag turns it, a pinch or the wheel zooms it (half to twice the distance), and two fingers
-or the right button move it, never out of sight. They are the main viewer's own gestures.
+or the right button move it, with its middle always in the area. It turns and zooms about
+the shape itself, moved or not. They are the main viewer's own gestures.
 The slow turn waits while a pointer is down. The view stays through every shape and
 `settle()`. `become()` takes the gestures away, and its Grow step goes from the person's
 view to the live viewer's camera, so the hand-over is as exact as without one. Under
@@ -305,7 +306,8 @@ the rest:
 - Reporting "drawn" turns `active` false. A `setWaiting(false)` that arrives during
   `become()` is ignored, so it never cuts the ending short.
 - A click, tap, scroll or key press during the ending disposes it and reaches the viewer.
-  A scroll that began before the ending does neither: it was zooming the goo.
+  Gestures that were already moving the goo do neither: a scroll until it pauses for
+  0.2 s, and drags or pinches that follow one another within 0.6 s.
 - Switching to another forge disposes it at once.
 - Parking the viewer calls `setActive(false)`.
 - The "forging" pill is hidden while the layer is up. If the morph cannot start, the pill

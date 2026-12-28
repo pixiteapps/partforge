@@ -5,8 +5,8 @@ import * as THREE from "three";
 import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
 import { cadAppearance } from "../materials/resolve.js";
 import { addViewerLights } from "../viewer-lighting.js";
-import { blendPoses, createGlide, idlePose, modelMatrix, targetPose, widen } from "./camera.js";
-import { BALL_COLOR, N, OVERHANG, SECONDS, TURN } from "./constants.js";
+import { blendPoses, createGlide, idlePose, modelMatrix, reach, targetPose, widen } from "./camera.js";
+import { BALL_COLOR, N, SECONDS, TURN } from "./constants.js";
 import { ballRadius, growField, shrinkField } from "./field.js";
 import { createLook } from "./look.js";
 import { createNets } from "./nets.js";
@@ -185,13 +185,16 @@ export function createScene(element, onLook = () => {}) {
     if (blend === 0 && !look.held()) angle += TURN * (time - turnedAt);
     turnedAt = time;
     const middle = ball.visible ? [0, 0, 0] : shape.middle;
-    let pose = idlePose({ angle, middle, home: 1 - smootherstep(way), lights: lightDirections, look: look.at(areaNow.height / height, frame.still) }, areaNow);
+    let pose = idlePose({ angle, middle, home: 1 - smootherstep(way), lights: lightDirections, look: look.at(areaNow, height, frame.still) }, areaNow);
     if (blend > 0 && target) {
       ending ??= targetPose(target, shape, lightDirections);
       pose = blendPoses(pose, ending, smoothstep(blend));
     }
-    // Gone at the end, where the viewport must be the live viewer's to the pixel.
-    pose = widen(pose, 1 + (OVERHANG - 1) * (1 - smoothstep(blend)));
+    // A lopsided forge's goo, or a shape seen from near, reaches past the area, so the
+    // viewport covers the whole canvas. At the end it must be the live viewer's to the pixel.
+    const wider = 1 - smoothstep(blend);
+    const { rect: at } = pose;
+    pose = widen(pose, 1 + wider * (reach(at.left, at.width, width) - 1), 1 + wider * (reach(at.top, at.height, height) - 1));
     stage.matrix.copy(modelMatrix(pose));
     camera.projectionMatrix.copy(pose.projection);
     camera.projectionMatrixInverse.copy(pose.projection).invert();
