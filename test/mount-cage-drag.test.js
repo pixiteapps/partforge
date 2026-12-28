@@ -217,6 +217,19 @@ const makePart = ({ handles = false } = {}) => ({
     { key: "size", label: "Size", min: 16, max: 30, step: 1 },
   ] }],
 });
+// A box whose top face `swing` pushes down: at 15 the check passes it, at 30 it is inside
+// out and has no volume (its build throws).
+const pushPart = () => ({
+  meta: { title: "Push", backend: "manifold" },
+  defaults: { swing: 0 },
+  views: { v: { label: "V" } },
+  parts: { body: { label: "Body", views: ["v"], build: (k, p) => {
+    const c = k.cage({ box: { size: [20, 20, 20] } });
+    c.move("+z:0,0", [0, 0, -p.swing]);
+    return k.subdiv(c);
+  } } },
+  parameters: [{ id: "pose", title: "Pose", controls: [{ key: "swing", label: "Swing", min: 0, max: 40, step: 1 }] }],
+});
 // No cage: a box whose height a slider sets.
 const plainPart = () => ({
   meta: { title: "Plain", backend: "manifold" },
@@ -246,6 +259,7 @@ beforeAll(async () => {
   built.two = await gen(twoCage, { ...twoCage.defaults });
   built.twoTall = await gen(twoCage, { ...twoCage.defaults, tall: 1.3 });
   built.plain = await gen(plainPart(), { swing: 0 });
+  built.push = await gen(pushPart(), { swing: 0 });
 }, 120_000);
 // A fresh copy of a delivery: the fake viewer writes deformed poses into the payload's arrays.
 const delivery = (key) => {
@@ -445,6 +459,99 @@ describe("a slider drag on a cage body", () => {
     release();
     runtime.setParams({ size: 22 });
     expect(commits(onParamsCommit)).toEqual([{ changed: ["swing"], params: expect.objectContaining({ swing: 5, size: 20 }) }]);
+  });
+});
+
+// The check takes 20 ms of a fake clock, over VALIDITY_BUDGET_MS: moves 1, 4, 7 are checked
+// and the moves between are drawn unchecked. The pose a drag settles on is checked anyway.
+describe("a slider drag that settles on an unchecked pose", () => {
+  function clocked(ms) {
+    let clock = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
+    const real = spies.validity.getMockImplementation();
+    spies.validity.mockImplementation((...args) => { clock += ms; return real(...args); });
+  }
+  afterEach(() => { performance.now.mockRestore?.(); spies.validity.mockRestore(); });
+  const checks = () => spies.validity.mock.calls.length;
+
+  test("a release on a valid one checks it once, then builds and commits it", () => {
+    clocked(20);
+    const { v, w, input, release, reply, slider, onParamsCommit } = setup();
+    input(50);
+    input(60);
+    expect(checks()).toBe(1);
+    const n = generates(w).length, drawn = v.setSubVertices.mock.calls.length;
+    release();
+    expect(checks()).toBe(2);
+    expect(v.setSubVertices.mock.calls.length).toBe(drawn);
+    expect(generates(w).length).toBe(n + 1);
+    expect(generates(w).at(-1)[0].params.swing).toBe(60);
+    reply([delivery(60)]);
+    vi.runAllTimers();
+    expect(slider().value).toBe("60");
+    expect(checks()).toBe(2);
+    expect(generates(w).length).toBe(n + 1);
+    expect(commits(onParamsCommit)).toEqual([{ changed: ["swing"], params: expect.objectContaining({ swing: 60 }) }]);
+  });
+
+  // [what, part, base, the checked pose, the unchecked bad one]
+  const BAD = [
+    ["passes through itself", makePart, 0, 60, 140],
+    ["has no volume", pushPart, "push", 15, 30],
+  ];
+  test.each(BAD)("a release on one that %s goes back to the last checked pose; the bad value is never built or committed", (_what, part, base, good, bad) => {
+    clocked(20);
+    const { v, w, input, release, slider, onParamsCommit, reply } = setup({ part: part(), first: delivery(base) });
+    input(good);
+    const at = drawsSince(v, 0).at(-1);
+    input(bad);
+    expect(drawsSince(v, 0).at(-1).p).not.toEqual(at.p);   // drawn, unchecked
+    const n = generates(w).length;
+    release();
+    expect(slider().value).toBe(String(good));
+    expect(drawsSince(v, 0).at(-1)).toEqual(at);
+    expect(generates(w).slice(n).map(([m]) => m.params.swing)).toEqual([good]);
+    reply([delivery(base === 0 ? good : base)]);
+    vi.runAllTimers();
+    expect(generates(w).slice(n).map(([m]) => m.params.swing)).toEqual([good]);
+    expect(commits(onParamsCommit)).toEqual([{ changed: ["swing"], params: expect.objectContaining({ swing: good }) }]);
+  });
+
+  test.each(BAD)("a pause on one that %s goes back to the last checked pose and builds that", (_what, part, base, good, bad) => {
+    clocked(20);
+    const { v, w, input, slider, onParamsCommit } = setup({ part: part(), first: delivery(base) });
+    input(good);
+    const at = drawsSince(v, 0).at(-1);
+    input(bad);
+    const n = generates(w).length;
+    vi.advanceTimersByTime(SKIN_PAUSE);
+    expect(slider().value).toBe(String(good));
+    expect(drawsSince(v, 0).at(-1)).toEqual(at);
+    expect(generates(w).slice(n).map(([m]) => m.params.swing)).toEqual([good]);
+    expect(onParamsCommit).not.toHaveBeenCalled();
+  });
+
+  test("a pause on a valid one checks it once and builds it", () => {
+    clocked(20);
+    const { w, input } = setup();
+    input(50);
+    input(60);
+    const n = generates(w).length;
+    vi.advanceTimersByTime(SKIN_PAUSE);
+    expect(checks()).toBe(2);
+    expect(generates(w).slice(n).map(([m]) => m.params.swing)).toEqual([60]);
+  });
+
+  test("a check inside the budget is not run again at the release or the pause", () => {
+    clocked(3);
+    const { w, input, release } = setup();
+    input(50);
+    input(60);
+    expect(checks()).toBe(2);
+    vi.advanceTimersByTime(SKIN_PAUSE);
+    release();
+    expect(checks()).toBe(2);
+    expect(generates(w).at(-1)[0].params.swing).toBe(60);
   });
 });
 

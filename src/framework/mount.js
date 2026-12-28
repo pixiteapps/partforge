@@ -2574,8 +2574,10 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
 
     // A slider drag the skin holds at a refused cage pose (skin-drag.js): the params go back
     // to the last pose it drew and the panel shows them. No-op otherwise, and for every part
-    // with no cage base.
+    // with no cage base. A pose the drag drew unchecked is checked here first, so neither a
+    // release nor a pause build settles on one.
     function revertHeldCagePose() {
+      skin.checkSettled();
       if (!skin.holdsInvalid()) return;
       const valid = skin.lastValidParams();
       if (valid) writeHeldValues(valid);

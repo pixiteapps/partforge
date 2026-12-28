@@ -370,6 +370,25 @@ describe("the validity check's budget", () => {
     expect(drawn).toHaveLength(4);
   });
 
+  test("checkSettled checks an unchecked pose once: a valid one becomes the last valid pose, a refused one is held", () => {
+    const { skin, move, drawn } = controller(20);
+    move(50); move(60);
+    expect(skin.lastValidParams()).toEqual({ swing: 50 });
+    skin.checkSettled();
+    expect(skin.holdsInvalid()).toBe(false);
+    expect(skin.lastValidParams()).toEqual({ swing: 60 });
+    expect(drawn).toHaveLength(2);
+    const good = drawn[1].positions;
+    expect(move(140)).toBe(false);
+    skin.checkSettled();
+    expect(skin.holdsInvalid()).toBe(true);
+    expect(skin.lastValidParams()).toEqual({ swing: 60 });
+    expect(drawn.at(-1).positions).toEqual(good);
+    expect(drawn).toHaveLength(4);
+    skin.checkSettled();   // nothing unchecked is left
+    expect(drawn).toHaveLength(4);
+  });
+
   test("a handle drag's guard checks every pose, however long a check takes", () => {
     const { skin, move, drawn } = controller(20);
     move(1);   // the slider's pace is set: the next two slider moves would go unchecked
