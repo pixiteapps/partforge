@@ -309,7 +309,8 @@ forge costs nothing.
 
 **partforge:** the same meshes always give the same grid; the grid is right on simple solids
 with known distances, on overlapping pieces and on hollow parts; the puffed mesh sits
-within half a grid cell of the goo surface at hand-over, on the four demo forges; the last
+within half a grid cell of the goo surface at hand-over, on the four demo forges, except
+in openings the goo closes, where it lies deeper and stays hidden; the last
 Color frame equals the real mesh; the last `become` frame lines up with the live viewer to
 within a pixel; every fallback rule leads to a plain fade; `settle` from every step reaches
 the ball within 0.4 s; `dispose` at any moment leaves no canvas, worker, timer or WebGL
