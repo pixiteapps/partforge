@@ -149,7 +149,7 @@ the drag's keys stay where they are. (Added after the final review.)
   per move against the 40 ms goal. Its points come from `k.data` and its body is labelled.
 - The docs' "A drag that moves the cage's points follows the pointer" (in
   `docs/domains/organic.md`) says that several cages joined together qualify, and what
-  does not. `AGENTS.md`'s Pose drag paragraph is brought up to date. Version 0.239.0.
+  does not. `AGENTS.md`'s Pose drag paragraph is brought up to date. Version 0.240.0 (0.239.0 went to another change first).
 
 ## Measured
 
