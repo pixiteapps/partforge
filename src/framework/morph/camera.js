@@ -9,8 +9,8 @@ import { MathUtils, Matrix4, Quaternion, Vector3 } from "three";
 import { FAT, FILL, SECONDS } from "./constants.js";
 
 // The CAD viewer's opening view: from this direction, with this field of view.
-const VIEW_DIRECTION = new Vector3(18, 12, 18);
-const FOV_SLOPE = Math.tan(MathUtils.degToRad(45 / 2));
+export const VIEW_DIRECTION = new Vector3(18, 12, 18);
+export const FOV_SLOPE = Math.tan(MathUtils.degToRad(45 / 2));
 const NEAR = 0.1;
 const FAR = 100;
 const RADIUS = Math.sqrt(3) + FAT; // of the sphere around a full ±1 cube and its goo, so every shape fits in it
@@ -21,24 +21,29 @@ const UPRIGHT = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI
 const TO_CAMERA = new Quaternion()
   .setFromRotationMatrix(new Matrix4().lookAt(VIEW_DIRECTION, new Vector3(), new Vector3(0, 1, 0))).invert();
 
+// The opening view, before the person moves it: look.js gives the others.
+const OPENING = { toCamera: TO_CAMERA, from: VIEW_DIRECTION.clone().normalize() };
+
 const mix = (from, to, t) => from + (to - from) * t;
 
 // The idle camera. `angle` turns the shape about its own Z axis. `home` is how much
 // of the way its `middle`, where the ball sits, is moved to the centre: 1 for the
-// ball, 0 for the finished shape. `lights` are world directions.
-export function idlePose({ angle, middle, home, lights }, rect) {
+// ball, 0 for the finished shape. `lights` are world directions. `look` is where it is
+// seen from: `toCamera` turns the world into the camera's frame, and `from` is the
+// camera's place, where 1 is the distance that fits the shape in the area.
+export function idlePose({ angle, middle, home, lights, look = OPENING }, rect) {
   const aspect = rect.width / rect.height;
   const slope = FILL * FOV_SLOPE * Math.min(1, aspect); // of the sphere's outline
   const distance = RADIUS / Math.sin(Math.atan(slope));
-  const rotation = new Quaternion().setFromAxisAngle(Z_AXIS, angle).premultiply(UPRIGHT).premultiply(TO_CAMERA);
+  const rotation = new Quaternion().setFromAxisAngle(Z_AXIS, angle).premultiply(UPRIGHT).premultiply(look.toCamera);
   const position = new Vector3(...middle).multiplyScalar(-home).applyQuaternion(rotation);
-  position.z -= distance;
+  position.addScaledVector(look.from.clone().applyQuaternion(look.toCamera), -distance);
   const top = NEAR * FOV_SLOPE;
   return {
     position,
     rotation,
     projection: new Matrix4().makePerspective(-top * aspect, top * aspect, top, -top, NEAR, FAR),
-    lights: lights.map((light) => light.clone().applyQuaternion(TO_CAMERA)),
+    lights: lights.map((light) => light.clone().applyQuaternion(look.toCamera)),
     rect,
   };
 }

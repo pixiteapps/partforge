@@ -1,12 +1,13 @@
 // Browser check for the morph player (partforge/morph) on its demo page, morph.html:
 //
 //   1. One full cycle plays: a forge is named, the ball comes back, the next forge.
-//   2. become() ends as "became", and its last goo frame has the live viewer's
+//   2. A drag, a right drag and the wheel turn, move and zoom the goo, and not the viewer.
+//   3. From that view, become() ends as "became", and its last goo frame has the live viewer's
 //      silhouette: the two bounding boxes agree within 1 px on every side. The
 //      viewer's edge lines are left out, since the goo has none.
-//   3. That ending, and dispose() on a second player in the middle of a cycle, leave
+//   4. That ending, and dispose() on a second player in the middle of a cycle, leave
 //      the viewer's canvas alone on the page and no morph worker.
-//   4. Nothing logs an error.
+//   5. Nothing logs an error.
 //
 // The page's clock runs at a quarter of its speed, for two reasons: software GL draws
 // few frames, and a machine too slow for the player's time limits would get the ball alone.
@@ -141,12 +142,43 @@ async function run(page) {
   if (!(names[0] && names[1] === null && names[2] && names[2] !== names[0])) throw new Error(`the cycle named ${JSON.stringify(names)}`);
   console.log(`  cycle: ${names[0]}, the ball, ${names[2]}`);
 
-  // 2. The ending. The canvas starts to fade right after its last full frame is drawn.
+  // 2. The person turns, moves and zooms the view, seen on the ball alone. The viewer
+  // below stays as it was.
+  await page.click("#settle");
+  await sleep(400 * SLOWER + 500);
+  const ball = async () => {
+    const { left, right, top, bottom } = await page.evaluate(() => new Promise((resolve) => {
+      // Right after the player has drawn: later the canvas reads back empty.
+      requestAnimationFrame(() => resolve(window.__silhouette(document.querySelector("#morph canvas"))));
+    }));
+    return { x: (left + right) / 2, y: (top + bottom) / 2, size: right - left };
+  };
+  const viewerCamera = () => page.evaluate(() => JSON.stringify(window.__morph.runtime.getViewerState().camera));
+  const [camera, start] = [await viewerCamera(), await ball()];
+  const drag = async (button, dx, dy) => {
+    await page.mouse.move(640, 380);
+    await page.mouse.down({ button });
+    await page.mouse.move(640 + dx, 380 + dy, { steps: 5 });
+    await page.mouse.up({ button });
+    await sleep(700);
+  };
+  await drag("left", 220, 90);
+  await drag("right", 120, -60);
+  const moved = await ball();
+  if (Math.abs(moved.x - start.x - 120) > 25 || Math.abs(moved.y - start.y + 60) > 25) throw new Error(`the ball did not follow the pointer: ${JSON.stringify({ start, moved })}`);
+  await page.mouse.wheel(0, -400);
+  await sleep(700);
+  const zoomed = await ball();
+  if (!(zoomed.size > moved.size * 1.1)) throw new Error(`the ball did not grow: ${JSON.stringify({ moved, zoomed })}`);
+  if (await viewerCamera() !== camera) throw new Error("the viewer below moved with the goo's view");
+  console.log("  view: turned, moved and zoomed");
+
+  // 3. The ending, from that view. The canvas starts to fade right after its last full frame is drawn.
   const { result, goo, live } = await page.evaluate(async (limit) => {
     const canvas = document.querySelector("#morph canvas");
     const last = new Promise((resolve) => {
       new MutationObserver(() => {
-        if (Number(canvas.style.opacity) < 1) resolve(window.__silhouette(canvas));
+        if (canvas.style.opacity !== "" && Number(canvas.style.opacity) < 1) resolve(window.__silhouette(canvas));
       }).observe(canvas, { attributeFilter: ["style"] });
     });
     const { become, runtime } = window.__morph;
@@ -163,7 +195,7 @@ async function run(page) {
     if (Math.abs(goo[side] - live[side]) > TOLERANCE) throw new Error(`the silhouettes are ${Math.abs(goo[side] - live[side])} px apart at the ${side}`);
   }
 
-  // 3. What is left behind.
+  // 4. What is left behind.
   await checkGone(page, "become()");
   await page.click("#resume");
   for (let i = 0; i < 400 && !morphWorkers(page).length; i++) await sleep(50);

@@ -183,6 +183,14 @@ its camera and projection, and the stage area. The main viewer needs one new rea
 call for that. While becoming, the goo draws in that camera, so the last frame and the
 real viewer line up. `become` falls back to `finish` by the rules above.
 
+**The person's view** (asked for by Scott after the first build). While the goo plays, a
+drag turns it, a pinch or the wheel zooms it (half to twice the distance), and two fingers
+or the right button move it, never out of sight. They are the main viewer's own gestures.
+The slow turn waits while a pointer is down. The view stays through every shape and
+`settle()`. `become()` takes the gestures away, and its Grow step goes from the person's
+view to the live viewer's camera, so the hand-over is as exact as without one. Under
+reduced motion the gestures work on the still ball, with no gliding.
+
 The player owns its canvas and draws nothing else. It is a separate module from the main
 viewer and never changes one, which is what keeps half-made shapes out of exports, measuring and
 captures. Text, layout and the choice of forges belong to the host. It reads
@@ -283,7 +291,8 @@ The app knows nothing about shapes or timing beyond delivering the files. The sa
 the rest:
 
 - `setWaiting(true)` mounts the morph in a layer that is a sibling of `#viewer`, drawn over
-  it, and ignores the pointer except to skip the ending. The caption is part of this layer.
+  it. Only the player's canvas takes the pointer, to turn the goo, until the ending. The
+  caption is part of this layer.
 - The layer follows the visible stage: the area left of the rail and above the phone
   sheet. When that area changes, the shape glides to the new centre in 0.2 s.
 - An `apply()` that gets past loading the source calls `settle()`. Once every piece is
@@ -296,6 +305,7 @@ the rest:
 - Reporting "drawn" turns `active` false. A `setWaiting(false)` that arrives during
   `become()` is ignored, so it never cuts the ending short.
 - A click, tap, scroll or key press during the ending disposes it and reaches the viewer.
+  A scroll that began before the ending does neither: it was zooming the goo.
 - Switching to another forge disposes it at once.
 - Parking the viewer calls `setActive(false)`.
 - The "forging" pill is hidden while the layer is up. If the morph cannot start, the pill

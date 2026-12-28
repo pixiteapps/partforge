@@ -1,7 +1,7 @@
 // The morph player's cameras: the idle one, the live viewer's, and the way between.
-import { Matrix4, PerspectiveCamera, OrthographicCamera, Vector3, Vector4 } from "three";
+import { Matrix4, PerspectiveCamera, OrthographicCamera, Quaternion, Vector3, Vector4 } from "three";
 import { describe, expect, test } from "vitest";
-import { blendPoses, createGlide, idlePose, modelMatrix, targetPose, widen } from "../src/framework/morph/camera.js";
+import { blendPoses, createGlide, idlePose, modelMatrix, targetPose, VIEW_DIRECTION, widen } from "../src/framework/morph/camera.js";
 import { FAT } from "../src/framework/morph/constants.js";
 
 const AREA = { left: 0, top: 0, width: 800, height: 600 };
@@ -186,3 +186,27 @@ describe("the glide to a new area", () => {
     expect(glide.at(0.01)).toEqual(at(100));
   });
 });
+
+test("a look half as far away draws the middle in the same place, larger", () => {
+  const near = { toCamera: idleTurn(), from: VIEW_DIRECTION.clone().normalize().multiplyScalar(0.5) };
+  const [x, y] = project(idle({ look: near }), [0, 0, 0]);
+  expect(Math.hypot(x, y)).toBeLessThan(1e-9);
+  const height = (pose) => project(pose, [0, 0, 0.5])[1] - project(pose, [0, 0, -0.5])[1];
+  expect(height(idle({ look: near }))).toBeGreaterThan(1.8 * height(idle()));
+});
+
+test("the ending gets to the live viewer's camera from any look", () => {
+  const target = liveView(CAMERAS.perspective());
+  const end = targetPose(target, SHAPE, LIGHTS);
+  const look = { toCamera: new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), 3), from: new Vector3(0.6, -0.3, 1.2) };
+  const point = [1, 0.5, -0.3];
+  project(blendPoses(idle({ look }), end, 1), point).forEach((v, axis) => expect(v).toBeCloseTo(project(end, point)[axis], 9));
+});
+
+// What the camera of the opening view is turned by.
+function idleTurn() {
+  const camera = new PerspectiveCamera();
+  camera.position.copy(VIEW_DIRECTION);
+  camera.lookAt(0, 0, 0);
+  return camera.quaternion.clone().invert();
+}

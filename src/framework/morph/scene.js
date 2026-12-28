@@ -8,6 +8,7 @@ import { addViewerLights } from "../viewer-lighting.js";
 import { blendPoses, createGlide, idlePose, modelMatrix, targetPose, widen } from "./camera.js";
 import { BALL_COLOR, N, OVERHANG, SECONDS, TURN } from "./constants.js";
 import { ballRadius, growField, shrinkField } from "./field.js";
+import { createLook } from "./look.js";
 import { createNets } from "./nets.js";
 
 const BALL_DETAIL = 15; // 2,562 vertices
@@ -21,8 +22,8 @@ const smoothstep = (t) => t * t * (3 - 2 * t);
 const smootherstep = (t) => t * t * t * (t * (6 * t - 15) + 10);
 
 // Adds a transparent canvas to `element`. Throws, leaving nothing behind, where
-// there is no WebGL.
-export function createScene(element) {
+// there is no WebGL. `onLook` is called when the person moves the view.
+export function createScene(element, onLook = () => {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   const canvas = renderer.domElement;
   canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block";
@@ -84,6 +85,7 @@ export function createScene(element) {
   let target = null; // become()'s MorphTarget
   let ending = null; // its pose for the current shape
   let angle = 0;
+  let turnedAt = 0; // the time `angle` is for
   let width = 0, height = 0; // the canvas, in CSS px
   const area = createGlide();
   let opacity = 1;
@@ -179,9 +181,11 @@ export function createScene(element) {
 
     const areaNow = area.at(time, frame.still) ?? { left: 0, top: 0, width, height };
     if (!(areaNow.width > 0 && areaNow.height > 0)) return renderer.clear();
-    if (blend === 0) angle = TURN * time;
+    // It waits in the person's hand, and for the ending.
+    if (blend === 0 && !look.held()) angle += TURN * (time - turnedAt);
+    turnedAt = time;
     const middle = ball.visible ? [0, 0, 0] : shape.middle;
-    let pose = idlePose({ angle, middle, home: 1 - smootherstep(way), lights: lightDirections }, areaNow);
+    let pose = idlePose({ angle, middle, home: 1 - smootherstep(way), lights: lightDirections, look: look.at(areaNow.height / height, frame.still) }, areaNow);
     if (blend > 0 && target) {
       ending ??= targetPose(target, shape, lightDirections);
       pose = blendPoses(pose, ending, smoothstep(blend));
@@ -204,6 +208,7 @@ export function createScene(element) {
 
   resize();
   element.append(canvas);
+  const look = createLook(canvas, onLook);
 
   return {
     draw,
@@ -234,6 +239,8 @@ export function createScene(element) {
       renderer.compile(scene, camera); // now, not in the middle of Color
     },
 
+    releaseLook: look.release,
+
     setTarget(next) {
       target = next;
       ending = null;
@@ -241,6 +248,7 @@ export function createScene(element) {
 
     dispose() {
       canvas.removeEventListener("webglcontextrestored", onRestored);
+      look.dispose();
       clearForge();
       for (const mesh of [ball, goo, fadingGoo]) {
         mesh.geometry.dispose();

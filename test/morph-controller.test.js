@@ -63,12 +63,13 @@ function setup({ next = () => ({ name: "Box", glb: box }), answer = true, answer
     addEventListener: (_type, fn) => { listener = fn; },
     removeEventListener: () => { listener = null; },
   };
-  const log = { draws: [], shapes: [], targets: [], areas: [], resizes: 0, prepared: 0, sceneDisposed: 0, asked: [], names: [], fades: [], workers: [] };
+  const log = { draws: [], shapes: [], targets: [], areas: [], resizes: 0, looksReleased: 0, prepared: 0, sceneDisposed: 0, asked: [], names: [], fades: [], workers: [] };
   const scene = {
     draw(state) { log.draws.push(state); clock += drawMs(state); },
     setArea: (rect) => log.areas.push(rect),
     setShape: (shape) => log.shapes.push(shape),
     setTarget: (target) => log.targets.push(target),
+    releaseLook: () => { log.looksReleased++; },
     resize: () => { log.resizes++; },
     dispose: () => { log.sceneDisposed++; },
   };
@@ -623,6 +624,20 @@ describe("reduced motion", () => {
     expect(t.log.workers).toHaveLength(0);
   });
 
+  test("a gesture is drawn at once, or when active again", () => {
+    const t = setup({ reduced: true });
+    t.player.look();
+    expect(t.log.draws).toHaveLength(1);
+    t.player.setActive(false);
+    t.player.look();
+    expect(t.log.draws).toHaveLength(1);
+    t.player.setActive(true);
+    expect(t.log.draws).toHaveLength(2);
+    t.player.dispose();
+    t.player.look();
+    expect(t.log.draws).toHaveLength(2);
+  });
+
   test("turned on midway it goes to the still ball; turned off it starts again", async () => {
     const t = setup();
     await t.until(inPhase("color"));
@@ -647,6 +662,27 @@ describe("reduced motion", () => {
     t.run(SECONDS.fade + 0.1);
     await settleTasks();
     expect(done.value).toBe("faded");
+  });
+});
+
+describe("the person's view", () => {
+  test("a gesture draws nothing extra while frames run", () => {
+    const t = setup();
+    t.run(0.1);
+    const { length } = t.log.draws;
+    t.player.look();
+    expect(t.log.draws).toHaveLength(length);
+  });
+
+  test("it stays theirs through settle, until either ending begins", () => {
+    for (const ending of ["become", "finish"]) {
+      const t = setup({ next: () => null });
+      t.run(0.1);
+      t.player.settle();
+      expect(t.log.looksReleased).toBe(0);
+      t.player[ending](TARGET);
+      expect(t.log.looksReleased).toBe(1);
+    }
   });
 });
 

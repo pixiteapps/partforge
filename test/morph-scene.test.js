@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 // The morph scene's bookkeeping around WebGL. The renderer is a stand-in: what is
 // drawn is checked in a real browser.
 import { beforeEach, expect, test, vi } from "vitest";
@@ -7,7 +8,7 @@ vi.mock("three", async (importOriginal) => ({
   ...(await importOriginal()),
   WebGLRenderer: class {
     constructor() {
-      this.domElement = Object.assign(new EventTarget(), { style: {}, remove() {} });
+      this.domElement = document.createElement("canvas");
       this.renders = 0;
       renderers.push(this);
     }

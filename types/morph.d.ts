@@ -65,7 +65,8 @@ export interface MorphPlayer {
   /** Starts the shapes again after `settle()`. */
   resume(): void;
   /**
-   * Grows into the person's own model, then disposes. `"faded"` when it was a plain
+   * Grows into the person's own model, going from the person's view of the goo to the
+   * target's camera, then disposes. `"faded"` when it was a plain
    * fade instead: a model too large or too slow to prepare, a slow device, reduced
    * motion, or `finish()` or `dispose()` meanwhile. Throws for a malformed target, and
    * the player goes on as if it had not been called. A hidden tab gets no frames, so
@@ -80,7 +81,9 @@ export interface MorphPlayer {
 
 /**
  * Starts the player in `element`, which must be positioned (its canvas is absolute
- * and covers it). Throws, leaving nothing behind, if WebGL is unavailable. Under
+ * and covers it). The person can turn, move and zoom the shapes: the canvas takes
+ * presses, whatever the element's own `pointer-events`, until an ending begins.
+ * Throws, leaving nothing behind, if WebGL is unavailable. Under
  * `prefers-reduced-motion` it draws a still ball and loads no shapes.
  */
 export function mountMorph(element: HTMLElement, options: MorphOptions): MorphPlayer;

@@ -3,7 +3,7 @@
 // three.js and no DOM; the scene, clock, frame request and motion preference are
 // handed in, so tests can run it on fakes.
 //
-//   scene          { draw(frame), setArea(rect), setShape(shape), setTarget(target), resize(), dispose() }
+//   scene          { draw(frame), setArea(rect), setShape(shape), setTarget(target), releaseLook(), resize(), dispose() }
 //   now()          milliseconds
 //   raf(callback)  asks for one frame and returns a function that cancels it
 //   reducedMotion  a MediaQueryList, or anything with its matches and change event
@@ -96,6 +96,13 @@ export function createController({ createWorker, nextShape, onShape, onFade }, {
 
   // Draws the current moment again.
   const redraw = () => show(timeline.step(0));
+
+  // Shows a change from outside the animation: at once where no frame is coming.
+  function changed() {
+    if (disposed || running()) return;
+    if (active) redraw();
+    else redrawPending = still;
+  }
 
   // After a Grow that was too slow, the shape goes on but no other follows it.
   function timeGrow(phase, ms) {
@@ -220,6 +227,7 @@ export function createController({ createWorker, nextShape, onShape, onFade }, {
   function fade() {
     if (fading) return;
     fading = true;
+    scene.releaseLook();
     if (becoming) becoming.preparing = false;
     stopLoading();
     timeline.finish();
@@ -244,6 +252,7 @@ export function createController({ createWorker, nextShape, onShape, onFade }, {
       fade();
       return becoming.promise;
     }
+    scene.releaseLook(); // the ending takes the view from here to the live viewer's
     stopLoading();
     timeline.settle();
     becoming.preparing = true;
@@ -311,10 +320,10 @@ export function createController({ createWorker, nextShape, onShape, onFade }, {
     setArea(rect) {
       if (disposed) return;
       scene.setArea(rect);
-      if (running()) return; // the next frame shows it
-      if (active) redraw();
-      else redrawPending = still;
+      changed();
     },
+    // Not public: the person moved the view.
+    look: changed,
     // Not public: the host's element changed size. Resizing clears the canvas, so
     // it is drawn again at once.
     resize() {
