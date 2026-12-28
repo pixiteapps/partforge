@@ -117,8 +117,8 @@ describe("the cage hand's tie coverage", () => {
     const p = { ...hand.defaults, [key]: a };
     const [m] = await gen(hand, "assembly", p);
     expect(m.ties, "ties").toBeTruthy();
-    const snapshot = probePoses(hand, "assembly", p, { scope: "build" }).get("hand").cages[0];
-    expect(tiesAgree(makeCageBase(snapshot, m.ties), m.positions)).toBe(true);
+    const { cages } = probePoses(hand, "assembly", p, { scope: "build" }).get("hand");
+    expect(tiesAgree(makeCageBase(cages, m.ties, m.positions), m.positions)).toBe(true);
   }, 120_000);
 });
 

@@ -7,6 +7,9 @@ import { frameMotions, skinVertices } from "../src/framework/skin/deform.js";
 import { implicitCallId } from "../src/framework/geometry/implicit/call-id.js";
 import { TWO_BONE } from "./fixtures/skin-fixtures.js";
 import { probeSubPartPose } from "../src/framework/pose-probe-core.js";
+import { probePoses } from "../src/framework/pose-probe.js";
+import { bootManifoldKernel } from "../src/testing.js";
+import twoCage from "./fixtures/two-cage.js";
 
 const id = implicitCallId(TWO_BONE(0), []);
 const frames = [null, `${id}:root`, `${id}:child`];
@@ -224,3 +227,32 @@ test("a change of only a solid leaf's solid is not skinnable; a frames-only chan
   edit({ bend: 30, w: 6 });
   expect(skin.canSkin("body")).toBe(false);
 });
+
+test("a body of two cages: each slider moves it from the base, and other faces send it back to a rebuild", async () => {
+  const k = await bootManifoldKernel({ quality: "preview" });
+  const params = { ...twoCage.defaults };
+  k.beginSubPart("body");
+  const m = twoCage.parts.body.build(k, params, {}).toMesh({ quality: "preview", ties: true });
+  k.endSubPart();
+  const mesh = { name: "body", frame: "canonical", ...m };
+  const exact = m.positions.slice();
+  let version = 0;
+  const drawn = [];
+  const viewer = { hasSubMesh: () => true, setSubVertices: vi.fn((_n, { positions }, opts) => { drawn.push({ positions: positions.slice(), opts }); return true; }) };
+  const skin = createSkinDrag(twoCage, viewer, { params, getView: () => "v", getParamsVersion: () => version, probe: probePoses });
+  const move = (patch) => { Object.assign(params, patch); version++; return skin.deform(); };
+  const top = (a, axis) => a.reduce((hi, x, i) => (i % 3 === axis ? Math.max(hi, x) : hi), -Infinity);
+  skin.recordDelivered("body", mesh, { view: "v", params: { ...params } });
+  expect(skin.hasBase("body")).toBe(true);
+  expect(move({ tall: 1.2 })).toEqual(["body"]);
+  expect(top(drawn.at(-1).positions, 2) / top(exact, 2)).toBeCloseTo(1.2, 3);
+  expect(top(drawn.at(-1).positions, 0)).toBeCloseTo(top(exact, 0), 3);
+  expect(move({ out: 5 })).toEqual(["body"]);
+  expect(top(drawn.at(-1).positions, 0) - top(exact, 0)).toBeCloseTo(5, 3);
+  expect(skin.cageDragActive()).toBe(true);
+  // More faces on the small cage: the exact base goes back and the regen loop has the change.
+  expect(move({ extra: true })).toEqual([]);
+  expect(drawn.at(-1).opts).toEqual({ deformed: false });
+  expect(drawn.at(-1).positions).toEqual(exact);
+  expect(skin.isDragging() || skin.cageDragActive() || skin.holdsInvalid()).toBe(false);
+}, 120_000);

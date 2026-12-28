@@ -191,6 +191,7 @@ import { probePoses } from "../src/framework/pose-probe.js";
 import { probeSubPartPose } from "../src/framework/pose-probe-core.js";
 import { createSkinDrag } from "../src/framework/skin/skin-drag.js";
 import { decodePreviewGlb } from "../src/framework/gltf/decode-preview.js";
+import twoCage from "./fixtures/two-cage.js";
 
 // A box with an arm out of +x; `swing` turns the arm's last segment about its hinge. At 60°
 // it is clear; at 140° it is back through the arm, and the drag check refuses it; at 120°
@@ -242,6 +243,8 @@ beforeAll(async () => {
   // Bases at size 22 (an ordinary edit): the drag checks a base's mesh against its own cage.
   built.s22 = await gen(makePart(), { swing: 0, size: 22 });
   built.s22swing3 = await gen(makePart(), { swing: 3, size: 22 });
+  built.two = await gen(twoCage, { ...twoCage.defaults });
+  built.twoTall = await gen(twoCage, { ...twoCage.defaults, tall: 1.3 });
   built.plain = await gen(plainPart(), { swing: 0 });
 }, 120_000);
 // A fresh copy of a delivery: the fake viewer writes deformed poses into the payload's arrays.
@@ -442,6 +445,42 @@ describe("a slider drag on a cage body", () => {
     release();
     runtime.setParams({ size: 22 });
     expect(commits(onParamsCommit)).toEqual([{ changed: ["swing"], params: expect.objectContaining({ swing: 5, size: 20 }) }]);
+  });
+});
+
+describe("a slider drag on a body made of two cages", () => {
+  test("every move draws and posts no build; the release posts one, and its answer commits", () => {
+    const { v, w, input, release, reply, onParamsCommit } = setup({ part: twoCage, first: delivery("two") });
+    const n = generates(w).length, drawn = v.setSubVertices.mock.calls.length;
+    const moves = [1.05, 1.1, 1.15, 1.2, 1.25, 1.3];
+    for (const tall of moves) input(tall);
+    expect(generates(w).length).toBe(n);
+    const draws = drawsSince(v, drawn);
+    expect(draws).toHaveLength(moves.length);
+    expect(draws.every((d) => d.opts.deformed)).toBe(true);
+    release();
+    expect(generates(w).length).toBe(n + 1);
+    expect(generates(w).at(-1)[0].params).toMatchObject({ tall: 1.3, out: 0 });
+    reply([delivery("twoTall")]);
+    vi.runAllTimers();
+    expect(generates(w).length).toBe(n + 1);
+    expect(commits(onParamsCommit)).toEqual([{ changed: ["tall"], params: expect.objectContaining({ tall: 1.3 }) }]);
+  });
+
+  test("a change of one cage's faces mid-drag puts the exact mesh back and posts a build", () => {
+    const { v, w, els, input } = setup({ part: twoCage, first: delivery("two") });
+    input(1.2);
+    const n = generates(w).length, drawn = v.setSubVertices.mock.calls.length;
+    const box = els.controls.querySelector('input[type="checkbox"]');
+    box.checked = true;
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    box.dispatchEvent(new Event("change", { bubbles: true }));
+    vi.advanceTimersByTime(DEBOUNCE);
+    expect(generates(w).length).toBe(n + 1);
+    expect(generates(w).at(-1)[0].params.tall).toBe(1.2);
+    expect(generates(w).at(-1)[0].params.extra).toBeTruthy();
+    // Nothing deformed was drawn for the new faces.
+    expect(drawsSince(v, drawn).some((d) => d.opts.deformed)).toBe(false);
   });
 });
 

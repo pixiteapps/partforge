@@ -53,12 +53,11 @@ const median = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
 const f1 = (x) => x.toFixed(1);
 
 // Each case: how to make the cage at step i, and the part's own build (for the whole row).
-const bendsOf = (d) => Object.fromEntries(Object.keys(d).map((n) => [n, d[n].values]));
 const CASES = [
   {
     name: "cage-hand",
     params: (i) => ({ ...hand.defaults, indexCurl: 20 + 0.3 * i, middleCurl: 20 + 0.2 * i }),
-    cage: (k, p) => cageHand(k.cage, p, bendsOf(resolveParams(hand, p).d)),
+    cage: (k, p) => cageHand(k.cage, resolveParams(hand, p).d),
     whole: (k, p) => hand.parts.hand.build(k, p, resolveParams(hand, p).d),
     part: hand.parts.hand,
   },
@@ -145,17 +144,18 @@ for (const { c, info, rows } of results) {
   });
   if (!delivered.ties) throw new Error("cage-hand: the delivered mesh carries no ties");
   const probeAt = (p) => probePoses(hand, "assembly", p, { scope: "build" }).get("hand");
-  const base = makeCageBase(probeAt(at).cages[0], delivered.ties);
+  const base = makeCageBase(probeAt(at).cages, delivered.ties, delivered.positions);
+  const { plan } = base.cages[0];
   const n = delivered.positions.length;
   const P = new Float32Array(n), N = new Float32Array(n);
   const deformMs = [], checkMs = { 1: [], 2: [] };
   for (let i = 0; i <= DRAG_RUNS; i++) {
-    const live = probeAt({ ...at, indexCurl: 30 + i }).cages[0];
+    const live = probeAt({ ...at, indexCurl: 30 + i }).cages;
     const [ok, ms] = time(() => deformCage(base, live, P, N));
     if (!ok) throw new Error("deformCage refused the hand's own cage");
     if (i > 0) deformMs.push(ms);
     for (const level of [1, 2]) {
-      const [bad, cms] = time(() => dragValidity(base.plan, live.points, { level }));
+      const [bad, cms] = time(() => dragValidity(plan, live[0].points, { level }));
       if (bad) throw new Error(`the drag check refused a pose in the hand's range: ${bad.message}`);
       if (i > 0) checkMs[level].push(cms);
     }
@@ -172,7 +172,7 @@ for (const { c, info, rows } of results) {
     if (names.length !== 1) throw new Error("the skin controller did not deform the hand");
     if (i > 0) controllerMs.push(ms);
   }
-  console.log(`\ncage-hand drag, CPU ms, median of ${DRAG_RUNS}: ${n / 3} delivered vertices, ${base.plan.indices.length / 3} limit triangles (level ${base.plan.level})`);
+  console.log(`\ncage-hand drag, CPU ms, median of ${DRAG_RUNS}: ${n / 3} delivered vertices, ${plan.indices.length / 3} limit triangles (level ${plan.level})`);
   console.log(`  ${"deformCage".padEnd(14)} ${f1(median(deformMs)).padStart(8)}`);
   console.log(`  ${"skin deform()".padEnd(14)} ${f1(median(controllerMs)).padStart(8)}   (live probe + check + deformCage)`);
 
@@ -185,7 +185,7 @@ for (const { c, info, rows } of results) {
     q.indexCurl = 40;
     const [names, ms] = time(() => fresh.deform({ before: at }));
     if (names.length !== 1) throw new Error("the first deform did not deform the hand");
-    const [b, pms] = time(() => makeCageBase(probeAt(at).cages[0], delivered.ties));
+    const [b, pms] = time(() => makeCageBase(probeAt(at).cages, delivered.ties, delivered.positions));
     const [agree, ams] = time(() => tiesAgree(b, delivered.positions));
     if (!agree) throw new Error("the hand's plan and ties disagree");
     const [, cms] = time(() => [delivered.positions.slice(), delivered.normals.slice(), new Float32Array(n), new Float32Array(n)]);
@@ -206,7 +206,7 @@ for (const { c, info, rows } of results) {
     for (const v of Array.isArray(o) ? o : Object.values(o)) sum += typedBytes(v);
     return sum;
   };
-  const planBytes = typedBytes(base.plan) + base.limitNormals.byteLength;
+  const planBytes = typedBytes(plan) + base.cages[0].limitNormals.byteLength;
   const meshBytes = 4 * 4 * n;   // copies of positions and normals, and the scratch pair (Float32)
   const mb = (x) => (x / 2 ** 20).toFixed(1);
   console.log(`  bytes held: idle 0 MB (references to the delivery); during a drag ${mb(planBytes + meshBytes)} MB (plan ${mb(planBytes)}, copies + scratch ${mb(meshBytes)})`);
@@ -215,10 +215,10 @@ for (const { c, info, rows } of results) {
   }
 
   // What the drag check misses: the first curl past the range each check refuses.
-  const { p } = resolveParams(hand, at);
-  const curled = (c) => cageHand(createCage, p, {
-    ...Object.fromEntries(["index", "middle", "ring", "pinky"].map((f) => [f, [90, c, 0.75 * c]])), thumb: [60],
-  }).snapshot();
+  const FINGERS = ["index", "middle", "ring", "pinky"];
+  const curled = (c) => cageHand(createCage, resolveParams(hand, {
+    ...at, ...Object.fromEntries(FINGERS.flatMap((f) => [[`${f}Knuckle`, 90], [`${f}Curl`, c]])), thumbCurl: 60,
+  }).d).snapshot();
   let full = null, coarse = null;
   for (let c = 90; c <= 135 && (full === null || coarse === null); c += 0.5) {
     const s = curled(c);
@@ -226,7 +226,7 @@ for (const { c, info, rows } of results) {
       const lf = levelFor(s, tolerance, { maxTriangles });
       if (selfIntersections(subdivide(s, lf.level, lf.mesh)).length) full = c;
     }
-    if (coarse === null && dragValidity(base.plan, s.points)) coarse = c;
+    if (coarse === null && dragValidity(plan, s.points)) coarse = c;
   }
   console.log(`  first curl refused (knuckles 90°, thumb 60°): full check ${full ?? "none"}°, drag check ${coarse ?? "none"}°`);
 }

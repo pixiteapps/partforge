@@ -27,6 +27,7 @@ import { SOLID_OPS, SOLID_OPTIONAL_OPS, SHAPE2D_OPS, OCCT_ONLY_OPS } from "./geo
 import { MAX_PROBE_OPS, ProbeRunawayError } from "./geometry/probe.js";
 import { createCage, isCage } from "./geometry/subdiv/cage.js";
 import { topologyKey } from "./geometry/subdiv/surface.js";
+import { MAX_TIED_CAGES } from "./geometry/subdiv/ties.js";
 import { createDryRunData } from "./geometry/data-store.js";
 
 // The fixed hash a place-scope probe starts from; a rigid place() leaves it unchanged.
@@ -76,8 +77,9 @@ function makeProbeSession(data) {
   // (an implicit result, or a union of such unposed results and plain solids). A subdivision
   // body is a plain solid to these two.
   // Cage flags, the same idea for k.subdiv(cage): `_cage` — derived from any k.subdiv result;
-  // `_cageSpace` — the token is still the cage's smooth surface where the cage put it: the
-  // subdiv result itself, or a union with plain solids, or the result cut by plain solids.
+  // `_cageSpace` — the token is still made of cages' smooth surfaces where the cages put them:
+  // a subdiv result itself, or a union of such results and plain solids, or one cut by plain
+  // solids.
   // Plain means neither an implicit nor a cage result. Kept apart from `_specSpace` so a cage
   // changes no answer the implicit path gave before cages had one.
   const tokensIn = (args) => args.flat(1).filter((a) => a && a.__poseToken);
@@ -219,9 +221,9 @@ const stepsFinite = (steps) => steps.every((st) =>
 //
 // Outside place scope the result also carries: implicitSpecs and skinnable (the implicit
 // skin drag), cages (each k.subdiv call's cage snapshot, in call order) and cagePosable
-// (the build result is the one cage's smooth surface where the cage put it: in cage space,
-// unposed, one cage, no creases, no k.implicit), and shapeHash, the build less what a pose
-// drag moves: every spec's frames for an implicit build, the cage's points for any other.
+// (the build result is its cages' smooth surfaces where the cages put them: in cage space,
+// unposed, one cage to MAX_TIED_CAGES, no creases, no k.implicit), and shapeHash, the build less what a pose
+// drag moves: every spec's frames for an implicit build, the cages' points for any other.
 // baseHash always holds everything, cage points included.
 export function probeSubPartPose(sp, { view, purpose = "display", p, d }, { scope = "full", data } = {}) {
   let session;
@@ -243,7 +245,8 @@ export function probeSubPartPose(sp, { view, purpose = "display", p, d }, { scop
     const skinnable = !!(s && s.__poseToken && s._specSpace && s._pose.length === 0 && implicitSpecs.length > 0);
     const { cages } = state;
     const cagePosable = !!(s && s.__poseToken && s._cageSpace && s._pose.length === 0
-      && cages.length === 1 && implicitSpecs.length === 0 && !cages[0].creases?.length);
+      && cages.length >= 1 && cages.length <= MAX_TIED_CAGES && implicitSpecs.length === 0
+      && !cages.some((c) => c.creases?.length));
     const shapeHash = s && s.__poseToken ? (implicitSpecs.length > 0 ? s._shape : s._cageShape) : undefined;
     if (scope === "full" && place) s = place(s, { view, purpose, p, d });
     const ok = s && s.__poseToken && !state.queried && !state.unhashable && !state.dataRefused && stepsFinite(s._pose);

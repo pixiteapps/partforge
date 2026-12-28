@@ -3,8 +3,9 @@
 // sub-part, the ties of each decoded vertex to the cage's smooth surface (decode-preview.js's
 // `ties`). The cage itself is not in the file: it is rebuilt by running the part's build
 // through the build probe at the params the file was written at (version 6's file params),
-// the editor's rule (skin-drag.js's cage base): a trusted, cagePosable entry with one cage
-// whose topology key is the file's. The placement and the validity check are the editor's
+// the editor's rule (skin-drag.js's cage base) held to one cage (oneCagePosableEntry): a
+// trusted, cagePosable entry with one cage whose topology key is the file's. The placement
+// and the validity check are the editor's
 // (skin/cage-deform.js); this module only owns the preview's lifecycle around them.
 //
 // How it differs from the editor's skin controller, because a preview has no worker:
@@ -40,7 +41,7 @@
 // that throws holds the pose. Pure apart from the injected viewer: no DOM, no kernel.
 import { probePoses } from "./pose-probe.js";
 import { viewSubParts } from "./part-model.js";
-import { makeCageBase, tiesFitCage, tiesAgree, deformCage, cagePoseValidity, cagePosableEntry } from "./skin/cage-deform.js";
+import { makeCageBase, tiesFitCages, tiesAgree, deformCage, cagePoseValidity, oneCagePosableEntry } from "./skin/cage-deform.js";
 import { TIE_TOLERANCE, TIE_WEIGHTS } from "./geometry/subdiv/ties.js";
 import { isRigid, invertRigid, transformPositions, rotateNormals } from "./geometry/pose.js";
 import { collisionsCoverCages } from "./preview-pose.js";
@@ -95,14 +96,13 @@ export function createPreviewCages(part, view, fileParams, meshes, { animated = 
     const { name } = mesh;
     if (!fileMap || !Object.hasOwn(part.parts ?? {}, name) || moving.has(name) || records.has(name) || !wellFormed(mesh)) return;
     const e = fileMap.get(name);
-    if (!cagePosableEntry(e)) return;
+    if (!oneCagePosableEntry(e)) return;
     const pose = isIdentity(mesh.ties.pose) ? null : mesh.ties.pose.slice();
-    const snapshot = e.cages[0];
-    if (!tiesFitCage(snapshot, mesh.ties)) return; // the file's key is not this cage's topology
+    if (!tiesFitCages(e.cages, mesh.ties)) return; // the file's key is not this cage's topology
     // The collision index holds the file's meshes and a deform would not update it.
     if (collisionsCoverCages(part)) { covered.set(name, mesh.ties.key); return; }
     records.set(name, {
-      name, pose, snapshot, ties: mesh.ties,
+      name, pose, snapshots: e.cages, ties: mesh.ties,
       shapeHash: e.shapeHash, baseHash: e.baseHash,
       // The arrays the viewer was handed: nothing has written into them until a drag.
       file: { positions: mesh.positions, normals: mesh.normals },
@@ -118,10 +118,10 @@ export function createPreviewCages(part, view, fileParams, meshes, { animated = 
   function prepare(rec) {
     if (rec.drag) return rec.drag;
     const exact = rec.copy ?? rec.file;
-    const cage = makeCageBase(rec.snapshot, rec.ties);
     // The file's positions in the cage's frame (a copy, only for a posed file).
     let rest = exact.positions;
     if (rec.pose) { rest = Float32Array.from(exact.positions); transformPositions(rest, invertRigid(rec.pose)); }
+    const cage = makeCageBase(rec.snapshots, rec.ties, rest);
     if (!cage || !tiesAgree(cage, rest, { tolerance: rec.tolerance, quantized: true })) {
       records.delete(rec.name);
       return null;
@@ -157,10 +157,10 @@ export function createPreviewCages(part, view, fileParams, meshes, { animated = 
       const e = live.map?.get(rec.name);
       if (!e?.trusted) v = "invalid";
       else if (e.baseHash !== undefined && e.baseHash === rec.baseHash) v = "base";
-      else if (cagePosableEntry(e) && e.shapeHash === rec.shapeHash) {
+      else if (oneCagePosableEntry(e) && e.shapeHash === rec.shapeHash) {
         const drag = prepare(rec);
         // undefined: another topology (the plan cannot follow it); { message }: the pose fails.
-        if (drag && cagePoseValidity(drag.cage, e.cages[0]) === null) v = "draw";
+        if (drag && cagePoseValidity(drag.cage, e.cages) === null) v = "draw";
       }
     } catch { v = "invalid"; }
     live.verdicts.set(rec.name, v);
@@ -225,7 +225,7 @@ export function createPreviewCages(part, view, fileParams, meshes, { animated = 
         const { cage, scratch } = rec.drag;
         let ok = false;
         try {
-          ok = deformCage(cage, e.cages[0], scratch.positions, scratch.normals);
+          ok = deformCage(cage, e.cages, scratch.positions, scratch.normals);
           if (ok && rec.pose) { transformPositions(scratch.positions, rec.pose); rotateNormals(scratch.normals, rec.pose); }
           ok = ok && viewer.setSubVertices(rec.name, scratch, { deformed: true }) !== false;
         } catch { ok = false; }

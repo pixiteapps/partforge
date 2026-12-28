@@ -12,6 +12,8 @@ import { MAX_TIED_CAGES, TIE_TOLERANCE, tiesFor, tiesForCages, tiesHoldFor } fro
 import { encodePreviewGlb } from "../src/framework/gltf/encode-preview.js";
 import { decodePreviewGlb } from "../src/framework/gltf/decode-preview.js";
 import { createPreviewCages } from "../src/framework/preview-cage.js";
+import { probePoses } from "../src/framework/pose-probe.js";
+import { tiesFitCages } from "../src/framework/skin/cage-deform.js";
 import { measure } from "../src/framework/oracle/measure.js";
 import { quadSphere } from "./helpers/quad-sphere.js";
 
@@ -188,10 +190,17 @@ describe("the one-cage consumers take several-cage ties as no ties", () => {
     const { meshes } = await generate(swing, "v");
     const file = await decodePreviewGlb(await encodePreviewGlb({ meshes, part: swing, view: "v", params: swing.defaults }));
     expect(createPreviewCages(swing, "v", swing.defaults, file.meshes).names()).toEqual(["body"]);
-    const several = file.meshes.map((m) => ({ ...m, ties: asSeveral(m.ties) }));
-    const cages = createPreviewCages(swing, "v", swing.defaults, several);
-    expect(cages.names()).toEqual([]);
-    expect([...cages.keys()]).toEqual([]);
+    // A list of one cage too: it fits the part's one snapshot (tiesFitCages takes it), so only
+    // the module's own rule, a top-level key, can refuse it.
+    const listed = ({ key, level, tri, w, ...rest }) => ({ ...rest, cages: [{ key, level }], cage: new Uint8Array(tri.length), tri, w });
+    const { cages: snapshots } = probePoses(swing, "v", swing.defaults, { scope: "build" }).get("body");
+    expect(tiesFitCages(snapshots, listed(file.meshes[0].ties))).toBe(true);
+    for (const shape of [asSeveral, listed]) {
+      const several = file.meshes.map((m) => ({ ...m, ties: shape(m.ties) }));
+      const cages = createPreviewCages(swing, "v", swing.defaults, several);
+      expect(cages.names()).toEqual([]);
+      expect([...cages.keys()]).toEqual([]);
+    }
   });
 
   test("measure() reports no key for them: the handle is hidden in a preview", () => {

@@ -18,20 +18,21 @@
 // nothing that reads geometry as exact (exports, inspect, the geometry cache) reads the
 // viewer. No DOM, no three.js: the viewer is injected.
 //
-// A second kind of base, for a k.subdiv(cage) body (docs/superpowers/specs/2026-11-22-
-// cage-pose-drag-design.md): a CAGE BASE is a canonical delivery carrying `ties` whose
-// probe entry is trusted and cagePosable and whose ties carry that entry's cage topology
-// key. A slider change may deform it when, against the live probe: both sides are trusted
-// and cagePosable, the shapeHash (the build less the cage's point positions) is equal, and
-// deformCage accepts the live cage's topology. A sub-part's base is one kind or the other,
+// A second kind of base, for a body of one k.subdiv(cage) or several joined together
+// (docs/superpowers/specs/2026-11-22-cage-pose-drag-design.md and 2026-12-27-multi-cage-
+// drag-design.md): a CAGE BASE is a canonical delivery carrying `ties` whose probe entry is
+// trusted and cagePosable and whose ties carry that entry's cage topology keys. A slider
+// change may deform it when, against the live probe: both sides are trusted and
+// cagePosable, the shapeHash (the build less the cages' point positions) is equal, and
+// deformCage accepts every live cage's topology. A sub-part's base is one kind or the other,
 // never both; restore, hold and the drag flag are shared.
 //
 // A cage base is cheap until a drag needs it: at delivery it keeps references to the
-// delivered arrays, the ties and its probe entry's snapshot, and nothing else (a phone's
-// memory budget does not count what the skin holds). Its DRAG STATE (the subdiv plan built
-// from that snapshot, cage-deform.js; the copies of positions and normals; the scratch) is
+// delivered arrays, the ties and its probe entry's snapshots, and nothing else (a phone's
+// memory budget does not count what the skin holds). Its DRAG STATE (the subdiv plans built
+// from those snapshots, cage-deform.js; the copies of positions and normals; the scratch) is
 // made the first time a drag needs it (prepareCage), copying the delivered arrays before
-// anything writes into them, and only after tiesAgree has proved the plan and the ties
+// anything writes into them, and only after tiesAgree has proved the plans and the ties
 // agree; a base that fails is forgotten, and the change takes the exact build. The drag
 // state is dropped once nothing is deformed or held and the drag is over (endDrag,
 // restoreAll, deform() finding the drag over), and with the base (forget, a new delivery):
@@ -58,7 +59,7 @@ import { viewSubParts } from "../part-model.js";
 import { probePoses } from "../pose-probe.js";
 import { framesOnlyChange } from "./frames-only.js";
 import { frameMotions, skinVertices } from "./deform.js";
-import { makeCageBase, tiesFitCage, tiesAgree, deformCage, cagePoseValidity, cagePosableEntry } from "./cage-deform.js";
+import { makeCageBase, tiesFitCages, tiesAgree, deformCage, cagePoseValidity, cagePosableEntry } from "./cage-deform.js";
 
 /** The pause with no slider input after which a drag's exact build is dispatched. */
 export const SKIN_PAUSE_MS = 150;
@@ -71,8 +72,8 @@ const skinnableBetween = (from, to) =>
   && from.shapeHash !== undefined && from.shapeHash === to.shapeHash
   && framesOnlyChange(from.implicitSpecs, to.implicitSpecs);
 
-// A cage base's entry: cage-deform.js's cagePosableEntry (one cage, trusted, cage-posable,
-// a defined shapeHash).
+// A cage base's entry: cage-deform.js's cagePosableEntry (trusted, cage-posable, one cage to
+// MAX_TIED_CAGES, a defined shapeHash).
 
 // Can a cage body built at `from` be re-posed to `to`? (deformCage checks the topology.)
 const cagePosableBetween = (from, to) =>
@@ -80,7 +81,7 @@ const cagePosableBetween = (from, to) =>
 
 export function createSkinDrag(part, viewer, { params, getView, getParamsVersion, probe = probePoses }) {
   // name -> { kind: "implicit", positions, normals, bindings, specs, shapeHash, baseHash, scratch }
-  //       | { kind: "cage", delivered: { positions, normals }, ties, snapshot, shapeHash, baseHash,
+  //       | { kind: "cage", delivered: { positions, normals }, ties, snapshots, shapeHash, baseHash,
   //           drag: null | { cage, positions, normals, scratch } }
   const bases = new Map();
   const deformed = new Set();
@@ -114,7 +115,7 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
     }
     return liveMap;
   };
-  const cageEntryOf = (base) => ({ trusted: true, cagePosable: true, cages: [base.snapshot], shapeHash: base.shapeHash });
+  const cageEntryOf = (base) => ({ trusted: true, cagePosable: true, cages: base.snapshots, shapeHash: base.shapeHash });
   // A cage base's verdict on a probe entry: undefined (not a cage drag: no cage base, or a
   // live cage it cannot re-pose), null (valid) or { message }. An entry whose build threw
   // fails only while a cage drag is live (`dragLive`): the cage code threw at this pose.
@@ -134,7 +135,7 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
     if (!memo) verdictMemo.set(map, (memo = new Map()));
     if (!memo.has(name)) {
       const drag = cagePosableBetween(cageEntryOf(base), e) ? prepareCage(name) : null;
-      memo.set(name, drag ? cagePoseValidity(drag.cage, e.cages[0]) : undefined);
+      memo.set(name, drag ? cagePoseValidity(drag.cage, e.cages) : undefined);
     }
     return memo.get(name);
   }
@@ -181,7 +182,7 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
   }
 
   // A delivery with ties becomes a cage base when its probe entry is cage-posable and
-  // the ties carry that entry's cage topology. False records nothing (recordDelivered goes
+  // the ties carry that entry's cage topologies. False records nothing (recordDelivered goes
   // on to the implicit rule, which forgets a delivery without bindings). Nothing is built
   // or copied here (see the header): prepareCage does that when a drag needs it.
   function recordCage(name, mesh, at) {
@@ -189,13 +190,13 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
     if (mesh.frame !== "canonical" || !at?.params || !mesh.positions || !mesh.normals
       || !ties.tri || ties.tri.length * 3 !== mesh.positions.length || mesh.normals.length !== mesh.positions.length) return false;
     const e = probeAt(at).get(name);
-    // The plan will come from the base delivery's own snapshot: the ties index its triangles.
-    if (!cagePosableEntry(e) || !tiesFitCage(e.cages[0], ties)) return false;
+    // The plans will come from the base delivery's own snapshots: the ties index their triangles.
+    if (!cagePosableEntry(e) || !tiesFitCages(e.cages, ties)) return false;
     bases.set(name, {
       kind: "cage",
       delivered: { positions: mesh.positions, normals: mesh.normals },
       ties,
-      snapshot: e.cages[0],
+      snapshots: e.cages,
       shapeHash: e.shapeHash,
       baseHash: e.baseHash,
       drag: null,
@@ -206,17 +207,17 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
     return true;
   }
 
-  // A cage base's drag state, made on first need: the plan, checked against the ties
+  // A cage base's drag state, made on first need: the plans, checked against the ties
   // (tiesAgree), then copies of the delivered arrays (nothing has written into them: the
   // state is dropped only while the sub-part is not deformed, and a restore writes the
-  // copies back first) and the scratch. Null, forgetting the base, when the plan and the
+  // copies back first) and the scratch. Null, forgetting the base, when the plans and the
   // ties do not agree: no fast drag, the exact build takes every change.
   function prepareCage(name) {
     const base = bases.get(name);
     if (base?.kind !== "cage") return null;
     if (base.drag) return base.drag;
     const { positions, normals } = base.delivered;
-    const cage = makeCageBase(base.snapshot, base.ties);
+    const cage = makeCageBase(base.snapshots, base.ties, positions);
     if (!cage || !tiesAgree(cage, positions)) { forget(name); return null; }
     const n = positions.length;
     base.drag = {
@@ -315,7 +316,7 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
         if (base.kind === "cage") {
           const drag = prepareCage(name);
           scratch = drag?.scratch;
-          moved = !!drag && deformCage(drag.cage, live.cages[0], scratch.positions, scratch.normals);
+          moved = !!drag && deformCage(drag.cage, live.cages, scratch.positions, scratch.normals);
         } else {
           const motions = motionsOf(name);
           if (motions) { skinVertices(base, motions, base.scratch); moved = true; }
