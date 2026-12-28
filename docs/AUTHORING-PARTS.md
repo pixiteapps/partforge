@@ -690,7 +690,7 @@ and the detection rule.
 | `k.revolve({ profile, degrees? })` | revolve a lathe profile in `[r, z]` (r ≥ 0) around the Z axis (full or partial): a point list, a `{start, segments}` path contour (its arcs stay exact), an `{outer, holes}` region, or a `Shape2D`. A partial sweep spends the circle count in proportion to its angle |
 | `k.helixSweptTube({ pathR, profileR, pitch, turns, z0, lefthand })` | circle swept along a helix (e.g. a rope groove). **Not for threads** — the profile is always circular and rides a frenet frame that rolls with the helix, tilting a tooth off-axis. For threads use `k.screwSweep` |
 | `k.screwSweep({ profile, pitch, turns, lefthand? })` | screw-motion sweep of an **axial** lathe profile `[[r, z], …]` (same convention as `k.revolve`) — threads, worms, helical ridges. `h = pitch · turns`. The profile's axial extent must not exceed `pitch`; a profile spanning exactly `pitch` must be **periodic** (first radius == last radius) and yields a complete threaded body with no boolean (both backends) |
-| `k.loftSmooth({ sections, startTangent?, endTangent?, guides?, stations?, samples?, shading?, closed? })` | smooth organic loft: ≥2 sparse control sections — point rings, `sides`+`radius`, curve contours, or `Shape2D`, vertex/corner counts may differ per section — interpolated with splines on both backends — the "here are 5 airfoil sections, make it smooth" op. The surface passes through every section exactly. A point section may tag `sharp: [indices]` to keep those vertices true corners instead of letting the spline round them off; a curve/`Shape2D` section gets its corners implicitly from its own non-smooth joints. All sections need the same corner count. `closed: true` closes the loft into a loop (Manifold-only, like `k.loft`). See the propeller reference part (`sharpTE` toggle) |
+| `k.loftSmooth({ sections, path?, startTangent?, endTangent?, guides?, stations?, samples?, shading?, closed? })` | smooth organic loft: ≥2 sparse control sections — point rings, `sides`+`radius`, curve contours, or `Shape2D`, vertex/corner counts may differ per section — interpolated with splines on both backends — the "here are 5 airfoil sections, make it smooth" op. The surface passes through every section exactly. A point section may tag `sharp: [indices]` to keep those vertices true corners instead of letting the spline round them off; a curve/`Shape2D` section gets its corners implicitly from its own non-smooth joints. All sections need the same corner count. `closed: true` closes the loft into a loop (Manifold-only, like `k.loft`). See the propeller reference part (`sharpTE` toggle) |
 | `k.union(solids[])` | boolean union |
 | `k.data(name)` | not a solid: the arrays of a declared data file, `{ [arrayName]: { data, shape, dtype } }`, fresh copies on every call (see "Numeric data") |
 
@@ -780,6 +780,41 @@ return plate.union(arm);                          // the plate's face is at z = 
 
 Either end also takes a direction `[dx, dy, dz]`, pointing the way the loft runs:
 `[0, 0, 1]` leaves square to the section, `[1, 0, 1]` leans out at 45°.
+
+**A body that follows a curve.** `path` is a 3-D curve, `[[x, y, z], …]`, that the sections
+ride along: a duct over a helmet, a bent handle, a horn, a spout. It is smooth through every
+point you give, and each section turns to stand square to it. Never build a bent body from a
+row of straight slices; every joint between them leaves a step.
+
+```js
+const R = 60;                                        // a quarter turn about [0, 0, -R]
+const path = Array.from({ length: 7 }, (_, i) => {
+  const a = (i / 6) * (Math.PI / 2);
+  return [R * Math.sin(a), 0, R * Math.cos(a) - R];
+});
+const outer = k.loftSmooth({ path, sections: [
+  { sides: 48, radius: 14, at: 0 },
+  { sides: 48, radius: 9, at: 0.4 },
+  { sides: 48, radius: 11, at: 1 },
+] });
+```
+
+A section has no `z` here: `at` is its share of the path's length, 0 at the start and 1 at
+the end. Leave every `at` out to space the sections evenly. Outlines are drawn about the
+path, which passes through their `[0, 0]`, and are placed as `k.sweep` places its profile:
+on a path that starts out level, a section's x is up and its y is to the right of travel; on
+one that starts out vertical, its x is world x. From there it is carried along without
+rolling; `rotate` rolls a section about the path. For a hollow duct, cut a second loft
+along the same path with smaller sections. Its ends lie flush with the outer's, so extend
+that path a little past both ends to open them. That cut is quick in the preview, STL and 3MF,
+but a STEP export of it can take minutes; a lower `samples` (16 on a round tube) shortens it.
+
+A circle or an arc needs a point about every 15° to 30°; a straight run needs one at each
+end. A bend tighter than the section reaches on its inside is refused, naming the place. So is a
+path that ends where it starts; and nothing checks a path that runs back into its own body.
+`path` takes `startTangent`/`endTangent: "wall"` but no direction (the path sets it), and does
+not combine with `guides` or `closed`. Use `path` for where a body goes, `guides` for how a
+straight one bulges.
 
 **A silhouette you can draw.** `guides` are 3-D curves, each `[[x, y, z], …]`, that the
 surface runs along between sections. Each one starts on the first section's outline,

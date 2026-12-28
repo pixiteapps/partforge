@@ -254,7 +254,7 @@ await card.drawn;                                        // the first frame is o
 // card.motion.start(); a "replay" button calls card.motion.restart().
 ```
 
-**Play something while a model is made (0.239.0+).** `partforge/morph` draws a
+**Play something while a model is made (0.240.0+).** `partforge/morph` draws a
 ball of goo that grows into one model after another, and at the end into the
 person's own. It draws on a transparent canvas of its own, over your page or over
 a mounted viewer, and never touches the viewer. The models are preview files from

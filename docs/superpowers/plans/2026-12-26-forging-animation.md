@@ -216,7 +216,7 @@ type MorphTarget = {
 ### Task 6: The viewer's snapshot, a demo page and a browser check
 
 **Files:**
-- Modify: `src/framework/viewer.js` (beside `getSubMeshPayload`), `src/framework/mount.js` (`makeHandle` and its doc comment), `types/index.d.ts`, `README.md`, `AGENTS.md`, `package.json` (version 0.239.0, or the next free minor), `.github/workflows/ci.yml` (`pose` job)
+- Modify: `src/framework/viewer.js` (beside `getSubMeshPayload`), `src/framework/mount.js` (`makeHandle` and its doc comment), `types/index.d.ts`, `README.md`, `AGENTS.md`, `package.json` (version 0.240.0, or the next free minor), `.github/workflows/ci.yml` (`pose` job)
 - Create: `morph.html`, `src/app-morph.js`, `src/morph-demo-worker.js`, `scripts/check-morph.mjs`
 - Test: `test/morph-target.test.js`
 
@@ -231,7 +231,7 @@ type MorphTarget = {
 - [ ] **Step 5: Run** `npm run check:morph`. Expected: exit 0.
 - [ ] **Step 6: Look at it.** Drop the four landing-page previews from PC on the demo page and save contact sheets at grow 0.25, 0.5, 0.75, 1 and color 0.2, 0.5, 1, light and dark. Compare with the spike's sheet for pits, specks, slits and jumps. This is the check that the fast grid looks as good as the approved demo. Send Scott the sheets.
 - [ ] **Step 7: Document**: a README section on `partforge/morph` with the worker file it needs, `getMorphTarget` in the runtime reference, and a short `AGENTS.md` paragraph (own canvas, never touches the viewer, `morph` not `goo`).
-- [ ] **Step 8: Run** `npm test && npm run lint && npm run typecheck`, then **commit**: `git commit -m "Hand the live model to the morph player; release 0.239.0"`
+- [ ] **Step 8: Run** `npm test && npm run lint && npm run typecheck`, then **commit**: `git commit -m "Hand the live model to the morph player; release 0.240.0"`
 - [ ] **Step 9: Stop for Scott.** Merging publishes to npm, so the pull request and the merge are his to approve.
 
 ---
