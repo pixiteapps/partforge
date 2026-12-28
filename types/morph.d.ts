@@ -14,7 +14,7 @@ export interface MorphRect {
 export interface MorphShape {
   /** Its title, handed back through `onShape`. */
   name: string;
-  /** Its cached preview, a GLB written by `partforge/gltf`. Over 1,000,000 bytes or 200,000 triangles it is skipped. */
+  /** Its cached preview, a GLB written by `partforge/gltf`. Over 1,000,000 bytes or 200,000 triangles it is skipped, as it is when its long thin triangles would have to be split into over 350,000. */
   glb: ArrayBuffer | Uint8Array;
 }
 
@@ -68,10 +68,11 @@ export interface MorphPlayer {
    * Grows into the person's own model, then disposes. `"faded"` when it was a plain
    * fade instead: a model too large or too slow to prepare, a slow device, reduced
    * motion, or `finish()` or `dispose()` meanwhile. Throws for a malformed target, and
-   * the player goes on as if it had not been called.
+   * the player goes on as if it had not been called. A hidden tab gets no frames, so
+   * there it stays pending: set a time limit of your own, then `dispose()`.
    */
   become(target: MorphTarget): Promise<"became" | "faded">;
-  /** Fades out over 0.3 s, then disposes. */
+  /** Fades out over 0.3 s, then disposes. Stays pending in a hidden tab, like `become()`. */
   finish(): Promise<void>;
   /** Removes everything at once. Pending promises resolve. */
   dispose(): void;

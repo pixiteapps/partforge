@@ -150,7 +150,9 @@ export function findWays(sealed, middle) {
     way[o] = Math.min(LONGEST_WAY, radius[o]);
   }
 
-  const soonest = new Float32Array(CELLS); // the reach that shows a point if its way is the plain distance
+  // The reach that shows a point if its way is the plain distance. Known for every piece before
+  // the first is walked, since a walk can step over a corner into the next one.
+  const soonest = Float32Array.from(sealed, (value, o) => (value < 0 ? showsAt(radius[o], -value) : 0));
   const shows = new Float32Array(CELLS).fill(Infinity); // the reach that does show it
   const known = new Uint8Array(CELLS);
   const queue = new Int32Array(CELLS); // the forge's points, piece after piece
@@ -163,7 +165,6 @@ export function findWays(sealed, middle) {
     let nearest = first;
     for (let head = from; head < queued; head++) {
       const o = queue[head];
-      soonest[o] = showsAt(radius[o], -sealed[o]);
       if (radius[o] < radius[nearest]) nearest = o;
       for (let side = 0; side < 6; side++) {
         const next = o + SIDES[side];

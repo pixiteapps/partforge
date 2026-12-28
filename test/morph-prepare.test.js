@@ -1,12 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { decodePreviewGlb } from "../src/framework/gltf/decode-preview.js";
-import { BALL_COLOR, FAT, H, HALF, MAX_EDGE, N } from "../src/framework/morph/constants.js";
+import { BALL_COLOR, FAT, H, HALF, LIMITS, MAX_EDGE, N } from "../src/framework/morph/constants.js";
 import { ballRadius, growField, sampleGrid, sealGrid, shrinkField } from "../src/framework/morph/field.js";
 import { signedGrid } from "../src/framework/morph/grid.js";
 import { createNets } from "../src/framework/morph/nets.js";
 import { prepareShape } from "../src/framework/morph/prepare.js";
-import { boxSoup } from "./helpers/preview-glb.js";
+import { boxSoup, sliverCylinder } from "./helpers/preview-glb.js";
 
 const HOLLOW = 0.6; // half-side of the empty inside of the slit box
 const box = (min, max) => boxSoup("box", min, max);
@@ -132,6 +132,9 @@ function oddEdges(corners, corner) {
   return [...uses.values()].filter((count) => count !== 2).length;
 }
 
+const fixture = async (name) => (await decodePreviewGlb(await readFile(new URL(`fixtures/morph/${name}.glb`, import.meta.url)))).meshes;
+const FIXTURES = ["planter", "gearbox", "propeller", "lattice-box"];
+
 const shapes = {};
 beforeAll(() => { for (const name of NAMES) shapes[name] = prepareShape(INPUTS[name]); });
 
@@ -196,7 +199,6 @@ describe("the goo surface", () => {
     expect(worst).toBeLessThan(1e-3);
   });
 
-  const fixture = async (name) => (await decodePreviewGlb(await readFile(new URL(`fixtures/morph/${name}.glb`, import.meta.url)))).meshes;
   // Two surfaces that melt together can form a drop in the gap between them just before they
   // meet: a few cells, one point off, for a frame. A hexagonal tube of the wrong size shows
   // one, and so does a cube of thin bars; it is how the smooth join looks, not a wall coming
@@ -207,7 +209,7 @@ describe("the goo surface", () => {
     ["crate", 1, () => CRATE, [...early, 0.6, 0.8]],
     ["boxes far apart", 2, () => FAR_APART, [0.3, 0.5, 0.8]],
     ["four corners", 4, () => CORNERS, [0.3, 0.4, 0.45, 0.5, 0.6]],
-    ...["planter", "gearbox", "propeller", "lattice-box"].map((name) => [name, 1, () => fixture(name), [0.35, 0.5, 0.8]]),
+    ...FIXTURES.map((name) => [name, 1, () => fixture(name), [0.35, 0.5, 0.8]]),
   ])("%s: never has more pieces than at the end, %i", async (_, pieces, meshes, moments) => {
     const shape = prepareShape(await meshes());
     growField(shape, 1, 0, field);
@@ -219,6 +221,19 @@ describe("the goo surface", () => {
       if (count > pieces) broken.push(`${count} at k = ${k}`);
     }
     expect(broken).toEqual([]);
+  });
+
+  test("two boxes whose goo meets only at a corner: neither shows before the goo can have got there", () => {
+    const { sealed, way, middle } = prepareShape([box([-1, -1, -1], [0.3, 0.3, -0.8]), box([0.4, 0.4, -0.7], [1, 1, 0.4])]);
+    let early = 0, count = 0;
+    sealed.forEach((value, o) => {
+      if (!(value < 0)) return;
+      count++;
+      const at = [o % N, Math.floor(o / N) % N, Math.floor(o / (N * N))].map((i) => -HALF + i * H);
+      early = Math.max(early, Math.hypot(...at.map((v, axis) => v - middle[axis])) - way[o]);
+    });
+    expect(count).toBeGreaterThan(1000);
+    expect(early).toBeLessThan(1e-6);
   });
 
   test("a half-grown box with a slit is one closed skin that never shows its empty inside", () => {
@@ -325,6 +340,12 @@ describe("prepareShape", () => {
   test.each(["slit box", "propeller"])("%s: no puffed vertex sticks out of the goo", (name) => {
     let furthest = -Infinity;
     eachPuffed(shapes[name], (off) => { furthest = Math.max(furthest, off); });
+    expect(furthest).toBeLessThan(H / 2);
+  });
+
+  test.each(FIXTURES)("%s, a real preview: no puffed vertex sticks out of the goo", async (name) => {
+    let furthest = -Infinity;
+    eachPuffed(prepareShape(await fixture(name)), (off) => { furthest = Math.max(furthest, off); });
     expect(furthest).toBeLessThan(H / 2);
   });
 
@@ -486,6 +507,21 @@ describe("prepareShape", () => {
       longest = Math.max(longest, Math.hypot(...[0, 1, 2].map((c) => positions[t + a + c] - positions[t + b + c])));
     }
     expect(longest).toBeLessThanOrEqual(MAX_EDGE);
+  });
+
+  test("thin facets that would split into millions of triangles are refused, and quickly", () => {
+    const cylinder = sliverCylinder(25_000); // 100,000 triangles, 5.4 million when split
+    const began = performance.now();
+    expect(() => prepareShape([cylinder])).toThrow("too many triangles");
+    expect(performance.now() - began).toBeLessThan(2000); // it took 13 s to prepare
+  });
+
+  test("the triangles of all the meshes count together", () => {
+    const cylinder = sliverCylinder(900);
+    const alone = prepareShape([cylinder]).meshes[0].positions.length / 9;
+    expect(alone).toBeGreaterThan(LIMITS.prepared / 2);
+    expect(alone).toBeLessThan(LIMITS.prepared);
+    expect(() => prepareShape([cylinder, cylinder])).toThrow("too many triangles");
   });
 
   test("splits both sides of every edge alike, so puffing opens no cracks", () => {

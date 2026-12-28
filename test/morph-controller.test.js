@@ -2,9 +2,10 @@
 // prepared, and every way it ends. The scene, worker and clock are fakes.
 import { beforeAll, expect, describe, test } from "vitest";
 import { encodePreviewGlb } from "../src/gltf.js";
-import { LIMITS, SECONDS } from "../src/framework/morph/constants.js";
+import { LIMITS, SECONDS, WORKER_FAILURES } from "../src/framework/morph/constants.js";
 import { createController } from "../src/framework/morph/controller.js";
-import { boxSoup } from "./helpers/preview-glb.js";
+import { prepareShape } from "../src/framework/morph/prepare.js";
+import { boxSoup, sliverCylinder } from "./helpers/preview-glb.js";
 
 const FRAME_MS = 1000 / 60;
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
@@ -15,8 +16,10 @@ const TARGET = {
 const HUGE = { ...TARGET, meshes: [{ ...TARGET.meshes[0], indices: new Uint32Array(3 * (LIMITS.triangles + 1)) }] };
 
 let box; // a preview that decodes
+let slivers; // one that does too, but splits into too many triangles
 beforeAll(async () => {
   box = await encodePreviewGlb({ meshes: [boxSoup("a")], view: "v", part: { parts: { a: { display: { color: 0x22aa44 } } } } });
+  slivers = await encodePreviewGlb({ meshes: [sliverCylinder(2300)], view: "v", part: { parts: {} } });
 });
 
 // A GLB from its JSON alone. An accessor with no bufferView reads as zeros.
@@ -39,10 +42,19 @@ const DENSE = glbOf({
   ],
 });
 
+// What the real worker answers.
+function prepared({ id, meshes }) {
+  try {
+    return { id, shape: prepareShape(meshes) };
+  } catch (error) {
+    return { id, error: error.message };
+  }
+}
+
 // Lets promises, and the decoder's own, run. No fake time passes.
 const settleTasks = async () => { for (let i = 0; i < 15; i++) await new Promise((done) => setTimeout(done, 0)); };
 
-function setup({ next = () => ({ name: "Box", glb: box }), answer = true, createFails = false, reduced = false, drawMs = () => 1, onFade } = {}) {
+function setup({ next = () => ({ name: "Box", glb: box }), answer = true, answerWith = ({ id, meshes }) => ({ id, shape: { meshes } }), createFails = false, reduced = false, drawMs = () => 1, onFade } = {}) {
   let clock = 1000;
   let frame = null;
   let listener = null;
@@ -64,7 +76,7 @@ function setup({ next = () => ({ name: "Box", glb: box }), answer = true, create
     const worker = {
       posted: [], terminated: false, onmessage: null, onerror: null,
       postMessage(message) { worker.posted.push(message); if (answer) queueMicrotask(() => worker.reply()); },
-      reply() { log.prepared++; worker.onmessage?.({ data: { id: worker.posted.at(-1).id, shape: { meshes: worker.posted.at(-1).meshes } } }); },
+      reply() { log.prepared++; worker.onmessage?.({ data: answerWith(worker.posted.at(-1)) }); },
       terminate() { worker.terminated = true; },
     };
     if (createFails) throw new Error("no worker");
@@ -227,6 +239,14 @@ describe("loading shapes", () => {
     t.run(0.8);
     await settleTasks();
     expect(t.log.workers).toHaveLength(2);
+  });
+
+  test("previews that split into too many triangles are skipped, however many in a row", async () => {
+    const t = setup({ answerWith: prepared, next: (count) => (count <= WORKER_FAILURES ? { name: "Slivers", glb: slivers } : { name: "Box", glb: box }) });
+    await t.until(inPhase("grow"));
+    expect(t.log.asked.length).toBeGreaterThan(WORKER_FAILURES);
+    expect(t.log.shapes.filter(Boolean).map((shape) => shape.name)).toEqual(["Box"]);
+    expect(t.log.workers).toHaveLength(1); // a refusal is an answer: the worker is not replaced
   });
 
   test("three worker failures in a row leave the ball alone", async () => {
@@ -424,6 +444,14 @@ describe("become", () => {
     const done = watch(t.player.become(HUGE));
     await fades(t, done);
     expect(t.log.workers).toHaveLength(0);
+  });
+
+  test("a target that splits into too many triangles fades", async () => {
+    const t = setup({ next: () => null, answerWith: prepared });
+    t.run(0.1);
+    const done = watch(t.player.become({ ...TARGET, meshes: [{ ...sliverCylinder(2300), indices: null, color: 0xff0000 }] }));
+    await settleTasks();
+    await fades(t, done);
   });
 
   test("still preparing 700 ms after the call it fades", async () => {

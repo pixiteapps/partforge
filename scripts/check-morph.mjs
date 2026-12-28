@@ -31,7 +31,7 @@ const ENTRY = "morph.html";
 const SLOWER = 4;
 const TOLERANCE = 1; // px
 const TIMEOUT = 120_000;
-const ENDING_TIMEOUT = 30_000; // become() takes about three seconds
+const ENDING_TIMEOUT = 60_000; // become() takes about nine seconds on the slow clock, and longer where frames are slow
 
 let vite;
 let viteState = null;

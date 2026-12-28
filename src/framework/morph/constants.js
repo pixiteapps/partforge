@@ -36,4 +36,6 @@ export const SECONDS = {
 
 export const WORKER_FAILURES = 3; // in a row, and no more shapes are asked for
 
-export const LIMITS = { bytes: 1_000_000, triangles: 200_000, prepareMs: 700, frameMs: 12 };
+// `triangles` is as a model comes, `prepared` once its large triangles are split: that many
+// take about 40 ms to hand to the graphics card, which holds up the page.
+export const LIMITS = { bytes: 1_000_000, triangles: 200_000, prepared: 350_000, prepareMs: 700, frameMs: 12 };

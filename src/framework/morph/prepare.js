@@ -1,7 +1,7 @@
 // Prepares a forge for the goo to grow into: its distance fields, and its real
 // mesh with a second set of positions that lie on the goo, where the mesh takes
 // over. Runs in a Web Worker: no DOM, no three.js, no Node.
-import { FAT, H, HALF, MAX_EDGE, N } from "./constants.js";
+import { FAT, H, HALF, LIMITS, MAX_EDGE, N } from "./constants.js";
 import { blurGrid, findWays, MIDDLE_LIMIT, sampleGrid, sealGrid } from "./field.js";
 import { normalizeMeshes, signedGrid } from "./grid.js";
 import { sumOverCells } from "./nets.js";
@@ -21,14 +21,16 @@ const PUFF_STEPS = 5;
 const PUFF_STEP = 0.02; // the farthest a vertex moves in one of those steps
 
 // meshes: [{ positions, indices?, normals?, color? }] in any frame. A point p of
-// theirs is (p - center) * scale in the shape's.
+// theirs is (p - center) * scale in the shape's. Throws for one that is empty or splits into
+// too many triangles.
 export function prepareShape(meshes) {
   const { meshes: normalized, center, scale } = normalizeMeshes(meshes);
+  const made = { triangles: 0 };
+  const split = normalized.map((mesh) => splitLargeTriangles(mesh, made)); // first, since it may refuse
   const nearest = new Int32Array(N * N * N);
   const grid = signedGrid(normalized, nearest);
   const bend = smoothing(normalized, nearest);
   const sealed = sealGrid(grid);
-  const split = normalized.map(splitLargeTriangles);
   const goo = puff(split.map((mesh) => mesh.positions), grid, bend);
   const prepared = split.map((mesh, m) => {
     const { color, metalness, roughness } = normalized[m];
@@ -40,8 +42,10 @@ export function prepareShape(meshes) {
 
 // The mesh un-indexed, with triangles small enough to bend onto the goo: one with an edge
 // longer than MAX_EDGE is halved across its longest. The triangles on both sides of an
-// edge measure the same length, so both split it, or neither does.
-function splitLargeTriangles({ positions, normals, indices }) {
+// edge measure the same length, so both split it, or neither does. `made` counts through all
+// the meshes. Long thin triangles can split into thousands each, so it stops at the limit
+// and not after.
+function splitLargeTriangles({ positions, normals, indices }, made) {
   const outPositions = [], outNormals = [];
   const squared = (p, q) => (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2;
   const between = (p, q) => p.map((v, i) => v + (q[i] - v) * 0.5);
@@ -64,6 +68,7 @@ function splitLargeTriangles({ positions, normals, indices }) {
       }
       return;
     }
+    if (++made.triangles > LIMITS.prepared) throw new Error("morph: too many triangles");
     outPositions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
     outNormals.push(a[3], a[4], a[5], b[3], b[4], b[5], c[3], c[4], c[5]);
   };

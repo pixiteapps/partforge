@@ -73,9 +73,10 @@ the first message is sent the stage stays blank, as today.
 - *Skipping.* Any click, tap, scroll or key press on the stage cuts straight to the real
   model.
 - *When it would be slow.* It uses a plain 0.3 s fade instead if the model is over 200,000
-  triangles, if preparing it takes over 0.7 s, or if the device is on the ball-only
-  fallback below. It also fades if some pieces have been ready for 3 s while others are
-  still building, so a large model is not kept hidden.
+  triangles, if splitting its large ones makes over 350,000, if preparing it takes over
+  0.7 s, or if the device is on the ball-only fallback below. It also fades if some pieces
+  have been ready for 3 s while others are still building, so a large model is not kept
+  hidden.
 - *This is the first model that builds, not the end of the agent's turn.* The agent often
   keeps refining after that, and those updates appear as they do today.
 - *The turn ends with no model, or the agent is waiting for an answer.* Melt to the ball
@@ -207,7 +208,10 @@ captures. Text, layout and the choice of forges belong to the host. It reads
    - For every vertex of the real mesh, its *puffed* position and normal: move `FAT` along
      the vertex's averaged normal, then step along the field onto the fattened surface.
      Vertices that share a position move together so no cracks open. Large triangles are
-     split first (longest edge 0.14).
+     split first (longest edge 0.14). A forge that would end with over 350,000 is refused
+     before any other work: an example is skipped, and the ending is a plain fade. Handing
+     that many to the graphics card holds up the page for about 40 ms on Scott's Mac, and
+     the featured forges reach 240,000.
    - The forge's middle is the area-weighted centre of its surface, not its bounding box.
      The ball sits on that point, and the model slides so the ball starts mid-stage.
 2. *Grow.* The surface is the smooth union of two fields: the ball melting into the
