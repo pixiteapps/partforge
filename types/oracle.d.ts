@@ -298,15 +298,16 @@ export interface FitPhoto {
 
 /** What `fitPhotos` takes. */
 export interface FitPhotosRequest {
-  photos: FitPhoto[];
+  /** None, or left out: the rest values, with `stopped: "no-photos"`. */
+  photos?: FitPhoto[] | null;
   /** Values for the parameters the fit does not solve, over the part's defaults. */
   params?: Record<string, ParamValue>;
   /** What `k.data(name)` returns; called once per name. Needed when `fit.points` reads data. */
   data?: (name: string) => Record<string, DataArray>;
   /** A time on `now`'s clock, in ms, read between iterations (default `FIT_BUDGET_MS` from the start). */
-  deadline?: number;
+  deadline?: number | null;
   /** The clock `deadline` is read on, in ms (default `Date.now`). */
-  now?: () => number;
+  now?: (() => number) | null;
 }
 
 /** One photo's part of a fit: its own slider values, or why it took no part. */
@@ -341,7 +342,7 @@ export const FIT_BUDGET_MS: number;
  * Builds nothing and changes nothing. Never throws: a photo it cannot use is listed with
  * `skipped`; a bad declaration, or a `fit.points` that fails at any pose, returns `{ error }`.
  */
-export function fitPhotos(part: PartDefinition, request: FitPhotosRequest): FitResult | { error: string };
+export function fitPhotos(part: PartDefinition, request?: FitPhotosRequest | null): FitResult | { error: string };
 
 /** One joint of a posed limb in the measure report's `limbs`. */
 export interface LimbJointFacts {

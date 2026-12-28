@@ -170,10 +170,15 @@ function readPhoto(photo, rest) {
  *   `points` are `[x, y, sigma]` in pixels from the top left. `params` are values for the keys the
  *   fit does not solve, over the part's defaults. `data(name)` gives what `k.data(name)` does.
  *   `deadline` is a time on `now`'s clock, read between iterations (default FIT_BUDGET_MS from now).
+ *   A field that is missing or null is its default; no `photos` is an empty list.
  * @returns `{ values, photos, rmsPx, iterations, stopped? }` or `{ error }`
  */
-export function fitPhotos(part, { photos, params, data, now = Date.now, deadline = now() + FIT_BUDGET_MS } = {}) {
+export function fitPhotos(part, req) {
   try {
+    const { params, data } = req ?? {};
+    const photos = req?.photos ?? [];
+    const now = req?.now ?? Date.now;
+    const deadline = req?.deadline ?? now() + FIT_BUDGET_MS;
     const read = readFit(part);
     if (!read.ok) return { error: read.problems.join("; ") };
     if (!Array.isArray(photos)) return { error: "photos must be a list" };
@@ -202,8 +207,22 @@ function solve(part, { shared, perPhoto, bounds, points }, photos, { params, dat
     return at[name];
   };
 
-  const rest = pointsAt({ ...base });
-  for (const name of Object.keys(rest)) checked(rest, name);
+  const restPoints = () => {
+    const at = pointsAt({ ...base });
+    // Copies: `points` may hand out views of its data, which a later write would move too.
+    return Object.fromEntries(Object.keys(at).map((name) => [name, Array.from(checked(at, name))]));
+  };
+  const rest = restPoints();
+  // Every call shares one copy of the data and a typed array cannot be frozen, so a write in
+  // place would add up over the calls into a wrong answer that looks like a fit.
+  const checkPure = () => {
+    const again = restPoints();
+    const names = Object.keys(rest);
+    if (names.length === Object.keys(again).length
+      && names.every((name) => Object.hasOwn(again, name) && rest[name].every((v, k) => v === again[name][k]))) return;
+    throw new Error("fit.points gave different points for the same values: it must not change the arrays data() gives it (copy them first), nor depend on anything but p and data");
+  };
+  checkPure();
   const read = photos.map((photo) => readPhoto(photo, rest));
   const seen = read.filter((s) => !s.skipped);
   const finish = (x, facts) => {
@@ -333,6 +352,7 @@ function solve(part, { shared, perPhoto, bounds, points }, photos, { params, dat
 
   const out = solveLM({ x0: new Float64Array(n), lo, hi, residuals, jacobian, robust: 2 * used, huber: FIT_HUBER, deadline, now });
   if (!Number.isFinite(out.cost)) throw new Error("the photos' points are too far out to fit");
+  checkPure(); // again: a write scaled by a slider that rests at 0 shows only once the slider has moved
   const squares = placeAll(out.x).map(({ C }, i) => misses(seen[i], C).reduce((s, v) => s + v * v, 0));
   return finish(out.x, {
     rms: squares.map((s, i) => Math.sqrt(s / seen[i].names.length)),

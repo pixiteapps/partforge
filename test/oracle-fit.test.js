@@ -1,7 +1,14 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { fitPhotos, FIT_HUBER, FIT_REST_PULL, FIT_MIN_POINTS, FIT_BUDGET_MS } from "../src/framework/oracle/fit.js";
 import * as oracle from "../src/oracle.js";
 import fitPart, { table } from "./fixtures/fit-part.js";
+
+// The solver runs as it is; the problem it was given is kept, for the Jacobian test.
+const given = vi.hoisted(() => []);
+vi.mock("../src/framework/solve/lm.js", async (original) => {
+  const { solveLM } = await original();
+  return { solveLM: (problem) => { given.push(problem); return solveLM(problem); } };
+});
 
 const data = () => table;
 const withFit = (fit) => ({ ...fitPart, fit: { ...fitPart.fit, ...fit } });
@@ -190,7 +197,7 @@ describe("fitPhotos", () => {
   it("gives an error for a bad declaration or bad arguments", () => {
     expect(fitPhotos(withFit({ shared: ["a", "nope"] }), { photos: [], data }).error).toContain('"nope"');
     expect(fitPhotos({ ...fitPart, fit: undefined }, { photos: [], data })).toEqual({ error: "the part declares no fit" });
-    expect(fitPhotos(fitPart).error).toContain("photos");
+    expect(fitPhotos(fitPart, { photos: "one.jpg", data }).error).toContain("photos");
   });
 
   it("reads data once per name, and keeps the part's writes out of the caller's", () => {
@@ -229,9 +236,107 @@ describe("fitPhotos", () => {
     expect(thousandths.rmsPx).toBeCloseTo(units.rmsPx, 6);
   });
 
+  it("takes null for a missing request, clock or deadline", () => {
+    const rests = withFit({ points: () => ({ p0: [0, 0, 0] }) });
+    for (const req of [undefined, null, {}, { photos: null }]) expect(fitPhotos(rests, req).stopped).toBe("no-photos");
+    const out = fitPhotos(fitPart, { photos: [shoot(fitPart, TRUE, { turn: 20 })], data, now: null, deadline: null });
+    nearTrue(out);
+    expect(out).not.toHaveProperty("stopped");
+  });
+
+  it("refuses points that change the data they are given", () => {
+    const photos = [shoot(fitPart, TRUE, { turn: 20 })];
+    // `c` rests at 0, so a write scaled by it changes nothing until the fit moves it.
+    for (const key of ["a", "c"]) {
+      const part = withFit({ points(p, d) {
+        const at = d("table").base.data;
+        for (let i = 0; i < at.length; i++) at[i] += p[key];
+        return fitPart.fit.points(p, d);
+      } });
+      expect(fitPhotos(part, { photos, data }).error, key).toMatch(/must not change the arrays data\(\) gives it/);
+    }
+    // The same when the points it returns are views of those arrays.
+    const views = withFit({ points(p, d) {
+      const at = d("table").base.data;
+      at[0] += 1;
+      return Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`p${i}`, at.subarray(3 * i, 3 * i + 3)]));
+    } });
+    expect(fitPhotos(views, { photos, data }).error).toMatch(/must not change/);
+    // Found before the solve, so with no photo to solve for too.
+    expect(fitPhotos(views, { photos: [], data }).error).toMatch(/must not change/);
+  });
+
   it("does not change the part", () => {
     const before = structuredClone(fitPart.defaults);
     fitPhotos(fitPart, { photos: [shoot(fitPart, TRUE)], data });
     expect(fitPart.defaults).toEqual(before);
+  });
+});
+
+describe("what fitPhotos makes small", () => {
+  // Thirty fixed points, found exactly, hold the camera still. Two more, `q1` and `q2`, move
+  // along the picture with `a` alone, 32 mm over its range, 400 mm from the camera: 80 px. So
+  // with u = a / range, k = 80 / sigma and the photo's own point at u = t, the cost is
+  // huber(k (u - t))^2 + 100 u^2, and its lowest point can be written down.
+  const RANGE = 4, PX = 80;
+  const held = Array.from({ length: 30 }, (_, i) => [...table.base.data.slice(3 * i, 3 * i + 3)]);
+  const rig = {
+    parameters: [{ id: "s", title: "S", controls: [{ key: "a", type: "slider", min: -2, max: 2 }] }], // no step: values come back as solved
+    defaults: { a: 0 },
+    fit: {
+      shared: ["a"],
+      points: ({ a }) => ({ ...Object.fromEntries(held.map((v, i) => [`h${i}`, v])), q1: [8 * a, 0, 30], q2: [8 * a, 0, -30] }),
+    },
+  };
+  /** The solved u for photo points `{ q1: [t, sigma], q2: ... }`. */
+  const solved = (found) => {
+    const photo = shoot(rig, {});
+    for (let i = 0; i < held.length; i++) photo.points[`h${i}`][2] = 0.01;
+    for (const name of ["q1", "q2"]) {
+      if (!found[name]) { delete photo.points[name]; continue; }
+      const [t, sigma] = found[name];
+      photo.points[name][0] += PX * t;
+      photo.points[name][2] = sigma;
+    }
+    return fitPhotos(rig, { photos: [photo] }).values.a / RANGE;
+  };
+
+  it("pulls toward rest at FIT_REST_PULL, as a plain square", () => {
+    // k = 20: u = 400 t / (400 + 100). The pull's own residual is 10 u = 3.6, past where
+    // Huber's loss would have let go, and the point's is 1.8, before it.
+    expect(solved({ q1: [0.45, 4] })).toBeCloseTo(0.36, 3);
+  });
+
+  it("lets go of a point past FIT_HUBER sigmas", () => {
+    // k = 20 and the point is 12 sigmas off, so it pulls with 2 k against 100 u.
+    expect(solved({ q1: [1, 4] })).toBeCloseTo(0.4, 3);
+  });
+
+  it("weighs each point by its own sigma", () => {
+    // k = 20 and 10: u = (400 * 0.3 + 100 * 0.15) / (400 + 100 + 100).
+    expect(solved({ q1: [0.3, 4], q2: [0.15, 8] })).toBeCloseTo(0.225, 3);
+    expect(solved({ q1: [0.3, 8], q2: [0.15, 4] })).toBeCloseTo((100 * 0.3 + 400 * 0.15) / 600, 3);
+  });
+
+  it("gives the solver the true derivatives, also for a camera turned far from its start", () => {
+    const photos = [shoot(fitPart, TRUE, { turn: 20 }), shoot(fitPart, { ...TRUE, c: 0.8 }, { turn: -50 }, { width: 1200, height: 700 })];
+    photos.forEach((photo, i) => Object.values(photo.points).forEach((q, k) => { q[2] = 1 + i + (k % 3); }));
+    given.length = 0;
+    fitPhotos(fitPart, { photos, data });
+    const { residuals, jacobian } = given[0];
+    // a, b; then c, turn, move for each photo.
+    const x = Float64Array.of(0.1, -0.2, 0.3, 0.9, -1.1, 0.7, 0.05, -0.04, 0.1, 0.6, -0.4, 0.3, 1.2, -0.03, 0.02, 0.2);
+    const J = jacobian(x);
+    const h = 1e-6;
+    for (let j = 0; j < x.length; j++) {
+      const [up, down] = [h, -h].map((d) => residuals(x.map((v, i) => (i === j ? v + d : v))));
+      let size = 0, off = 0;
+      up.forEach((v, i) => {
+        const want = (v - down[i]) / (2 * h);
+        size = Math.max(size, Math.abs(want));
+        off = Math.max(off, Math.abs(J[i * x.length + j] - want));
+      });
+      expect(off / size, `unknown ${j}`).toBeLessThan(1e-6);
+    }
   });
 });
