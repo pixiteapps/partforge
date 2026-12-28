@@ -23,7 +23,8 @@
 
 const LEAF_SIZE = 4;
 // The working arrays are kept between calls up to this many triangles, so a drag does not
-// allocate about 2 MB a move; a larger mesh (an exact build's) gets its own, let go after.
+// allocate them every move: 256 bytes a triangle, so at the cap 8 MB, kept for as long as the
+// page or worker lives. A larger mesh (an exact build's) gets its own, let go after.
 const SCRATCH_TRIANGLES = 32768;
 let scratch = null;
 export const SELF_INTERSECT_EPS_REL = 1e-6;

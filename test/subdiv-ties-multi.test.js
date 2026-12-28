@@ -117,6 +117,14 @@ describe("toMesh({ ties: true })", () => {
     expect(deliver(() => body(big()).translate([1, 0, 0]).union(body(small()))).ties).toBeUndefined();
   });
 
+  // Every vertex is still within the tie tolerance of its own surface, so only the rule that
+  // each body sits where its cage put it can say no.
+  test("one body moved by less than the tie tolerance: none", () => {
+    const by = TIE_TOLERANCE / 4;
+    expect(deliver(() => body(big()).union(body(ball(4, 10)).translate([by, 0, 0]))).ties).toBeUndefined();
+    expect(deliver(() => body(big()).translate([by, 0, 0]).union(body(small()))).ties).toBeUndefined();
+  });
+
   test("a plain solid unioned on: none", () => {
     expect(deliver(() => body(big()).union(body(small())).union(k.sphere(8).translate([0, 0, 30]))).ties).toBeUndefined();
   });
@@ -151,6 +159,18 @@ describe("tiesForCages and tiesHoldFor", () => {
       expect(tiesHoldFor({ ...t, cage }, positions, cages)).toBe(false);
     }
   });
+});
+
+test("the generate job transfers a several-cage delivery's arrays, the cage list included", async () => {
+  const part = {
+    meta: { title: "Two" }, defaults: {}, parameters: [], views: { v: { label: "V" } },
+    parts: { body: { views: ["v"], build: (kk) => kk.subdiv(kk.cage({ mesh: big() })).union(kk.subdiv(kk.cage({ mesh: small() }))) } },
+  };
+  const posted = [];
+  await handle(k, part, { type: "generate", subparts: ["body"], view: "v", params: {} }, (m, transfer = []) => posted.push([m, transfer]));
+  const [{ meshes: [{ ties }] }, transfer] = posted.find(([m]) => m.type === "meshes");
+  expect(ties.cages).toHaveLength(2);
+  for (const array of [ties.cage, ties.tri, ties.w]) expect(transfer).toContain(array.buffer);
 });
 
 describe("the one-cage consumers take several-cage ties as no ties", () => {

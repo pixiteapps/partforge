@@ -92,7 +92,7 @@
 //    the surface); an appended edge endpoint, which no triangle draws, takes
 //    triangle 0 with weights 0. The attributes are added after quantize(), like
 //    the lines, so quantize() leaves them as written. A mesh without `ties`,
-//    or with the ties of several cages (no top-level key; storedTies),
+//    or with the ties of several cages (a `cages` list; storedTies),
 //    writes exactly what version 6 wrote.
 //  - a mesh with `line` (a declared line's tube, lines/meshes.js's lineMeshes;
 //    version 8) is a node like a sub-part's, named by the mesh's own name
@@ -367,10 +367,11 @@ function checkMesh(m, seen) {
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
-// The ties the file stores: one cage's. The ties of a body made of several cages have no
-// top-level key (subdiv/ties.js) and count as none, so the file is the one a mesh without
-// ties writes and its readers rebuild that body exactly.
-const storedTies = (m) => (m.ties?.key === undefined ? null : m.ties);
+// The ties the file stores: one cage's. The ties of a body made of several cages (a `cages`
+// list, subdiv/ties.js) count as none, so the file is the one a mesh without ties writes and
+// its readers rebuild that body exactly. Anything else that is not one cage's is an error
+// (checkTies).
+const storedTies = (m) => (m.ties == null || Array.isArray(m.ties.cages) ? null : m.ties);
 
 function checkTies(m) {
   const { ties } = m;

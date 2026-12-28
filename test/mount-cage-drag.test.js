@@ -800,7 +800,7 @@ test("a typed value the check refuses goes back to the last good value, and that
 
 test("a preset the check refuses does the same", () => {
   const part = makePart();
-  part.parameters[0].presets = { Straight: { swing: 0 }, Through: { swing: 140 } };
+  part.parameters[0].controls.push({ type: "preset", id: "poses", label: "Poses", presets: { Straight: { swing: 0 }, Through: { swing: 140 } } });
   const { w, els, onParamsCommit } = setup({ part });
   const n = generates(w).length;
   const pick = els.controls.querySelector("select.preset");
