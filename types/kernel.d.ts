@@ -458,8 +458,12 @@ export interface LoftSmoothSection {
   polygon?: Contour | Shape2D;
   sides?: number;
   radius?: number;
-  z: number;
-  /** Degrees about Z. */
+  /** Height of the section; required unless the loft has a `path`. */
+  z?: number;
+  /** With a `path`: where the section sits, 0 (start) to 1 (end) of the path's length.
+   *  Give it on every section or none; none spreads them evenly. */
+  at?: number;
+  /** Degrees about Z, or about the path. */
   rotate?: number;
   scale?: number | Point2;
   /** Corner indices into a point-array polygon. */
@@ -470,6 +474,9 @@ export interface LoftSmoothSection {
 export interface LoftSmoothOptions {
   /** Sparse control sections; vertex counts may differ between sections. */
   sections: LoftSmoothSection[];
+  /** A 3-D curve `[[x,y,z],…]` the sections ride along, each standing square to it.
+   *  Combines with a `"wall"` tangent, not with a direction, `guides` or `closed`. */
+  path?: Point3[];
   /** How the surface leaves the first section: `"wall"` spreads it flat into the plane of
    *  that section, like a fillet; `[dx, dy, dz]` is a direction, pointing the way the loft runs. */
   startTangent?: "wall" | Point3;

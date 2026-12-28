@@ -15,6 +15,7 @@
 // the legacy single-surface path bit-for-bit.
 import { resolveLoftRings } from "./loft-rings.js";
 import { sideQuads, manifoldFromMesh, manifoldFromMeshRuns, reverseWinding } from "./mesh-build.js";
+import { lift } from "./loft-path.js";
 import { TANGENT_ANGLE, LOFT_SECTOR_SMOOTH, LOFT_SECTOR_FACETED, cosDeg } from "./shading-policy.js";
 
 const shoelace = (ring) => ring.reduce((a, [x, y], i) => {
@@ -38,21 +39,30 @@ function triCap(wasm, Tr, ringStart, pts2d, bottom) {
   }
 }
 
+// Every ring vertex in 3-D, appended flat: stacked at its z, or stood in its own frame
+// (loftSmooth's path).
+const pushRings = (V, resolved, frames) => resolved.forEach(({ pts2d, z }, i) => {
+  if (frames) for (const p of pts2d) V.push(...lift(frames[i], p));
+  else for (const [x, y] of pts2d) V.push(x, y, z);
+});
+
 // Interior rings where the wall direction bends more than TANGENT_ANGLE at any
 // vertex column — author-placed silhouette features, not tessellation of a smooth
 // sweep. Matches the bar at which the B-rep backend's real loft edges draw lines,
 // so the Manifold preview and an OCCT export agree on which rings read as features.
-function kinkRingsOf(resolved, closed = false) {
+function kinkRingsOf(resolved, closed = false, frames = null) {
+  const stood = frames && resolved.map(({ pts2d }, k) => pts2d.map((p) => lift(frames[k], p)));
+  const at = (k, i, axis) => (stood ? stood[k][i][axis] : axis === 2 ? resolved[k].z : resolved[k].pts2d[i][axis]);
   const R = resolved.length, N = resolved[0].pts2d.length;
   const cosKink = cosDeg(TANGENT_ANGLE);
   const kinks = new Set();
   // open lofts bend only at interior rings; a closed loop also bends across the
   // wrap, so rings 0 and R-1 are checked there too (their neighbors wrap modulo R)
   for (let k = closed ? 0 : 1; k < (closed ? R : R - 1); k++) {
-    const A = resolved[(k - 1 + R) % R], B = resolved[k], C = resolved[(k + 1) % R];
+    const a = (k - 1 + R) % R, c = (k + 1) % R;
     for (let i = 0; i < N; i++) {
-      const ux = B.pts2d[i][0] - A.pts2d[i][0], uy = B.pts2d[i][1] - A.pts2d[i][1], uz = B.z - A.z;
-      const vx = C.pts2d[i][0] - B.pts2d[i][0], vy = C.pts2d[i][1] - B.pts2d[i][1], vz = C.z - B.z;
+      const ux = at(k, i, 0) - at(a, i, 0), uy = at(k, i, 1) - at(a, i, 1), uz = at(k, i, 2) - at(a, i, 2);
+      const vx = at(c, i, 0) - at(k, i, 0), vy = at(c, i, 1) - at(k, i, 1), vz = at(c, i, 2) - at(k, i, 2);
       const lu = Math.hypot(ux, uy, uz), lv = Math.hypot(vx, vy, vz);
       // a zero-length band (duplicated ring) has no direction — it cannot bend;
       // without this skip the 0-dot always reads as a >5° kink and splits runs
@@ -66,11 +76,11 @@ function kinkRingsOf(resolved, closed = false) {
 // Run-partitioned mesh: wall triangles grouped by (band group × sector), caps as
 // their own runs, every run stamped with a freshly reserved original ID and its
 // policy recorded in `runPolicies` for the backend to register.
-function sectoredMesh(wasm, resolvedLoft, kinks, { closed = false } = {}, runPolicies) {
+function sectoredMesh(wasm, resolvedLoft, kinks, { closed = false, frames = null } = {}, runPolicies) {
   const { resolved, shading } = resolvedLoft;
   const N = resolved[0].pts2d.length, R = resolved.length;
   const V = [];
-  for (const { pts2d, z } of resolved) for (const [x, y] of pts2d) V.push(x, y, z);
+  pushRings(V, resolved, frames);
 
   const bands = closed ? R : R - 1;
   const groupOf = new Array(bands);
@@ -129,9 +139,9 @@ function sectoredMesh(wasm, resolvedLoft, kinks, { closed = false } = {}, runPol
 export function loftMesh(wasm, rings, opts = {}, runPolicies = null) {
   const rl = Array.isArray(rings) ? resolveLoftRings(rings) : rings;
   const { resolved, shading } = rl;
-  const { closed = false, shading: hint } = opts;
+  const { closed = false, shading: hint, frames = null } = opts;
   if (shading && hint == null) {
-    const kinks = kinkRingsOf(resolved, closed);
+    const kinks = kinkRingsOf(resolved, closed, frames);
     const K = Math.max(...shading.sectorOf) + 1;
     // Partition only when there is a boundary to express; a single smooth sector
     // with no kinks keeps the legacy single-surface path (and its policy inference).
@@ -139,7 +149,7 @@ export function loftMesh(wasm, rings, opts = {}, runPolicies = null) {
   }
   const N = resolved[0].pts2d.length;
   const V = [];
-  for (const { pts2d, z } of resolved) for (const [x, y] of pts2d) V.push(x, y, z);
+  pushRings(V, resolved, frames);
   const Tr = [];
   sideQuads(Tr, resolved.length, N, closed);
   if (!closed) {
