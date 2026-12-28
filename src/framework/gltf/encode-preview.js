@@ -352,7 +352,7 @@ function checkMesh(m, seen) {
     if (typeof m.line !== "string" || !m.line) throw new TypeError(`encodePreviewGlb: "${m.name}" line must be a non-empty string`);
     if ((m.edges?.length ?? 0) > 0 || m.ties != null) throw new Error(`encodePreviewGlb: line "${m.name}" may carry no edges or ties`);
   }
-  if (storedTies(m)) checkTies(m);
+  if (storedTies(m) != null) checkTies(m);
   if (indexed) {
     const vertexCount = m.positions.length / 3;
     for (let i = 0; i < m.indices.length; i++) {
@@ -377,6 +377,7 @@ function checkTies(m) {
   const { ties } = m;
   const n = m.positions.length / 3;
   const fail = (what) => { throw new TypeError(`encodePreviewGlb: "${m.name}" ties ${what}`); };
+  if (typeof ties !== "object") fail("must be an object");
   if (typeof ties.key !== "string" || !ties.key) fail("need a topology key");
   if (!Number.isInteger(ties.level) || ties.level < 0) fail("need a whole, non-negative level");
   if (!(ties.tri instanceof Uint32Array) || ties.tri.length !== n) fail("need one Uint32 triangle per vertex");
