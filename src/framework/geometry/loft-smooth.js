@@ -27,6 +27,7 @@ import { isArcContour, sampleArc, sampleBezier, closeContourGap } from "./profil
 import { profileCorners } from "./contour-ops.js";
 import { LOFT_SEGS } from "./loft-rings.js";
 import { resolveEndTangent, steeredSpans, evenTurns, wallEndCovers, resolveGuides } from "./loft-steer.js";
+import { resolvePath, placeSections, refuseFolds, lift } from "./loft-path.js";
 
 // Tessellate a path contour tracking each segment joint's output index
 // (vertex i = start of segment i; jointIdx[i] is its position in pts).
@@ -56,6 +57,7 @@ function resolveSections(sections) {
     throw new Error("loftSmooth: sections must be an array of at least 2 control sections");
   return sections.map((s, i) => {
     if (!s || typeof s !== "object") throw new Error(`loftSmooth: section ${i} must be an object { polygon|sides+radius, z }`);
+    if (s.at != null && s.z == null) throw new Error(`loftSmooth: section ${i} has at, which needs a path; without one give it z`);
     if (!Number.isFinite(s.z)) throw new Error(`loftSmooth: section ${i} needs a finite z`);
     let pts = s.polygon;
     let corners;
@@ -317,14 +319,24 @@ const wallWarning = (name, a, b) =>
  *     section), capped at 2048);
  *   closed   — periodic spine: the spline wraps from the last control section back
  *     to the first (no duplicate ring at the wrap point), needs ≥ 3 sections.
- * @returns {Array<{polygon: {start, segments}, z: number}>}
+ *   path     — a curve the sections ride along (loft-path.js). Everything below runs on
+ *     the straightened loft, z being the distance along the path; each ring then carries
+ *     the `frame` it stands in.
+ * @returns {Array<{polygon: {start, segments}, z: number, frame?: object}>}
  */
 export function smoothLoftRings(sections, {
-  stations, samples, closed = false, startTangent, endTangent, guides, sparse = false, warn,
+  stations, samples, closed = false, startTangent, endTangent, guides, path, sparse = false, warn,
 } = {}) {
-  const resolved = resolveSections(sections);
+  if (path != null) {
+    if (guides != null) throw new Error("loftSmooth: path and guides do not combine; shape the loft with more sections along the path");
+    if (closed) throw new Error("loftSmooth: a path has two ends and does not combine with closed");
+    if ([startTangent, endTangent].some((t) => t != null && t !== "wall"))
+      throw new Error('loftSmooth: the path already sets the direction at each end; startTangent/endTangent may only be "wall" with it');
+  }
+  const along = path != null ? resolvePath(path) : null;
+  const resolved = resolveSections(along ? placeSections(sections, along.length) : sections);
   const n = resolved.length;
-  const steered = startTangent != null || endTangent != null || guides != null;
+  const steered = along != null || startTangent != null || endTangent != null || guides != null;
   if (steered && closed) throw new Error("loftSmooth: a closed loop has no ends and takes no startTangent, endTangent or guides");
   if (guides != null && (startTangent != null || endTangent != null))
     throw new Error("loftSmooth: guides already set how the surface leaves each end; drop startTangent/endTangent, or draw the end into the guides");
@@ -336,7 +348,7 @@ export function smoothLoftRings(sections, {
   if (closed && stations === "controls")
     throw new Error('loftSmooth: closed:true cannot combine with stations:"controls"');
   if (steered && stations === "controls")
-    throw new Error('loftSmooth: startTangent, endTangent and guides cannot combine with stations:"controls"');
+    throw new Error('loftSmooth: startTangent, endTangent, guides and path cannot combine with stations:"controls"');
   if (closed && n < 3) throw new Error("loftSmooth: closed:true needs at least 3 control sections");
   // The defaults cap at the clamp ceilings: at 129+ sections the raw 8-per-span
   // stations (and at a 2049+-point section the raw largest-section samples)
@@ -448,14 +460,18 @@ export function smoothLoftRings(sections, {
     throw new Error(`loftSmooth: the guides need ${pieces.length + 1} stations, one at every point's height, and the most is 1024; use fewer guide points (the curve is smooth between them)`);
   const room = Math.floor(((sparse ? 256 : 1024) - 1) / pieces.length) - 1; // inside each piece
   const least = guided ? Math.min(2, Math.max(0, room)) : 0;
-  const S2 = Math.max(S, n, steered ? Math.min((n - 1) * 8 + 1, 1024) : 0,
+  // Along a path no two neighbouring rings may turn 5°, which the viewer calls a crease.
+  const bend = along ? along.turn(zs[0], zs[n - 1]) : 0;
+  const bends = Math.min(Math.ceil(bend / ((sparse ? 6 : 2.5) * Math.PI / 180)) + pieces.length, 1024);
+  const S2 = Math.max(S, n, along ? bends : 0, steered ? Math.min((n - 1) * 8 + 1, 1024) : 0,
     guided ? Math.min(pieces.length * (stations == null && !sparse ? 8 : least + 1) + 1, 1024) : 0);
   const extra = S2 - n - (pieces.length - spanCount) - pieces.length * least;
   // steered spans share the budget by length × how much each has to turn
   const wall = start === "wall" || end === "wall";
   const share = pieces.map(({ i, t0, t1 }) =>
-    guided ? t1 - t0 + tEnd / pieces.length : wall ? (t1 - t0) * perSpan(i) : t1 - t0);
-  const shareSum = wall || guided ? share.reduce((a, b) => a + b, 0) : tEnd;
+    along ? ((t1 - t0) * (wall ? perSpan(i) / 8 : 1)) / tEnd + (bend > 1e-6 ? (4 * along.turn(zs[i], zs[i + 1])) / bend : 0)
+      : guided ? t1 - t0 + tEnd / pieces.length : wall ? (t1 - t0) * perSpan(i) : t1 - t0);
+  const shareSum = wall || guided || along ? share.reduce((a, b) => a + b, 0) : tEnd;
   const exact = share.map((len) => (extra * len) / shareSum);
   const alloc = exact.map(Math.floor);
   let left = extra - alloc.reduce((a, b) => a + b, 0);
@@ -467,7 +483,9 @@ export function smoothLoftRings(sections, {
     ts.push(t0);
     if (span && count) {
       const columns = [];
-      for (let j = 0; j < VOut; j += Math.max(1, Math.floor(VOut / 32))) columns.push((t) => span(j, i, t));
+      for (let j = 0; j < VOut; j += Math.max(1, Math.floor(VOut / 32))) columns.push(along
+        ? (t) => { const [x, y, z] = span(j, i, t); return lift(along.frameAt(z), [x, y]); }
+        : (t) => span(j, i, t));
       for (const c of guided?.curves ?? []) columns.push((t) => { const z = span(0, i, t)[2]; return [...c(z), z]; });
       ts.push(...evenTurns(columns, t0, t1, count, guided ? 128 : 512));
     } else for (let m = 1; m <= count; m++) ts.push(t0 + ((t1 - t0) * m) / (count + 1));
@@ -485,7 +503,8 @@ export function smoothLoftRings(sections, {
     if (span) {
       const pts = Array.from({ length: VOut }, (_, j) => span(j, seg, t));
       const z = pts[0][2], flat = pts.map(([x, y]) => [x, y]);
-      out.push({ polygon: fitBezierRing(guided ? guided.move(flat, z) : flat, corners), z, ...(sparse ? { t } : {}) });
+      out.push({ polygon: fitBezierRing(guided ? guided.move(flat, z) : flat, corners), z,
+        ...(along ? { frame: along.frameAt(z) } : {}), ...(sparse ? { t } : {}) });
       continue;
     }
     const t0 = knotAt(seg - 1), t1 = knots[seg], t2 = knotAt(seg + 1), t3 = knotAt(seg + 2);
@@ -497,5 +516,6 @@ export function smoothLoftRings(sections, {
       polygon.push(crPoint(ptAt(j, seg - 1), ptAt(j, seg), ptAt(j, seg + 1), ptAt(j, seg + 2), t0, t1, t2, t3, t));
     out.push({ polygon: fitBezierRing(polygon, corners), z });
   }
+  if (along) refuseFolds(out, along.turn);
   return out;
 }
