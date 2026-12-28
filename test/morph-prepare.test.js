@@ -70,6 +70,8 @@ const CRATE = [blocks([crateCuts, crateCuts, [-1, -0.92, -0.3, 0.3, 1]], (x, y, 
   z < -0.92 || (Math.max(Math.abs(x), Math.abs(y)) > 0.92 && (Math.min(Math.abs(x), Math.abs(y)) > 0.4 || Math.abs(z) > 0.3))))];
 // A large piece and a small one as far off as a frame allows.
 const FAR_APART = [box([-1, -1, -1], [0, 0, 0]), box([0.85, 0.85, 0.85], [1, 1, 1])];
+// Equal pieces, all out of the ball's reach.
+const CORNERS = [-1, 0.7].flatMap((x) => [-1, 0.7].map((y) => box([x, y, -0.15], [x + 0.3, y + 0.3, 0.15])));
 const INPUTS = { "solid box": SOLID, "slit box": SLIT, propeller: PROPELLER, "butted boxes": BUTTED, "boxes far apart": FAR_APART };
 const NAMES = Object.keys(INPUTS);
 
@@ -197,12 +199,14 @@ describe("the goo surface", () => {
   const fixture = async (name) => (await decodePreviewGlb(await readFile(new URL(`fixtures/morph/${name}.glb`, import.meta.url)))).meshes;
   // Two surfaces that melt together can form a drop in the gap between them just before they
   // meet: a few cells, one point off, for a frame. A hexagonal tube of the wrong size shows
-  // one; it is how the smooth join looks, not a wall coming too early. No shape here does.
+  // one, and so does a cube of thin bars; it is how the smooth join looks, not a wall coming
+  // too early. No shape here does.
   const early = [0.3, 0.4, 0.45, 0.5];
   test.each([
     ["rimmed box", 1, () => RIMMED, [...early, 0.7, 0.75, 0.8, 0.9]],
     ["crate", 1, () => CRATE, [...early, 0.6, 0.8]],
     ["boxes far apart", 2, () => FAR_APART, [0.3, 0.5, 0.8]],
+    ["four corners", 4, () => CORNERS, [0.3, 0.4, 0.45, 0.5, 0.6]],
     ...["planter", "gearbox", "propeller", "lattice-box"].map((name) => [name, 1, () => fixture(name), [0.35, 0.5, 0.8]]),
   ])("%s: never has more pieces than at the end, %i", async (_, pieces, meshes, moments) => {
     const shape = prepareShape(await meshes());

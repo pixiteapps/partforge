@@ -154,7 +154,7 @@ export function findWays(sealed, middle) {
   const shows = new Float32Array(CELLS).fill(Infinity); // the reach that does show it
   const known = new Uint8Array(CELLS);
   const queue = new Int32Array(CELLS); // the forge's points, piece after piece
-  let queued = 0, largest = 0, entry = middle, leaves = 0;
+  let queued = 0, largest = 0, closest = 0, entry = middle, leaves = 0;
   for (let first = 0; first < CELLS; first++) {
     if (known[first] || !(sealed[first] < 0)) continue;
     const from = queued;
@@ -175,6 +175,7 @@ export function findWays(sealed, middle) {
 
     const start = radius[nearest];
     const isNear = start <= BALL_R;
+    if (from === 0 || start < radius[closest]) closest = nearest;
     const entrance = [nearest];
     shows[nearest] = soonest[nearest];
     for (const o of entrance) for (const side of SIDES) {
@@ -201,8 +202,13 @@ export function findWays(sealed, middle) {
       leaves = isNear ? LEAVES_FOR_NEAR : LEAVES_FOR_FAR;
     }
   }
-  // Among many pieces no one of them is where the ball belongs.
-  if (largest < queued / 2) entry = middle;
+  // Among many pieces no one of them is where the ball belongs. It stays in the middle if it
+  // reaches one there by more than a cell, and else has to go to the nearest, or it would lose
+  // touch and be an extra piece.
+  if (largest < queued / 2) {
+    entry = radius[closest] < BALL_R - H ? middle : position(closest);
+    leaves = LEAVES_FOR_FAR;
+  }
 
   // Around the forge each point takes after the one it is reached from, so that the goo's
   // surface, which lies between points inside and outside, is even. Farther out than the

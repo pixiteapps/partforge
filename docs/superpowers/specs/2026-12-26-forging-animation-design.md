@@ -216,9 +216,11 @@ captures. Text, layout and the choice of forges belong to the host. It reads
    late. Goo that is one piece at the end is one piece all along: the ball also moves from
    the middle to a far nearest wall, or half of the way to a near one, by `k = 0.6`, so it
    does not lose touch as it melts, and the melting may not show a thick part far ahead of
-   the reach. Among many pieces of like size the ball stays in the middle. One exception
-   is accepted: a drop of a few cells can form between the ball and a wall just before they
-   meet, one grid point off, for a few frames (seen in made-up tubes, in no real forge).
+   the reach. Where no piece is over half of the forge, the ball stays in the middle if any
+   piece is well within it there, and else goes to the nearest one. One exception is
+   accepted: a drop of a few cells can form between the ball and a wall just before they
+   meet, one grid point off, for a few frames (seen in made-up tubes, pots and cubes of
+   thin bars, in no real forge).
    The sealed field eases to the true one as `k⁵`, so real openings are back before the
    hand-over. The wobble must fade out smoothly away from the ball's surface or it leaves
    pits.
