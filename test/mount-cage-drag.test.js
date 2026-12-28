@@ -462,8 +462,8 @@ describe("a slider drag on a cage body", () => {
   });
 });
 
-// The check takes 20 ms of a fake clock, over VALIDITY_BUDGET_MS: moves 1, 4, 7 are checked
-// and the moves between are drawn unchecked. The pose a drag settles on is checked anyway.
+// The check takes 20 ms of a fake clock, over VALIDITY_BUDGET_MS: a drag's moves 1, 2, 5, 8
+// are checked and the moves between are drawn unchecked. The pose a drag settles on is checked anyway.
 describe("a slider drag that settles on an unchecked pose", () => {
   function clocked(ms) {
     let clock = 0;
@@ -477,19 +477,18 @@ describe("a slider drag that settles on an unchecked pose", () => {
   test("a release on a valid one checks it once, then builds and commits it", () => {
     clocked(20);
     const { v, w, input, release, reply, slider, onParamsCommit } = setup();
-    input(50);
-    input(60);
-    expect(checks()).toBe(1);
+    for (const x of [40, 50, 60]) input(x);
+    expect(checks()).toBe(2);
     const n = generates(w).length, drawn = v.setSubVertices.mock.calls.length;
     release();
-    expect(checks()).toBe(2);
+    expect(checks()).toBe(3);
     expect(v.setSubVertices.mock.calls.length).toBe(drawn);
     expect(generates(w).length).toBe(n + 1);
     expect(generates(w).at(-1)[0].params.swing).toBe(60);
     reply([delivery(60)]);
     vi.runAllTimers();
     expect(slider().value).toBe("60");
-    expect(checks()).toBe(2);
+    expect(checks()).toBe(3);
     expect(generates(w).length).toBe(n + 1);
     expect(commits(onParamsCommit)).toEqual([{ changed: ["swing"], params: expect.objectContaining({ swing: 60 }) }]);
   });
@@ -502,6 +501,7 @@ describe("a slider drag that settles on an unchecked pose", () => {
   test.each(BAD)("a release on one that %s goes back to the last checked pose; the bad value is never built or committed", (_what, part, base, good, bad) => {
     clocked(20);
     const { v, w, input, release, slider, onParamsCommit, reply } = setup({ part: part(), first: delivery(base) });
+    input(good - 5);
     input(good);
     const at = drawsSince(v, 0).at(-1);
     input(bad);
@@ -520,6 +520,7 @@ describe("a slider drag that settles on an unchecked pose", () => {
   test.each(BAD)("a pause on one that %s goes back to the last checked pose and builds that", (_what, part, base, good, bad) => {
     clocked(20);
     const { v, w, input, slider, onParamsCommit } = setup({ part: part(), first: delivery(base) });
+    input(good - 5);
     input(good);
     const at = drawsSince(v, 0).at(-1);
     input(bad);
@@ -534,11 +535,38 @@ describe("a slider drag that settles on an unchecked pose", () => {
   test("a pause on a valid one checks it once and builds it", () => {
     clocked(20);
     const { w, input } = setup();
-    input(50);
-    input(60);
+    for (const x of [40, 50, 60]) input(x);
     const n = generates(w).length;
     vi.advanceTimersByTime(SKIN_PAUSE);
-    expect(checks()).toBe(2);
+    expect(checks()).toBe(3);
+    expect(generates(w).slice(n).map(([m]) => m.params.swing)).toEqual([60]);
+  });
+
+  // A capture puts the exact bases back, so it settles the unchecked pose first.
+  test.each(["release", "pause"])("a capture on a refused one, then a %s: the bad value is never built", (how) => {
+    clocked(20);
+    const { runtime, v, w, input, release, slider } = setup();
+    input(50);
+    input(60);
+    input(140);
+    const n = generates(w).length;
+    runtime.captureViews();
+    expect(v.setSubVertices.mock.calls.at(-1)[2]).toEqual({ deformed: false });   // the exact base
+    if (how === "release") release();
+    else vi.advanceTimersByTime(SKIN_PAUSE);
+    vi.runAllTimers();
+    expect(generates(w).slice(n).map(([m]) => m.params.swing)).toEqual([60]);
+    expect(slider().value).toBe("60");
+  });
+
+  test("a capture on a valid one: the drag goes on, and the release builds the live value", () => {
+    clocked(20);
+    const { runtime, w, input, release } = setup();
+    for (const x of [40, 50, 60]) input(x);
+    const n = generates(w).length;
+    runtime.captureViews();
+    release();
+    vi.runAllTimers();
     expect(generates(w).slice(n).map(([m]) => m.params.swing)).toEqual([60]);
   });
 
@@ -925,6 +953,42 @@ describe("the skin controller with a cage base", () => {
     expect(viewer.setSubVertices).toHaveBeenCalledTimes(2);
     expect(skin.holdsInvalid()).toBe(false);
     expect(skin.lastValidParams()).toEqual({ swing: 50, size: 20 });
+  });
+
+  test("two cage sub-parts over the budget are checked on the same moves, a hold in between or not", () => {
+    // The first sub-part passes through itself at 140; the second turns a third as far.
+    const one = makePart();
+    const part = { ...one, parts: {
+      first: { label: "First", views: ["v"], build: (k, p) => k.subdiv(armCage(k.cage, p.swing, p.size)) },
+      second: { label: "Second", views: ["v"], build: (k, p) => k.subdiv(armCage(k.cage, p.swing / 3, p.size)) },
+    } };
+    let clock = 0, version = 0;
+    const real = spies.validity.getMockImplementation();
+    spies.validity.mockImplementation((...args) => { clock += 20; return real(...args); });
+    try {
+      const params = { ...part.defaults };
+      const skin = createSkinDrag(part, fakeViewer(), { params, getView: () => "v", getParamsVersion: () => version, now: () => clock });
+      for (const name of ["first", "second"]) skin.recordDelivered(name, { ...delivery(0), name }, { view: "v", params: { ...params } });
+      // How many of the two were checked on a move to `swing`.
+      const move = (swing) => {
+        const before = { ...params }, n = spies.validity.mock.calls.length;
+        params.swing = swing; version++;
+        skin.deform({ before });
+        return spies.validity.mock.calls.length - n;
+      };
+      const valid = [];
+      const go = (swing) => { const n = move(swing); valid.push(skin.lastValidParams().swing); return n; };
+      go(10);
+      while (!skin.holdsInvalid()) move(140 + version);   // on to the check that refuses the first
+      const checked = Array.from({ length: 21 }, (_, i) => go(60 + i));
+      expect(new Set(checked)).toEqual(new Set([0, 2]));
+      expect(valid.at(-1)).toBeGreaterThanOrEqual(75);
+      // A refused settle goes back a few moves, not to the drag's beginning.
+      move(150);
+      skin.checkSettled();
+      expect(skin.holdsInvalid()).toBe(true);
+      expect(skin.lastValidParams().swing).toBeGreaterThanOrEqual(75);
+    } finally { spies.validity.mockRestore(); }
   });
 
   test("a live entry the cage code threw on is held as invalid", () => {

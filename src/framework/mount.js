@@ -2975,6 +2975,8 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       beforeCapture: () => {
         const inView = viewSubParts(part, view(), params);
         if (inView.some((n) => provisional.has(n))) throw new Error("captureViews: the view on screen is not fully built");
+        // The restore below forgets that a drag drew its pose unchecked: check it first.
+        skin.checkSettled();
         const release = skin.hold();
         skin.restoreAll();
         return release;

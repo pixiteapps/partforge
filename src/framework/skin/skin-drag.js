@@ -52,15 +52,20 @@
 // never runs any of it.
 //
 // On a large cage that check can cost more than a move can spare, so a SLIDER drag rations
-// it: when a base's last check (all its cages together) took longer than VALIDITY_BUDGET_MS,
-// one move in every ceil(last / budget) is checked and the moves between are drawn
-// unchecked. An unchecked pose is never a valid one: lastValidParams() stays at the last pose
-// that passed, and when the next check refuses, the body goes back to that pose before it is
-// held. While a sub-part is held every move is checked, so the body follows again at the
-// first pose that passes. Only moves BETWEEN are skipped: the pose a drag settles on is always
-// checked, by checkSettled(), which mount.js asks for at a release and before a pause build;
-// a refusal there is held like any other. A HANDLE drag is never rationed: its guard promises a frame settles only on a
-// checked pose, and an unchecked frame would become the "last clear" pose it stops at.
+// it. The ration is the whole drag's, decided once per move: a move's cost is the checks of
+// every cage base it moved, and when the smaller of the last two checked moves' costs is over
+// VALIDITY_BUDGET_MS, one move in every ceil(cost / budget), at most MAX_VALIDITY_SKIP, is
+// checked and the moves between are drawn unchecked. (The smaller of two, because a drag's
+// first check runs cold and any one can stall. One decision for all, because lastValidParams()
+// needs a move on which every base passed.) A drag's first move is always checked, and while
+// a sub-part is held every move is, so the body follows again at the first pose that passes.
+// An unchecked pose is never a valid one: lastValidParams() stays at the last pose that
+// passed, and when the next check refuses, the body goes back to that pose before it is held.
+// Only moves BETWEEN are skipped: the pose a drag settles on is always checked, by
+// checkSettled(), which mount.js asks for at a release, before a pause build and before a
+// capture puts the exact bases back; a refusal there is held like any other. A HANDLE drag is
+// never rationed: its guard promises a frame settles only on a checked pose, and an unchecked
+// frame would become the "last clear" pose it stops at.
 //
 // Where a cage drag began (cageDragStart, and lastValidParams before any pose is drawn) is
 // the LIVE params just before its first deform: deform({ before }) is handed them, never
@@ -75,8 +80,10 @@ import { makeCageBase, tiesFitCages, tiesAgree, deformCage, cagePoseValidity, ca
 /** The pause with no slider input after which a drag's exact build is dispatched. */
 export const SKIN_PAUSE_MS = 150;
 
-/** What a cage base's validity check may cost a slider move before the drag rations it. */
+/** What the cage validity checks may cost a slider move before the drag rations them. */
 export const VALIDITY_BUDGET_MS = 8;
+/** However long a check takes, at least one move in this many is checked. */
+export const MAX_VALIDITY_SKIP = 8;
 
 // cageVerdict's answer for a move the ration leaves unchecked.
 const UNCHECKED = Symbol("unchecked");
@@ -99,9 +106,9 @@ const cagePosableBetween = (from, to) =>
 export function createSkinDrag(part, viewer, { params, getView, getParamsVersion, probe = probePoses, now = () => performance.now() }) {
   // name -> { kind: "implicit", positions, normals, bindings, specs, shapeHash, baseHash, scratch }
   //       | { kind: "cage", delivered: { positions, normals }, ties, snapshots, shapeHash, baseHash,
-  //           drag: null | { cage, positions, normals, scratch, skip, valid, unchecked } }
-  //         skip: the moves still to draw unchecked; valid: the cages of the last pose drawn
-  //         that passed (null: the base itself); unchecked: the pose drawn now was not checked
+  //           drag: null | { cage, positions, normals, scratch, valid, unchecked } }
+  //         valid: the cages of the last pose drawn that passed (null: the base itself);
+  //         unchecked: the pose drawn now was not checked
   const bases = new Map();
   const deformed = new Set();
   let dragging = false;
@@ -143,7 +150,7 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
   // follow, and the exact build takes it. The base's own build is valid without a check (it
   // is what the base shows). A trusted entry's verdict is memoized per probe map (one check
   // per params version).
-  // With `ration`, a move the budget leaves out answers UNCHECKED instead (see the header).
+  // With `ration` (a move the budget leaves out), a check not made yet answers UNCHECKED.
   const verdictMemo = new WeakMap();
   let guarding = false;   // a handle drag's validityGuard is out
   function cageVerdict(name, map, dragLive, ration = false) {
@@ -156,19 +163,35 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
     if (!memo) verdictMemo.set(map, (memo = new Map()));
     if (!memo.has(name) || (memo.get(name) === UNCHECKED && !ration)) {
       const drag = cagePosableBetween(cageEntryOf(base), e) ? prepareCage(name) : null;
-      if (drag && ration && drag.skip > 0) {
-        drag.skip--;
-        memo.set(name, UNCHECKED);
-      } else memo.set(name, drag ? timedValidity(drag, e.cages) : undefined);
+      memo.set(name, !drag ? undefined : ration ? UNCHECKED : timedValidity(drag, e.cages));
     }
     return memo.get(name);
   }
+  // The drag's ration (see the header). skip: the moves still to draw unchecked; last: what
+  // the last checked move's checks cost (null: none yet in this drag); key, rationed: the
+  // params version last decided, so a second deform() at the same params is the same move.
+  let pace, checkMs = null;   // checkMs: this move's checks so far (null: none ran)
+  const resetPace = () => { pace = { skip: 0, last: null, key: null, rationed: false }; };
+  resetPace();
   function timedValidity(drag, cages) {
     const from = now();
     const verdict = cagePoseValidity(drag.cage, cages);
-    const ms = now() - from;
-    drag.skip = !guarding && ms > VALIDITY_BUDGET_MS ? Math.ceil(ms / VALIDITY_BUDGET_MS) - 1 : 0;
+    checkMs = (checkMs ?? 0) + now() - from;
     return verdict;
+  }
+  // Is this move drawn unchecked? Never a drag's first, one with a sub-part held, or a handle's.
+  function rationMove(mayRation) {
+    const key = `${getParamsVersion()}|${getView()}`;
+    if (key !== pace.key) { pace.key = key; pace.rationed = pace.skip > 0; if (pace.skip > 0) pace.skip--; }
+    checkMs = null;
+    return mayRation && pace.rationed;
+  }
+  // A move's checks cost checkMs: set how many moves after it go unchecked.
+  function setPace() {
+    if (checkMs === null) return;
+    const ms = Math.min(checkMs, pace.last ?? 0);
+    pace.last = checkMs;
+    pace.skip = ms > VALIDITY_BUDGET_MS ? Math.min(Math.ceil(ms / VALIDITY_BUDGET_MS), MAX_VALIDITY_SKIP) - 1 : 0;
   }
   // The probe at a dispatch record's params. One record is shared by every sub-part of
   // its dispatch, so it is memoized by identity.
@@ -256,7 +279,7 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
       positions: positions.slice(),
       normals: normals.slice(),
       scratch: { positions: new Float32Array(n), normals: new Float32Array(n) },
-      skip: 0, valid: null, unchecked: false,
+      valid: null, unchecked: false,
     };
     return base.drag;
   }
@@ -271,8 +294,8 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
     try { viewer.setSubVertices(name, drag.scratch, { deformed: true }); } catch { forget(name); }
   }
 
-  // The drag is settling (a release, or a pause build about to go out): check the live pose of
-  // every cage base drawn unchecked. No-op with none, which is every base inside the budget.
+  // The drag is settling (a release, a pause build about to go out, a capture): check the live pose of
+  // every cage base drawn unchecked. No-op with none, which is every drag inside the budget.
   function checkSettled() {
     const names = [...deformed].filter((n) => bases.get(n)?.drag?.unchecked);
     if (names.length === 0) return;
@@ -358,11 +381,12 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
     const cageWasLive = cageDragNames().length > 0;
     const wasHeld = new Set(invalid);
     invalid.clear();
+    const ration = rationMove(cageWasLive && wasHeld.size === 0 && !guarding);
     for (const name of inView) {
       if (!bases.has(name) || !viewer.hasSubMesh(name)) continue;
       const base = bases.get(name);
       const verdict = base.kind === "cage"
-        ? cageVerdict(name, liveProbe(), deformed.has(name) || wasHeld.has(name), !guarding && !wasHeld.has(name)) : null;
+        ? cageVerdict(name, liveProbe(), deformed.has(name) || wasHeld.has(name), ration) : null;
       // A cage pose that fails the check is not drawn: what is on screen stays, unless it
       // was drawn unchecked.
       if (verdict && verdict !== UNCHECKED) {
@@ -410,6 +434,7 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
         else { base.drag.valid = live.cages; base.drag.unchecked = false; }
       }
     }
+    if (!guarding) setPace();
     // A cage drag that begins here began at the live params before this change.
     if (!cageWasLive && cageDragNames().length > 0) {
       dragStart = { ...(before ?? params) };
@@ -423,6 +448,7 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
     // nothing held: the drag is over, so a release takes the ordinary path.
     if (deformed.size === 0 && invalid.size === 0) {
       dragging = false;
+      resetPace();
       dropIdleCageState();
     }
     return skinned;
@@ -460,7 +486,7 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
     isDeformed: (name) => deformed.has(name),
     anyDeformed: () => deformed.size > 0,
     isDragging: () => dragging,
-    endDrag: () => { dragging = false; invalid.clear(); dropIdleCageState(); },
+    endDrag: () => { dragging = false; invalid.clear(); resetPace(); dropIdleCageState(); },
     checkSettled,
     // A cage pose the last deform() or checkSettled() refused is held on screen (see the header).
     holdsInvalid: () => invalid.size > 0,
@@ -488,7 +514,7 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
           return poseValidAt({ ...from, ...s.params }) ? s : { params: { ...from }, blocked: null };
         },
         isClear: (p) => (inner ? inner.isClear(p) : true) && poseValidAt(p),
-        release: () => { guarding = false; inner?.release?.(); },
+        release: () => { guarding = false; resetPace(); inner?.release?.(); },
       };
     },
     // Hold deformation off until the returned release is called (idempotent). The
