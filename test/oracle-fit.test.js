@@ -266,6 +266,51 @@ describe("fitPhotos", () => {
     expect(fitPhotos(views, { photos: [], data }).error).toMatch(/must not change/);
   });
 
+  it("refuses a write that the points at the rest values do not show", () => {
+    // Offsets kept in the data, each scaled by a slider that rests at 0.
+    const rng = (seed) => Float64Array.from({ length: 120 }, (_, i) => 10 * Math.sin(seed * (i + 1)));
+    const arrays = Object.fromEntries([["base", table.base.data], ["A", rng(1.3)], ["B", rng(2.9)], ["C", rng(4.7)]]
+      .map(([name, values]) => [name, { data: values, shape: [40, 3], dtype: "F64" }]));
+    const offsets = () => arrays;
+    const make = (write, rest) => withFit({ rest, points(p, d) {
+      const { base, A, B, C } = d("table");
+      const at = Float64Array.from(base.data, (v, k) => {
+        write?.(p, k, A.data, B.data, C.data);
+        return v + p.a * A.data[k] + p.b * B.data[k] + p.c * C.data[k];
+      });
+      return Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`p${i}`, at.slice(3 * i, 3 * i + 3)]));
+    } });
+    const zero = { a: 0, b: 0 };
+    // The pure part, photographed from its own points, still fits.
+    const pure = make(null, zero);
+    const photos = [shoot({ ...pure, fit: { points: (p) => pure.fit.points(p, offsets) } }, TRUE, { turn: 20 })];
+    nearTrue(fitPhotos(pure, { photos, data: offsets }));
+    const cases = {
+      "C *= c": make((p, k, A, B, C) => { C[k] *= p.c; }),
+      "A *= a, B *= b, C *= c, all at rest 0": make((p, k, A, B, C) => { A[k] *= p.a; B[k] *= p.b; C[k] *= p.c; }, zero),
+      "C += c A": make((p, k, A, B, C) => { C[k] += p.c * A[k]; }),
+    };
+    for (const [name, part] of Object.entries(cases)) {
+      expect(fitPhotos(part, { photos, data: offsets }).error, name).toMatch(/must not change the arrays data\(\) gives it/);
+    }
+  });
+
+  it("refuses points that depend on something besides p and data", () => {
+    let n = 0;
+    const part = withFit({ points: (p, d) => ({ ...fitPart.fit.points(p, d), p0: [n++, 0, 0] }) });
+    expect(fitPhotos(part, { photos: [], data }).error).toContain("different points for the same values");
+  });
+
+  it("takes data of any shape", () => {
+    const values = [null, undefined, 7, "x", [1, [2]], new Map(), { a: null, b: Float32Array.of(NaN, 1), c: { d: Int8Array.of(3) } }];
+    for (const value of values) {
+      let got;
+      const part = withFit({ points(p, d) { got = d("table"); return { p0: [0, 0, 0] }; } });
+      expect(fitPhotos(part, { photos: [], data: () => value }).stopped).toBe("no-photos");
+      expect(got).toEqual(value);
+    }
+  });
+
   it("does not change the part", () => {
     const before = structuredClone(fitPart.defaults);
     fitPhotos(fitPart, { photos: [shoot(fitPart, TRUE)], data });

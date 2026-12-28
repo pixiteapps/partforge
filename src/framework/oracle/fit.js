@@ -122,17 +122,37 @@ function firstCamera(X, uv, sigma, { f, cx, cy }) {
   return [...R.flat(), ...t, depth].every(Number.isFinite) ? { R, t, depth } : null;
 }
 
-/** One cached copy per data name, so a part that writes into what it read changes no other reader's. */
+const isTyped = (v) => ArrayBuffer.isView(v) && !(v instanceof DataView);
+const isRecord = (v) => v != null && typeof v === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(v));
+
+/**
+ * The data `points` reads: one cached copy per name, its records and plain arrays frozen. A
+ * typed array cannot be frozen, so a second copy of each is kept, and `untouched()` says
+ * whether every one handed out still equals it. A value of any other kind is passed on as it is.
+ */
 function dataReader(data) {
   const read = new Map();
-  return (name) => {
-    if (!read.has(name)) {
-      if (typeof data !== "function") throw new Error(`no data was given for "${name}"`);
-      const copy = Object.create(null); // names come from a file, so no prototype to collide with
-      for (const [key, a] of Object.entries(data(name))) copy[key] = Object.freeze({ ...a, data: a.data.slice(), shape: Object.freeze([...a.shape]) });
-      read.set(name, Object.freeze(copy));
+  const handed = []; // [the array points reads, its untouched copy]
+  const copyOf = (v) => {
+    if (isTyped(v)) {
+      const copy = v.slice();
+      handed.push([copy, v.slice()]);
+      return copy;
     }
-    return read.get(name);
+    if (Array.isArray(v)) return Object.freeze(v.map(copyOf));
+    // No prototype: names come from a file, and must not collide with one.
+    if (isRecord(v)) return Object.freeze(Object.entries(v).reduce((out, [key, w]) => { out[key] = copyOf(w); return out; }, Object.create(null)));
+    return v;
+  };
+  return {
+    read: (name) => {
+      if (!read.has(name)) {
+        if (typeof data !== "function") throw new Error(`no data was given for "${name}"`);
+        read.set(name, copyOf(data(name)));
+      }
+      return read.get(name);
+    },
+    untouched: () => handed.every(([now, was]) => now.every((v, i) => Object.is(v, was[i]))),
   };
 }
 
@@ -198,7 +218,7 @@ function solve(part, { shared, perPhoto, bounds, points }, photos, { params, dat
   /** The one call of `fit.points`: whatever it does wrong, at any pose the fit tries, ends the fit. */
   const pointsAt = (p) => {
     let out;
-    try { out = points(p, data); } catch (e) { throw new Error(`fit.points threw: ${firstLine(e)}`, { cause: e }); }
+    try { out = points(p, data.read); } catch (e) { throw new Error(`fit.points threw: ${firstLine(e)}`, { cause: e }); }
     if (out == null || typeof out !== "object") throw new Error("fit.points must return an object of named [x, y, z] points");
     return out;
   };
@@ -213,14 +233,16 @@ function solve(part, { shared, perPhoto, bounds, points }, photos, { params, dat
     return Object.fromEntries(Object.keys(at).map((name) => [name, Array.from(checked(at, name))]));
   };
   const rest = restPoints();
-  // Every call shares one copy of the data and a typed array cannot be frozen, so a write in
-  // place would add up over the calls into a wrong answer that looks like a fit.
+  // Every call shares one copy of the data, so a write in place would add up over the calls
+  // into a wrong answer that looks like a fit. The arrays themselves are compared, since a write
+  // may touch only what the rest pose does not show: an array scaled by a slider that rests at 0.
   const checkPure = () => {
     const again = restPoints();
+    if (!data.untouched()) throw new Error("fit.points wrote into its data: it must not change the arrays data() gives it (copy them first)");
     const names = Object.keys(rest);
     if (names.length === Object.keys(again).length
       && names.every((name) => Object.hasOwn(again, name) && rest[name].every((v, k) => v === again[name][k]))) return;
-    throw new Error("fit.points gave different points for the same values: it must not change the arrays data() gives it (copy them first), nor depend on anything but p and data");
+    throw new Error("fit.points gave different points for the same values: it must depend on nothing but p and data");
   };
   checkPure();
   const read = photos.map((photo) => readPhoto(photo, rest));
@@ -352,7 +374,7 @@ function solve(part, { shared, perPhoto, bounds, points }, photos, { params, dat
 
   const out = solveLM({ x0: new Float64Array(n), lo, hi, residuals, jacobian, robust: 2 * used, huber: FIT_HUBER, deadline, now });
   if (!Number.isFinite(out.cost)) throw new Error("the photos' points are too far out to fit");
-  checkPure(); // again: a write scaled by a slider that rests at 0 shows only once the slider has moved
+  checkPure(); // again: a write scaled by a slider that rests at 0 does nothing until the slider moves
   const squares = placeAll(out.x).map(({ C }, i) => misses(seen[i], C).reduce((s, v) => s + v * v, 0));
   return finish(out.x, {
     rms: squares.map((s, i) => Math.sqrt(s / seen[i].names.length)),
