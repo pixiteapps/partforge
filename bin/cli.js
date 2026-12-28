@@ -316,6 +316,50 @@ function printRanges(r) {
   }
 }
 
+// The photos a `--fit` file holds: `{ "photos": [...] }`, or the list itself.
+function readPhotos(path) {
+  let text, parsed;
+  try { text = readFileSync(path, "utf8"); } catch (e) { throw new Error(`cannot read "${path}": ${e.message}`, { cause: e }); }
+  try { parsed = JSON.parse(text); } catch (e) { throw new Error(`"${path}" is not JSON: ${e.message}`, { cause: e }); }
+  const photos = Array.isArray(parsed) ? parsed : parsed?.photos;
+  if (!Array.isArray(photos)) throw new Error(`"${path}" holds no photos: it must be { "photos": [...] } or the list itself`);
+  return photos;
+}
+
+// `measure --fit`: oracle/fit.js's fitPhotos, printed. Nothing is built; the kernel is booted
+// for the part's data files. Exit 1 only on its `error`: a photo it skipped, or a fit that
+// ran out of time, is reported and exits 0.
+async function fitCommand(part, flags) {
+  const photos = readPhotos(flags.fit);
+  const kernel = await bootKernel(part);
+  const { fitPhotos } = await import("../src/framework/oracle/fit.js");
+  const result = fitPhotos(part, { photos, data: (name) => kernel.data(name) });
+  if (flags.out) {
+    mkdirSync(dirname(resolve(flags.out)), { recursive: true });
+    writeFileSync(flags.out, JSON.stringify(result, null, 2));
+  }
+  if (flags.json) console.log(JSON.stringify(result, null, 2));
+  else printFit(result);
+  if (flags.out && !flags.json) console.log(`\nwrote ${flags.out}`);
+  process.exit(result.error ? 1 : 0);
+}
+
+function printFit(r) {
+  if (r.error) { console.log(`fit: ✗ ${r.error}`); return; }
+  const list = (values) => Object.entries(values).map(([k, v]) => `${k}=${v}`).join(" ");
+  const px = (v) => `${v.toFixed(2)} px`;
+  const rows = r.photos.map((photo, i) => [String(photo.id ?? `photo ${i + 1}`), photo.skipped
+    ? `skipped: ${photo.skipped}`
+    : [list(photo.values), `${photo.pointsUsed} points, error ${px(photo.rmsPx)}`].filter(Boolean).join("  ")]);
+  if (Object.keys(r.values).length) rows.unshift(["shared", list(r.values)]);
+  const used = r.photos.filter((photo) => !photo.skipped).length;
+  if (used) rows.push(["error", `${px(r.rmsPx)} over ${used} of ${r.photos.length} photos`]);
+  const width = Math.max(0, ...rows.map(([name]) => name.length));
+  for (const [name, text] of rows) console.log(`${name.padEnd(width)}  ${text}`);
+  if (!used) console.log("no photo could be used: these are the values the fit starts from");
+  else if (r.stopped) console.log(`stopped before it settled (${r.stopped}): these are the best values so far`);
+}
+
 const commands = {
   async lint(args) {
     const usage = "usage: partforge lint <part-module> [--params <json>] [--json] [--out <file>] [--strict]";
@@ -351,7 +395,8 @@ const commands = {
   async measure(args) {
     const usage = "usage: partforge measure <part-module> [view] [--process <profile>] [--no-verify] [--no-lint] [--json] [--out <file>]\n" +
       "       partforge measure <part-module> [view] --drag <handle> (--to x,y,z | --turn <deg>) [--grab <joint>] [--params <json>] [--json] [--out <file>]\n" +
-      "       partforge measure <part-module> [view] --ranges [--ends <n>] [--random <n>] [--seed <n>] [--json] [--out <file>]";
+      "       partforge measure <part-module> [view] --ranges [--ends <n>] [--random <n>] [--seed <n>] [--json] [--out <file>]\n" +
+      "       partforge measure <part-module> --fit <photos.json> [--json] [--out <file>]";
     const { values: flags, positionals: [partPath, view] } = parse(args, {
       process: { type: "string" },
       "no-verify": { type: "boolean" },
@@ -367,7 +412,14 @@ const commands = {
       random: { type: "string" },
       seed: { type: "string" },
       ends: { type: "string" },
+      fit: { type: "string" },
     }, usage);
+    if (flags.fit !== undefined) {
+      for (const f of ["ranges", "drag", "process", "no-verify", "no-lint"]) {
+        if (flags[f] !== undefined) die(`--${f} does not apply with --fit (a fit builds nothing: no lint, measure or verify)\n${usage}`);
+      }
+      if (view !== undefined) die(`a view ("${view}") does not apply with --fit: a fit reads the part's own points\n${usage}`);
+    }
     if (!flags.ranges && ["random", "seed", "ends"].some((f) => flags[f] !== undefined)) {
       die(`--random/--seed/--ends require --ranges\n${usage}`);
     }
@@ -392,6 +444,8 @@ const commands = {
       // --ranges: build the view at a list of poses and report the ones that throw — no
       // lint, no measure, no verify.
       if (flags.ranges) return await rangesCommand(part, view, flags, usage);
+      // --fit: the sliders nearest to points on photos — no lint, no build, no verify.
+      if (flags.fit !== undefined) return await fitCommand(part, flags);
       // Error-tier lint before the kernel boots: a statically broken part fails in
       // milliseconds with a precise message rather than after a WASM boot and a
       // downstream error that doesn't name the cause. Warnings never gate measure.

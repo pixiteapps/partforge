@@ -31,7 +31,7 @@ export const FONT_SOURCE_CACHE_MAX = 4;
 
 // The oracle loads LAZILY, per job family, never at worker boot. It is the largest
 // JS payload in the worker's graph (measure/verify/build and silhouette/match), and
-// only the `inspect` and `ranges` jobs run any of it — the generate/export hot path touches none.
+// only the `inspect`, `ranges` and `fit` jobs run any of it — the generate/export hot path touches none.
 // Each family below is a literal dynamic import(), which Vite splits into its own
 // chunk under `worker.format: "es"` (this repo's config and partforge-cloud's both),
 // so a user who never runs an oracle job never downloads or parses one. The module
@@ -62,6 +62,12 @@ const RANGES_BUDGET_MIN_MS = 1000;
 const rangesBudget = (ms) => (Number.isFinite(ms)
   ? Math.min(RANGES_BUDGET_MAX_MS, Math.max(RANGES_BUDGET_MIN_MS, ms))
   : RANGES_BUDGET_MS);
+
+// The photo fit loads the same way, on the first `fit` job. Its default time is the fit's own.
+const loadFit = () => import("./oracle/fit.js");
+
+/** The most time a `fit` job may ask for, in ms. */
+export const FIT_BUDGET_MAX_MS = 60000;
 // The codes runJob's catch answers with `needs-occt` / `needs-import-mesh`.
 const REROUTE_CODES = new Set(["NEEDS_OCCT", "NEEDS_IMPORT_MESH"]);
 const countOr = (n, fallback) => (Number.isInteger(n) && n >= 0 ? n : fallback);
@@ -126,6 +132,9 @@ const loadKit = () => import("./export/kit/build.js");
 //   { type:"ranges", view?, random?, seed?, ends?, budgetMs? }
 //                                               → { type:"ranges-report", view, poses, built, failed, faces, strata, stopped? }
 //                                                 (the poses that do not build; `partforge measure --ranges`)
+//   { type:"fit", photos, params?, budgetMs? }  → { type:"fit-report", values, photos, rmsPx, iterations, stopped? }
+//                                                 or { type:"fit-report", error }
+//                                                 (the `part.fit` sliders nearest to points on photos; builds nothing)
 // A generate also accepts `opts.isStale` — a caller-supplied predicate checked at each
 // sub-part boundary — and answers { type:"superseded" } instead of `meshes` when it
 // stops early (a build that ended without meshes, not an error; see KERNEL-CONTRACT.md).
@@ -262,7 +271,7 @@ export async function handle(kernel, part, msg, post, opts = {}) {
   part = withNamedDisplay(part); // export colours and the kit's material column read the merged look
   const was = setFullCoreRequired(true);
   const retryable = new Set(Object.keys(LOADERS));
-  const startedAt = Date.now(); // a ranges job's budget runs from here, across its reruns
+  const startedAt = Date.now(); // a ranges or fit job's budget runs from here, across its reruns
   try {
     let code = await runJob(kernel, part, msg, post, opts, retryable, startedAt);
     while (code !== undefined) {
@@ -900,6 +909,17 @@ async function runJob(kernel, part, msg, post, opts, retryable, startedAt) {
         rethrow: (e) => Object.hasOwn(LOADERS, e?.code) || REROUTE_CODES.has(e?.code) || e instanceof WebAssembly.RuntimeError,
       });
       post({ type: "ranges-report", jobId: msg.jobId, ...result });
+    } else if (msg.type === "fit") {
+      // `partforge measure --fit`, on the data files the prologue above put on this kernel.
+      // Nothing is built, so no reroute or core load can come of it. fitPhotos never throws:
+      // a part with no `fit`, or a file `points` reads and the part does not declare, is the
+      // report's own `error`.
+      const { fitPhotos, FIT_BUDGET_MS } = await loadFit();
+      const budget = Number.isFinite(msg.budgetMs) ? Math.min(FIT_BUDGET_MAX_MS, Math.max(0, msg.budgetMs)) : FIT_BUDGET_MS;
+      const result = Array.isArray(msg.photos)
+        ? fitPhotos(part, { photos: msg.photos, params: p, data: (name) => kernel.data(name), deadline: startedAt + budget })
+        : { error: "the message holds no `photos` list" };
+      post({ type: "fit-report", jobId: msg.jobId, ...result });
     } else if (opts.jobs && Object.hasOwn(opts.jobs, msg.type)) {
       await opts.jobs[msg.type](kernel, part, msg, post, { isStale: opts.isStale });
     }

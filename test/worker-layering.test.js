@@ -168,6 +168,16 @@ test("the ranges sweep loads lazily, and its lazy import resolves", () => {
   expect(walk(ENTRY, "eager worker walk", { eager: true }).files.has(ranges)).toBe(false);
 });
 
+test("the photo fit loads lazily, and its lazy import resolves", () => {
+  // jobs.js's loadFit, taken only by a `fit` job: the same two halves as the drawer. The
+  // solver behind it is not under oracle/, so the eager guard above would not refuse it.
+  const eager = walk(ENTRY, "eager worker walk", { eager: true }).files;
+  for (const file of [`${ROOT}/src/framework/oracle/fit.js`, `${ROOT}/src/framework/solve/lm.js`]) {
+    expect(graph().files.has(file)).toBe(true);
+    expect(eager.has(file)).toBe(false);
+  }
+});
+
 // A domain's entry (src/framework/domains/<id>/index.js, published as partforge/<id>)
 // is worker-safe by contract (the spec's manifest rule, test/domain-layering.test.js
 // rule 4): a part imports it, and a part loads in the worker. Vacuous while DOMAINS

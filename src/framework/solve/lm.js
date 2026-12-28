@@ -1,6 +1,14 @@
 // Levenberg-Marquardt: bounded, robust least squares for fits with many more residuals
 // than unknowns. dls.js beside it solves the opposite shape (few residuals, posed every
 // frame). Pure: the clock is only read against `deadline`, and can be injected.
+//
+// Three things a caller must know:
+// - Convergence is judged on the whole cost: a step counts as small when it takes less than
+//   1e-8 of it. Residuals that are a tiny share of the cost can still be moving then.
+// - A NaN in the Jacobian makes every step unsolvable, so the start (or the last good x)
+//   comes back as "converged", with a finite cost. Check the derivatives, not `stopped`.
+// - The deadline is not read while a Jacobian is made. Without `jacobian` that is one
+//   `residuals` call per unknown, so a slow `residuals` can overrun it by that much.
 
 const DAMPING_START = 1e-3;
 const DAMPING_MIN = 1e-10;
