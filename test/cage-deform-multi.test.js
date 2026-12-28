@@ -38,6 +38,25 @@ const shift = (snap, [x, y, z]) => ({ ...snap, points: snap.points.map((p) => [p
 const arrays = (n) => [new Float32Array(n), new Float32Array(n)];
 const gap = (P, Q, v) => Math.hypot(P[3 * v] - Q[3 * v], P[3 * v + 1] - Q[3 * v + 1], P[3 * v + 2] - Q[3 * v + 2]);
 
+const middle = (s) => s.points.reduce((m, p) => m.map((x, a) => x + p[a] / s.points.length), [0, 0, 0]);
+// A cage with one point pushed far out through the opposite side.
+const crossed = (s) => {
+  const mid = middle(s);
+  return { ...s, points: s.points.map((p, i) => (i === 0 ? p.map((x, a) => mid[a] - 10 * (x - mid[a])) : p)) };
+};
+// Every normal has unit length and points out of its own cage (each is a ball, or one
+// stretched a little, so out is within about 37° of away from its middle). `middles` by tie index.
+function expectOutward(P, N, cage, middles) {
+  let least = Infinity, unit = 0;
+  for (let v = 0; v < cage.length; v++) {
+    const d = middles[cage[v]].map((m, a) => P[3 * v + a] - m), nv = [N[3 * v], N[3 * v + 1], N[3 * v + 2]];
+    least = Math.min(least, (d[0] * nv[0] + d[1] * nv[1] + d[2] * nv[2]) / Math.hypot(...d));
+    unit = Math.max(unit, Math.abs(Math.hypot(...nv) - 1));
+  }
+  expect(unit, "worst length error").toBeLessThan(1e-5);
+  expect(least, "least cosine between a normal and outward").toBeGreaterThan(0.8);
+}
+
 // The distance from p to triangle abc (Ericson, Real-Time Collision Detection 5.1.5).
 function triDistance(p, a, b, c) {
   const sub = (u, v) => u.map((x, i) => x - v[i]), dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
@@ -145,6 +164,13 @@ describe("the two-cage fixture", () => {
     expect(moved[!bigMoves], "the cage that did not").toBeLessThanOrEqual(TIE_TOLERANCE);
   });
 
+  test.each([["the base's own pose", {}], ["a moved pose", { tall: 1.2, out: 5 }]])("the normals point out of each vertex's own cage: %s", (_n, params) => {
+    const live = entryAt(params).cages;
+    const [P, N] = arrays(n);
+    expect(deformCage(base, live, P, N)).toBe(true);
+    expectOutward(P, N, mesh.ties.cage, base.cages.map((_c, j) => middle(live[j === big ? 0 : 1])));
+  });
+
   test("Review Focus: a live cage with other faces is refused, nothing written", () => {
     const { cages } = entryAt({ tall: 1.2, extra: true });
     const [P, N] = [new Float32Array(n).fill(7), new Float32Array(n).fill(7)];
@@ -161,15 +187,53 @@ describe("the two-cage fixture", () => {
 
   test("a pose that puts either cage through itself is refused", () => {
     const { cages } = entryAt({});
-    // One point of the cage pushed far out through the opposite side.
-    const crossed = (s) => {
-      const mid = s.points.reduce((m, p) => m.map((x, a) => x + p[a] / s.points.length), [0, 0, 0]);
-      return { ...s, points: s.points.map((p, i) => (i === 0 ? p.map((x, a) => mid[a] - 10 * (x - mid[a])) : p)) };
-    };
     for (const i of [0, 1]) {
       const live = cages.map((s, j) => (j === i ? crossed(s) : s));
       expect(cagePoseValidity(base, live)?.message).toMatch(/^subdiv: /);
     }
+  });
+});
+
+describe("two cages with different keys, tied in the reverse of the probe's order", () => {
+  // Manifold orders runs by id, and a label() gives its run a newer one: the big ball is last.
+  let mesh, cages, base, n;
+  beforeAll(() => {
+    ({ mesh, cages } = both((kk) => smooth(kk, ball(6, 30)).label("head").union(smooth(kk, ball(4, 10, [28, 0, 0])))));
+    base = makeCageBase(cages, mesh.ties, mesh.positions);
+    n = mesh.positions.length;
+  });
+
+  test("the order is reversed, and the base knows it", () => {
+    expect(mesh.ties.cages.map((c) => c.key)).toEqual([topologyKey(cages[1]), topologyKey(cages[0])]);
+    expect(mesh.ties.cages[0].key).not.toBe(mesh.ties.cages[1].key);
+    expect(base.cages.map((c) => c.source)).toEqual([1, 0]);
+  });
+
+  test.each([0, 1])("moving the cage at source %i alone is valid, and moves its vertices alone", (i) => {
+    const live = cages.map((s, j) => (j === i ? shift(s, [0, 0, 3]) : s));
+    expect(cagePoseValidity(base, live)).toBeNull();
+    const [P, N] = arrays(n);
+    expect(deformCage(base, live, P, N)).toBe(true);
+    for (let v = 0; v < n / 3; v++) {
+      const dz = P[3 * v + 2] - mesh.positions[3 * v + 2];
+      expect(Math.abs(dz - (mesh.ties.cage[v] === 1 - i ? 3 : 0))).toBeLessThan(TIE_TOLERANCE);
+    }
+    expectOutward(P, N, mesh.ties.cage, [middle(live[1]), middle(live[0])]);
+  });
+
+  test.each([0, 1])("pushing the cage at source %i alone through itself is refused, for that reason", (i) => {
+    const live = cages.map((s, j) => (j === i ? crossed(s) : s));
+    // Not "plan does not match the cage", which is what the wrong cage's points would say.
+    expect(cagePoseValidity(base, live)?.message).toMatch(/passes through itself|has no volume/);
+  });
+
+  test.each([0, 1])("other faces on the cage at source %i alone are refused, nothing written", (i) => {
+    const other = probeSubPartPose({ build: (kk) => smooth(kk, ball(5, 10)) }, { view: "v", p: {}, d: {} }, { scope: "build" }).cages[0];
+    const live = cages.map((s, j) => (j === i ? other : s));
+    const [P, N] = [new Float32Array(n).fill(7), new Float32Array(n).fill(7)];
+    expect(cagePoseValidity(base, live)).toBeUndefined();
+    expect(deformCage(base, live, P, N)).toBe(false);
+    expect(P.every((x) => x === 7) && N.every((x) => x === 7)).toBe(true);
   });
 });
 
