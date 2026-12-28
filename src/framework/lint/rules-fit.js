@@ -2,7 +2,7 @@
 // (fit/declaration.js, the reader the fit itself uses, so lint refuses what the fit refuses
 // and in the same words). No geometry: `fit.points` returns plain numbers.
 import { err } from "./finding.js";
-import { readFit } from "../fit/declaration.js";
+import { readFit, thrownText } from "../fit/declaration.js";
 
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);
 // The same test the fit makes of a point (oracle/fit.js), which lint may not import.
@@ -13,33 +13,35 @@ const POINTS = "`fit.points(p, data)` must return an object of named points, eac
 
 const bad = (message, hint, path) => err("fit-bad-declaration", message, hint, path);
 
-/** What is wrong with the points at the defaults, or null. */
-function pointsProblem(part, points) {
-  let entries;
+/** What is wrong with the points at the values `p`, or null. */
+function pointsProblem(points, p) {
+  let names, wrong;
   try {
-    const out = points({ ...part.defaults }, (name) => {
+    const out = points(p, (name) => {
       throw new Error(`data(${JSON.stringify(name)}) names no file: the part declares no \`data\``);
     });
     if (out === null || typeof out !== "object") return "returned no object of named points";
-    entries = Object.entries(out);
+    names = Object.keys(out);
+    wrong = names.filter((name) => !isPoint(out[name]));
   } catch (e) {
-    return `threw: ${e?.message || String(e)}`;
+    return `threw: ${thrownText(e)}`;
   }
-  if (!entries.length) return "returned no points";
-  const wrong = entries.filter(([, v]) => !isPoint(v)).map(([name]) => name);
+  if (!names.length) return "returned no points";
   if (!wrong.length) return null;
   return `gave no finite [x, y, z] for ${JSON.stringify(wrong[0])}${wrong.length > 1 ? ` and ${wrong.length - 1} more` : ""}`;
 }
 
 function badDeclaration({ part }) {
-  if (part?.fit === undefined || part?.fit === null) return [];
   const read = readFit(part);
-  // each problem is `<path>: <what is wrong>`
-  if (!read.ok) return read.problems.map((s) => bad(s, DECLARATION, s.slice(0, s.indexOf(": "))));
+  // a part with no `fit` is not ok, and has no faults
+  if (!read.ok) return read.faults.map(({ path, text }) => bad(`${path}: ${text}`, DECLARATION, path));
   // points that read a data file cannot run here: lint has no files
   if (Object.keys(part.data ?? {}).length) return [];
-  const problem = pointsProblem(part, read.points);
-  return problem ? [bad(`fit.points: ${problem} at the defaults`, POINTS, "fit.points")] : [];
+  // where the fit starts: `rest` over the defaults
+  const start = { ...part.defaults };
+  for (const [key, b] of Object.entries(read.bounds)) start[key] = b.rest;
+  const problem = pointsProblem(read.points, start);
+  return problem ? [bad(`fit.points, run at the values the fit starts from, ${problem}`, POINTS, "fit.points")] : [];
 }
 
 export const FIT_RULES = [{ id: "fit-bad-declaration", run: badDeclaration }];

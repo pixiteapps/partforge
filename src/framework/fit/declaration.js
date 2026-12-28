@@ -9,6 +9,14 @@ const isNum = (v) => typeof v === "number" && Number.isFinite(v);
 const isObj = (v) => v != null && typeof v === "object" && !Array.isArray(v);
 const RANGED_TYPES = new Set(["slider", "number"]);
 
+/** The text of whatever was thrown, which need not be an Error, or even turn into a string. */
+export function thrownText(e) {
+  try { return String(e?.message || e); } catch { return "a value with no text"; }
+}
+
+/** `fit.rest`'s accessor path for a key, quoted when the key is no plain name. */
+const restPath = (key) => (/^[A-Za-z_$][\w$]*$/.test(key) ? `fit.rest.${key}` : `fit.rest[${JSON.stringify(key)}]`);
+
 /** Every control by key (the first of a key wins), `hidden` when it or a group around it is. */
 function controlsByKey(part) {
   const out = new Map();
@@ -34,28 +42,39 @@ function unusable(c) {
 }
 
 /**
- * Read `part.fit`. Never throws.
+ * Read `part.fit`. Never throws: a block that throws while it is read is one problem, on `fit`.
  *
  * `bounds[key]` is the control's own range, with `rest`: where the fit starts and what it is
  * pulled toward, `fit.rest[key]` or else the part's default.
  *
- * Each problem is `<path>: <what is wrong>`, one per mistake, where the path is
- * `fit.shared[i]`, `fit.perPhoto[i]`, `fit.rest.<key>`, `fit.points`, or the list or block
- * itself. A part with no `fit` gives the single problem "the part declares no fit", with no
- * path.
+ * `faults` has one entry per mistake: its path (`fit.shared[i]`, `fit.perPhoto[i]`,
+ * `fit.rest.<key>`, `fit.points`, or the list or block itself) and what is wrong there.
+ * `problems` is the same list as `<path>: <text>` strings. A part with no `fit` has no faults
+ * and the single problem "the part declares no fit".
  *
  * @returns {{ ok: true, shared: string[], perPhoto: string[], points: Function,
  *     bounds: Record<string, { min: number, max: number, step: number | null, rest: number }> }
- *   | { ok: false, problems: string[] }}
+ *   | { ok: false, problems: string[], faults: { path: string, text: string }[] }}
  */
 export function readFit(part) {
-  const fit = part?.fit;
-  if (fit === undefined || fit === null) return { ok: false, problems: ["the part declares no fit"] };
-  if (!isObj(fit)) return { ok: false, problems: ["fit: must be an object of points, shared and perPhoto"] };
+  try {
+    return read(part);
+  } catch (e) {
+    return refuse([{ path: "fit", text: `could not be read: ${thrownText(e)}` }]);
+  }
+}
 
-  const problems = [];
-  if (typeof fit.points !== "function") problems.push("fit.points: must be a function (p, data) returning named points");
-  if (fit.rest !== undefined && !isObj(fit.rest)) problems.push("fit.rest: must be an object of control keys and values");
+const refuse = (faults) => ({ ok: false, problems: faults.map((f) => `${f.path}: ${f.text}`), faults });
+
+function read(part) {
+  const fit = part?.fit;
+  if (fit === undefined || fit === null) return { ok: false, problems: ["the part declares no fit"], faults: [] };
+  if (!isObj(fit)) return refuse([{ path: "fit", text: "must be an object of points, shared and perPhoto" }]);
+
+  const faults = [];
+  const fault = (path, text) => faults.push({ path, text });
+  if (typeof fit.points !== "function") fault("fit.points", "must be a function (p, data) returning named points");
+  if (fit.rest !== undefined && !isObj(fit.rest)) fault("fit.rest", "must be an object of control keys and values");
   const rests = isObj(fit.rest) ? fit.rest : {};
 
   const controls = controlsByKey(part);
@@ -64,41 +83,45 @@ export function readFit(part) {
   const readList = (name) => {
     const list = fit[name] ?? [];
     if (!Array.isArray(list)) {
-      problems.push(`fit.${name}: must be a list of control keys`);
+      fault(`fit.${name}`, "must be a list of control keys");
       return null;
     }
-    list.forEach((key, i) => {
+    const keys = Array.from(list); // a hole becomes undefined, which forEach would pass over
+    keys.forEach((key, i) => {
       const path = `fit.${name}[${i}]`;
+      if (typeof key !== "string") {
+        fault(path, "must be a control's key, a string (a stray comma leaves an empty entry)");
+        return;
+      }
       if (listed.has(key)) {
-        problems.push(`${path}: "${key}" is already in ${listed.get(key)}; list each key once`);
+        fault(path, `"${key}" is already in ${listed.get(key)}; list each key once`);
         return;
       }
       listed.set(key, path);
       const c = controls.get(key);
       const why = unusable(c);
       if (why) {
-        problems.push(`${path}: "${key}" ${why}`);
+        fault(path, `"${key}" ${why}`);
         return;
       }
       const own = Object.hasOwn(rests, key);
       const rest = own ? rests[key] : part.defaults?.[key];
       if (!isNum(rest) || rest < c.min || rest > c.max) {
-        problems.push(own
-          ? `fit.rest.${key}: the value for "${key}" must be a number from ${c.min} to ${c.max}`
-          : `${path}: the default of "${key}" is not a number from ${c.min} to ${c.max}, so the fit has nowhere to start; set fit.rest.${key}`);
+        if (own) fault(restPath(key), `the value for "${key}" must be a number from ${c.min} to ${c.max}`);
+        else fault(path, `the default of "${key}" is not a number from ${c.min} to ${c.max}, so the fit has nowhere to start; set ${restPath(key)}`);
         return;
       }
       bounds[key] = { min: c.min, max: c.max, step: isNum(c.step) && c.step > 0 ? c.step : null, rest };
     });
-    return [...list];
+    return keys;
   };
   const shared = readList("shared");
   const perPhoto = readList("perPhoto");
-  if (shared && perPhoto && !listed.size) problems.push("fit.shared: names no control, and neither does fit.perPhoto");
+  if (shared?.length === 0 && perPhoto?.length === 0) fault("fit.shared", "names no control, and neither does fit.perPhoto");
   if (shared && perPhoto) {
     for (const key of Object.keys(rests)) {
-      if (!listed.has(key)) problems.push(`fit.rest.${key}: "${key}" is in neither fit.shared nor fit.perPhoto`);
+      if (!listed.has(key)) fault(restPath(key), `"${key}" is in neither fit.shared nor fit.perPhoto`);
     }
   }
-  return problems.length ? { ok: false, problems } : { ok: true, shared, perPhoto, bounds, points: fit.points };
+  return faults.length ? refuse(faults) : { ok: true, shared, perPhoto, bounds, points: fit.points };
 }

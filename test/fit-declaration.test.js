@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { readFit } from "../src/framework/fit/declaration.js";
+import { fitPhotos } from "../src/framework/oracle/fit.js";
 import fitPart from "./fixtures/fit-part.js";
 
 const withFit = (fit) => ({ ...fitPart, fit: { ...fitPart.fit, ...fit } });
@@ -77,8 +78,43 @@ describe("readFit", () => {
     onlyProblem(withFit({ shared: [], perPhoto: [] }), "fit.shared", "no control");
   });
 
+  it("refuses an entry that is not a string, a hole included", () => {
+    // eslint-disable-next-line no-sparse-arrays
+    onlyProblem(withFit({ shared: ["a", , "b"] }), "fit.shared[1]", "string");
+    onlyProblem(withFit({ shared: ["a", "b", Symbol("x")] }), "fit.shared[2]", "string");
+    onlyProblem(withFit({ perPhoto: ["c", Object.create(null)] }), "fit.perPhoto[1]", "string");
+  });
+
+  const thrower = () => { throw new Error("hostile"); };
+  const hostile = {
+    "a getter that throws": { ...fitPart, fit: { ...fitPart.fit, get shared() { return thrower(); } } },
+    "a Proxy": { ...fitPart, fit: new Proxy({}, { get: thrower, ownKeys: thrower }) },
+    "a fit that throws when read": { ...fitPart, get fit() { return thrower(); } },
+    "a rest that throws": withFit({ rest: { get a() { return thrower(); } } }),
+  };
+  it.each(Object.entries(hostile))("refuses %s without throwing", (_name, part) => {
+    onlyProblem(part, "fit", "could not be read: hostile");
+  });
+
+  it("refuses a block that throws something with no text", () => {
+    const part = { ...fitPart, get fit() { throw Object.create(null); } };
+    onlyProblem(part, "fit", "could not be read");
+  });
+
+  it("makes the fit answer an error that names the entry or the block", () => {
+    // eslint-disable-next-line no-sparse-arrays
+    expect(fitPhotos(withFit({ shared: ["a", , "b"] }), { photos: [] }).error).toContain("fit.shared[1]: ");
+    for (const part of Object.values(hostile)) expect(fitPhotos(part, { photos: [] }).error).toContain("fit: could not be read");
+  });
+
+  it("gives each problem's path apart from its text, whatever the key holds", () => {
+    const read = readFit(withFit({ rest: { "x: y": 1, nope: 1 } }));
+    expect(read.faults.map((f) => f.path)).toEqual(['fit.rest["x: y"]', "fit.rest.nope"]);
+    expect(read.problems).toEqual(read.faults.map((f) => `${f.path}: ${f.text}`));
+  });
+
   it("says so when there is no fit, and never throws", () => {
-    expect(readFit({ ...fitPart, fit: undefined })).toEqual({ ok: false, problems: ["the part declares no fit"] });
+    expect(readFit({ ...fitPart, fit: undefined })).toEqual({ ok: false, problems: ["the part declares no fit"], faults: [] });
     for (const part of [null, undefined, {}, { fit: 3 }, { fit: {} }, { fit: { points() {}, shared: [null], rest: 4 } }]) {
       expect(readFit(part).ok).toBe(false);
     }
