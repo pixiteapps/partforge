@@ -810,7 +810,8 @@ that path a little past both ends to open them. That cut is quick in the preview
 but a STEP export of it can take minutes; a lower `samples` (16 on a round tube) shortens it.
 
 A circle or an arc needs a point about every 15° to 30°; a straight run needs one at each
-end. A bend tighter than the section reaches on its inside is refused, naming the place.
+end. A bend tighter than the section reaches on its inside is refused, naming the place. So is a
+path that ends where it starts; and nothing checks a path that runs back into its own body.
 `path` takes `startTangent`/`endTangent: "wall"` but no direction (the path sets it), and does
 not combine with `guides` or `closed`. Use `path` for where a body goes, `guides` for how a
 straight one bulges.

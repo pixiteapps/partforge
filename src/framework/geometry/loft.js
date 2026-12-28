@@ -39,26 +39,30 @@ function triCap(wasm, Tr, ringStart, pts2d, bottom) {
   }
 }
 
+// Every ring vertex in 3-D, appended flat: stacked at its z, or stood in its own frame
+// (loftSmooth's path).
+const pushRings = (V, resolved, frames) => resolved.forEach(({ pts2d, z }, i) => {
+  if (frames) for (const p of pts2d) V.push(...lift(frames[i], p));
+  else for (const [x, y] of pts2d) V.push(x, y, z);
+});
+
 // Interior rings where the wall direction bends more than TANGENT_ANGLE at any
 // vertex column — author-placed silhouette features, not tessellation of a smooth
 // sweep. Matches the bar at which the B-rep backend's real loft edges draw lines,
 // so the Manifold preview and an OCCT export agree on which rings read as features.
-// Every ring vertex in 3-D: stacked at its z, or stood in its own frame (loftSmooth's path).
-const stand = (resolved, frames) => resolved.map(({ pts2d, z }, i) =>
-  pts2d.map((p) => (frames ? lift(frames[i], p) : [p[0], p[1], z])));
-
 function kinkRingsOf(resolved, closed = false, frames = null) {
-  const at = stand(resolved, frames);
+  const stood = frames && resolved.map(({ pts2d }, k) => pts2d.map((p) => lift(frames[k], p)));
+  const at = (k, i, axis) => (stood ? stood[k][i][axis] : axis === 2 ? resolved[k].z : resolved[k].pts2d[i][axis]);
   const R = resolved.length, N = resolved[0].pts2d.length;
   const cosKink = cosDeg(TANGENT_ANGLE);
   const kinks = new Set();
   // open lofts bend only at interior rings; a closed loop also bends across the
   // wrap, so rings 0 and R-1 are checked there too (their neighbors wrap modulo R)
   for (let k = closed ? 0 : 1; k < (closed ? R : R - 1); k++) {
-    const A = at[(k - 1 + R) % R], B = at[k], C = at[(k + 1) % R];
+    const a = (k - 1 + R) % R, c = (k + 1) % R;
     for (let i = 0; i < N; i++) {
-      const ux = B[i][0] - A[i][0], uy = B[i][1] - A[i][1], uz = B[i][2] - A[i][2];
-      const vx = C[i][0] - B[i][0], vy = C[i][1] - B[i][1], vz = C[i][2] - B[i][2];
+      const ux = at(k, i, 0) - at(a, i, 0), uy = at(k, i, 1) - at(a, i, 1), uz = at(k, i, 2) - at(a, i, 2);
+      const vx = at(c, i, 0) - at(k, i, 0), vy = at(c, i, 1) - at(k, i, 1), vz = at(c, i, 2) - at(k, i, 2);
       const lu = Math.hypot(ux, uy, uz), lv = Math.hypot(vx, vy, vz);
       // a zero-length band (duplicated ring) has no direction — it cannot bend;
       // without this skip the 0-dot always reads as a >5° kink and splits runs
@@ -76,7 +80,7 @@ function sectoredMesh(wasm, resolvedLoft, kinks, { closed = false, frames = null
   const { resolved, shading } = resolvedLoft;
   const N = resolved[0].pts2d.length, R = resolved.length;
   const V = [];
-  for (const ring of stand(resolved, frames)) for (const [x, y, z] of ring) V.push(x, y, z);
+  pushRings(V, resolved, frames);
 
   const bands = closed ? R : R - 1;
   const groupOf = new Array(bands);
@@ -145,7 +149,7 @@ export function loftMesh(wasm, rings, opts = {}, runPolicies = null) {
   }
   const N = resolved[0].pts2d.length;
   const V = [];
-  for (const ring of stand(resolved, frames)) for (const [x, y, z] of ring) V.push(x, y, z);
+  pushRings(V, resolved, frames);
   const Tr = [];
   sideQuads(Tr, resolved.length, N, closed);
   if (!closed) {

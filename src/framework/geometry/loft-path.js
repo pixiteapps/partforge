@@ -11,7 +11,8 @@ const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a
 const unit = (a) => { const l = Math.hypot(...a); return [a[0] / l, a[1] / l, a[2] / l]; };
 const angle = (a, b) => Math.acos(Math.max(-1, Math.min(1, dot(a, b))));
 
-const FINE = 48; // table entries per span
+const FINE = 48; // table entries per span, before any that a tight bend adds
+const FINE_TURN = Math.PI / 90; // a table step turns no more than 2°
 
 /** A section's [x, y] stood in a frame. */
 export const lift = ({ o, x, y }, [px, py]) => mix(mix(o, x, px), y, py);
@@ -35,6 +36,8 @@ export function resolvePath(path) {
     dir.push(unit(d));
     len.push(l);
   });
+  if (Math.hypot(...sub(P[n - 1], P[0])) < 1e-6)
+    throw new Error("loftSmooth: path ends where it starts; a loop is not supported, so build it as two lofts and union them");
   for (let i = 1; i < n - 1; i++)
     if (dot(dir[i - 1], dir[i]) < -0.999) throw new Error(`loftSmooth: path doubles back at point ${i}`);
 
@@ -47,14 +50,27 @@ export function resolvePath(path) {
     const before = bend(Math.max(1, i - 1)) + 1e-6, after = bend(Math.min(n - 2, i + 1)) + 1e-6;
     return unit(mix(dir[i - 1].map((v) => v * after * len[i]), dir[i], before * len[i - 1]));
   });
-  const mirrored = (t, d) => (t ? unit(mix(t.map((v) => -v), d, 2 * dot(t, d))) : d);
-  T[0] = mirrored(T[1], dir[0]);
-  T[n - 1] = mirrored(T[n - 2], dir[n - 2]);
 
   // One cubic per span; a handle this long makes a circular arc of matching end tangents.
-  const handle = (t, i) => len[i] / Math.max(0.5, 1 + dot(t, dir[i])) * (2 / 3);
-  const spans = dir.map((_, i) => [P[i], mix(P[i], T[i], handle(T[i], i)),
-    mix(P[i + 1], T[i + 1], -handle(T[i + 1], i)), P[i + 1]]);
+  // It never outruns REACH x the span on the point's other side: a long run beside a short
+  // step would otherwise swing out as the huge arc through both.
+  const REACH = 1.5;
+  const arcHandle = (t, i) => len[i] / Math.max(0.5, 1 + dot(t, dir[i])) * (2 / 3);
+  const handle = (p, i) => {
+    const other = p === i ? len[i - 1] : len[i + 1];
+    return Math.min(arcHandle(T[p], i), other ? REACH * other : Infinity);
+  };
+  // An end mirrors its neighbour as far as the neighbour's handle was free to make the arc.
+  const endTangent = (p, i) => {
+    const t = T[p], d = dir[i];
+    if (!t) return d;
+    const free = handle(p, i) / arcHandle(t, i), mirror = mix(t.map((v) => -v), d, 2 * dot(t, d));
+    return unit(mix(d, sub(mirror, d), free));
+  };
+  T[0] = endTangent(1, 0);
+  T[n - 1] = endTangent(n - 2, n - 2);
+  const spans = dir.map((_, i) => [P[i], mix(P[i], T[i], handle(i, i)),
+    mix(P[i + 1], T[i + 1], -handle(i + 1, i)), P[i + 1]]);
   const at = ([a, b, c, d], u) => {
     const v = 1 - u, w = [v * v * v, 3 * v * v * u, 3 * v * u * u, u * u * u];
     return a.map((_, k) => a[k] * w[0] + b[k] * w[1] + c[k] * w[2] + d[k] * w[3]);
@@ -78,10 +94,16 @@ export function resolvePath(path) {
   // k.sweep's starting frame, so one rule says which way up a section lands.
   const table = [{ o: P[0], x: sweepSeedFrame([[0, 0, 0], T[0]]).N, n: T[0], s: 0, turned: 0, i: 0, u: 0 }];
   spans.forEach((span, i) => {
-    for (let f = 1; f <= FINE; f++) {
-      const last = table[table.length - 1], o = at(span, f / FINE), t = tangent(span, f / FINE);
-      table.push({ ...stand(last, o, t), s: last.s + Math.hypot(...sub(o, last.o)), turned: last.turned + angle(last.n, t), i, u: f / FINE });
-    }
+    const step = (u0, u, depth) => {
+      const last = table[table.length - 1], o = at(span, u), t = tangent(span, u);
+      if (depth < 10 && angle(last.n, t) > FINE_TURN) {
+        step(u0, (u0 + u) / 2, depth + 1);
+        step((u0 + u) / 2, u, depth + 1);
+        return;
+      }
+      table.push({ ...stand(last, o, t), s: last.s + Math.hypot(...sub(o, last.o)), turned: last.turned + angle(last.n, t), i, u });
+    };
+    for (let f = 1; f <= FINE; f++) step((f - 1) / FINE, f / FINE, 0);
   });
   const length = table[table.length - 1].s;
   const find = (s) => {
@@ -119,16 +141,37 @@ export function placeSections(sections, length) {
   });
 }
 
+/** The furthest a ring's outline reaches along a direction, from an origin: its curves, not
+ *  just the points between them. */
+function reachAlong(ring, o, n) {
+  const f = (p) => dot(sub(lift(ring.frame, p), o), n);
+  let a = f(ring.polygon.start), most = a;
+  for (const { c1, c2, to } of ring.polygon.segments) {
+    const b = f(c1), c = f(c2), d = f(to);
+    most = Math.max(most, d);
+    if (b > most || c > most) { // a cubic stays inside its control points
+      const A = d - 3 * c + 3 * b - a, B = 2 * (c - 2 * b + a), C = b - a; // derivative / 3
+      const root = Math.sqrt(Math.max(0, B * B - 4 * A * C));
+      for (const u of Math.abs(A) < 1e-12 ? [-C / B] : [(-B + root) / (2 * A), (-B - root) / (2 * A)]) {
+        if (!(u > 0 && u < 1)) continue;
+        const v = 1 - u;
+        most = Math.max(most, v * v * v * a + 3 * v * v * u * b + 3 * v * u * u * c + u * u * u * d);
+      }
+    }
+    a = d;
+  }
+  return most;
+}
+
 /** Refuse a loft whose neighbouring rings cross, which is a bend tighter than the section
  *  reaches on its inside. Each ring must stand wholly in front of the one before it. */
 export function refuseFolds(rings, turn) {
   for (let i = 1; i < rings.length; i++) {
     const a = rings[i - 1], b = rings[i];
-    const ahead = (r, f) => r.polygon.segments.map(({ to }) => dot(sub(lift(r.frame, to), f.o), f.n));
-    if (Math.min(...ahead(b, a.frame)) > 0 && Math.max(...ahead(a, b.frame)) < 0) continue;
+    if (reachAlong(b, a.frame.o, a.frame.n.map((v) => -v)) < 0 && reachAlong(a, b.frame.o, b.frame.n) < 0) continue;
     const radius = (b.z - a.z) / turn(a.z, b.z);
-    const inward = sub(b.frame.n, a.frame.n), l = Math.hypot(...inward);
-    const reach = Math.max(...[a, b].flatMap((r) => r.polygon.segments.map(({ to }) => dot(sub(lift(r.frame, to), r.frame.o), inward) / l)));
+    const inward = unit(sub(b.frame.n, a.frame.n));
+    const reach = Math.max(...[a, b].map((r) => reachAlong(r, r.frame.o, inward)));
     throw new Error(`loftSmooth: the path bends too tightly for the section near [${a.frame.o.map((v) => v.toFixed(1)).join(", ")}]: `
       + `its radius there is ${radius.toFixed(1)} mm and the section reaches ${reach.toFixed(1)} mm toward the inside; widen the bend or shrink the section`);
   }
