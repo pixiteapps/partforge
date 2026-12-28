@@ -6511,6 +6511,13 @@ rules judge the argument values the probe resolves under the part's default para
 same basis `import-unknown-name` uses; a call that only goes wrong for
 non-default params still fails correctly at build time.
 
+**Fits to photos** — `fit-bad-declaration` (error): the `fit` block cannot be used. A key in
+`shared` or `perPhoto` is not a visible slider or number control with a `min` below its `max`,
+or is listed twice; a `rest` value is outside its control's range or names a key the fit does
+not solve; or `points` is not a function. When the part declares no `data`, lint also runs
+`points` once at the defaults, and reports a throw, an empty result, or a point that is not
+three finite numbers. See [fit-bad-declaration](ERROR-PATTERNS.md#fit-bad-declaration).
+
 **Sheet parts** — `sheet-invalid`, `sheet-thickness-invalid`, `sheet-pose-invalid`
 (errors); `sheet-thickness-literal`, `sheet-kerf-control`, `sheet-custom-build`,
 `verify-process-sheets-only`, `laser-thickness-range` (warnings). Each carries

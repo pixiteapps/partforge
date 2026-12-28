@@ -114,6 +114,7 @@ const BASELINE_IDS = [
   "line-bad-source",
   "line-unswept",
   "line-unchecked-contacts",
+  "fit-bad-declaration",
   "sampled-curve-profile",
   "pathprofile-smoothto-refused",
   "pathprofile-spiralto-refused",

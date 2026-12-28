@@ -1206,6 +1206,12 @@ Some `k.implicit` results carry a few folded triangles on rims and tapers, for e
 - **Cause:** A declared line shows in a view that holds a sub-part it is not allowed to touch (any piece not in the line's `allow`, reference and non-exportable pieces included, as the oracle reads them), the part declares `verify.sweeps`, and no `lineContacts` expectation sits under `verify.expect._view`. The rope's clearance to those pieces is then never gated, so a rope that rubs a frame or post along the motion passes verify. A warning, never an error.
 - **Fix:** Add `verify.expect._view: { lineContacts: 0 }`, and list the pieces the rope runs on (a drum, a pulley) in the line's `allow` (`lines: { rope: { on: "drive", allow: ["drum", "pulley"] } }`) so they do not count as contacts. A failing gate is then [line-contacts](#line-contacts).
 
+## fit-bad-declaration
+
+- **Symptom:** Lint errors `fit.shared[1]: "nope" is not a control of the part`, or the same form on `fit.perPhoto[i]`, `fit.rest.<key>` or `fit.points` (`fit.perPhoto[1]: "a" is already in fit.shared[0]; list each key once`, `fit.points: gave no finite [x, y, z] for "tip" at the defaults`). A fit to photos refuses the same `fit` block with an `error`.
+- **Cause:** The part's `fit` block cannot be used. Every key in `shared` and `perPhoto` must be a visible slider or number control with a `min` below its `max`, listed once, and it must have a default inside that range or a value in `rest`. `rest` may name only listed keys, with values inside their ranges. `points(p, data)` must return an object of named `[x, y, z]` points, all finite. Lint runs it once at the defaults, but only for a part that declares no `data`, because lint has no files.
+- **Fix:** Correct the key, the control's range, or the `rest` value the error names. For `fit.points`, return three finite numbers for every name; a `NaN` usually comes from a parameter name that is not in `defaults`. If `points` reads a file, declare it in the part's `data` block.
+
 ## handle-source-unread
 
 - **Symptom:** In an assembly or print view that draws the part unposed, hovering it shows drag dots and bones floating where the posed view holds them. `handle-source-unread` warns, naming the handles, their sources and the views they show in.
