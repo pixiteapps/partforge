@@ -3,10 +3,17 @@
 // "face +x:0,0 runs through face -x:0,0" rather than "the mesh is broken".
 //
 // A bounding-box tree over the triangles (typed arrays, midpoint splits, leaves of
-// LEAF_SIZE) answers, for each triangle, which later triangles' boxes overlap its own.
-// Each candidate pair that shares no vertex index is tested exactly: two triangles that
-// are not coplanar cross only if an edge of one passes through the other, so each of the
-// six edges is tested against the other triangle.
+// LEAF_SIZE) finds the pairs whose boxes overlap. Each candidate pair that shares no vertex
+// index is tested exactly: two triangles that are not coplanar cross only if an edge of one
+// passes through the other, so each of the six edges is tested against the other triangle.
+//
+// Two walks of the one tree. The first (crosses) takes the tree against itself, each pair of
+// boxes once, and answers only whether anything crosses: nearly every mesh is clean, and a
+// drag checks one before each pose it draws. Only a mesh that does cross takes the second
+// (crossingPairs), triangle by triangle, which sets the ORDER of the pairs: that order is
+// what error messages name the faces in, and which pairs survive `limit`, so it must not
+// change (test/subdiv-self-intersect.test.js holds it to a frozen copy). Both walks test
+// the same candidates with the same arithmetic, so the first misses nothing.
 //
 // The test is strict, by a tolerance of EPS_REL of the mesh's bounding-box diagonal (about
 // 0.1 µm on a 100 mm body): an edge must start and end more than that on either side of the
@@ -15,6 +22,11 @@
 // not reported; a real pass-through crosses by far more than that.
 
 const LEAF_SIZE = 4;
+// The working arrays are kept between calls up to this many triangles, so a drag does not
+// allocate them every move: 256 bytes a triangle, so at the cap 8 MB, kept for as long as the
+// page or worker lives. A larger mesh (an exact build's) gets its own, let go after.
+const SCRATCH_TRIANGLES = 32768;
+let scratch = null;
 export const SELF_INTERSECT_EPS_REL = 1e-6;
 
 /**
@@ -28,31 +40,110 @@ export function selfIntersections({ positions: P, indices: I, triFace }, { limit
   const out = [];
   if (T < 2 || limit <= 0) return out;
 
+  const w = workArrays(T);
+  const { box, cen } = w;
   // Per-triangle boxes and centroids, and the mesh's size for the tolerance.
-  const box = new Float64Array(6 * T);
-  const cen = new Float64Array(3 * T);
-  let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-  let nFaces = 0;
-  for (let t = 0; t < T; t++) {
-    for (let k = 0; k < 3; k++) {
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let k = 0; k < 3; k++) {
+    let low = Infinity, high = -Infinity;
+    for (let t = 0; t < T; t++) {
+      const x0 = P[3 * I[3 * t] + k], x1 = P[3 * I[3 * t + 1] + k], x2 = P[3 * I[3 * t + 2] + k];
       let mn = Infinity, mx = -Infinity;
-      for (let v = 0; v < 3; v++) {
-        const x = P[3 * I[3 * t + v] + k];
-        if (x < mn) mn = x;
-        if (x > mx) mx = x;
-      }
+      if (x0 < mn) mn = x0;
+      if (x0 > mx) mx = x0;
+      if (x1 < mn) mn = x1;
+      if (x1 > mx) mx = x1;
+      if (x2 < mn) mn = x2;
+      if (x2 > mx) mx = x2;
       box[6 * t + k] = mn; box[6 * t + 3 + k] = mx;
       cen[3 * t + k] = (mn + mx) / 2;
-      if (mn < lo[k]) lo[k] = mn;
-      if (mx > hi[k]) hi[k] = mx;
+      if (mn < low) low = mn;
+      if (mx > high) high = mx;
     }
-    if (triFace[t] + 1 > nFaces) nFaces = triFace[t] + 1;
+    lo[k] = low; hi[k] = high;
   }
   const eps = SELF_INTERSECT_EPS_REL * Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
 
-  const tree = buildTree(box, cen, T);
+  const nodes = buildTree(w, T);
+  if (!crosses(P, I, w, T, eps)) return out;
+  return crossingPairs(P, I, triFace, w, T, nodes, eps, limit);
+}
+
+function workArrays(T) {
+  if (scratch && T <= scratch.size) return scratch;
+  const size = T <= SCRATCH_TRIANGLES ? Math.min(SCRATCH_TRIANGLES, Math.ceil(T * 1.25)) : T;
+  const nodes = 2 * size;   // a binary tree with at most `size` leaves
+  const w = {
+    size,
+    box: new Float64Array(6 * size), cen: new Float64Array(3 * size), perm: new Uint32Array(size),
+    bounds: new Float64Array(6 * nodes), left: new Int32Array(nodes), start: new Int32Array(nodes), count: new Int32Array(nodes),
+    leafBox: new Float64Array(6 * size), leafVerts: new Uint32Array(3 * size),
+  };
+  if (size <= SCRATCH_TRIANGLES) scratch = w;
+  return w;
+}
+
+// Does any candidate pair cross? The tree against itself: a node paired with itself splits
+// into its two children and the pair of them; two nodes whose boxes overlap split the one
+// with more in it, down to two leaves.
+function crosses(P, I, { box, perm, bounds, left, start, count, leafBox: B, leafVerts: V }, T, eps) {
+  // Boxes and corners in leaf order, so a leaf's triangles sit together in memory.
+  for (let q = 0; q < T; q++) {
+    const t = perm[q], o = 6 * q, b = 6 * t;
+    B[o] = box[b]; B[o + 1] = box[b + 1]; B[o + 2] = box[b + 2];
+    B[o + 3] = box[b + 3]; B[o + 4] = box[b + 4]; B[o + 5] = box[b + 5];
+    V[3 * q] = I[3 * t]; V[3 * q + 1] = I[3 * t + 1]; V[3 * q + 2] = I[3 * t + 2];
+  }
+  let stack = new Int32Array(1024), sp = 2;   // pairs of nodes; starts at the root with itself
+  while (sp > 0) {
+    // A step takes one pair off and puts at most three on.
+    if (sp + 6 > stack.length) { const grown = new Int32Array(2 * stack.length); grown.set(stack); stack = grown; }
+    const m = stack[--sp], n = stack[--sp];
+    const cn = count[n], cm = count[m];
+    if (n === m) {
+      if (cn === 0) {
+        const l = left[n], r = l + 1;
+        stack[sp++] = l; stack[sp++] = l;
+        stack[sp++] = r; stack[sp++] = r;
+        if (overlaps(bounds, 6 * l, bounds, 6 * r)) { stack[sp++] = l; stack[sp++] = r; }
+        continue;
+      }
+    } else if (cn === 0 || cm === 0) {
+      const splitN = cm > 0 || (cn === 0 && spread(bounds, n) >= spread(bounds, m));
+      const l = left[splitN ? n : m], keep = splitN ? m : n;
+      if (overlaps(bounds, 6 * l, bounds, 6 * keep)) { stack[sp++] = l; stack[sp++] = keep; }
+      if (overlaps(bounds, 6 * l + 6, bounds, 6 * keep)) { stack[sp++] = l + 1; stack[sp++] = keep; }
+      continue;
+    }
+    const sm = start[m], em = sm + cm;
+    for (let q = start[n], e = q + cn; q < e; q++) {
+      if (n !== m && !overlaps(B, 6 * q, bounds, 6 * m)) continue;
+      const q0 = V[3 * q], q1 = V[3 * q + 1], q2 = V[3 * q + 2];
+      for (let r = n === m ? q + 1 : sm; r < em; r++) {
+        if (!overlaps(B, 6 * q, B, 6 * r)) continue;
+        const r0 = V[3 * r], r1 = V[3 * r + 1], r2 = V[3 * r + 2];
+        if (r0 === q0 || r0 === q1 || r0 === q2 || r1 === q0 || r1 === q1 || r1 === q2 || r2 === q0 || r2 === q1 || r2 === q2) continue;
+        // The same six edge tests as crossingPairs makes, whichever triangle comes first.
+        if (trianglesCross(P, q0, q1, q2, r0, r1, r2, eps)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+function spread(A, n) {
+  const o = 6 * n;
+  return A[o + 3] - A[o] + A[o + 4] - A[o + 1] + A[o + 5] - A[o + 2];
+}
+
+// The crossing pairs in their fixed order: triangles in turn, each against the later ones
+// its box meets in the tree.
+function crossingPairs(P, I, triFace, { box, perm, bounds, left, start, count }, T, nodes, eps, limit) {
+  const out = [];
+  let nFaces = 0;
+  for (let t = 0; t < T; t++) if (triFace[t] + 1 > nFaces) nFaces = triFace[t] + 1;
   const seen = new Set();
-  const stack = new Int32Array(tree.left.length);   // never deeper than the node count
+  const stack = new Int32Array(nodes);   // never deeper than the node count
   for (let i = 0; i < T; i++) {
     const i0 = I[3 * i], i1 = I[3 * i + 1], i2 = I[3 * i + 2];
     const fi = triFace[i];
@@ -60,11 +151,11 @@ export function selfIntersections({ positions: P, indices: I, triFace }, { limit
     stack[sp++] = 0;
     while (sp > 0) {
       const n = stack[--sp];
-      if (!overlaps(tree.bounds, 6 * n, box, 6 * i)) continue;
-      const count = tree.count[n];
-      if (count === 0) { stack[sp++] = tree.left[n]; stack[sp++] = tree.left[n] + 1; continue; }
-      for (let s = tree.start[n], e = s + count; s < e; s++) {
-        const j = tree.perm[s];
+      if (!overlaps(bounds, 6 * n, box, 6 * i)) continue;
+      const c = count[n];
+      if (c === 0) { stack[sp++] = left[n]; stack[sp++] = left[n] + 1; continue; }
+      for (let s = start[n], e = s + c; s < e; s++) {
+        const j = perm[s];
         if (j <= i || !overlaps(box, 6 * j, box, 6 * i)) continue;
         const j0 = I[3 * j], j1 = I[3 * j + 1], j2 = I[3 * j + 2];
         if (j0 === i0 || j0 === i1 || j0 === i2 || j1 === i0 || j1 === i1 || j1 === i2 || j2 === i0 || j2 === i1 || j2 === i2) continue;
@@ -89,33 +180,40 @@ function overlaps(A, a, B, b) {
 
 // A tree in flat arrays: node n's box is bounds[6n..6n+6]; a leaf has count > 0 and holds
 // perm[start .. start+count); an inner node has count 0 and children left[n], left[n] + 1.
-function buildTree(box, cen, T) {
-  const maxNodes = 2 * T;   // a binary tree with at most T leaves
-  const bounds = new Float64Array(6 * maxNodes);
-  const left = new Int32Array(maxNodes), start = new Int32Array(maxNodes), count = new Int32Array(maxNodes);
-  const perm = new Uint32Array(T);
+// Returns the number of nodes.
+function buildTree({ box, cen, perm, bounds, left, start, count }, T) {
   for (let t = 0; t < T; t++) perm[t] = t;
   let nodes = 1;
-  const work = [[0, 0, T]];
-  while (work.length) {
-    const [n, s, e] = work.pop();
-    const o = 6 * n;
-    for (let k = 0; k < 3; k++) { bounds[o + k] = Infinity; bounds[o + 3 + k] = -Infinity; }
-    const cmin = [Infinity, Infinity, Infinity], cmax = [-Infinity, -Infinity, -Infinity];
+  const work = [0, 0, T];
+  while (work.length > 0) {
+    const e = work.pop(), s = work.pop(), n = work.pop();
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+    let cx0 = Infinity, cy0 = Infinity, cz0 = Infinity, cx1 = -Infinity, cy1 = -Infinity, cz1 = -Infinity;
     for (let q = s; q < e; q++) {
-      const t = perm[q];
-      for (let k = 0; k < 3; k++) {
-        if (box[6 * t + k] < bounds[o + k]) bounds[o + k] = box[6 * t + k];
-        if (box[6 * t + 3 + k] > bounds[o + 3 + k]) bounds[o + 3 + k] = box[6 * t + 3 + k];
-        const c = cen[3 * t + k];
-        if (c < cmin[k]) cmin[k] = c;
-        if (c > cmax[k]) cmax[k] = c;
-      }
+      const t = perm[q], b = 6 * t, c = 3 * t;
+      if (box[b] < x0) x0 = box[b];
+      if (box[b + 1] < y0) y0 = box[b + 1];
+      if (box[b + 2] < z0) z0 = box[b + 2];
+      if (box[b + 3] > x1) x1 = box[b + 3];
+      if (box[b + 4] > y1) y1 = box[b + 4];
+      if (box[b + 5] > z1) z1 = box[b + 5];
+      const cx = cen[c], cy = cen[c + 1], cz = cen[c + 2];
+      if (cx < cx0) cx0 = cx;
+      if (cx > cx1) cx1 = cx;
+      if (cy < cy0) cy0 = cy;
+      if (cy > cy1) cy1 = cy;
+      if (cz < cz0) cz0 = cz;
+      if (cz > cz1) cz1 = cz;
     }
+    const o = 6 * n;
+    bounds[o] = x0; bounds[o + 1] = y0; bounds[o + 2] = z0;
+    bounds[o + 3] = x1; bounds[o + 4] = y1; bounds[o + 5] = z1;
     if (e - s <= LEAF_SIZE) { start[n] = s; count[n] = e - s; continue; }
-    let ax = 0;
-    for (let k = 1; k < 3; k++) if (cmax[k] - cmin[k] > cmax[ax] - cmin[ax]) ax = k;
-    const mid = (cmin[ax] + cmax[ax]) / 2;
+    // The longest axis of the centroids, the first of equals.
+    let ax = 0, a0 = cx0, a1 = cx1;
+    if (cy1 - cy0 > a1 - a0) { ax = 1; a0 = cy0; a1 = cy1; }
+    if (cz1 - cz0 > a1 - a0) { ax = 2; a0 = cz0; a1 = cz1; }
+    const mid = (a0 + a1) / 2;
     let m = s;
     for (let q = s; q < e; q++) {
       const t = perm[q];
@@ -125,9 +223,9 @@ function buildTree(box, cen, T) {
     const l = nodes;
     nodes += 2;
     left[n] = l; count[n] = 0;
-    work.push([l, s, m], [l + 1, m, e]);
+    work.push(l, s, m, l + 1, m, e);
   }
-  return { bounds, left, start, count, perm };
+  return nodes;
 }
 
 // Non-coplanar triangles cross only if an edge of one passes through the other.

@@ -388,6 +388,17 @@ function reflectPoint(p, ax, plane) {
   return q;
 }
 
+// Union-find over the numbers 0 … n-1, its paths shortened as they are walked.
+function disjointSets(n) {
+  const parent = new Int32Array(n);
+  for (let i = 0; i < n; i++) parent[i] = i;
+  const find = (i) => {
+    while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; }
+    return i;
+  };
+  return { find, join: (i, j) => { parent[find(i)] = find(j); } };
+}
+
 // ---- The mesh start --------------------------------------------------------------------
 // A cage given whole: { points, faces, ids?, creases? }, the shape snapshot() returns, so
 // createCage({ mesh: cage.snapshot() }) is that cage again. It is how a build uses a cage
@@ -450,37 +461,57 @@ function meshState(mesh, { box, spine, mirror }) {
     if (len(sub(givenPoints[a], givenPoints[f[(k + 1) % 4]])) < MIN_EDGE) fail(`mesh face "${ids[i]}" has an edge shorter than ${MIN_EDGE} mm`);
   }));
 
-  // Every edge: the faces along it, and which way each runs.
-  const undirected = (a, b) => (a < b ? `${a}>${b}` : `${b}>${a}`);
-  const edges = new Map();
-  givenFaces.forEach((f, i) => f.forEach((a, k) => {
-    const b = f[(k + 1) % 4], key = undirected(a, b);
-    if (!edges.has(key)) edges.set(key, []);
-    edges.get(key).push({ face: i, forward: a < b });
-  }));
-  for (const [key, on] of edges) {
-    const [a, b] = key.split(">");
-    if (on.length !== 2)
-      fail(`mesh is not closed: the edge between points ${a} and ${b} has ${on.length === 1 ? "one face" : `${on.length} faces`} (${on.map((e) => ids[e.face]).join(", ")})`);
-    if (on[0].forward === on[1].forward)
-      fail(`mesh faces "${ids[on[1].face]}" and "${ids[on[0].face]}" wind opposite ways across the edge between points ${a} and ${b}`);
+  // Every edge, in the order the faces first name it: the faces along it, and which way
+  // each runs. A build's dry run reads the mesh on every move of a cage drag, so the edges
+  // are keyed by number, and a face's side is a corner number: corner c = 4 × face + k is
+  // the face's k-th point, and names the side that leaves it.
+  const corner = new Int32Array(4 * F);
+  givenFaces.forEach((f, i) => { for (let k = 0; k < 4; k++) corner[4 * i + k] = f[k]; });
+  const nextCorner = (c) => ((c & 3) === 3 ? c - 3 : c + 1);
+  const edgeKey = (p, q) => (p < q ? p * V + q : q * V + p);
+  const edges = new Map();                    // edgeKey → edge number
+  const firstSide = new Int32Array(4 * F);    // edge number → the first two sides along it
+  const secondSide = new Int32Array(4 * F);
+  const sideCount = new Int32Array(4 * F);
+  for (let c = 0; c < 4 * F; c++) {
+    const key = edgeKey(corner[c], corner[nextCorner(c)]);
+    let e = edges.get(key);
+    if (e === undefined) { e = edges.size; edges.set(key, e); firstSide[e] = c; }
+    else if (sideCount[e] === 1) secondSide[e] = c;
+    sideCount[e]++;
+  }
+  const E = edges.size;
+  for (let e = 0; e < E; e++) {
+    const c = firstSide[e], d = secondSide[e];
+    const p = corner[c], q = corner[nextCorner(c)], a = Math.min(p, q), b = Math.max(p, q);
+    if (sideCount[e] !== 2) {
+      const on = ids.filter((_, i) => [0, 1, 2, 3].some((k) => edgeKey(corner[4 * i + k], corner[4 * i + ((k + 1) & 3)]) === edgeKey(a, b)));
+      fail(`mesh is not closed: the edge between points ${a} and ${b} has ${on.length === 1 ? "one face" : `${on.length} faces`} (${on.join(", ")})`);
+    }
+    if (corner[d] === p)
+      fail(`mesh faces "${ids[d >> 2]}" and "${ids[c >> 2]}" wind opposite ways across the edge between points ${a} and ${b}`);
   }
 
   // Faces joined across edges: the groups at each point (one ring, or a pinch), then
-  // over the whole mesh (one piece).
-  const groups = (members, joined) => {
-    const parent = new Map(members.map((m) => [m, m]));
-    const find = (m) => { while (parent.get(m) !== m) m = parent.get(m); return m; };
-    for (const [m, n] of joined) parent.set(find(m), find(n));
-    return new Set(members.map(find)).size;
-  };
-  const around = Array.from({ length: V }, () => ({ faces: [], joined: [] }));
-  givenFaces.forEach((f, i) => f.forEach((p) => around[p].faces.push(i)));
-  for (const [key, on] of edges) for (const p of key.split(">")) around[p].joined.push([on[0].face, on[1].face]);
-  around.forEach((at, p) => {
-    if (groups(at.faces, at.joined) !== 1) fail(`mesh pinches at point ${p}: its faces do not make one ring around it`);
-  });
-  const pieces = groups(givenFaces.map((_, i) => i), [...edges.values()].map((on) => [on[0].face, on[1].face]));
+  // over the whole mesh (one piece). At a point the members are the corners there: the two
+  // faces along an edge run opposite ways, so one's side starts where the other's ends.
+  const corners = disjointSets(4 * F), pieceOf = disjointSets(F);
+  for (let e = 0; e < E; e++) {
+    const c = firstSide[e], d = secondSide[e];
+    corners.join(c, nextCorner(d));
+    corners.join(nextCorner(c), d);
+    pieceOf.join(c >> 2, d >> 2);
+  }
+  const ringAt = new Int32Array(V).fill(-1);
+  let pinch = V;   // the lowest point whose corners are in more than one group
+  for (let c = 0; c < 4 * F; c++) {
+    const p = corner[c], root = corners.find(c);
+    if (ringAt[p] < 0) ringAt[p] = root;
+    else if (ringAt[p] !== root && p < pinch) pinch = p;
+  }
+  if (pinch < V) fail(`mesh pinches at point ${pinch}: its faces do not make one ring around it`);
+  let pieces = 0;
+  for (let i = 0; i < F; i++) if (pieceOf.find(i) === i) pieces++;
   if (pieces !== 1) fail(`mesh is ${pieces} separate pieces; start a cage for each`);
 
   // Six times the signed volume, about the first point (so a far-off mesh loses no digits).
@@ -499,8 +530,8 @@ function meshState(mesh, { box, spine, mirror }) {
     givenCreases.forEach((c, i) => {
       if (!Array.isArray(c) || c.length !== 2 || !c.every((p) => Number.isInteger(p) && p >= 0 && p < V))
         fail(`mesh.creases[${i}] must be two point indices, not ${JSON.stringify(c)}`);
-      if (!edges.has(undirected(c[0], c[1]))) fail(`mesh.creases[${i}] ${JSON.stringify(c)} is not an edge of a face`);
-      creases.add(undirected(c[0], c[1]));
+      if (!edges.has(edgeKey(c[0], c[1]))) fail(`mesh.creases[${i}] ${JSON.stringify(c)} is not an edge of a face`);
+      creases.add(c[0] < c[1] ? `${c[0]}>${c[1]}` : `${c[1]}>${c[0]}`);
     });
   }
 

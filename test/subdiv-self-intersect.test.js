@@ -2,6 +2,8 @@ import { it, expect } from "vitest";
 import { createCage } from "../src/framework/geometry/subdiv/index.js";
 import { subdivide } from "../src/framework/geometry/subdiv/surface.js";
 import { selfIntersections } from "../src/framework/geometry/subdiv/self-intersect.js";
+import { selfIntersections as reference } from "./helpers/self-intersections-reference.js";
+import { quadSphere } from "./helpers/quad-sphere.js";
 
 it("finds nothing on a clean body", () => {
   const c = createCage({ box: { size: [40, 20, 20], segs: [2, 1, 1] } });
@@ -90,4 +92,54 @@ it("agrees with an all-pairs check on a small mesh", () => {
   const want = bruteForce(mesh);
   expect(want.length).toBeGreaterThan(0);
   expect(selfIntersections(mesh, { limit: 1000 }).map((p) => p.join()).sort()).toEqual(want);
+});
+
+// The pairs, their order and what `limit` keeps are what a print build's error message says,
+// so they are held to a frozen copy of the search as it first shipped.
+const boxCage = (box, edit) => { const c = createCage({ box, ...(edit?.mirror && { mirror: edit.mirror }) }); edit?.run?.(c); return c.snapshot(); };
+const sphere = (n, move) => {
+  const { points, faces } = quadSphere(n);
+  return createCage({ mesh: { points: move ? points.map(move) : points, faces } }).snapshot();
+};
+// Deterministic noise: the same jumble on every run.
+const noise = (seed) => () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648 - 0.5; };
+const jumbled = (n, seed, by) => { const r = noise(seed); return sphere(n, (p) => p.map((x) => x + by * r())); };
+const pushedThrough = (() => {
+  const { points } = quadSphere(18);
+  const top = points.reduce((best, p, i) => (p[2] > points[best][2] ? i : best), 0);
+  return sphere(18, (p, i) => (i === top ? [1.3, 0.7, -300] : p));
+})();
+it.each([
+  ["a clean extrude", () => subdivide(boxCage({ size: [40, 20, 20], segs: [2, 1, 1] }, { run: (c) => c.extrude("+x:0,0", { by: 15, scale: 0.6 }) }), 3), false],
+  ["an extrude pushed back through, level 3", () => subdivide(boxCage({ size: [20, 20, 20] }, { run: (c) => c.extrude("+x:0,0", { by: -40, scale: 0.5 }) }), 3), true],
+  ["an extrude pushed back through, level 2", () => subdivide(boxCage({ size: [20, 20, 20] }, { run: (c) => c.extrude("+x:0,0", { by: -40, scale: 0.5 }) }), 2), true],
+  ["mirrored fins", () => subdivide(boxCage({ size: [60, 30, 20], segs: [4, 2, 1] }, { mirror: "xz", run: (c) => c.extrude("+y:0,0", { by: 12, scale: 0.7 }) }), 3), false],
+  ["a 32-face box at level 5", () => subdivide(boxCage({ size: [40, 30, 20], segs: [3, 2, 2] }), 5), false],
+  ["two triangles that cross", () => pairMesh(FLAT, [[2, 2, -5], [3, 2, 5], [2, 3, 5]]), true],
+  ["two triangles apart", () => pairMesh(FLAT, [[2, 2, 1], [3, 2, 5], [2, 3, 5]]), false],
+  ["two triangles corner to corner", () => pairMesh(FLAT, [[0, 0, 0], [-3, 2, 5], [-2, -3, 5]]), false],
+  ["a corner on a face", () => pairMesh(FLAT, [[2, 2, 0], [3, 2, 5], [2, 3, 5]]), false],
+  ["a clean 1,944-face sphere", () => subdivide(sphere(18), 1), false],
+  ["a 1,944-face sphere with a point through its far side", () => subdivide(pushedThrough, 1), true],
+  ["a sphere jumbled a little", () => subdivide(jumbled(6, 7, 12), 1), null],
+  ["a sphere jumbled a lot", () => subdivide(jumbled(6, 11, 60), 2), true],
+])("finds the same pairs in the same order as the reference: %s", (_name, make, crosses) => {
+  const mesh = make();
+  for (const limit of [8, 1, 3, 1000]) expect(selfIntersections(mesh, { limit })).toEqual(reference(mesh, { limit }));
+  if (crosses !== null) expect(selfIntersections(mesh).length > 0).toBe(crosses);
+});
+it("agrees with the reference on many random triangle pairs", () => {
+  const r = noise(3), P = () => [10 * r(), 10 * r(), 10 * r()];
+  let hits = 0;
+  for (let i = 0; i < 2000; i++) {
+    const mesh = pairMesh([P(), P(), P()], [P(), P(), P()]);
+    const got = selfIntersections(mesh);
+    expect(got).toEqual(reference(mesh));
+    hits += got.length;
+  }
+  expect(hits).toBeGreaterThan(50);
+});
+it("keeps nothing of one mesh in the next: a large one, a small one, the large one again", () => {
+  const small = subdivide(sphere(3), 1), large = subdivide(pushedThrough, 1), huge = subdivide(sphere(18), 2);
+  for (const mesh of [large, small, huge, large, small]) expect(selfIntersections(mesh)).toEqual(reference(mesh));
 });

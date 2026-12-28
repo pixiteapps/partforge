@@ -3431,19 +3431,19 @@ a script, call `parseDataFile(bytes)` from `partforge/geometry`: it returns the 
 
 ### What a part that reads data gives up
 
-partforge runs each `build` without geometry first, to learn what it will do. That dry run
-has no data files, so `k.data` refuses there (code `DATA_IN_DRY_RUN`, "data is read only in
+partforge runs each `build` without geometry first, to learn what it will do. Outside the
+viewer that dry run has no data files, so `k.data` refuses there (code `DATA_IN_DRY_RUN`, "data is read only in
 a real build"). This is expected: lint does not report it, and the real build is not
-affected. Do not catch it. But partforge then cannot predict that sub-part, which costs it
-the following. Sub-parts that read no data keep their own behaviour except where a line
+affected. Do not catch it. In the viewer the dry run gets the files soon after the part
+opens, so sliders and drags behave there as they do for any other sub-part: a transform at
+the end of `build` moves the piece with no rebuild, and a drag on a `k.subdiv` or
+`k.implicit` body follows the pointer by the usual rules. Until the files are there, each
+change its build reads is a full rebuild.
+
+Everywhere else partforge cannot predict that sub-part, which costs it the following.
+Sub-parts that read no data keep their own behaviour except where a line
 says the whole view.
 
-- **Every change its build reads is a full rebuild.** That includes a transform at the end
-  of `build`, and a drag on a `k.subdiv` or `k.implicit` body, which does not follow the
-  pointer in place. A parameter read only in a `views` pose still moves the piece with no
-  rebuild, so put motion there. With a one-function `derive`, a build that reads any `d`
-  value counts every parameter `derive` reads as its own, so such a pose parameter can
-  still rebuild the piece. Split `derive` into named groups to keep them apart.
 - **The cached preview offers no handles** in a view that shows the piece, and it stands
   still when its animation drives a parameter the piece's build reads, directly or through
   `derive`. An animation that only moves pieces in `views` poses still plays.
@@ -4313,8 +4313,8 @@ without a kernel. A handle shows there when it would show in the editor AND ever
 it writes only moves pieces by their placement — the sub-parts it touches keep the same
 geometry over the parameter's range. A handle that reshapes anything (the drawer box's
 corner handle, which writes `width` and `depth`) is hidden in the preview, never shown
-half-working. One exception: a `k.subdiv` body whose drag follows the pointer in the editor
-(see the organic guide, "The surface: `k.subdiv`") can be re-posed on a preview file
+half-working. One exception: a `k.subdiv` body of one cage whose drag follows the pointer in
+the editor (see the organic guide, "The surface: `k.subdiv`") can be re-posed on a preview file
 written by partforge 0.202.0 or later, so a handle that moves only its cage's points shows
 there too. An older file keeps it hidden, and so does a part whose `collisions` keep pieces
 solid in Pose mode. `partforge measure` prints a `preview handles:` line naming which show

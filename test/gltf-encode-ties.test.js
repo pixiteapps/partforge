@@ -166,5 +166,8 @@ describe("the cage hand", () => {
     await expect(bad({ tri: mesh.ties.tri.subarray(1) })).rejects.toThrow(/one Uint32 triangle per vertex/);
     await expect(bad({ w: mesh.ties.w.subarray(1) })).rejects.toThrow(/two weights per vertex/);
     await expect(bad({ pose: [1, 2, 3] })).rejects.toThrow(/16 finite numbers/);
+    await expect(bad({ key: undefined })).rejects.toThrow(/topology key/);
+    await expect(encodePreviewGlb({ meshes: [{ ...mesh, ties: {} }] })).rejects.toThrow(/topology key/);
+    await expect(encodePreviewGlb({ meshes: [{ ...mesh, ties: "tied" }] })).rejects.toThrow(/must be an object/);
   });
 });
