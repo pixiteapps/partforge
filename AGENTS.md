@@ -1294,7 +1294,8 @@ the installed package, so let the publish finish before bumping the dep there.
   after a failure, through the page's own `fetch` (a host whose worker alone answers an
   asset scheme must answer it on the page too); deliveries recorded before it lands are
   re-probed then (`dataArrived()` on the fast path and the skin), but not during a handle
-  drag. Until then, or without it, every move of such a body rebuilds. A refused pose
+  drag. The fast path and the skin share one live build probe per change (`createProbeData`'s
+  memo). Until then, or without it, every move of such a body rebuilds. A refused pose
   is held, a handle stops there (`validityGuard`), a slider's value goes back to
   `lastValidParams()`, and if the exact build after the drag still reports the body
   passing through itself the drag's keys go back to where it began, unless it was already bad

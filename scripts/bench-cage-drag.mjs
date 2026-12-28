@@ -36,15 +36,17 @@
 // design.md): a 1,944-quad ball and two 1,734-quad ones buried in its side, unioned and cut
 // flat, with one slider that scales the ball's points. Written as a forge with a data file
 // is: the points and faces come from k.data and the build ends in a label. Each drag goes
-// through the stock skin controller as mount.js drives it, the delivery first and the part's
-// data after it (probe-data.js), so a body that stops following a drag for its data or its
-// label fails here ("a move was not drawn"). A move is split by the two functions the
-// controller takes:
+// through what mount.js runs for one slider input: the pose fast path's repair(), which looks
+// for a pose-only change first, then the skin controller's deform(), both on the one probe
+// they share (probe-data.js). The delivery comes first and the part's data after it, so a body that stops following a drag for its data or its
+// label fails here ("a move was not drawn"). "builds per
+// move" counts the runs of the part's build in those dry runs. A move is split by the two
+// functions the controller takes:
 //   probe         the live build probe, which reads its own copy of the data
 //   validity      the drag validity check, on all three cages (its clock is the controller's
 //                 own injected `now`)
-//   deform        the rest of deform(): the three smooth surfaces and every vertex placed
-//   total         the whole deform(), against the design's goal of 40 ms (PASS or FAIL)
+//   deform        the rest: the three smooth surfaces and every vertex placed
+//   total         repair() and deform() together, against the design's goal of 40 ms (PASS or FAIL)
 // These rows are main-thread CPU ms, what the goal is stated in, with every move checked; the
 // wall-clock total is beside them. "budget rule" is a second drag that rations the check as a
 // slider drag does (skin-drag.js's VALIDITY_BUDGET_MS and MAX_VALIDITY_SKIP): the mean over
@@ -59,6 +61,7 @@ import hand, { cageHand } from "../src/parts/cage-hand.js";
 import whale, { whaleCage } from "../src/parts/organic-whale.js";
 import { probePoses } from "../src/framework/pose-probe.js";
 import { createProbeData } from "../src/framework/probe-data.js";
+import { createPoseFastPath } from "../src/framework/pose-fast-path.js";
 import { createSkinDrag, VALIDITY_BUDGET_MS } from "../src/framework/skin/skin-drag.js";
 import { makeCageBase, tiesAgree, deformCage } from "../src/framework/skin/cage-deform.js";
 import { dragValidity, DRAG_CHECK_LEVEL } from "../src/framework/geometry/subdiv/index.js";
@@ -266,6 +269,7 @@ for (const { c, info, rows } of results) {
     [[`${name}.points`, array("F32", m.points)], [`${name}.faces`, array("U16", m.faces)]])));
   const rows = ({ data, shape: [count, width] }) =>
     Array.from({ length: count }, (_, i) => Array.from(data.subarray(i * width, (i + 1) * width)));
+  let builds = 0;
   const part = {
     meta: { title: "Three cages", units: "mm", backend: "manifold" },
     data: { cages: file },
@@ -277,6 +281,7 @@ for (const { c, info, rows } of results) {
     parts: { body: {
       label: "Body", views: ["v"],
       build: (k, p) => {
+        builds++;
         const arrays = k.data("cages");
         const body = (name, scale = 1) => {
           const points = arrays[`${name}.points`];
@@ -298,33 +303,40 @@ for (const { c, info, rows } of results) {
 
   // One slider drag from the delivery: a row per move. `everyMove` holds a guard out, as a
   // handle drag does, so the controller checks each move whatever the last check cost.
-  const viewer = { hasSubMesh: () => true, setSubVertices: () => true };
+  const viewer = { hasSubMesh: () => true, setSubVertices: () => true, setSubPose: () => {} };
   const drag = async (moves, { everyMove }) => {
     const params = { ...part.defaults };
     let version = 0, probeMs = 0, marks = [];
     let arrived;
     const ready = new Promise((done) => { arrived = done; });
-    const probeData = createProbeData(part, { onReady: arrived });
+    const probeData = createProbeData(part, { params, getParamsVersion: () => version, onReady: arrived });
     const probe = (...args) => { const t = threadMs(); try { return probeData.probe(...args); } finally { probeMs += threadMs() - t; } };
     const now = () => { marks.push(threadMs()); return marks.at(-1); };
+    // The mesh cache as mount has it here: a canonical delivery, stale after every input.
+    let current = true;
+    const cache = { isCurrent: () => current, frameOf: () => "canonical", readsOf: () => [], record: () => {}, forget: () => {} };
+    const fastPath = createPoseFastPath(part, viewer, cache, { params, getView: () => "v", getParamsVersion: () => version, probe });
     const skin = createSkinDrag(part, viewer, { params, getView: () => "v", getParamsVersion: () => version, probe, now });
+    fastPath.recordDelivered("body");
     skin.recordDelivered("body", { ...delivered }, { view: "v", params: { ...params } });
     await Promise.race([ready, new Promise((_, no) => setTimeout(() => no(new Error("three cages: the part's data never arrived")), 10_000).unref())]);
     probeData.take();
+    fastPath.dataArrived();
     skin.dataArrived();
     const guard = everyMove ? skin.validityGuard(null) : null;
     const out = [];
     for (let i = 1; i <= moves; i++) {
       const before = { ...params };
-      params.size = 1 + 0.003 * i; version++;
-      probeMs = 0; marks = [];
+      params.size = 1 + 0.003 * i; version++; current = false;
+      probeMs = 0; marks = []; builds = 0;
       const wall = performance.now(), from = threadMs();
+      const posed = fastPath.repair();
       const names = skin.deform({ before });
       const total = threadMs() - from;
       const wallMs = performance.now() - wall;
-      if (names.length !== 1 || skin.holdsInvalid()) throw new Error("three cages: a move was not drawn");
+      if (posed.length || names.length !== 1 || skin.holdsInvalid()) throw new Error("three cages: a move was not drawn");
       const validity = marks.length ? marks[1] - marks[0] : 0;
-      out.push({ probe: probeMs, validity, deform: total - probeMs - validity, total, wall: wallMs, checked: marks.length > 0 });
+      out.push({ probe: probeMs, validity, deform: total - probeMs - validity, total, wall: wallMs, checked: marks.length > 0, builds });
     }
     guard?.release();
     return out;
@@ -341,6 +353,7 @@ for (const { c, info, rows } of results) {
   const quads = [ball, left, right].map((m) => m.faces.length.toLocaleString("en-US")).join(" + ");
   console.log(`\nthree-cage drag, main-thread CPU ms, median of ${MOVES} moves, every move checked: ${quads} cage faces, ${(delivered.positions.length / 3).toLocaleString("en-US")} delivered vertices; points from k.data, body labelled`);
   for (const key of ["probe", "validity", "deform", "total"]) console.log(`  ${key.padEnd(14)} ${f1(mid(key)).padStart(8)}`);
+  console.log(`  ${"builds per move".padEnd(15)} ${String(Math.max(...later.map((m) => m.builds))).padStart(5)}`);
   console.log(`  ${"slowest total".padEnd(14)} ${f1(Math.max(...later.map((m) => m.total))).padStart(8)}`);
   console.log(`  ${"wall total".padEnd(14)} ${f1(mid("wall")).padStart(8)}`);
   console.log(`  ${"first move".padEnd(14)} ${f1(first.total).padStart(8)}   (also makes the drag state)`);

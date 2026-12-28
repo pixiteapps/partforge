@@ -242,6 +242,9 @@ const plainPart = () => ({
   parts: { body: { label: "Body", views: ["v"], build: (k, p) => k.box({ min: [0, 0, 0], max: [1, 1, 1 + p.swing] }) } },
   parameters: [{ id: "pose", title: "Pose", controls: [{ key: "swing", label: "Swing", min: 0, max: 170, step: 1 }] }],
 });
+// The same slider moves the finished box in place().
+const placedPart = () => ({ ...plainPart(), parts: { body: { label: "Body", views: ["v"],
+  build: (k) => k.box({ min: [0, 0, 0], max: [1, 1, 1] }), place: (s, { p }) => s.translate([p.swing, 0, 0]) } } });
 
 let k;
 const built = {}; // swing -> the real delivered mesh at that swing (with ties)
@@ -268,6 +271,7 @@ beforeAll(async () => {
   built.data = await gen(twoCageData(), { ...twoCageData().defaults });
   built.dataTall = await gen(twoCageData(), { ...twoCageData().defaults, tall: 1.2 });
   built.plain = await gen(plainPart(), { swing: 0 });
+  built.placed = await gen(placedPart(), { swing: 0 });
   built.push = await gen(pushPart(), { swing: 0 });
 }, 120_000);
 // A fresh copy of a delivery: the fake viewer writes deformed poses into the payload's arrays.
@@ -727,6 +731,47 @@ describe("a slider drag on a body whose cages come from a data file", () => {
     input(5);
     await landed();
     expect(source).not.toHaveBeenCalled();
+  });
+});
+
+// The workers are stubs, so every run of a build here is one of the viewer's own dry runs. The
+// pose fast path and the skin both ask for the live build after a change: they share one.
+describe("dry runs of a build per change", () => {
+  const counted = (part) => {
+    const { build } = part.parts.body;
+    const spy = vi.fn(build);
+    return { spy, part: { ...part, parts: { body: { ...part.parts.body, build: spy } } } };
+  };
+  const runs = (spy, f) => { spy.mockClear(); f(); return spy.mock.calls.length; };
+
+  test("one slider input on a cage body: one, at that input's value", () => {
+    const { spy, part } = counted(makePart());
+    const { v, input } = setup({ part });
+    for (const swing of [3, 5, 4]) {
+      expect(runs(spy, () => input(swing))).toBe(1);
+      expect(spy.mock.calls[0][1].swing).toBe(swing);
+    }
+    expect(v.setSubVertices).toHaveBeenCalledTimes(3);
+  });
+
+  test("the same on a body that reads data, once the data is here", async () => {
+    const { spy, part } = counted(twoCageData());
+    const { v, input } = setup({ part, first: delivery("data") });
+    await new Promise((done) => realTimeout(done, 40));
+    for (const tall of [1.05, 1.1, 1.15]) expect(runs(spy, () => input(tall))).toBe(1);
+    expect(v.setSubVertices).toHaveBeenCalledTimes(3);
+  });
+
+  test("a slider that only places the body: none, and the body is moved with no build", () => {
+    const { spy, part } = counted(placedPart());
+    const { v, w, input } = setup({ part, first: delivery("placed") });
+    const n = generates(w).length;
+    for (const x of [3, 5]) {
+      expect(runs(spy, () => input(x))).toBe(0);
+      expect(v.setSubPose.mock.calls.at(-1)[1][12]).toBe(x);
+    }
+    vi.advanceTimersByTime(DEBOUNCE);
+    expect(generates(w).length).toBe(n);
   });
 });
 

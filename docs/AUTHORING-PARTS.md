@@ -3396,8 +3396,8 @@ a script, call `parseDataFile(bytes)` from `partforge/geometry`: it returns the 
 
 ### What a part that reads data gives up
 
-partforge runs each `build` without geometry first, to learn what it will do. That dry run
-has no data files, so `k.data` refuses there (code `DATA_IN_DRY_RUN`, "data is read only in
+partforge runs each `build` without geometry first, to learn what it will do. Outside the
+viewer that dry run has no data files, so `k.data` refuses there (code `DATA_IN_DRY_RUN`, "data is read only in
 a real build"). This is expected: lint does not report it, and the real build is not
 affected. Do not catch it. In the viewer the dry run gets the files soon after the part
 opens, so sliders and drags behave there as they do for any other sub-part: a transform at

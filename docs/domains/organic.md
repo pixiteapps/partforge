@@ -2160,8 +2160,8 @@ no solid already built, so you can build, change and build again.
   in which the body does not pass through itself. A preview has no exact build, so the
   last pose drawn stays on screen after release. The re-posed body is drawn without its
   edge lines until it returns to the pose the file was built at. The handles stay hidden
-  on a preview file from an older version, on a body made of several cages, and on a
-  part with a `collisions` block that keeps pieces solid in Pose mode (the preview
+  on a preview file from an older version, on a body made of several cages, on a body
+  whose build reads a data file (`k.data`), and on a part with a `collisions` block that keeps pieces solid in Pose mode (the preview
   checks collisions against the file's mesh only). `partforge measure` answers for a
   file this version writes. So it lists such handles under `preview handles:` as shown,
   unless the part's collisions hide them.

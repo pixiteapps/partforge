@@ -1704,10 +1704,10 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
     }
     cleanup.defer(() => { for (const resolve of settleWaiters.splice(0)) resolve(false); });
 
-    // The fast path's and the skin's build probes read the part's `data` once it has been
-    // resolved here (probe-data.js). Taken up between handle drags, never during one: a
+    // The fast path's and the skin's build probes: they share the live one, and read the part's
+    // `data` once it has been resolved here (probe-data.js). Taken up between handle drags, never during one: a
     // handle's guard is chosen when it is pressed, so a base made mid-drag would have none.
-    const probeData = createProbeData(part, { onReady: () => takeProbeData() });
+    const probeData = createProbeData(part, { params, getParamsVersion: () => loop.version(), onReady: () => takeProbeData() });
     cleanup.defer(() => probeData.dispose());
     function takeProbeData() {
       if (poseHold || !probeData.take()) return;
