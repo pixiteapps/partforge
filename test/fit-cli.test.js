@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FIT_MAX_PHOTOS, fitPhotos } from "../src/framework/oracle/fit.js";
 import part, { table } from "./fixtures/fit-part.js";
@@ -69,6 +69,14 @@ describe("partforge measure --fit", () => {
     const json = measure(NO_FIT, "--fit", path, "--json");
     expect(json.status).toBe(1);
     expect(JSON.parse(json.stdout)).toEqual({ error: "the part declares no fit" });
+  });
+
+  it("exits 1 when the part gives no points", () => {
+    const bare = file("bare.js", `import part from ${JSON.stringify(pathToFileURL(PART).href)};
+export default { ...part, fit: { ...part.fit, points: () => ({}) } };`);
+    const run = measure(bare, "--fit", file("photos.json", { photos }));
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain("fit: ✗ fit.points returned no points");
   });
 
   it("exits 1 on more photos than a fit takes", () => {

@@ -40,6 +40,7 @@ describe("a bad declaration is one error on its own path", () => {
   test.each([
     ["a key that is no control", withFit({ shared: ["a", "nope"] }), "fit.shared[1]", '"nope"'],
     ["a control with no max", withControl("c", { max: undefined }), "fit.perPhoto[0]", '"c"'],
+    ["a range too wide to measure", withControl("c", { min: -1e308, max: 1e308 }), "fit.perPhoto[0]", "max - min"],
     ["a key in both lists", withFit({ perPhoto: ["c", "a"] }), "fit.perPhoto[1]", '"a"'],
     ["points that is not a function", withFit({ points: { p0: [0, 0, 0] } }), "fit.points", "function"],
     ["a rest for a key the fit does not solve", withFit({ rest: { nope: 1 } }), "fit.rest.nope", '"nope"'],

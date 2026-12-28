@@ -52,6 +52,19 @@ describe("readFit", () => {
     onlyProblem(withControl("c", { hidden: true }), "fit.perPhoto[0]", '"c"');
   });
 
+  it("refuses a control whose range is too wide to measure", () => {
+    // Both ends are finite, and max - min is not.
+    onlyProblem(withControl("b", { min: -1e308, max: 1e308 }), "fit.shared[1]", "max - min");
+    expect(readFit(withControl("b", { min: -8e307, max: 8e307 })).ok).toBe(true);
+  });
+
+  it("refuses the key __proto__ by name", () => {
+    const part = withControl("b", { key: "__proto__" });
+    part.defaults = JSON.parse('{ "a": 0.5, "__proto__": 0.5, "c": 0 }');
+    part.fit = { ...part.fit, shared: ["a", "__proto__"] };
+    onlyProblem(part, "fit.shared[1]", '"__proto__"');
+  });
+
   it("refuses a key listed twice", () => {
     onlyProblem(withFit({ perPhoto: ["c", "a"] }), "fit.perPhoto[1]", '"a"');
     onlyProblem(withFit({ shared: ["a", "b", "a"] }), "fit.shared[2]", '"a"');

@@ -298,13 +298,17 @@ export interface FitPhoto {
 
 /** What `fitPhotos` takes. */
 export interface FitPhotosRequest {
-  /** At most `FIT_MAX_PHOTOS`. None, or left out: the rest values, with `stopped: "no-photos"`. */
+  /** At most `FIT_MAX_PHOTOS`. None, or left out: the values the fit starts from, clamped and snapped like any result, with `stopped: "no-photos"`. */
   photos?: FitPhoto[] | null;
   /** Values for the parameters the fit does not solve, over the part's defaults. */
   params?: Record<string, ParamValue>;
   /** What `k.data(name)` returns; called once per name. Needed when `fit.points` reads data. */
   data?: (name: string) => Record<string, DataArray>;
-  /** A time on `now`'s clock, in ms, read between iterations (default `FIT_BUDGET_MS` from the start). */
+  /**
+   * A time on `now`'s clock, in ms (default `FIT_BUDGET_MS` from the start). The fit stops at the
+   * first check after it, and checks before each call of `fit.points` that the solve makes. One
+   * call is never interrupted, and one more at the end checks that `points` wrote nothing.
+   */
   deadline?: number | null;
   /** The clock `deadline` is read on, in ms (default `Date.now`). */
   now?: (() => number) | null;
@@ -327,11 +331,14 @@ export interface FitResult {
   /** Root mean square distance over every point used, in pixels, before the values are snapped to their steps; null when no photo was used. */
   rmsPx: number | null;
   iterations: number;
-  /** Absent when the fit ran to its end. */
+  /**
+   * Absent when the fit ran to its end. "timeout" and "iterations": the best values so far.
+   * "no-photos": the values the fit starts from, clamped and snapped like any result.
+   */
   stopped?: "timeout" | "iterations" | "no-photos";
 }
 
-/** Past this many sigmas a point's pull on the fit stops growing. */
+/** Past this many sigmas each of a point's two coordinates, separately, stops pulling harder on the fit. */
 export const FIT_HUBER: number;
 /** The strength of the pull toward each slider's rest value. */
 export const FIT_REST_PULL: number;
@@ -346,7 +353,7 @@ export const FIT_BUDGET_MS: number;
  * Solve a part's `fit` sliders, and a camera per photo, from named points found on photos.
  * Builds nothing and changes nothing. Never throws: a photo it cannot use is listed with
  * `skipped`; a bad declaration, more than `FIT_MAX_PHOTOS` photos, or a `fit.points` that fails
- * at any pose, returns `{ error }`.
+ * at any pose or returns no points, or a fit whose numbers are not finite, returns `{ error }`.
  */
 export function fitPhotos(part: PartDefinition, request?: FitPhotosRequest | null): FitResult | { error: string };
 

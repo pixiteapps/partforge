@@ -83,10 +83,37 @@ describe("solveLM", () => {
     let clock = 0;
     const problem = { x0: [1, 0], lo: NEG, hi: INF, residuals: curve };
     const start = solveLM({ ...problem, maxIterations: 0 });
-    const out = solveLM({ ...problem, deadline: 3, now: () => clock++ });
+    // One iteration reads it four times: at its start, before each difference, before the trial.
+    const out = solveLM({ ...problem, deadline: 5, now: () => clock++ });
     expect(out.stopped).toBe("timeout");
     expect(out.iterations).toBeGreaterThan(0);
     expect(out.cost).toBeLessThan(start.cost);
+  });
+
+  it("stops between the calls of a numeric Jacobian once the deadline passes", () => {
+    let calls = 0;
+    const out = solveLM({
+      x0: [1, 2, 3, 4], lo: Array(4).fill(-Infinity), hi: Array(4).fill(Infinity),
+      residuals: (x) => { calls++; return Float64Array.from(x); },
+      deadline: 3, now: () => calls,
+    });
+    expect(calls).toBe(3); // the start and two of the four differences
+    expect(out).toMatchObject({ stopped: "timeout", iterations: 0 });
+    expect(Array.from(out.x)).toEqual([1, 2, 3, 4]);
+  });
+
+  it("stops with the best so far when a callback abandons its work by returning null", () => {
+    const problem = { x0: [1, 0], lo: NEG, hi: INF, residuals: curve, jacobian: curveJacobian };
+    const best = solveLM({ ...problem, maxIterations: 1 });
+    let made = 0;
+    const noJacobian = solveLM({ ...problem, jacobian: (x) => (made++ ? null : curveJacobian(x)) });
+    expect(noJacobian).toEqual({ ...best, stopped: "timeout" });
+    const start = solveLM({ ...problem, maxIterations: 0 });
+    let asked = 0;
+    const noTrial = solveLM({ ...problem, residuals: (x) => (asked++ ? null : curve(x)) });
+    expect(noTrial).toEqual({ ...start, iterations: 1, stopped: "timeout" });
+    const noStart = solveLM({ ...problem, residuals: () => null });
+    expect(noStart).toEqual({ x: Float64Array.of(1, 0), cost: NaN, iterations: 0, stopped: "timeout" });
   });
 
   it("stops at maxIterations", () => {

@@ -106,6 +106,14 @@ describe("fitPhotos", () => {
     nearTrue(out);
   });
 
+  it("never lists a photo's points: it looks up the part's names", () => {
+    const photo = shoot(fitPart, TRUE, { turn: 20 });
+    const plain = fitPhotos(fitPart, { photos: [photo], data });
+    photo.points = new Proxy({ ...photo.points, unknown: [1, 2, 3] }, { ownKeys() { throw new Error("listed"); } });
+    expect(fitPhotos(fitPart, { photos: [photo], data })).toEqual(plain);
+    expect(plain.photos[0].pointsUsed).toBe(40);
+  });
+
   it("is not steered by a few points in the wrong place", () => {
     const photo = shoot(fitPart, TRUE, { turn: 20 });
     photo.points.p11[0] += 60;
@@ -140,6 +148,36 @@ describe("fitPhotos", () => {
     expect(out).toMatchObject({ values: { a: 0.5, b: 0.5 }, iterations: 0, stopped: "timeout" });
     expect(out.photos[0].values).toEqual({ c: 0 });
     expect(out.rmsPx).toBeGreaterThan(1);
+  });
+
+  it("asks for no points past the purity check when the deadline has passed", () => {
+    let calls = 0;
+    const part = withFit({ points(p, d) { calls++; return fitPart.fit.points(p, d); } });
+    const photos = [shoot(fitPart, TRUE), shoot(fitPart, TRUE, { turn: 20 })];
+    const out = fitPhotos(part, { photos, data, deadline: 5, now: () => 5 });
+    expect(calls).toBe(2);
+    expect(out).toMatchObject({ values: { a: 0.5, b: 0.5 }, iterations: 0, stopped: "timeout" });
+    expect(out.photos.every((p) => Number.isFinite(p.rmsPx))).toBe(true);
+  });
+
+  it("starts no call of points for the solve once the deadline has passed, wherever it passes", () => {
+    const photos = [0, 20, -30].map((turn) => shoot(fitPart, TRUE, { turn }));
+    let calls = 0;
+    const part = withFit({ points(p, d) { calls++; return fitPart.fit.points(p, d); } });
+    const run = (deadline) => {
+      calls = 0;
+      return fitPhotos(part, { photos, data, deadline, now: () => calls });
+    };
+    run(Infinity);
+    const all = calls;
+    // The clock is the number of calls, so the solve must stop at the deadline exactly. The
+    // one call after it is the last check that points wrote nothing.
+    for (let deadline = 3; deadline < Math.min(all - 1, 60); deadline++) {
+      const out = run(deadline);
+      expect(calls, `deadline ${deadline}`).toBe(deadline + 1);
+      expect(out.stopped).toBe("timeout");
+      expect(Number.isFinite(out.rmsPx)).toBe(true);
+    }
   });
 
   it("has a budget of its own when no deadline is given", () => {
@@ -200,6 +238,22 @@ describe("fitPhotos", () => {
       } });
       expect(fitPhotos(throws, { photos, data }), key).toEqual({ error: "fit.points threw: nudged" });
     }
+  });
+
+  it("gives an error when points returns no points", () => {
+    for (const photos of [[], [shoot(fitPart, TRUE)]]) {
+      expect(fitPhotos(withFit({ points: () => ({}) }), { photos, data })).toEqual({ error: "fit.points returned no points" });
+    }
+  });
+
+  it("gives an error, never a result, when a number is not finite", () => {
+    const photo = shoot(fitPart, TRUE, { turn: 20 });
+    // Every coordinate and size is finite, and so is the cost, but a squared miss is not.
+    for (const q of Object.values(photo.points)) for (const k of [0, 1, 2]) q[k] *= 1e153;
+    photo.width *= 1e153;
+    photo.height *= 1e153;
+    photo.points.p0[0] += 1e155;
+    expect(fitPhotos(fitPart, { photos: [photo], data })).toEqual({ error: "the fit did not give finite numbers" });
   });
 
   it("gives an error for a bad declaration or bad arguments", () => {

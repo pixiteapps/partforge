@@ -3501,7 +3501,7 @@ export default {
   part's default.
 
 **The keys.** Every key in `shared` and `perPhoto` is a visible slider or number control with a
-`min` below its `max`; the fit stays inside that range. List a key once, in one of the two
+`min` below its `max` (and `max - min` a finite number); the fit stays inside that range. List a key once, in one of the two
 lists. Its default, or its `rest` value, must be inside the range. `rest` names only listed
 keys. Lint reports a mistake as
 [fit-bad-declaration](ERROR-PATTERNS.md#fit-bad-declaration), and the fit refuses the same
@@ -3533,9 +3533,10 @@ block with an `error`. A parameter that is not listed keeps its default.
 
 `width` and `height` are the photo's size in pixels. Each point is `[x, y, sigma]`: pixels
 from the top left corner, y down, and how far off the point may be, in pixels. Use a small
-sigma for a point that is easy to place and a large one for a point that is not. A point
-further than 2 sigmas from the part's stops pulling harder, so a few wrong points do little
-harm. A point is left out when the part has no such name, when a number is not finite, or
+sigma for a point that is easy to place and a large one for a point that is not. Each of a
+point's two coordinates, x and y, stops pulling harder once it is more than 2 sigmas from the
+part's. The two are separate: a point can be past that in x and not in y. So a few wrong points
+do little harm. A point is left out when the part has no such name, when a number is not finite, or
 when sigma is 0 or less. Each photo needs at least 12 points that match; one with fewer is
 skipped, and the others are still fitted. More than 16 photos are refused with an `error`,
 and nothing is fitted. Do not crop the photos: the fit takes the middle of
@@ -3565,10 +3566,13 @@ the result as JSON:
 - `rmsPx`: the typical distance between the part's points and the photos', in pixels, before
   the values were snapped to their steps. `null` when no photo was used.
 - `iterations`: how many steps the fit took.
-- `stopped`: only when the fit did not run to its end. `"timeout"`: it stops after 20 seconds,
-  with the best values so far. `"iterations"`: it did not settle. `"no-photos"`: every photo
-  was skipped, so the values are the ones it started from.
-- `{ error }` alone, when the `fit` block or `points` cannot be used, or there are too many photos.
+- `stopped`: only when the fit did not run to its end. `"timeout"`: its 20 seconds were used,
+  and these are the best values so far. It stops at the first check after that time, and a call
+  of `points` is never interrupted, so a slow `points` makes it end later. `"iterations"`: it did
+  not settle. `"no-photos"`: every photo was skipped, so the values are the ones it starts from,
+  kept in range and snapped to their steps like any result.
+- `{ error }` alone, when the `fit` block or `points` cannot be used, there are too many photos,
+  or the fit did not give finite numbers.
 
 In code, `fitPhotos(part, { photos, params, data })` from `partforge/oracle` or
 `partforge/testing` returns the same object. `params` gives values for parameters the fit does

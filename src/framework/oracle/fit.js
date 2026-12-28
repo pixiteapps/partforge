@@ -5,7 +5,7 @@
 // `perPhoto` slider and a camera: a turn and a move, its focal length held at the photo's
 // longer side. A slider unknown is counted from its rest value in units of its range, so a
 // slider's units do not matter. What is made small: for every named point, how far it lands
-// from the photo's in sigmas, with Huber's loss; plus FIT_REST_PULL times each slider
+// from the photo's in sigmas, across and down, with Huber's loss on each of the two; plus FIT_REST_PULL times each slider
 // unknown squared, which keeps a slider the photos say little about near its rest.
 //
 // Camera frame: X right, Y down, Z away from the camera, as pixels count from the top left.
@@ -21,7 +21,7 @@ import { solveLM } from "../solve/lm.js";
 import { snapValues } from "../pose/param-solve.js";
 import { eigen3 } from "./flex-root.js";
 
-/** Past this many sigmas a point's pull stops growing. */
+/** Past this many sigmas a point's pull stops growing, across and down the photo separately. */
 export const FIT_HUBER = 2;
 /** The strength of the pull toward each slider's rest value. */
 export const FIT_REST_PULL = 100;
@@ -166,8 +166,10 @@ function readPhoto(photo, rest) {
   const { width, height, points } = photo ?? {};
   if (!isNum(width) || !isNum(height) || !(width > 0) || !(height > 0)) return { skipped: "its width and height must be positive numbers" };
   const names = [], uv = [], sigma = [];
-  for (const [name, q] of Object.entries(points ?? {})) {
-    if (!Object.hasOwn(rest, name) || !isNum(q?.[0]) || !isNum(q[1]) || !isNum(q[2]) || !(q[2] > 0)) continue;
+  // The part's names are looked up in the photo's, never the photo's listed: it may hold millions.
+  for (const name of Object.keys(rest)) {
+    const q = Object.hasOwn(points ?? {}, name) ? points[name] : null;
+    if (!isNum(q?.[0]) || !isNum(q[1]) || !isNum(q[2]) || !(q[2] > 0)) continue;
     names.push(name);
     uv.push(q[0], q[1]);
     sigma.push(Math.max(q[2], SIGMA_FLOOR));
@@ -185,7 +187,8 @@ function readPhoto(photo, rest) {
  * `rmsPx` is the root mean square distance, in pixels, between the part's points and the
  * photo's, over the points used, at the solution before its values are snapped to the
  * sliders' steps. `stopped` is absent when the fit ran to its end; "timeout" and
- * "iterations" give the best so far, "no-photos" the rest values.
+ * "iterations" give the best so far, "no-photos" the values the fit starts from. Those are
+ * kept in range and snapped like any other result, so one that is off its slider's step moves.
  *
  * @param part a PartDefinition with `fit`
  * @param {{ photos: Array<{ id?: string, width: number, height: number, points: Record<string, [number, number, number]> }>,
@@ -193,7 +196,10 @@ function readPhoto(photo, rest) {
  *   At most FIT_MAX_PHOTOS photos. `points` are `[x, y, sigma]` in pixels from the top left.
  *   `params` are values for the keys the fit does not solve, over the part's defaults.
  *   `data(name)` gives what `k.data(name)` does.
- *   `deadline` is a time on `now`'s clock, read between iterations (default FIT_BUDGET_MS from now).
+ *   `deadline` is a time on `now`'s clock (default FIT_BUDGET_MS from now). The clock is read
+ *   before each call of `fit.points` the solve makes, and the fit stops at the first reading
+ *   past the deadline. One call is never interrupted. Outside the solve `points` is called
+ *   twice at the start and, if the solve called it, once at the end, whatever the clock says.
  *   A field that is missing or null is its default; no `photos` is an empty list.
  * @returns `{ values, photos, rmsPx, iterations, stopped? }` or `{ error }`
  */
@@ -234,6 +240,7 @@ function solve(part, { shared, perPhoto, bounds, points }, photos, { params, dat
 
   const restPoints = () => {
     const at = pointsAt({ ...base });
+    if (!Object.keys(at).length) throw new Error("fit.points returned no points"); // lint's words
     // Copies: `points` may hand out views of its data, which a later write would move too.
     return Object.fromEntries(Object.keys(at).map((name) => [name, Array.from(checked(at, name))]));
   };
@@ -259,7 +266,7 @@ function solve(part, { shared, perPhoto, bounds, points }, photos, { params, dat
       return values;
     };
     let i = 0;
-    return {
+    const out = {
       values: snapped(shared, 0),
       photos: read.map((s, at) => {
         const id = photos[at]?.id;
@@ -272,6 +279,10 @@ function solve(part, { shared, perPhoto, bounds, points }, photos, { params, dat
       iterations: facts.iterations,
       ...(facts.stopped === "converged" ? {} : { stopped: facts.stopped }),
     };
+    // Finite photos can still overflow, when a miss is squared for one.
+    const numbers = [out, ...out.photos.filter((s) => !s.skipped)].flatMap((s) => [s.rmsPx ?? 0, ...Object.values(s.values)]);
+    if (!numbers.every(isNum)) throw new Error("the fit did not give finite numbers");
+    return out;
   };
 
   // x: the shared sliders, then for each photo its own sliders and its camera.
@@ -293,8 +304,16 @@ function solve(part, { shared, perPhoto, bounds, points }, photos, { params, dat
   const used = seen.reduce((s, q) => s + q.names.length, 0);
   const rows = 2 * used + sliders.length;
 
-  /** Photo i's points on the part, flat, with the slider unknowns of x. */
+  let moved = false; // whether the solve has called `points`
+  /**
+   * Photo i's points on the part, flat, with the slider unknowns of x. At the start they are
+   * the rest points, which are known already. Null, with no call, once the deadline has passed.
+   */
   const partPoints = (x, i) => {
+    const start = shared.every((_, j) => x[j] === 0) && perPhoto.every((_, j) => x[left(i) + j] === 0);
+    if (start) return Float64Array.from(seen[i].names.flatMap((name) => rest[name]));
+    if (now() >= deadline) return null;
+    moved = true;
     const p = { ...base };
     shared.forEach((key, j) => { p[key] = valueOf(key, x[j]); });
     perPhoto.forEach((key, j) => { p[key] = valueOf(key, x[left(i) + j]); });
@@ -303,24 +322,34 @@ function solve(part, { shared, perPhoto, bounds, points }, photos, { params, dat
     seen[i].names.forEach((name, k) => out.set(checked(at, name), 3 * k));
     return out;
   };
-  /** Photo i under x: its camera, the points in the part's frame `X` and in the camera's `C`. */
+  /** Photo i under x: its camera, the points in the part's frame `X` and in the camera's `C`. Null when out of time. */
   const place = (x, i) => {
     const s = seen[i], q = left(i) + np;
     const turn = [x[q], x[q + 1], x[q + 2]];
     const R = product(rotation(turn), s.R);
     const t = s.t.map((v, k) => v + s.depth * x[q + 3 + k]);
     const X = partPoints(x, i);
+    if (!X) return null;
     const C = new Float64Array(X.length);
     for (let k = 0; k < X.length; k += 3) {
       for (let j = 0; j < 3; j++) C[k + j] = R[j][0] * X[k] + R[j][1] * X[k + 1] + R[j][2] * X[k + 2] + t[j];
     }
     return { turn, R, t, X, C };
   };
-  // The solver asks for the Jacobian at the x it last asked for the residuals of.
-  let last = { x: null, placed: null };
+  // Kept by the solver's own x: it asks for the Jacobian at an x it has the residuals of, and
+  // its answer is one too, so neither calls `points` again for it. Null when out of time.
+  const kept = new WeakMap();
   const placeAll = (x) => {
-    if (last.x !== x) last = { x, placed: seen.map((_, i) => place(x, i)) };
-    return last.placed;
+    if (!kept.has(x)) {
+      const placed = [];
+      for (let i = 0; i < seen.length; i++) {
+        const at = place(x, i);
+        if (!at) return null;
+        placed.push(at);
+      }
+      kept.set(x, placed);
+    }
+    return kept.get(x);
   };
 
   /** How far each point of photo i lands from the photo's, flat pixels. NaN behind the camera. */
@@ -333,27 +362,37 @@ function solve(part, { shared, perPhoto, bounds, points }, photos, { params, dat
     }
     return out;
   };
+  // Two residuals a point, across and down. Huber's loss is on each by itself, on purpose: it
+  // is how the settings above were measured. So it depends slightly on the image's axes: a
+  // miss along a diagonal is held a little harder than the same miss along an edge.
   const residuals = (x) => {
+    const placed = placeAll(x);
+    if (!placed) return null;
     const r = new Float64Array(rows); // new every call: the solver keeps the last one
     let row = 0;
-    placeAll(x).forEach(({ C }, i) => {
+    placed.forEach(({ C }, i) => {
       misses(seen[i], C).forEach((v, k) => { r[row++] = v / seen[i].sigma[k >> 1]; });
     });
     for (const j of sliders) r[row++] = REST_ROW * x[j];
     return r;
   };
   const jacobian = (x) => {
+    const placed = placeAll(x);
+    if (!placed) return null;
     const J = new Float64Array(rows * n);
     let top = 0;
-    placeAll(x).forEach(({ turn, R, t, X, C }, i) => {
+    for (const [i, { turn, R, t, X, C }] of placed.entries()) {
       const s = seen[i], q = left(i) + np;
       // A slider moves the points on the part: by differences, one call of `points` each.
-      const moves = [...shared.keys(), ...perPhoto.map((_, j) => left(i) + j)].map((col) => {
+      const moves = [];
+      for (const col of [...shared.keys(), ...perPhoto.map((_, j) => left(i) + j)]) {
         const xp = Float64Array.from(x);
         xp[col] += x[col] + DIFF_STEP <= hi[col] ? DIFF_STEP : -DIFF_STEP;
         const d = xp[col] - x[col];
-        return { col, dX: partPoints(xp, i).map((v, k) => (v - X[k]) / d) };
-      });
+        const Xp = partPoints(xp, i);
+        if (!Xp) return null;
+        moves.push({ col, dX: Xp.map((v, k) => (v - X[k]) / d) });
+      }
       const L = turnJacobian(turn);
       for (let k = 0; k < s.names.length; k++) {
         const c = [C[3 * k], C[3 * k + 1], C[3 * k + 2]];
@@ -372,14 +411,14 @@ function solve(part, { shared, perPhoto, bounds, points }, photos, { params, dat
         });
       }
       top += 2 * s.names.length;
-    });
+    }
     sliders.forEach((col, k) => { J[(2 * used + k) * n + col] = REST_ROW; });
     return J;
   };
 
   const out = solveLM({ x0: new Float64Array(n), lo, hi, residuals, jacobian, robust: 2 * used, huber: FIT_HUBER, deadline, now });
   if (!Number.isFinite(out.cost)) throw new Error("the photos' points are too far out to fit");
-  checkPure(); // again: a write scaled by a slider that rests at 0 does nothing until the slider moves
+  if (moved) checkPure(); // again: a write scaled by a slider that rests at 0 does nothing until the slider moves
   const squares = placeAll(out.x).map(({ C }, i) => misses(seen[i], C).reduce((s, v) => s + v * v, 0));
   return finish(out.x, {
     rms: squares.map((s, i) => Math.sqrt(s / seen[i].names.length)),

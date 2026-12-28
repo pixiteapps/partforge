@@ -7,15 +7,16 @@
 //   1e-8 of it. Residuals that are a tiny share of the cost can still be moving then.
 // - A NaN in the Jacobian makes every step unsolvable, so the start (or the last good x)
 //   comes back as "converged", with a finite cost. Check the derivatives, not `stopped`.
-// - The deadline is not read while a Jacobian is made. Without `jacobian` that is one
-//   `residuals` call per unknown, so a slow `residuals` can overrun it by that much.
+// - One call of a callback is never interrupted. The start's residuals are always asked for,
+//   even with the deadline past; after that the clock is read before every call. A callback
+//   that is itself slow can read a clock of its own and return null to give up.
 
 const DAMPING_START = 1e-3;
 const DAMPING_MIN = 1e-10;
 const DAMPING_MAX = 1e12; // past this no step helps: x is as good as it gets
 const SMALL_STEPS = 3; // this many steps in a row that barely help is convergence
 
-/** Half the sum of squares, with Huber's loss on the first `robust` residuals. */
+/** Half the sum of squares, with Huber's loss on each of the first `robust` residuals by itself. */
 function costOf(r, robust, huber) {
   let s = 0;
   for (let i = 0; i < r.length; i++) {
@@ -28,9 +29,10 @@ function costOf(r, robust, huber) {
 /**
  * The Jacobian by one-sided differences, m x n row-major. The step goes backwards when a
  * forward one would leave the bounds, so `residuals` is never asked about a point outside
- * them; an unknown with no room either way (lo = hi) keeps a zero column.
+ * them; an unknown with no room either way (lo = hi) keeps a zero column. Null when `late()`
+ * says so before a call, or when `residuals` gives up.
  */
-function differences(residuals, x, r, lo, hi, h) {
+function differences(residuals, x, r, lo, hi, h, late) {
   const m = r.length;
   const n = x.length;
   const J = new Float64Array(m * n);
@@ -41,7 +43,8 @@ function differences(residuals, x, r, lo, hi, h) {
     else xp[j] = hi[j] - x[j] >= x[j] - lo[j] ? hi[j] : lo[j];
     const d = xp[j] - x[j]; // the step as rounded, not h
     if (d !== 0) {
-      const rp = residuals(xp);
+      const rp = late() ? null : residuals(xp);
+      if (!rp) return null;
       for (let i = 0; i < m; i++) J[i * n + j] = (rp[i] - r[i]) / d;
     }
     xp[j] = x[j];
@@ -111,10 +114,14 @@ function dampedStep(N, g, size, damping, free, n) {
  * solve for the best they can do with it held; the trial point is then clamped. A trial
  * whose cost is worse, or not finite, is retried with more damping.
  *
- * One iteration is one Jacobian. The deadline is read before each trial, and a spent one
- * returns the best x so far. `stopped` is "converged", "iterations" (maxIterations used)
- * or "timeout". A start whose own residuals are not finite comes back unchanged with a
- * non-finite `cost`: check it.
+ * Either callback may return null to abandon its work, for example when it reads a clock
+ * between its own steps. The solver then stops as it does at the deadline: "timeout", with
+ * the best x so far.
+ *
+ * One iteration is one finished Jacobian. The deadline is read before each Jacobian, each
+ * difference and each trial, and a spent one returns the best x so far. `stopped` is
+ * "converged", "iterations" (maxIterations used) or "timeout". A start whose own residuals
+ * are not finite, or null, comes back unchanged with a non-finite `cost`: check it.
  */
 export function solveLM({ x0, lo, hi, residuals, jacobian, robust = 0, huber = Infinity,
   maxIterations = 100, h = 1e-6, deadline = Infinity, now = Date.now }) {
@@ -122,16 +129,19 @@ export function solveLM({ x0, lo, hi, residuals, jacobian, robust = 0, huber = I
   const clamp = (v, j) => Math.min(hi[j], Math.max(lo[j], v));
   let x = Float64Array.from(x0, clamp);
   let r = residuals(x);
-  let cost = costOf(r, robust, huber);
+  let cost = r ? costOf(r, robust, huber) : NaN;
   let damping = DAMPING_START;
   let small = 0;
   let iterations = 0;
   const done = (stopped) => ({ x, cost, iterations, stopped });
+  const late = () => now() >= deadline;
+  if (!r) return done("timeout");
 
   while (iterations < maxIterations) {
-    if (now() >= deadline) return done("timeout");
+    if (late()) return done("timeout");
+    const J = jacobian ? jacobian(x, r) : differences(residuals, x, r, lo, hi, h, late);
+    if (!J) return done("timeout");
     iterations++;
-    const J = jacobian ? jacobian(x, r) : differences(residuals, x, r, lo, hi, h);
     const { g, N } = normalEquations(J, r, n, robust, huber);
     // Damping is in proportion to each unknown's own diagonal, so their units do not
     // matter. The floor keeps an unknown nothing depends on from making the matrix singular.
@@ -144,11 +154,12 @@ export function solveLM({ x0, lo, hi, residuals, jacobian, robust = 0, huber = I
     }
 
     for (;;) {
-      if (now() >= deadline) return done("timeout");
+      if (late()) return done("timeout");
       const step = dampedStep(N, g, size, damping, free, n);
       if (step) {
         const xn = x.map((v, j) => clamp(v + step[j], j));
         const rn = residuals(xn);
+        if (!rn) return done("timeout");
         const cn = costOf(rn, robust, huber);
         if (cn <= cost) {
           small = cost - cn <= 1e-8 * cost + 1e-12 ? small + 1 : 0;

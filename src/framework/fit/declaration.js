@@ -33,11 +33,14 @@ function controlsByKey(part) {
 }
 
 /** Why the fit cannot change this control, or null. */
-function unusable(c) {
+function unusable(key, c) {
+  // Assigning to it on a plain object sets nothing, here and everywhere else values are kept.
+  if (key === "__proto__") return "cannot be a control's key: JavaScript keeps that name for itself";
   if (!c) return "is not a control of the part";
   if (!RANGED_TYPES.has(c.type)) return `is a ${c.type} control; a fit needs a slider or a number`;
   if (c.hidden) return "is hidden; a fit changes only what the person can see";
   if (!isNum(c.min) || !isNum(c.max) || !(c.min < c.max)) return "needs a min and a max, with min below max";
+  if (!isNum(c.max - c.min)) return "has a range too wide to fit: max - min must be a finite number";
   return null;
 }
 
@@ -99,7 +102,7 @@ function read(part) {
       }
       listed.set(key, path);
       const c = controls.get(key);
-      const why = unusable(c);
+      const why = unusable(key, c);
       if (why) {
         fault(path, `"${key}" ${why}`);
         return;
