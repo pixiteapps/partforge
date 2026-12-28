@@ -38,6 +38,7 @@ import { createDebugOverlay } from "./debug-overlay.js";
 import { createRegenLoop } from "./regen-loop.js";
 import { createPoseFastPath } from "./pose-fast-path.js";
 import { createSkinDrag, SKIN_PAUSE_MS } from "./skin/skin-drag.js";
+import { createProbeData } from "./probe-data.js";
 import { createStatusUi } from "./status-ui.js";
 import { createViewTabs } from "./view-tabs.js";
 import { attachPickToggle, attachHoverLabels, attachPicker, formatSelection } from "./selection/index.js";
@@ -983,7 +984,8 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
     // rebases the cage. The build sent while one is recorded carries `cageCycle` (its start
     // is a handle drag's hold start when there is one). When that build's reply warns that the body passes through itself it is not
     // shown: the keys the drag changed go back to their start values, and one build runs
-    // there if their mesh is no longer on screen (revertDragKeys). A drag that began from a pose already warned is not reverted:
+    // there if their mesh is no longer on screen (revertDragKeys). A drag that began from a pose already
+    // bad (its build warned, or the drag check fails at its base pose) is not reverted:
     // the drag did not cause it. The revert's own dispatch is never a cage-drag cycle (it
     // sends at revertVersion, the version the revert wrote), so one release reverts at most
     // once. The drag's commit waits for that answer (pendingCommit, commitParams), so the
@@ -1089,6 +1091,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
           onParamChange({ interactive: skinned || cageDrag !== null });
           if (skinned) skin.endDrag();
           loop.kick();
+          takeProbeData();
         }),
         visibleHandles: () => poseVisible ?? handleIds,
         // a handle's `showOn`: the sub-part the hover tooltip's pick found under the mouse
@@ -1708,10 +1711,21 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
     }
     cleanup.defer(() => { for (const resolve of settleWaiters.splice(0)) resolve(false); });
 
+    // The fast path's and the skin's build probes: they share the live one, and read the part's
+    // `data` once it has been resolved here (probe-data.js). Taken up between handle drags, never during one: a
+    // handle's guard is chosen when it is pressed, so a base made mid-drag would have none.
+    const probeData = createProbeData(part, { params, getParamsVersion: () => loop.version(), onReady: () => takeProbeData() });
+    cleanup.defer(() => probeData.dispose());
+    function takeProbeData() {
+      if (poseHold || !probeData.take()) return;
+      fastPath.dataArrived();
+      skin.dataArrived();
+    }
+
     // Pose fast path (Layer 0): a param edit that only re-poses a sub-part is
     // repaired synchronously in the viewer — no debounce, no worker job.
     const fastPath = createPoseFastPath(part, viewer, cache, {
-      params, getView: view, getParamsVersion: () => loop.version(),
+      params, getView: view, getParamsVersion: () => loop.version(), probe: probeData.probe,
     });
     if (poseMode) {
       const pc = createPoseCollide({
@@ -1731,7 +1745,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
     // release or after SKIN_PAUSE_MS without input. Every setSubGeometry below either
     // records the delivery as a skin base or forgets the old one.
     const skin = createSkinDrag(part, viewer, {
-      params, getView: view, getParamsVersion: () => loop.version(),
+      params, getView: view, getParamsVersion: () => loop.version(), probe: probeData.probe,
     });
     let lastSkinInputAt = 0; // Date.now() of the last slider input that skinned
     // The params as the last change left them: where a cage drag that begins with the next
@@ -2553,7 +2567,8 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
         if (skinned.length) { lastSkinInputAt = Date.now(); loop.delayKick(SKIN_PAUSE_MS); }
         // The first deform of a cage drag records where it began (see cageDrag).
         if (!cageDrag && skin.cageDragActive()) {
-          cageDrag = { start: skin.cageDragStart(), startWarned: skin.cageDragNames().some((n) => throughWarned.has(n)) };
+          const warned = skin.cageDragNames().some((n) => throughWarned.has(n)), crossed = skin.cageDragCrossed();
+          cageDrag = { start: skin.cageDragStart(), startedBad: () => warned || crossed() };
         }
       } else {
         if (skin.anyDeformed()) skin.restoreAll();
@@ -2581,8 +2596,10 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
 
     // A slider drag the skin holds at a refused cage pose (skin-drag.js): the params go back
     // to the last pose it drew and the panel shows them. No-op otherwise, and for every part
-    // with no cage base.
+    // with no cage base. A pose the drag drew unchecked is checked here first, so neither a
+    // release nor a pause build settles on one.
     function revertHeldCagePose() {
+      skin.checkSettled();
       if (!skin.holdsInvalid()) return;
       const valid = skin.lastValidParams();
       if (valid) writeHeldValues(valid);
@@ -2594,10 +2611,10 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
 
     // The full build after a cage drag refused the pose: the keys the drag changed go back to
     // their values where it began, and the drag's held commit goes out with them. False,
-    // changing nothing, when the drag began from a pose that already passed through itself,
-    // or changed nothing.
-    function revertDragKeys({ start, startWarned }) {
-      if (startWarned) return false;
+    // changing nothing, when the drag began from a pose that already passed through itself (its
+    // build warned, or the drag check fails there), or changed nothing.
+    function revertDragKeys({ start, startedBad }) {
+      if (startedBad()) return false;
       const keys = writeHeldValues(Object.fromEntries(Object.keys(start).filter((k) => !Object.is(params[k], start[k])).map((k) => [k, start[k]])));
       if (!keys.length) return false;
       revertVersion = loop.version();
@@ -2945,12 +2962,13 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
     // animation's tracked meshes decode at its first frame; a still file, the live ones.
     // A cage body's ties ride along (encoder version 7) when the mesh on screen is its
     // last exact canonical delivery, not deformed by a drag, with one tie per vertex;
-    // with them goes the fast-path pose that maps their frame onto the positions.
+    // with them goes the fast-path pose that maps their frame onto the positions. The file
+    // stores one cage's ties only: those of several cages (no top-level key) stay behind.
     // The encoder loads on first use: a host that never exports never pays for it.
     function withTies(payload) {
       const exact = lastExact.get(payload.name);
       const ties = exact?.ties;
-      if (!ties || exact.frame !== "canonical" || provisional.has(payload.name) || skin.isDeformed(payload.name)
+      if (ties?.key == null || exact.frame !== "canonical" || provisional.has(payload.name) || skin.isDeformed(payload.name)
         || ties.tri?.length * 3 !== payload.positions.length) return payload;
       return { ...payload, ties: { key: ties.key, level: ties.level, tri: ties.tri, w: ties.w, pose: payload.pose ?? null } };
     }
@@ -2987,6 +3005,8 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       beforeCapture: () => {
         const inView = viewSubParts(part, view(), params);
         if (inView.some((n) => provisional.has(n))) throw new Error("captureViews: the view on screen is not fully built");
+        // The restore below forgets that a drag drew its pose unchecked: check it first.
+        skin.checkSettled();
         const release = skin.hold();
         skin.restoreAll();
         return release;

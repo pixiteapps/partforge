@@ -2127,29 +2127,47 @@ no solid already built, so you can build, change and build again.
   extrude length), the viewer re-poses the last exact mesh from the moved points, with
   no build. The exact build replaces it after a 150 ms pause or on release, and the
   drag's commit is reported once, after that build. This needs a build that smooths
-  exactly one cage with no creases and asks no geometry question of a solid (reading the
-  cage is fine), and a `place()`, if any, that only moves the body. A `cut` is fine
-  while its numbers stay the same during the drag. A cut placed from a cage value that
-  moves with the pose changes the build's shape, so every move rebuilds. During the drag
+  cages with no creases and asks no geometry question of a solid (reading the cage is
+  fine), and a `place()`, if any, that only moves the body. A `cut` with a plain solid is
+  fine while its numbers stay the same during the drag. A cut placed from a cage value
+  that moves with the pose changes the build's shape, so every move rebuilds. During the drag
   a cut face is not recut (its rim rides the skin), and shading at a sharply bent joint
   can differ slightly, until the exact build lands. This is not the approximate bend of a
   `k.implicit` drag ("Dragging a pose"): the re-posed skin lies on the smooth surface of
   the moved cage.
+  The cage's points may come from a data file (`k.data`), and `label` on the body or on a
+  piece of it changes nothing here.
+- **A body made of several cages follows the pointer too.** Smooth each cage, join them
+  with `k.union`, then cut the result with plain solids if you need to: a head and its
+  two rows of teeth, for example. The rules above hold for every cage, and these too:
+  - At most 8 cages in one sub-part.
+  - Do not move a body after `k.subdiv` (`translate`, `rotate`). Move the cage's points
+    before it.
+  - Join only smoothed cages. A plain solid joined on (a box, a sphere) makes every move
+    rebuild.
+  - Smooth the cages in the same order at every slider value. If a value swaps two cages
+    with the same faces, the drag can show them swapped until the exact build lands.
+
+  During the drag each cage moves alone, so the seam where two cages meet can open or
+  overlap a little. It is exact again when the drag pauses. A cage that starts wholly
+  inside another is not drawn during a drag, even when the drag moves it out through the
+  skin; the exact build shows it.
 - **The same drag works on a cached preview** (`mountPreview({ glb, part })`, a public
   forge page). A preview file written by partforge 0.202.0 or later stores, for a body
-  that takes this fast path, where each vertex sits on the smooth surface. A Pose-mode
-  handle that moves only the cage's points then shows on the preview and re-poses the
-  body there, with no kernel and the same limits: it stops at the last pose in which the
-  body does not pass through itself. A preview has no exact build, so the last pose drawn
-  stays on screen after release. The re-posed body is drawn without its edge lines until
-  it returns to the pose the file was built at. The handles stay hidden on a preview file
-  from an older version, and on a part with a `collisions` block that keeps pieces solid
-  in Pose mode (the preview checks collisions against the file's mesh only).
-  `partforge measure` answers for a file this version writes. So it lists such handles
-  under `preview handles:` as shown, unless the part's collisions hide them.
+  of one cage that takes this fast path, where each vertex sits on the smooth surface. A
+  Pose-mode handle that moves only the cage's points then shows on the preview and
+  re-poses the body there, with no kernel and the same limits: it stops at the last pose
+  in which the body does not pass through itself. A preview has no exact build, so the
+  last pose drawn stays on screen after release. The re-posed body is drawn without its
+  edge lines until it returns to the pose the file was built at. The handles stay hidden
+  on a preview file from an older version, on a body made of several cages, on a body
+  whose build reads a data file (`k.data`), and on a part with a `collisions` block that keeps pieces solid in Pose mode (the preview
+  checks collisions against the file's mesh only). `partforge measure` answers for a
+  file this version writes. So it lists such handles under `preview handles:` as shown,
+  unless the part's collisions hide them.
 - **Anything else rebuilds the whole body on each move**: a piece unioned onto the body
-  (eyes, nails), a fillet or chamfer on it, a creased cage, two cages in one sub-part, a
-  change to the cage's faces (an extrude count, `steps`), `setParams`, an animation and
+  that is not a smoothed cage (eyes, nails), a fillet or chamfer on it, a creased cage,
+  a change to a cage's faces (an extrude count, `steps`), `setParams`, an animation and
   the print tier. The rebuild is fast for a small cage: the whale below rebuilds in well
   under a second at print quality. A large cage, such as the hand below, takes longer.
 
@@ -2160,8 +2178,8 @@ To keep a drag fast:
 2. Bend and reshape with moves of points (`rotate`, `move`, `scale`) that the slider
    drives. A parameter that changes the number of faces (an extrude count, `steps`)
    rebuilds on each move.
-3. Keep the body one cage with no pieces unioned onto it. Make eyes, nails or other
-   added pieces their own sub-part: each sub-part is checked alone, so the body still
+3. Union only smoothed cages into the body. Make eyes, nails or other added pieces cages
+   too, or give them their own sub-part: each sub-part is checked alone, so the body still
    follows the pointer (the added piece rebuilds when the drag changes it). Or accept a
    rebuild on each move.
 
@@ -2177,11 +2195,20 @@ smoothBox([2, 2, 2]).max[0];   // 10
   limbs crossing) is an error at print quality and a build warning at preview. Both
   name the cage faces that cross, so you can find them. A face whose own surface
   crosses is named once, as `-y:1,0 folds through itself`.
-- **A drag never draws a pose that passes through itself.** A handle stops at the last
-  valid pose. A panel slider's thumb can move past it, but the body holds, and the value
-  returns to the last valid one. The drag's check is coarser than the build's, so the
-  exact build after the drag is the final word: if it refuses the pose, the params the
-  drag changed go back to where the drag began.
+- **A drag does not settle on a pose that passes through itself.** A handle stops at the
+  last valid pose. A panel slider's thumb can move past it, but the body holds, and the
+  value returns to the last valid one. On a body with many cage faces a slider drag checks
+  only some of its moves, so a bad pose can show for a moment. The pose the drag pauses or
+  is released on is always checked. A preset or a typed value works the same way: when it
+  makes the body pass through itself, the controls go back to the last good value.
+- **A body that already passes through itself can still be changed.** When a drag starts
+  from such a pose, the cage at fault is not checked, so you can drag or type your way out
+  of it, and the build's warning stays until you do. The other cages are still checked.
+- **Each cage is checked against itself only.** Two cages of one body may overlap, as teeth
+  buried in a jaw do, and no check reports it when a drag pushes one through the other.
+- **The build has the final word.** The drag's check is coarser than the build's. If
+  the exact build after the drag refuses the pose, the params the drag changed go back to
+  where the drag began, unless the body already passed through itself there.
 - **A body with no volume throws** at both qualities, and so does one turned inside out.
   When it also passes through itself, the error names the crossing instead.
 - **Two faces lying exactly flat on each other are not detected.** Keep separate parts

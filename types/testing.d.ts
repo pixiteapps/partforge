@@ -9,7 +9,7 @@
 import type { GeometryKernel, Mesh, Point2, Point3, Region2D, Solid } from "./kernel.js";
 import type { DataSource, Derived, FontSource, PartDefinition, ResolvedParams } from "./part.js";
 import type { KitOptions } from "./index.js";
-import type { LimbFacts } from "./oracle.js";
+import type { FitPhoto, LimbFacts } from "./oracle.js";
 
 export type { Derived, GeometryKernel, Mesh, PartDefinition, ResolvedParams, Solid };
 // Declared in oracle.d.ts (its own surface); testing.js re-exports all of oracle.js.
@@ -21,6 +21,8 @@ export {
   dragHandle, type DragRequest, type DragResult,
   rangePoses, sweepRanges, type RangePose, type RangesResult,
   type RangePosesOptions, type SweepRangesOptions,
+  fitPhotos, FIT_HUBER, FIT_REST_PULL, FIT_MIN_POINTS, FIT_MAX_PHOTOS, FIT_BUDGET_MS,
+  type FitPhoto, type FitPhotosRequest, type FitPhotoResult, type FitResult,
   limbFacts, sectionAt, type LimbFacts, type LimbJointFacts, type SectionFrame,
 } from "./oracle.js";
 
@@ -75,7 +77,7 @@ export type MatchTarget =
  */
 export interface WorkerJob {
   /** `export-bundle` builds the cut & print kit (a ZIP) from `parts`, as `exportParts({ format: "bundle" })` does. */
-  type: "generate" | "export-stl" | "export-step" | "export-3mf" | "export-bundle" | "inspect" | "ranges";
+  type: "generate" | "export-stl" | "export-step" | "export-3mf" | "export-bundle" | "inspect" | "ranges" | "fit";
   view?: string;
   params?: ResolvedParams;
   /** `generate`: which sub-parts to build. */
@@ -110,6 +112,13 @@ export interface WorkerJob {
    * `report.changesSkipped` are added; absent, the report is unchanged.
    */
   changesKey?: string;
+  /**
+   * `fit`: the photos to fit the part's `fit` sliders to. Answered with one
+   * `{ type: "fit-report", jobId, ...FitResult }`, or `{ type: "fit-report", jobId, error }`
+   * when the part declares no usable `fit` or this is no list. `params` gives the parameters
+   * the fit does not solve. Nothing is built.
+   */
+  photos?: FitPhoto[];
   /** `ranges`: how many random poses to build (default 24, at most 1000). */
   random?: number;
   /** `ranges`: the seed of the random and `ends` poses (default 1). */
@@ -122,6 +131,9 @@ export interface WorkerJob {
    * finished: the poses that were not built are unknown, and a failed pose may be
    * without the `needs` it would have had. One slow build can overrun the budget. A job run
    * again after a core load keeps the budget it started with.
+   *
+   * `fit`: the fit's time in ms, from the start of the job (default 20000, held to 0 to 60000).
+   * When it is spent the `fit-report` gives the best values so far, with `stopped: "timeout"`.
    */
   budgetMs?: number;
 }

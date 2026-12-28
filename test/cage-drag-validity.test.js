@@ -7,6 +7,8 @@ import { createCage } from "../src/framework/geometry/subdiv/cage.js";
 import { subdivPlan, levelFor, SUBDIV_TOLERANCE, SUBDIV_MAX_TRIANGLES } from "../src/framework/geometry/subdiv/surface.js";
 import { dragValidity, DRAG_CHECK_LEVEL, meshSubdiv } from "../src/framework/geometry/subdiv/index.js";
 import hand, { cageHand } from "../src/parts/cage-hand.js";
+import { quadSphere } from "./helpers/quad-sphere.js";
+import { cpuMs } from "./helpers/cpu-pace.js";
 
 const FINGERS = ["index", "middle", "ring", "pinky"];
 // The hand's cage at params, skinned to derive's limbs as the part's build does.
@@ -107,4 +109,21 @@ describe("dragValidity on small cages", () => {
     expect(r?.message).toMatch(/^subdiv: the body passes through itself between \+x:0,0/);
     expect(meshSubdiv(swung(140), "preview").warnings.some((w) => w.startsWith("subdiv: the body passes through itself"))).toBe(true);
   });
+});
+
+// Every move of a drag checks the pose before it is drawn. In CPU milliseconds of the
+// calibration machine (test/helpers/cpu-pace.js); the first calls, which V8 has not compiled
+// yet, are not timed.
+test("checks a clean 1,944-face cage in under 12 ms", () => {
+  const { points, faces } = quadSphere(18);
+  const snapshot = createCage({ mesh: { points, faces } }).snapshot();
+  const plan = subdivPlan(snapshot, 2);
+  for (let i = 0; i < 5; i++) expect(dragValidity(plan, snapshot.points)).toBeNull();
+  const times = Array.from({ length: 7 }, () => {
+    const t = cpuMs();
+    dragValidity(plan, snapshot.points);
+    return cpuMs() - t;
+  }).sort((a, b) => a - b);
+  if (process.env.PF_PERF_LOG) console.log(`dragValidity, 1,944 faces: ${times.map((t) => t.toFixed(2)).join(" ")} ms`);
+  expect(times[3]).toBeLessThan(12);
 });

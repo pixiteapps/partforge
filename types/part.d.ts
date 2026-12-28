@@ -9,7 +9,7 @@
 // src/framework/oracle/verify.js + src/framework/verify-metrics.js (the `verify`
 // block's metric vocabulary).
 
-import type { BackendName, GeometryKernel, Point2, Point3, ProfileInput, Solid } from "./kernel.js";
+import type { BackendName, DataArray, GeometryKernel, Point2, Point3, ProfileInput, Solid } from "./kernel.js";
 
 /**
  * A value the control panel can hold. Sliders and number boxes write numbers;
@@ -1034,6 +1034,23 @@ export interface PartDefinition<P = ResolvedParams, D = Derived> {
    * pieces solid (`pose`, default true).
    */
   collisions?: CollisionsBlock;
+  /** Which sliders may be fitted to named points on photos, and where those points are on the part. */
+  fit?: FitBlock<P>;
+}
+
+/** `fitPhotos` (partforge/oracle) reads this. Every key is a visible slider or number control with a min and a max. */
+export interface FitBlock<P = ResolvedParams> {
+  /**
+   * The part's named points, in mm. Pure and cheap: a fit calls it thousands of times. `data(name)`
+   * returns what `k.data(name)` does, one copy for the whole fit: read it, never write to it.
+   */
+  points: (p: P, data: (name: string) => Record<string, DataArray>) => Record<string, ArrayLike<number>>;
+  /** Controls with one value for all the photos. */
+  shared?: string[];
+  /** Controls solved separately for each photo. */
+  perPhoto?: string[];
+  /** Where a control starts and is pulled toward, by key (default: the part's default). */
+  rest?: Record<string, number>;
 }
 
 export interface CollisionsBlock {

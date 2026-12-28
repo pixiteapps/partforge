@@ -1,12 +1,14 @@
 // The build probe on k.subdiv(cage) bodies: it hands over each cage's snapshot, keys the
 // shape on the cage's faces rather than its points, and says when a pose change can be
 // drawn by moving the cage's points alone (cagePosable).
-import { test, expect } from "vitest";
+import { describe, test, expect } from "vitest";
 import { probeSubPartPose } from "../src/framework/pose-probe-core.js";
 import { createCage } from "../src/framework/geometry/subdiv/cage.js";
 import { resolveParams } from "../src/framework/part-model.js";
 import hand, { cageHand } from "../src/parts/cage-hand.js";
+import { MAX_TIED_CAGES } from "../src/framework/geometry/subdiv/ties.js";
 import { TWO_BONE } from "./fixtures/skin-fixtures.js";
+import twoCage, { bigMesh, smallMesh } from "./fixtures/two-cage.js";
 
 const ctx = { view: "v", p: {}, d: {} };
 const probe = (build, scope = "build", sp = { build }) => probeSubPartPose(sp, ctx, { scope });
@@ -50,7 +52,10 @@ test("a changed cut operand changes the shape", () => {
 });
 
 test.each([
-  ["two k.subdiv calls", (k) => k.union([k.subdiv(bentCage(k.cage, 0)), k.subdiv(bentCage(k.cage, 10))])],
+  ["two k.subdiv calls, one creased", (k) => k.union([k.subdiv(bentCage(k.cage, 0)), k.subdiv(bentCage(k.cage, 0, { crease: true }))])],
+  ["two k.subdiv calls, one translated before the union", (k) => k.union([k.subdiv(bentCage(k.cage, 0)), k.subdiv(bentCage(k.cage, 10)).translate([1, 0, 0])])],
+  ["one cage cut by another", (k) => k.subdiv(bentCage(k.cage, 0)).cut(k.subdiv(bentCage(k.cage, 10)))],
+  ["one cage more than MAX_TIED_CAGES", (k) => k.union(Array.from({ length: MAX_TIED_CAGES + 1 }, (_, i) => k.subdiv(bentCage(k.cage, i))))],
   ["a creased cage", (k) => k.subdiv(bentCage(k.cage, 0, { crease: true }))],
   ["a translated result", (k) => k.subdiv(bentCage(k.cage, 0)).translate([1, 0, 0])],
   ["a translated result, then cut", (k) => k.subdiv(bentCage(k.cage, 0)).translate([1, 0, 0]).cut(k.box([1, 1, 1]))],
@@ -61,6 +66,65 @@ test.each([
   const r = probe(build);
   expect(r.cagePosable).toBe(false);
   expect(r.cages.length).toBeGreaterThan(0);
+});
+
+describe("a body made of several cages", () => {
+  const at = (params) => {
+    const { p, d } = resolveParams(twoCage, params);
+    return probeSubPartPose(twoCage.parts.body, { view: "v", p, d }, { scope: "build" });
+  };
+
+  test("two cages unioned and cut are cage-posable, their snapshots in call order", () => {
+    const r = at({ tall: 1.2, out: 5 });
+    expect(r).toMatchObject({ trusted: true, cagePosable: true, skinnable: false });
+    expect(r.cages).toHaveLength(2);
+    expect(r.cages[0].points).toEqual(bigMesh({ tall: 1.2 }).points);
+    expect(r.cages[1].points).toEqual(smallMesh({ out: 5 }).points);
+  });
+
+  test("either cage's points move the base hash and keep the shape; other faces change the shape", () => {
+    const rest = at({});
+    for (const moved of [{ tall: 1.2 }, { out: 5 }]) {
+      expect(at(moved).shapeHash).toBe(rest.shapeHash);
+      expect(at(moved).baseHash).not.toBe(rest.baseHash);
+    }
+    expect(at({ extra: true }).shapeHash).not.toBe(rest.shapeHash);
+  });
+
+  test("MAX_TIED_CAGES cages are cage-posable", () => {
+    const r = probe((k) => k.union(Array.from({ length: MAX_TIED_CAGES }, (_, i) => k.subdiv(bentCage(k.cage, i)))));
+    expect(r.cagePosable).toBe(true);
+    expect(r.cages).toHaveLength(MAX_TIED_CAGES);
+  });
+});
+
+describe("a label", () => {
+  const cage = (k, i = 0) => k.subdiv(bentCage(k.cage, i));
+  test.each([
+    ["on one body", (k) => cage(k).label("A")],
+    ["after a cut", (k) => cage(k).cut(k.box([2, 2, 2])).label("A")],
+    ["on one body of a union", (k) => k.union([cage(k).label("A"), cage(k, 10)])],
+    ["on the union", (k) => k.union([cage(k), cage(k, 10)]).cut(k.box([1, 1, 1])).label("A")],
+    ["twice, and on the cutter", (k) => cage(k).label("A").cut(k.box([2, 2, 2]).label("B")).label("C")],
+  ])("%s keeps the body cage-posable", (_n, build) => {
+    expect(probe(build)).toMatchObject({ trusted: true, cagePosable: true, skinnable: false });
+  });
+
+  test.each([
+    ["a moved body", (k) => cage(k).translate([1, 0, 0]).label("A")],
+    ["a labelled body moved after", (k) => cage(k).label("A").translate([1, 0, 0])],
+    ["a mirrored body", (k) => cage(k).mirror("yz").label("A")],
+  ])("%s stays off the drag path", (_n, build) => {
+    expect(probe(build).cagePosable).toBe(false);
+  });
+
+  test("another name is another shape and another body; moved points alone are not a new shape", () => {
+    const at = (deg, name) => probe((k) => cage(k, deg).label(name));
+    expect(at(0, "A").shapeHash).not.toBe(at(0, "B").shapeHash);
+    expect(at(0, "A").baseHash).not.toBe(at(0, "B").baseHash);
+    expect(at(0, "A").shapeHash).toBe(at(20, "A").shapeHash);
+    expect(at(0, "A").shapeHash).not.toBe(probe((k) => cage(k)).shapeHash);
+  });
 });
 
 test("a part with no cage reports no cages", () => {
