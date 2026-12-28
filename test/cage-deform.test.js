@@ -70,13 +70,13 @@ describe("deformCage on the cage hand", () => {
   let base, mesh;
   beforeAll(async () => {
     [mesh] = await gen(hand, "assembly", A);
-    base = makeCageBase(entryAt(A).cages[0], mesh.ties);
+    base = makeCageBase(entryAt(A).cages, mesh.ties, mesh.positions);
   }, 120_000);
 
   test("makeCageBase refuses ties made against another topology", () => {
     expect(base).toBeTruthy();
-    expect(makeCageBase(entryAt(A).cages[0], { ...mesh.ties, key: "other" })).toBeNull();
-    expect(makeCageBase(null, mesh.ties)).toBeNull();
+    expect(makeCageBase(entryAt(A).cages, { ...mesh.ties, key: "other" }, mesh.positions)).toBeNull();
+    expect(makeCageBase(null, mesh.ties, mesh.positions)).toBeNull();
   });
 
   // The exact build at B against the deformed base, as point sets; the cut face (the flat
@@ -97,7 +97,7 @@ describe("deformCage on the cage hand", () => {
     ["the thumb curled", THUMB, 5],
     ["every finger and the thumb curled to the max", ALL_CURLED, 30],
   ])("from the defaults to %s: skin positions within 1e-3 mm of the exact build, normals within the bound", async (label, B, bound) => {
-    const live = entryAt(B).cages[0];
+    const live = entryAt(B).cages;
     const n = mesh.positions.length;
     const P = new Float32Array(n), N = new Float32Array(n);
     expect(deformCage(base, live, P, N)).toBe(true);
@@ -130,11 +130,11 @@ describe("deformCage on the cage hand", () => {
     const C = { ...A, indexCurl: 80 };
     const [mMax] = await gen(hand, "assembly", C);
     expect(mMax.ties).toBeTruthy();
-    const bMax = makeCageBase(entryAt(C).cages[0], mMax.ties);
+    const bMax = makeCageBase(entryAt(C).cages, mMax.ties, mMax.positions);
     expect(tiesAgree(bMax, mMax.positions)).toBe(true);
     const n = mMax.positions.length;
     const P = new Float32Array(n), N = new Float32Array(n);
-    expect(deformCage(bMax, entryAt(A).cages[0], P, N)).toBe(true);
+    expect(deformCage(bMax, entryAt(A).cages, P, N)).toBe(true);
     const near = vertexGrid(mesh.positions);
     let worst = 0;
     for (let v = 0; v < n / 3; v++) worst = Math.max(worst, near(P[3 * v], P[3 * v + 1], P[3 * v + 2]).d);
@@ -146,22 +146,22 @@ describe("deformCage on the cage hand", () => {
     const sameOrder = JSON.stringify(a.faces) === JSON.stringify(b.faces);
     console.log(`thumb pose: faces in the same order as the base: ${sameOrder}`);
     const n = mesh.positions.length;
-    expect(deformCage(base, b, new Float32Array(n), new Float32Array(n))).toBe(true);
+    expect(deformCage(base, [b], new Float32Array(n), new Float32Array(n))).toBe(true);
     // A face order the base does not share is still the base's topology.
     const shuffled = { ...b, faces: [...b.faces].reverse(), ids: [...b.ids].reverse() };
-    expect(deformCage(base, shuffled, new Float32Array(n), new Float32Array(n))).toBe(true);
+    expect(deformCage(base, [shuffled], new Float32Array(n), new Float32Array(n))).toBe(true);
   });
 
   test("Review Focus 2: a cage with an extra extrude is refused and nothing is written", () => {
     const grown = grownCage();
     const n = mesh.positions.length;
     const P = new Float32Array(n).fill(7), N = new Float32Array(n).fill(7);
-    expect(deformCage(base, grown, P, N)).toBe(false);
+    expect(deformCage(base, [grown], P, N)).toBe(false);
     expect(P.every((x) => x === 7) && N.every((x) => x === 7)).toBe(true);
   });
 
   test("one deform allocates no per-vertex array of the delivered mesh", () => {
-    const live = entryAt(THUMB).cages[0];
+    const live = entryAt(THUMB).cages;
     const n = mesh.positions.length;
     const P = new Float32Array(n), N = new Float32Array(n);
     deformCage(base, live, P, N);   // warm
@@ -317,10 +317,10 @@ describe("the skin controller with a cage base", () => {
 
   test("I2: tiesAgree places every vertex on the plan's rest surface; a face order the ties were not made against fails", () => {
     const snap = entryAt(A).cages[0];
-    expect(tiesAgree(makeCageBase(snap, meshA.ties), meshA.positions)).toBe(true);
+    expect(tiesAgree(makeCageBase([snap], meshA.ties, meshA.positions), meshA.positions)).toBe(true);
     const other = swapped(snap);
     expect(topologyKey(other)).toBe(meshA.ties.key);
-    const base = makeCageBase(other, meshA.ties);
+    const base = makeCageBase([other], meshA.ties, meshA.positions);
     expect(base).toBeTruthy();
     expect(tiesAgree(base, meshA.positions)).toBe(false);
   });

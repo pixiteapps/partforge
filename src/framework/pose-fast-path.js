@@ -34,11 +34,12 @@ import { probePoses } from "./pose-probe.js";
 import { composePose, poseDelta, mulMat4 } from "./geometry/pose.js";
 import { placeMatrix } from "./collide/place.js";
 
-export function createPoseFastPath(part, viewer, cache, { params, getView, getParamsVersion }) {
+export function createPoseFastPath(part, viewer, cache, { params, getView, getParamsVersion, probe: probeView = probePoses }) {
   // name -> { frame, entry, delta }: the delivery frame; at the delivered params,
   // the build-scope probe entry (canonical — rung 2's baseline) or the
   // full-scope one (posed); and the delta the last repair applied (null =
-  // identity, as delivered).
+  // identity, as delivered). An entry refused the part's data (probe-data.js) keeps `at`,
+  // the view and params it was probed at, for dataArrived.
   const stamps = {};
 
   // Three probe maps memoized per (paramsVersion, view), each computed lazily on
@@ -48,8 +49,10 @@ export function createPoseFastPath(part, viewer, cache, { params, getView, getPa
   const probe = (scope) => {
     const key = `${getParamsVersion()}|${getView()}`;
     if (probeKey !== key) { probeKey = key; probeMaps = {}; }
-    return (probeMaps[scope] ??= probePoses(part, getView(), params, { scope }));
+    return (probeMaps[scope] ??= probeView(part, getView(), params, { scope }));
   };
+  // The live view and params, copied once per probe key and shared by its stamps.
+  const atNow = () => (probeMaps.at ??= { view: getView(), params: { ...params } });
 
   // The matrix this module last applied per name (null = cleared, absent =
   // never applied: unknown). An unchanged matrix never reaches the viewer:
@@ -98,7 +101,8 @@ export function createPoseFastPath(part, viewer, cache, { params, getView, getPa
     // worker built with.)
     recordDelivered(name) {
       const frame = cache.frameOf(name) ?? "posed";
-      stamps[name] = { frame, entry: probe(frame === "canonical" ? "build" : "full").get(name), delta: null };
+      const entry = probe(frame === "canonical" ? "build" : "full").get(name);
+      stamps[name] = { frame, entry, delta: null, ...(entry?.dataRefused ? { at: atNow() } : {}) };
       shown[name] = null; // setSubGeometry just reset the mesh's matrix
     },
 
@@ -112,6 +116,20 @@ export function createPoseFastPath(part, viewer, cache, { params, getView, getPa
     forget(name) {
       delete stamps[name];
       shown[name] = null; // the shown-unrecorded mesh arrived with its matrix reset
+    },
+
+    // The probe can now read the part's data (probe-data.js): the baselines it was refused
+    // are taken again, at the params their meshes were delivered at.
+    dataArrived() {
+      probeKey = null;
+      const again = new Map(); // at -> { scope: entries }
+      for (const [name, stamp] of Object.entries(stamps)) {
+        if (!stamp.at) continue;
+        if (!again.has(stamp.at)) again.set(stamp.at, {});
+        const maps = again.get(stamp.at), scope = stamp.frame === "canonical" ? "build" : "full";
+        stamp.entry = (maps[scope] ??= probeView(part, stamp.at.view, stamp.at.params, { scope })).get(name);
+        delete stamp.at;
+      }
     },
 
     // Pose names right after a delivery or a view switch. See the header.

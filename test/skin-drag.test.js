@@ -1,12 +1,18 @@
 // The pose-drag controller (docs/superpowers/specs/2026-10-31-implicit-pose-drag-design.md §3-4):
 // which delivered meshes become a skin base, when a slider change may deform one, and that a
 // deformation always starts from the base.
-import { expect, test, vi } from "vitest";
-import { createSkinDrag } from "../src/framework/skin/skin-drag.js";
+import { beforeAll, describe, expect, test, vi } from "vitest";
+import { createSkinDrag, VALIDITY_BUDGET_MS, MAX_VALIDITY_SKIP } from "../src/framework/skin/skin-drag.js";
 import { frameMotions, skinVertices } from "../src/framework/skin/deform.js";
 import { implicitCallId } from "../src/framework/geometry/implicit/call-id.js";
 import { TWO_BONE } from "./fixtures/skin-fixtures.js";
 import { probeSubPartPose } from "../src/framework/pose-probe-core.js";
+import { probePoses } from "../src/framework/pose-probe.js";
+import { bootManifoldKernel } from "../src/testing.js";
+import twoCage from "./fixtures/two-cage.js";
+import crossedPart from "./fixtures/two-cage-crossed.js";
+import { twoCageData } from "./fixtures/two-cage-data.js";
+import { resolveData } from "../src/framework/data.js";
 
 const id = implicitCallId(TWO_BONE(0), []);
 const frames = [null, `${id}:root`, `${id}:child`];
@@ -223,4 +229,316 @@ test("a change of only a solid leaf's solid is not skinnable; a frames-only chan
   expect(skin.canSkin("body")).toBe(false);       // only the solid changed
   edit({ bend: 30, w: 6 });
   expect(skin.canSkin("body")).toBe(false);
+});
+
+test("a body of two cages: each slider moves it from the base, and other faces send it back to a rebuild", async () => {
+  const k = await bootManifoldKernel({ quality: "preview" });
+  const params = { ...twoCage.defaults };
+  k.beginSubPart("body");
+  const m = twoCage.parts.body.build(k, params, {}).toMesh({ quality: "preview", ties: true });
+  k.endSubPart();
+  const mesh = { name: "body", frame: "canonical", ...m };
+  const exact = m.positions.slice();
+  let version = 0;
+  const drawn = [];
+  const viewer = { hasSubMesh: () => true, setSubVertices: vi.fn((_n, { positions }, opts) => { drawn.push({ positions: positions.slice(), opts }); return true; }) };
+  const skin = createSkinDrag(twoCage, viewer, { params, getView: () => "v", getParamsVersion: () => version, probe: probePoses });
+  const move = (patch) => { Object.assign(params, patch); version++; return skin.deform(); };
+  const top = (a, axis) => a.reduce((hi, x, i) => (i % 3 === axis ? Math.max(hi, x) : hi), -Infinity);
+  skin.recordDelivered("body", mesh, { view: "v", params: { ...params } });
+  expect(skin.hasBase("body")).toBe(true);
+  expect(move({ tall: 1.2 })).toEqual(["body"]);
+  expect(top(drawn.at(-1).positions, 2) / top(exact, 2)).toBeCloseTo(1.2, 3);
+  expect(top(drawn.at(-1).positions, 0)).toBeCloseTo(top(exact, 0), 3);
+  expect(move({ out: 5 })).toEqual(["body"]);
+  expect(top(drawn.at(-1).positions, 0) - top(exact, 0)).toBeCloseTo(5, 3);
+  expect(skin.cageDragActive()).toBe(true);
+  // More faces on the small cage: the exact base goes back and the regen loop has the change.
+  expect(move({ extra: true })).toEqual([]);
+  expect(drawn.at(-1).opts).toEqual({ deformed: false });
+  expect(drawn.at(-1).positions).toEqual(exact);
+  expect(skin.isDragging() || skin.cageDragActive() || skin.holdsInvalid()).toBe(false);
+}, 120_000);
+
+// The validity check's budget: a slider move is checked, or drawn unchecked, by what the
+// base's last check cost. A box with an arm; `swing` turns the arm, clear at 60 degrees and
+// back through itself at 140 (test/mount-cage-drag.test.js's part).
+describe("the validity check's budget", () => {
+  const armPart = {
+    meta: { title: "Swing", backend: "manifold" },
+    defaults: { swing: 0 },
+    views: { v: { label: "V" } },
+    parameters: [],
+    parts: { body: { label: "Body", views: ["v"], build: (k, p) => {
+      const c = k.cage({ box: { size: [20, 20, 20] } });
+      let a = c.extrude("+x:0,0", { by: 8 });
+      a = c.extrude(a, { by: 8 });
+      const hinge = c.centroid(a);
+      a = c.extrude(a, { by: 25 });
+      c.rotate(a, { axis: "z", deg: p.swing, about: hinge });
+      return k.subdiv(c);
+    } } },
+  };
+  let mesh;
+  beforeAll(async () => {
+    const k = await bootManifoldKernel({ quality: "preview" });
+    k.beginSubPart("body");
+    mesh = { name: "body", frame: "canonical", ...armPart.parts.body.build(k, armPart.defaults, {}).toMesh({ quality: "preview", ties: true }) };
+    k.endSubPart();
+  }, 120_000);
+
+  // A clock that each check takes `cost.ms` of: the controller reads it before and after.
+  function controller(ms) {
+    const cost = { ms };
+    let t = 0, reads = 0, version = 0;
+    const now = () => { if (reads++ % 2) t += cost.ms; return t; };
+    const params = { swing: 0 };
+    const drawn = [];
+    const viewer = { hasSubMesh: () => true, setSubVertices: vi.fn((_n, { positions }, opts) => { drawn.push({ positions: positions.slice(), ...opts }); return true; }) };
+    const skin = createSkinDrag(armPart, viewer, { params, getView: () => "v", getParamsVersion: () => version, now });
+    skin.recordDelivered("body", { ...mesh, positions: mesh.positions.slice(), normals: mesh.normals.slice() }, { view: "v", params: { swing: 0 } });
+    // Move the slider; true when that move was checked.
+    const move = (swing) => { const before = { ...params }, read = reads; params.swing = swing; version++; skin.deform({ before }); return reads > read; };
+    return { skin, move, drawn, cost };
+  }
+
+  test("a check inside the budget runs on every move", () => {
+    const { move, drawn } = controller(3);
+    expect([1, 2, 3, 4, 5, 6, 7].map(move)).toEqual(Array(7).fill(true));
+    expect(drawn).toHaveLength(7);
+    const at = controller(VALIDITY_BUDGET_MS);   // at the budget is inside it
+    expect([1, 2, 3].map(at.move)).toEqual([true, true, true]);
+  });
+
+  test("a 20 ms check runs on moves 1 and 2, then on one move in three, and every move is drawn", () => {
+    const { skin, move, drawn } = controller(20);
+    const valid = [];
+    expect([1, 2, 3, 4, 5, 6, 7, 8].map((s) => { const checked = move(s); valid.push(skin.lastValidParams().swing); return checked; }))
+      .toEqual([true, true, false, false, true, false, false, true]);
+    expect(drawn).toHaveLength(8);
+    // An unchecked pose is never the last valid one.
+    expect(valid).toEqual([1, 2, 2, 2, 5, 5, 5, 8]);
+  });
+
+  test("the faster of the last two checks sets the pace: a slow first check, or one stall, rations nothing", () => {
+    const cold = controller(10);
+    expect(cold.move(1)).toBe(true);
+    cold.cost.ms = 3;
+    expect([2, 3, 4].map(cold.move)).toEqual([true, true, true]);
+    cold.cost.ms = 2000;   // one stall mid-drag
+    expect(cold.move(5)).toBe(true);
+    cold.cost.ms = 3;
+    expect([6, 7, 8].map(cold.move)).toEqual([true, true, true]);
+    // One cheap check ends a ration already running.
+    const { move, cost } = controller(20);
+    expect([1, 2, 3, 4].map(move)).toEqual([true, true, false, false]);
+    cost.ms = 3;
+    expect([5, 6, 7].map(move)).toEqual([true, true, true]);
+  });
+
+  test("however slow the check, one move in MAX_VALIDITY_SKIP is checked", () => {
+    expect(MAX_VALIDITY_SKIP).toBe(8);
+    const { move } = controller(2000);
+    const checked = Array.from({ length: 19 }, (_, i) => (move(i + 1) ? i + 1 : 0)).filter(Boolean);
+    expect(checked).toEqual([1, 2, 10, 18]);
+  });
+
+  test("a second deform at the same params uses up no move", () => {
+    const { skin, move } = controller(20);
+    move(1); move(2); move(3);
+    skin.deform();
+    expect(move(4)).toBe(false);
+    expect(move(5)).toBe(true);
+  });
+
+  test("a new drag starts with a check, the last one's exact build landed or not", () => {
+    const { skin, move } = controller(20);
+    expect([1, 2, 3].map(move)).toEqual([true, true, false]);
+    skin.checkSettled();
+    skin.endDrag();   // released; the deformed mesh stays until the exact build lands
+    expect(skin.isDeformed("body")).toBe(true);
+    expect([4, 5, 6].map(move)).toEqual([true, true, false]);
+    skin.restoreAll(); skin.endDrag();
+    expect(move(7)).toBe(true);
+  });
+
+  test("a refused pose holds the drag, and every move is checked until one passes", () => {
+    const { skin, move, drawn } = controller(20);
+    expect(move(140)).toBe(true);
+    expect(skin.holdsInvalid()).toBe(true);
+    expect(drawn).toHaveLength(0);
+    expect(skin.lastValidParams()).toEqual({ swing: 0 });
+    expect([141, 142].map(move)).toEqual([true, true]);
+    expect(drawn).toHaveLength(0);
+    expect(move(60)).toBe(true);
+    expect(skin.holdsInvalid()).toBe(false);
+    expect(drawn).toHaveLength(1);
+    expect(skin.lastValidParams()).toEqual({ swing: 60 });
+  });
+
+  test("a pose refused after unchecked moves puts the last checked pose back on screen", () => {
+    const { skin, move, drawn } = controller(20);
+    move(50); move(60);
+    const good = drawn[1].positions;
+    expect([140, 141].map(move)).toEqual([false, false]);   // drawn unchecked, past the crossing
+    expect(drawn).toHaveLength(4);
+    expect(skin.holdsInvalid()).toBe(false);
+    expect(move(142)).toBe(true);
+    expect(skin.holdsInvalid()).toBe(true);
+    expect(drawn).toHaveLength(5);
+    expect(drawn[4].positions).toEqual(good);
+    expect(drawn[4].deformed).toBe(true);
+    expect(skin.lastValidParams()).toEqual({ swing: 60 });
+    move(143);
+    expect(drawn).toHaveLength(5);
+  });
+
+  test("checkSettled checks an unchecked pose once: a valid one becomes the last valid pose, a refused one is held", () => {
+    const { skin, move, drawn } = controller(20);
+    move(40); move(50); move(60);
+    expect(skin.lastValidParams()).toEqual({ swing: 50 });
+    skin.checkSettled();
+    expect(skin.holdsInvalid()).toBe(false);
+    expect(skin.lastValidParams()).toEqual({ swing: 60 });
+    expect(drawn).toHaveLength(3);
+    const good = drawn[2].positions;
+    expect(move(140)).toBe(false);
+    skin.checkSettled();
+    expect(skin.holdsInvalid()).toBe(true);
+    expect(skin.lastValidParams()).toEqual({ swing: 60 });
+    expect(drawn.at(-1).positions).toEqual(good);
+    expect(drawn).toHaveLength(5);
+    skin.checkSettled();   // nothing unchecked is left
+    expect(drawn).toHaveLength(5);
+  });
+
+  test("a handle drag's guard checks every pose, however long a check takes", () => {
+    const { skin, move, drawn } = controller(20);
+    move(0.5); move(1);   // the slider's pace is set: the next two slider moves would go unchecked
+    const g = skin.validityGuard(null);
+    let at = { swing: 1 };
+    const frame = (swing) => { at = g.settle(at, { swing }).params; move(at.swing); return at.swing; };
+    expect([20, 60, 140, 150, 50, 145].map(frame)).toEqual([20, 60, 60, 60, 50, 50]);
+    expect(skin.holdsInvalid()).toBe(false);
+    expect(skin.lastValidParams()).toEqual({ swing: 50 });
+    expect(drawn.length).toBeGreaterThan(3);
+    // A pose the guard was not asked about is checked too while the drag is on.
+    expect([51, 52].map(move)).toEqual([true, true]);
+    g.release();
+    // A slider drag after it starts afresh.
+    expect([53, 54, 55, 56, 57].map(move)).toEqual([true, true, false, false, true]);
+  });
+});
+
+// A probe refused its data has nothing to make a base from. The controller keeps the
+// delivery until mount says the data is here (dataArrived), then records it.
+describe("a delivery that lands before the part's data", () => {
+  const part = twoCageData();
+  let mesh, data;
+  beforeAll(async () => {
+    data = await resolveData(part.data);
+    const k = await bootManifoldKernel({ quality: "preview", data: part.data });
+    const m = part.parts.body.build(k, part.defaults, {}).toMesh({ quality: "preview", ties: true });
+    mesh = { frame: "canonical", positions: m.positions, normals: m.normals, ties: m.ties };
+  }, 120_000);
+
+  function controller() {
+    const params = { ...part.defaults };
+    let version = 0, given;
+    const viewer = { setSubVertices: vi.fn(() => true), hasSubMesh: () => true };
+    const probe = (p, view, q, opts) => probePoses(p, view, q, given ? { ...opts, data: given } : opts);
+    const skin = createSkinDrag(part, viewer, { params, getView: () => "v", getParamsVersion: () => version, probe });
+    const record = (at = params) => skin.recordDelivered("body", { ...mesh, positions: mesh.positions.slice(), normals: mesh.normals.slice() }, { view: "v", params: { ...at } });
+    const move = (tall) => { params.tall = tall; version++; return skin.deform(); };
+    return { skin, viewer, record, move, arrive: () => { given = data; skin.dataArrived(); } };
+  }
+
+  test("has no base, then one at the params it was built at, though the live ones moved on", () => {
+    const { skin, record, move, arrive } = controller();
+    record();
+    expect(skin.hasBase("body")).toBe(false);
+    expect(move(1.1)).toEqual([]);
+    arrive();
+    expect(skin.hasBase("body")).toBe(true);
+    // The same params version: the probe that was refused is not remembered.
+    expect(skin.deform()).toEqual(["body"]);
+    expect(move(1.2)).toEqual(["body"]);
+    expect(skin.holdsInvalid()).toBe(false);
+  });
+
+  test("a delivery forgotten or replaced meanwhile is not brought back", () => {
+    const a = controller();
+    a.record();
+    a.skin.forget("body");
+    a.arrive();
+    expect(a.skin.hasBase("body")).toBe(false);
+    const b = controller();
+    b.record();
+    b.skin.recordDelivered("body", { ...mesh, ties: undefined }, { view: "v", params: { ...part.defaults } });
+    b.arrive();
+    expect(b.skin.hasBase("body")).toBe(false);
+  });
+
+  test("with the data already here a delivery is a base at once", () => {
+    const { skin, record, arrive } = controller();
+    arrive();
+    record();
+    expect(skin.hasBase("body")).toBe(true);
+  });
+});
+
+describe("a drag from a pose that already passes through itself", () => {
+  let k;
+  beforeAll(async () => { k = await bootManifoldKernel({ quality: "preview" }); }, 120_000);
+  function controller(start = {}) {
+    const params = { ...crossedPart.defaults, ...start };
+    let version = 0;
+    const viewer = { setSubVertices: vi.fn(() => true), hasSubMesh: () => true };
+    const skin = createSkinDrag(crossedPart, viewer, { params, getView: () => "v", getParamsVersion: () => version });
+    const m = crossedPart.parts.body.build(k, params).toMesh({ quality: "preview", ties: true });
+    skin.recordDelivered("body", { frame: "canonical", positions: m.positions, normals: m.normals, ties: m.ties }, { view: "v", params: { ...params } });
+    return { skin, viewer, params, move: (patch) => { const before = { ...params }; Object.assign(params, patch); version++; return skin.deform({ before }); } };
+  }
+
+  test("a slider that moves only the other cage is drawn, and its pose is the last valid one", () => {
+    const { skin, viewer, move } = controller();
+    for (const tall of [1.05, 1.1, 1.15]) {
+      expect(move({ tall })).toEqual(["body"]);
+      expect(skin.holdsInvalid()).toBe(false);
+      skin.checkSettled();
+      expect(skin.lastValidParams().tall).toBe(tall);
+    }
+    expect(viewer.setSubVertices).toHaveBeenCalledTimes(3);
+    expect(skin.cageDragCrossed()()).toBe(true);
+  });
+
+  test("a slider that mends the crossed cage is drawn, there and part of the way", () => {
+    const { skin, viewer, move } = controller();
+    move({ poke: 0.5 });
+    move({ poke: 0 });
+    expect(viewer.setSubVertices).toHaveBeenCalledTimes(2);
+    expect(skin.holdsInvalid()).toBe(false);
+    expect(skin.cageDragCrossed()()).toBe(true);   // where it began, not where it is
+  });
+
+  test("the cage that was sound is still refused, and a handle still stops there", () => {
+    const { skin, viewer, params, move } = controller();
+    move({ tall: 1.1 });
+    move({ fold: 1 });
+    expect(viewer.setSubVertices).toHaveBeenCalledTimes(1);
+    expect(skin.holdsInvalid()).toBe(true);
+    expect(skin.lastValidParams()).toMatchObject({ tall: 1.1, fold: 0 });
+    const guard = skin.validityGuard(null);
+    expect(guard.isClear({ ...params, fold: 0, tall: 1.2 })).toBe(true);
+    expect(guard.isClear({ ...params, fold: 1 })).toBe(false);
+  });
+
+  test("from a sound pose the check refuses as before", () => {
+    const { skin, move } = controller({ poke: 0 });
+    move({ tall: 1.1 });
+    expect(skin.cageDragCrossed()()).toBe(false);
+    move({ poke: 1 });
+    expect(skin.holdsInvalid()).toBe(true);
+    expect(skin.lastValidParams()).toMatchObject({ tall: 1.1, poke: 0 });
+  });
 });

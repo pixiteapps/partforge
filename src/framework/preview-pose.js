@@ -30,7 +30,7 @@ import { handleKeys } from "./pose/pose-collide.js";
 import { rangesOf } from "./pose/param-solve.js";
 import { probeSubPartPose } from "./pose-probe-core.js";
 import { topologyKey } from "./geometry/subdiv/surface.js";
-import { cagePosableEntry } from "./skin/cage-deform.js";
+import { oneCagePosableEntry } from "./skin/cage-deform.js";
 import { normalizeCollisions } from "./collide/declaration.js";
 
 /**
@@ -124,7 +124,7 @@ const finite = (v) => typeof v === "number" && Number.isFinite(v);
  * maps such a sub-part to the topology key its file ties carry. Its build may differ from
  * the file's at a sample when the build probe there is trusted and cagePosable with one
  * cage of that key and the file's shapeHash (the build less the cage's points): the
- * editor's cage-base rule, so the change moves only cage points the ties can follow. A
+ * editor's cage-base rule for one cage, so the change moves only cage points the ties can follow. A
  * sub-part the probe does not find re-posable AT THE FILE PARAMS is treated as untied.
  *
  * @param {Map<string, string>} [o.cageKeys]  tied sub-part -> its file's topology key;
@@ -186,10 +186,10 @@ export function previewHandlesStepper(part, view, fileParams, meshNames, { cageK
     fileSide = { key: names.join("\u0000"), names, drawn, ids, cages, covered, bad };
     return fileSide;
   };
-  // A sub-part's build-probe entry when it is the editor's cage base kind, else null.
+  // A sub-part's build-probe entry when it is the editor's cage base kind with one cage, else null.
   const cageEntry = (n, { p, d }) => {
     const e = probeSubPartPose(part.parts[n], { view, purpose: "display", p, d }, { scope: "build" });
-    return cagePosableEntry(e) ? e : null;
+    return oneCagePosableEntry(e) ? e : null;
   };
   // Does a tied cage body's build at a sample move only its cage points?
   const cageFollows = (n, r, tied) => {

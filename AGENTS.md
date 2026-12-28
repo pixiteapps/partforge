@@ -513,9 +513,9 @@ the installed package, so let the publish finish before bumping the dep there.
   the guard stops the handle; the release leaves the last pose drawn. A part whose
   `collisions` keep pieces solid in Pose mode gets no re-posed cage body
   (`collisionsCoverCages`): the collision index holds the file's meshes. The cage-base
-  entry rule is one export, `cagePosableEntry` (skin/cage-deform.js), for the editor and
-  the preview. `measure()` learns
-  the keys by meshing each cagePosable canonical build with `ties: true`
+  entry rule here is `oneCagePosableEntry` (skin/cage-deform.js): the editor's
+  `cagePosableEntry` held to one cage, since the file stores no ties for a body of
+  several. `measure()` learns the keys by meshing each one-cage cagePosable canonical build with `ties: true`
   (`previewTieKeys`), so its answer is for a file this version writes. While a baked animation plays, `getParams()` follows the
   player (the live params under its values); a press pauses it and writes them.
   Since 0.194.0 the file may bake ANY animation of its view, not only the autoplay
@@ -1291,18 +1291,39 @@ the installed package, so let the publish finish before bumping the dep there.
   `_takeProvisionalPieces`; mount never caches it and drops the stage during a drag or
   playback (`provisional: false`). While deformed, edge lines are hidden. `npm run
   bench:pose-drag` times it.
-  A `k.subdiv(cage)` body is the second kind of base (spec
-  `docs/superpowers/specs/2026-11-22-cage-pose-drag-design.md`): `skin/cage-deform.js`
+  A body of one to `MAX_TIED_CAGES` (8) `k.subdiv(cage)` results is the second kind of base
+  (specs `docs/superpowers/specs/2026-11-22-cage-pose-drag-design.md` and
+  `2026-12-27-multi-cage-drag-design.md`): `skin/cage-deform.js`
   re-poses the last exact mesh from the moved cage points through its `ties`
   (`geometry/subdiv/ties.js`, delivered by the canonical preview `generate` job only
-  when every vertex is tied, so a piece unioned onto the body has none). The probe entry
-  must be trusted and `cagePosable` (one cage, no creases, the subdiv result itself or a
+  when every vertex is tied, so a plain piece unioned onto the body has none). One cage's
+  ties are `{ key, level, tri, w }`; several cages' are `{ cages: [{ key, level }], cage, tri,
+  w }`, `cage` a per-vertex index, in Manifold's run order, not the probe's: `makeCageBase`
+  matches them by topology key, and by where the vertices lie when two share a key (a match
+  it cannot decide makes no base; a cage with no vertices goes last). The probe entry
+  must be trusted and `cagePosable` (no creases, the subdiv results themselves or their
   union/cut with plain solids, unposed) with an equal `shapeHash` (the build less the
-  cage's points) and the same cage topology; anything else rebuilds. Before a pose is
-  drawn `cagePoseValidity` (the coarse through-itself check) runs on it: a refused pose
+  cages' points) and the same topology per cage; anything else rebuilds. Before a pose is
+  drawn `cagePoseValidity` (the coarse through-itself check, each cage against itself only)
+  runs on it. A handle drag checks every move. A slider drag rations the checks, once per move
+  for the whole drag: when the smaller of the last two checked moves' costs (summed over the
+  bodies moved) is over `VALIDITY_BUDGET_MS` (8), one move in every ceil(cost / budget), at most
+  `MAX_VALIDITY_SKIP` (8), is checked. A drag's first move, and every move while a body is held,
+  is checked, and `checkSettled()` checks the pose at a release, before a pause build and before
+  a capture. A cage whose BASE pose already fails that check is not checked on that base
+  (`cagePoseValidity`'s `excuseRest`; asked once per base, on the first refusal). `.label()`
+  keeps cage space in the probe, since the backend's ties survive it. A build that reads
+  `k.data` is probed with the part's data, which mount resolves on the main thread
+  (`probe-data.js`): lazily, on the first probe refused it, once per mount and never again
+  after a failure, through the page's own `fetch` (a host whose worker alone answers an
+  asset scheme must answer it on the page too); deliveries recorded before it lands are
+  re-probed then (`dataArrived()` on the fast path and the skin), but not during a handle
+  drag. The fast path and the skin share one live build probe per change (`createProbeData`'s
+  memo). Until then, or without it, every move of such a body rebuilds. A refused pose
   is held, a handle stops there (`validityGuard`), a slider's value goes back to
   `lastValidParams()`, and if the exact build after the drag still reports the body
-  passing through itself the drag's keys go back to where it began. The drag's commit
+  passing through itself the drag's keys go back to where it began, unless it was already bad
+  there (`cageDragCrossed`, or that build's own warning). The drag's commit
   is held until that build answers. `npm run bench:cage-drag` times it in Node; in
   Chromium (Metal) on the cage hand a later move costs about 24 ms of JS, and the first
   move, which builds the drag state, about 95 ms.

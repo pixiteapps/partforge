@@ -148,8 +148,8 @@ describe("the cage hand's preview file", () => {
   test("the editor's tolerance would refuse the quantized file (why the preview derives its own)", async () => {
     const { tiesAgree, makeCageBase } = await import("../src/framework/skin/cage-deform.js");
     const p = decoded.meshes[0];
-    const snap = probePoses(hand, "assembly", A, { scope: "build" }).get("hand").cages[0];
-    const base = makeCageBase(snap, p.ties);
+    const { cages } = probePoses(hand, "assembly", A, { scope: "build" }).get("hand");
+    const base = makeCageBase(cages, p.ties, p.positions);
     expect(tiesAgree(base, p.positions)).toBe(false);
     expect(tiesAgree(base, p.positions, { tolerance: previewTieTolerance(p.ties.step), quantized: true })).toBe(true);
   });
