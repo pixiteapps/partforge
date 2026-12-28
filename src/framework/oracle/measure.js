@@ -83,7 +83,8 @@ const shapeProbeFacts = (shape) => {
 // canonical delivery of a k.subdiv body whose every vertex is tied, so this asks the same
 // question the same way — the build in its own frame, meshed at preview quality with
 // `ties: true` — for each sub-part whose place() is trusted and whose build probe is
-// cagePosable (cheap filters first). A sub-part with no ties is left out; a throw leaves
+// cagePosable (cheap filters first). A sub-part with no ties, or with the ties of several
+// cages (no top-level key: the file does not store them), is left out; a throw leaves
 // that sub-part out. Manifold only: another kernel delivers no ties.
 function previewTieKeys(kernel, part, view, params, names) {
   const keys = new Map();

@@ -2928,12 +2928,13 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
     // animation's tracked meshes decode at its first frame; a still file, the live ones.
     // A cage body's ties ride along (encoder version 7) when the mesh on screen is its
     // last exact canonical delivery, not deformed by a drag, with one tie per vertex;
-    // with them goes the fast-path pose that maps their frame onto the positions.
+    // with them goes the fast-path pose that maps their frame onto the positions. The file
+    // stores one cage's ties only: those of several cages (no top-level key) stay behind.
     // The encoder loads on first use: a host that never exports never pays for it.
     function withTies(payload) {
       const exact = lastExact.get(payload.name);
       const ties = exact?.ties;
-      if (!ties || exact.frame !== "canonical" || provisional.has(payload.name) || skin.isDeformed(payload.name)
+      if (ties?.key == null || exact.frame !== "canonical" || provisional.has(payload.name) || skin.isDeformed(payload.name)
         || ties.tri?.length * 3 !== payload.positions.length) return payload;
       return { ...payload, ties: { key: ties.key, level: ties.level, tri: ties.tri, w: ties.w, pose: payload.pose ?? null } };
     }

@@ -224,7 +224,7 @@ async function scoreMatchTargets(built, targets, onProgress) {
 const PROGRESSIVE_BATCH_MS = 300;
 const transferOf = (meshes) => meshes.flatMap((m) =>
   [m.positions.buffer, m.normals?.buffer, m.indices?.buffer, m.edges?.buffer, m.featureIds?.buffer, m.originIds?.buffer,
-    m.bindings?.frameA.buffer, m.bindings?.frameB.buffer, m.bindings?.weight.buffer, m.ties?.tri.buffer, m.ties?.w.buffer].filter(Boolean));
+    m.bindings?.frameA.buffer, m.bindings?.frameB.buffer, m.bindings?.weight.buffer, m.ties?.cage?.buffer, m.ties?.tri.buffer, m.ties?.w.buffer].filter(Boolean));
 
 // The nudged derive attribution for one generate job (ranks piece keys; never
 // gates). Run once per job, lazily, and shared by its sub-parts; null when the

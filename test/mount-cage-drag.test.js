@@ -891,6 +891,17 @@ describe("exportPreview with a cage body (encoder version 7)", () => {
     runtime.dispose();
   });
 
+  test("ties of several cages (no top-level key) are left out of the file", async () => {
+    const { key, level, tri, w } = built[0].ties;
+    const several = { cages: [{ key, level }, { key, level }], cage: new Uint8Array(tri.length), tri, w };
+    const { runtime, v } = setup({ first: { ...delivery(0), ties: several } });
+    exportsDelivered(v);
+    vi.useRealTimers();
+    const [mesh] = (await decodePreviewGlb(await runtime.exportPreview())).meshes;
+    expect(mesh).not.toHaveProperty("ties");
+    runtime.dispose();
+  });
+
   test("a part with no cage: no ties in the file", async () => {
     const { runtime, v } = setup({ part: plainPart(), first: delivery("plain") });
     exportsDelivered(v);

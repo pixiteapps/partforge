@@ -1,8 +1,9 @@
 // Ties (subdiv/ties.js, the backend's toMesh({ ties: true }), the generate payload's
 // `ties`): each delivered vertex of a k.subdiv body tied to its limit triangle, so a viewer
-// can re-pose the mesh from moved cage points with no kernel. Sent only when the sub-part's
-// solid is one k.subdiv with no creases, delivered in its canonical frame, with every
-// vertex tied; never a tie that does not put its vertex back where it was delivered.
+// can re-pose the mesh from moved cage points with no kernel. Here for a solid that is one
+// k.subdiv (several: test/subdiv-ties-multi.test.js). Sent only when it has no creases, is
+// delivered in its canonical frame and has every vertex tied; never a tie that does not put
+// its vertex back where it was delivered.
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { bootManifoldKernel, handle } from "../src/testing.js";
 import { resolveParams } from "../src/framework/part-model.js";
@@ -135,13 +136,6 @@ describe("no ties", () => {
   test("a creased cage", async () => {
     const part = { meta: { backend: "manifold" }, defaults: {}, views: { v: { label: "V" } },
       parts: { body: { views: ["v"], build: (kk) => { const c = boxCage(kk); c.crease("+z:0,0"); return kk.subdiv(c); } } } };
-    const [m] = await gen(part, "v");
-    expect(m.ties).toBeUndefined();
-  });
-
-  test("two cages in one sub-part", async () => {
-    const part = { meta: { backend: "manifold" }, defaults: {}, views: { v: { label: "V" } },
-      parts: { body: { views: ["v"], build: (kk) => kk.subdiv(boxCage(kk)).union(kk.subdiv(boxCage(kk, [0, 60, 0]))) } } };
     const [m] = await gen(part, "v");
     expect(m.ties).toBeUndefined();
   });

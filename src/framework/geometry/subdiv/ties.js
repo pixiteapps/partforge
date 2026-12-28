@@ -11,10 +11,17 @@
 // plane of its source triangle. A vertex of a non-skin triangle (a cut cap) is tied only
 // when it sits exactly on a skin vertex (the seam loop), and then takes that vertex's tie.
 //
+// A body made of several cages (docs/superpowers/specs/2026-12-27-multi-cage-drag-design.md)
+// also names each vertex's cage: { cages: [{ key, level }, …], cage, tri, w }, with no
+// top-level key or level, where tri[v] is a limit triangle of cages[cage[v]]. One cage keeps
+// { key, level, tri, w }, so whatever reads only one cage takes ties with no `key` as none.
+//
 // Pure: no kernel, no DOM.
 
 // Two weights per vertex: for corners A and B of its limit triangle (C's is 1 − w0 − w1).
 export const TIE_WEIGHTS = 2;
+// The most k.subdiv bodies one delivered mesh may be tied to; a body of more gets no ties.
+export const MAX_TIED_CAGES = 8;
 
 // A hash of a vertex's three float32 bit patterns (equality is checked after a hit).
 const hash3 = (b, i) => (Math.imul(b[i], 73856093) ^ Math.imul(b[i + 1], 19349663) ^ Math.imul(b[i + 2], 83492791)) >>> 0;
@@ -26,8 +33,9 @@ const hash3 = (b, i) => (Math.imul(b[i], 73856093) ^ Math.imul(b[i + 1], 1934966
  * @param {Int32Array} a.faceTri       per delivered triangle: its limit triangle, or -1 when it is not skin
  * @param {ArrayLike<number>} a.limitPositions  the rest limit mesh's positions
  * @param {ArrayLike<number>} a.limitIndices    the rest limit mesh's triangles
- * @returns {{ tri: Uint32Array, w: Float32Array, untied: number }} per delivered vertex
- *   (`n` = positions.length / 3); an untied vertex has tri 0 and weights 0.
+ * @returns {{ tri: Uint32Array, w: Float32Array, tied: Uint8Array, untied: number }} per
+ *   delivered vertex (`n` = positions.length / 3); an untied vertex has `tied` 0, tri 0 and
+ *   weights 0.
  */
 export function tiesFor({ positions, faceTri, limitPositions: P, limitIndices: I }) {
   const n = (positions.length / 3) | 0, nTri = (n / 3) | 0, nLimit = (I.length / 3) | 0;
@@ -51,7 +59,7 @@ export function tiesFor({ positions, faceTri, limitPositions: P, limitIndices: I
       tri[v] = s; w[2 * v] = 1 - u - vv; w[2 * v + 1] = u; tied[v] = 1;
     }
   }
-  if (others === 0) return { tri, w, untied: 0 };
+  if (others === 0) return { tri, w, tied, untied: 0 };
   // The seam: a non-skin vertex at exactly a skin vertex's position takes that tie.
   const f = positions instanceof Float32Array ? positions : Float32Array.from(positions);
   const bits = new Uint32Array(f.buffer, f.byteOffset, f.length);
@@ -84,7 +92,43 @@ export function tiesFor({ positions, faceTri, limitPositions: P, limitIndices: I
       untied--;
     }
   }
-  return { tri, w, untied };
+  return { tri, w, tied, untied };
+}
+
+/**
+ * Ties for a delivered mesh whose skin comes from several cages: tiesFor on each cage's own
+ * triangles together with the triangles of no cage (a cut face), so a vertex of a skin
+ * triangle is only ever tied to its own cage. A cut-face vertex that sits on the skin of
+ * more than one cage takes the first cage's tie.
+ * @param {object} a
+ * @param {Float32Array} a.positions  as tiesFor's
+ * @param {Int32Array} a.faceTri      per delivered triangle: a limit triangle of its cage, or -1
+ * @param {ArrayLike<number>} a.faceCage  per delivered triangle: its cage (read where faceTri >= 0)
+ * @param {{ positions: ArrayLike<number>, indices: ArrayLike<number> }[]} a.cages  each cage's
+ *   rest limit mesh, at most MAX_TIED_CAGES
+ * @returns {{ cage: Uint8Array, tri: Uint32Array, w: Float32Array, untied: number }}
+ */
+export function tiesForCages({ positions, faceTri, faceCage, cages }) {
+  const n = (positions.length / 3) | 0, nTri = (n / 3) | 0;
+  const cage = new Uint8Array(n), tri = new Uint32Array(n), w = new Float32Array(TIE_WEIGHTS * n), tied = new Uint8Array(n);
+  let untied = n;
+  cages.forEach((c, j) => {
+    const faces = [];
+    for (let t = 0; t < nTri; t++) if (faceTri[t] < 0 || faceCage[t] === j) faces.push(t);
+    const sub = new Float32Array(9 * faces.length), subTri = new Int32Array(faces.length);
+    faces.forEach((t, i) => {
+      subTri[i] = faceTri[t];
+      for (let a = 0; a < 9; a++) sub[9 * i + a] = positions[9 * t + a];
+    });
+    const own = tiesFor({ positions: sub, faceTri: subTri, limitPositions: c.positions, limitIndices: c.indices });
+    for (let u = 0; u < own.tri.length; u++) {
+      const v = 3 * faces[(u / 3) | 0] + (u % 3);
+      if (!own.tied[u] || tied[v]) continue;
+      cage[v] = j; tri[v] = own.tri[u]; w[2 * v] = own.w[2 * u]; w[2 * v + 1] = own.w[2 * u + 1];
+      tied[v] = 1; untied--;
+    }
+  });
+  return { cage, tri, w, untied };
 }
 
 /**
@@ -189,6 +233,32 @@ export function tiesHold(ties, positions, limitPositions, limitIndices, { tolera
     if (!withinRounding(ties.tri[v], [w0, w1, w2], positions, 3 * v, limitPositions, limitIndices)) return false;
   }
   return tieError(ties, positions, limitPositions, limitIndices) <= tolerance;
+}
+
+/**
+ * tiesHold for ties of several cages: each cage's vertices, against that cage's own rest
+ * limit mesh. False too for a vertex naming a cage past the list. A cage no vertex names
+ * passes: there is nothing on it to check.
+ * @param {{ cage: Uint8Array, tri: Uint32Array, w: Float32Array }} ties
+ * @param {ArrayLike<number>} positions  the delivered positions
+ * @param {{ positions: ArrayLike<number>, indices: ArrayLike<number> }[]} cages  by cage index
+ * @param {object} [opts]  tiesHold's
+ */
+export function tiesHoldFor({ cage, tri, w }, positions, cages, opts) {
+  const lists = cages.map(() => []);
+  for (let v = 0; v < cage.length; v++) {
+    if (cage[v] >= cages.length) return false;
+    lists[cage[v]].push(v);
+  }
+  return lists.every((list, j) => {
+    const own = { tri: Uint32Array.from(list, (v) => tri[v]), w: new Float32Array(TIE_WEIGHTS * list.length) };
+    const at = new Float32Array(3 * list.length);
+    list.forEach((v, i) => {
+      own.w[2 * i] = w[2 * v]; own.w[2 * i + 1] = w[2 * v + 1];
+      for (let a = 0; a < 3; a++) at[3 * i + a] = positions[3 * v + a];
+    });
+    return tiesHold(own, at, cages[j].positions, cages[j].indices, opts);
+  });
 }
 
 // One u16 weight step (the preview encoder's normalized weights).

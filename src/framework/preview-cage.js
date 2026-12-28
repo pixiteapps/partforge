@@ -56,12 +56,13 @@ export const previewTieTolerance = (step) => TIE_TOLERANCE + PREVIEW_AXIS_STEPS 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const isIdentity = (m) => m.every((v, i) => Math.abs(v - IDENTITY[i]) < 1e-12);
 
-// Ties a reader may use at all: one tie per vertex, a whole number triangle index per
+// Ties a reader may use at all: one cage's (ties of several cages have no top-level key, and
+// the file never carries them), one tie per vertex, a whole number triangle index per
 // vertex (tri is a Uint32Array), finite weights, a rigid pose. The triangle bound needs the
 // plan (makeCageBase checks it).
 function wellFormed(mesh) {
   const t = mesh.ties;
-  if (!t || !(t.tri instanceof Uint32Array) || !(t.w instanceof Float32Array)) return false;
+  if (typeof t?.key !== "string" || !(t.tri instanceof Uint32Array) || !(t.w instanceof Float32Array)) return false;
   if (!mesh.positions || !mesh.normals || mesh.positions.length !== 3 * t.tri.length || mesh.normals.length !== mesh.positions.length) return false;
   if (t.w.length !== TIE_WEIGHTS * t.tri.length) return false;
   for (let i = 0; i < t.w.length; i++) if (!Number.isFinite(t.w[i])) return false;
