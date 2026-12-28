@@ -34,9 +34,13 @@
 // level, as meshSubdiv builds it) and the drag check each refuse.
 // Last, a LARGE body of three mesh cages (docs/superpowers/specs/2026-12-27-multi-cage-drag-
 // design.md): a 1,944-quad ball and two 1,734-quad ones buried in its side, unioned and cut
-// flat, with one slider that scales the ball's points. Each move goes through the skin
-// controller, as mount.js drives it, and is split by the two functions the controller takes:
-//   probe         the live build probe
+// flat, with one slider that scales the ball's points. Written as a forge with a data file
+// is: the points and faces come from k.data and the build ends in a label. Each drag goes
+// through the stock skin controller as mount.js drives it, the delivery first and the part's
+// data after it (probe-data.js), so a body that stops following a drag for its data or its
+// label fails here ("a move was not drawn"). A move is split by the two functions the
+// controller takes:
+//   probe         the live build probe, which reads its own copy of the data
 //   validity      the drag validity check, on all three cages (its clock is the controller's
 //                 own injected `now`)
 //   deform        the rest of deform(): the three smooth surfaces and every vertex placed
@@ -54,11 +58,13 @@ import { manifoldFromWeldedMesh } from "../src/framework/geometry/mesh-build.js"
 import hand, { cageHand } from "../src/parts/cage-hand.js";
 import whale, { whaleCage } from "../src/parts/organic-whale.js";
 import { probePoses } from "../src/framework/pose-probe.js";
+import { createProbeData } from "../src/framework/probe-data.js";
 import { createSkinDrag, VALIDITY_BUDGET_MS } from "../src/framework/skin/skin-drag.js";
 import { makeCageBase, tiesAgree, deformCage } from "../src/framework/skin/cage-deform.js";
 import { dragValidity, DRAG_CHECK_LEVEL } from "../src/framework/geometry/subdiv/index.js";
 import { createCage } from "../src/framework/geometry/subdiv/cage.js";
 import { quadSphere } from "../test/helpers/quad-sphere.js";
+import { writeSafetensors } from "../test/helpers/safetensors.js";
 
 const RUNS = 12;
 const PREVIEW = { quality: "preview" };
@@ -89,7 +95,7 @@ const CASES = [
 
 const wasm = await (await import("manifold-3d")).default().then((m) => { m.setup(); return m; });
 const kernel = await bootManifoldKernel();
-const bracket = (name, f) => { kernel.beginSubPart(name); try { return f(); } finally { kernel.endSubPart(); kernel.cleanup?.(); } };
+const bracket = (name, f, k = kernel) => { k.beginSubPart(name); try { return f(); } finally { k.endSubPart(); k.cleanup?.(); } };
 
 // The cut after k.subdiv, applied as the part does: a flat under the body.
 function cutOf(k, body) {
@@ -255,8 +261,14 @@ for (const { c, info, rows } of results) {
   const ball = quadSphere(18, 60), small = quadSphere(17, 12);
   const at = (y) => ({ points: small.points.map((q) => [q[0] + 56, q[1] + y, q[2]]), faces: small.faces });
   const left = at(-15), right = at(15);
+  const array = (dtype, list) => ({ dtype, shape: [list.length, list[0].length], data: list.flat() });
+  const file = writeSafetensors(Object.fromEntries(Object.entries({ ball, left, right }).flatMap(([name, m]) =>
+    [[`${name}.points`, array("F32", m.points)], [`${name}.faces`, array("U16", m.faces)]])));
+  const rows = ({ data, shape: [count, width] }) =>
+    Array.from({ length: count }, (_, i) => Array.from(data.subarray(i * width, (i + 1) * width)));
   const part = {
     meta: { title: "Three cages", units: "mm", backend: "manifold" },
+    data: { cages: file },
     defaults: { size: 1 },
     parameters: [{ id: "shape", title: "Shape", controls: [
       { key: "size", type: "slider", label: "Size", min: 0.9, max: 1.1, step: 0.001 },
@@ -264,30 +276,42 @@ for (const { c, info, rows } of results) {
     views: { v: { label: "V" } },
     parts: { body: {
       label: "Body", views: ["v"],
-      build: (k, p) => k.union([
-        k.subdiv(k.cage({ mesh: { points: ball.points.map((q) => q.map((x) => x * p.size)), faces: ball.faces } })),
-        k.subdiv(k.cage({ mesh: left })),
-        k.subdiv(k.cage({ mesh: right })),
-      ]).cut(k.box({ min: [-200, -200, -200], max: [200, 200, -40] })),
+      build: (k, p) => {
+        const arrays = k.data("cages");
+        const body = (name, scale = 1) => {
+          const points = arrays[`${name}.points`];
+          for (let i = 0; i < points.data.length; i++) points.data[i] *= scale;
+          return k.subdiv(k.cage({ mesh: { points: rows(points), faces: rows(arrays[`${name}.faces`]) } }));
+        };
+        return k.union([body("ball", p.size), body("left"), body("right")])
+          .cut(k.box({ min: [-200, -200, -200], max: [200, 200, -40] })).label("Head");
+      },
     } },
   };
+  const dataKernel = await bootManifoldKernel({ data: part.data });
   const build = (p) => bracket("body", () => {
-    const m = part.parts.body.build(kernel, p, {}).toMesh({ ...PREVIEW, ties: true });
+    const m = part.parts.body.build(dataKernel, p, {}).toMesh({ ...PREVIEW, ties: true });
     return { frame: "canonical", positions: m.positions, normals: m.normals, ties: m.ties };
-  });
+  }, dataKernel);
   const delivered = build(part.defaults);
   if (delivered.ties?.cages?.length !== 3) throw new Error("three cages: the delivered mesh is not tied to three cages");
 
   // One slider drag from the delivery: a row per move. `everyMove` holds a guard out, as a
   // handle drag does, so the controller checks each move whatever the last check cost.
   const viewer = { hasSubMesh: () => true, setSubVertices: () => true };
-  const drag = (moves, { everyMove }) => {
+  const drag = async (moves, { everyMove }) => {
     const params = { ...part.defaults };
     let version = 0, probeMs = 0, marks = [];
-    const probe = (...args) => { const t = threadMs(); try { return probePoses(...args); } finally { probeMs += threadMs() - t; } };
+    let arrived;
+    const ready = new Promise((done) => { arrived = done; });
+    const probeData = createProbeData(part, { onReady: arrived });
+    const probe = (...args) => { const t = threadMs(); try { return probeData.probe(...args); } finally { probeMs += threadMs() - t; } };
     const now = () => { marks.push(threadMs()); return marks.at(-1); };
     const skin = createSkinDrag(part, viewer, { params, getView: () => "v", getParamsVersion: () => version, probe, now });
     skin.recordDelivered("body", { ...delivered }, { view: "v", params: { ...params } });
+    await Promise.race([ready, new Promise((_, no) => setTimeout(() => no(new Error("three cages: the part's data never arrived")), 10_000).unref())]);
+    probeData.take();
+    skin.dataArrived();
     const guard = everyMove ? skin.validityGuard(null) : null;
     const out = [];
     for (let i = 1; i <= moves; i++) {
@@ -305,8 +329,8 @@ for (const { c, info, rows } of results) {
     guard?.release();
     return out;
   };
-  drag(MOVES, { everyMove: true });   // warms the engine
-  const [first, ...later] = drag(MOVES + 1, { everyMove: true });
+  await drag(MOVES, { everyMove: true });   // warms the engine
+  const [first, ...later] = await drag(MOVES + 1, { everyMove: true });
   if (!later.every((m) => m.checked)) throw new Error("three cages: a move went unchecked");
   const mid = (key) => median(later.map((m) => m[key]));
   const exact = [];
@@ -315,7 +339,7 @@ for (const { c, info, rows } of results) {
     if (i > 0) exact.push(ms);
   }
   const quads = [ball, left, right].map((m) => m.faces.length.toLocaleString("en-US")).join(" + ");
-  console.log(`\nthree-cage drag, main-thread CPU ms, median of ${MOVES} moves, every move checked: ${quads} cage faces, ${(delivered.positions.length / 3).toLocaleString("en-US")} delivered vertices`);
+  console.log(`\nthree-cage drag, main-thread CPU ms, median of ${MOVES} moves, every move checked: ${quads} cage faces, ${(delivered.positions.length / 3).toLocaleString("en-US")} delivered vertices; points from k.data, body labelled`);
   for (const key of ["probe", "validity", "deform", "total"]) console.log(`  ${key.padEnd(14)} ${f1(mid(key)).padStart(8)}`);
   console.log(`  ${"slowest total".padEnd(14)} ${f1(Math.max(...later.map((m) => m.total))).padStart(8)}`);
   console.log(`  ${"wall total".padEnd(14)} ${f1(mid("wall")).padStart(8)}`);
@@ -326,7 +350,7 @@ for (const { c, info, rows } of results) {
   // The same drag under the budget rule, whole cycles only: from the second checked move (the
   // first two moves are always checked, since the rule needs two readings) up to the last
   // checked one, so the first move and a cut-off cycle at the end do not count.
-  const rationed = drag(4 * MOVES, { everyMove: false });
+  const rationed = await drag(4 * MOVES, { everyMove: false });
   const checks = rationed.flatMap((m, i) => (m.checked && i > 0 ? [i] : []));
   const cycles = rationed.slice(checks[0], checks.at(-1));
   const mean = cycles.reduce((sum, m) => sum + m.total, 0) / cycles.length;

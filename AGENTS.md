@@ -1291,7 +1291,8 @@ the installed package, so let the publish finish before bumping the dep there.
   keeps cage space in the probe, since the backend's ties survive it. A build that reads
   `k.data` is probed with the part's data, which mount resolves on the main thread
   (`probe-data.js`): lazily, on the first probe refused it, once per mount and never again
-  after a failure, through the page's own `fetch`; deliveries recorded before it lands are
+  after a failure, through the page's own `fetch` (a host whose worker alone answers an
+  asset scheme must answer it on the page too); deliveries recorded before it lands are
   re-probed then (`dataArrived()` on the fast path and the skin), but not during a handle
   drag. Until then, or without it, every move of such a body rebuilds. A refused pose
   is held, a handle stops there (`validityGuard`), a slider's value goes back to
