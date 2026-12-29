@@ -80,16 +80,40 @@ describe("a job that failed", () => {
     expect(sent).toHaveLength(sends);
   });
 
-  it.each(["needs-occt", "needs-import-mesh"])("says the view mixes kernels when occt refuses a piece after %s", async (needs) => {
+  // occt's refusals of the pieces only the mesh kernel builds; photo-view-occt.test.js runs the real ones.
+  const REFUSALS = [
+    "implicit: OCCT cannot build k.implicit (it is mesh-native)",
+    "subdiv: OCCT cannot build k.subdiv (it is mesh-native)",
+    'import "logo": STL/3MF imports need the Manifold backend',
+  ];
+  const ONCE_ON_SCREEN = /show this view on screen once/;
+  const refusedAfter = async (needs, error) => {
     const { channel, sent, reply } = setup();
     const answer = channel.request(REQUEST);
     reply(needs);
-    reply("photo-view-report", { ok: false, error: "the view did not build: set `meta.backend: \"manifold\"`" });
-    const { ok, error } = await answer;
-    expect(ok).toBe(false);
-    expect(error).toMatch(/^this view mixes pieces/);
-    expect(error).not.toMatch(/meta\.backend/);
+    reply("photo-view-report", { ok: false, error });
     expect(sent).toHaveLength(2);
+    return answer;
+  };
+
+  it.each(REFUSALS)("says the view mixes kernels when occt answers %s", async (refusal) => {
+    const { ok, error } = await refusedAfter("needs-occt", `${refusal}; set \`meta.backend: "manifold"\``);
+    expect(ok).toBe(false);
+    expect(error).toMatch(/^this view mixes pieces.*a fillet or chamfer the mesh kernel cannot make.*does not mix them\.$/);
+    expect(error).not.toMatch(/meta\.backend/);
+    expect(error).not.toMatch(ONCE_ON_SCREEN);
+    expect((await refusedAfter("needs-import-mesh", `${refusal}; meta.backend`)).error).toMatch(ONCE_ON_SCREEN);
+  });
+
+  it("adds occt's own words when they do not name meta.backend", async () => {
+    const { error } = await refusedAfter("needs-occt", REFUSALS[0]);
+    expect(error).toMatch(/^this view mixes pieces/);
+    expect(error.endsWith(`The exact kernel's words: ${REFUSALS[0]}`)).toBe(true);
+  });
+
+  it.each(["needs-occt", "needs-import-mesh"])("passes on a failed offset as occt words it, after %s", async (needs) => {
+    const error = "offset-failed: offset(-3) produced no valid solid on the OCCT backend; the Manifold backend's offset handles both (meta.backend: \"manifold\")";
+    expect(await refusedAfter(needs, error)).toEqual({ ok: false, error });
   });
 
   it("keeps occt's own words for any other failure, and for a part that started there", async () => {
@@ -100,8 +124,8 @@ describe("a job that failed", () => {
     expect(await other).toEqual({ ok: false, error: "photos.front is not declared" });
     const pinned = setup({ backend: "occt" });
     const refused = pinned.channel.request(REQUEST);
-    pinned.reply("photo-view-report", { ok: false, error: "meta.backend pins it there" });
-    expect(await refused).toEqual({ ok: false, error: "meta.backend pins it there" });
+    pinned.reply("photo-view-report", { ok: false, error: REFUSALS[0] });
+    expect(await refused).toEqual({ ok: false, error: REFUSALS[0] });
   });
 
   it("answers an error", async () => {

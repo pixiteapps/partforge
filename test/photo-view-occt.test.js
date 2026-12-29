@@ -46,4 +46,11 @@ it.each([
   const { ok, error } = await ask(part((kernel) => { kernel.import("step"); return other(kernel); }));
   expect(ok).toBe(false);
   expect(error).toMatch(/^this view mixes pieces/);
+  expect(error).not.toMatch(/meta\.backend/);
+});
+
+it("passes on an offset the exact kernel could not make", async () => {
+  const { ok, error } = await ask(part((kernel) => kernel.import("step").offset(-6)));
+  expect(ok).toBe(false);
+  expect(error).toMatch(/offset-failed: offset\(-6\) produced no valid solid/);
 });
