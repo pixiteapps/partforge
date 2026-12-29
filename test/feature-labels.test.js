@@ -94,3 +94,53 @@ test("planter's build exposes its authored feature names", () => {
   const m = buildPosed(k, planter, "planter", { purpose: "display", view: "planter", p, d }).toMesh();
   expect([...m.features].sort()).toEqual(["Cavity", "Drainage hole", "Faceted wall"]);
 });
+
+// A carved, organic solid joined from two pieces: grooves past 35° and a cut seam.
+const carved = () => {
+  const ring = (z, r) => ({ z, polygon: Array.from({ length: 64 }, (_, i) => {
+    const a = (i / 64) * 2 * Math.PI, q = r + (i % 8 < 4 ? 1.2 : 0);
+    return [q * Math.cos(a), q * Math.sin(a)];
+  }) });
+  return k.loft({ rings: [ring(0, 10), ring(12, 10)] }).union(k.sphere({ r: 10.5 }).at([0, 0, 12]));
+};
+const segments = (m) => (m.edges?.length ?? 0) / 6;
+
+test('label shading: "smooth" changes the look and never the mesh', () => {
+  const plain = carved().label("Hair").toMesh(), soft = carved().label("Hair", { shading: "smooth" }).toMesh();
+  expect(segments(plain)).toBeGreaterThan(50);
+  expect(segments(soft)).toBe(0);
+  expect(soft.triangles).toBe(plain.triangles);
+  expect(soft.features).toEqual(["Hair"]);
+  expect(carved().label("Hair", { shading: "smooth" }).volume()).toBe(carved().label("Hair").volume());
+});
+
+test('label shading: "smooth" shades its own seams softly, before or after placement', () => {
+  // The share of coincident corners, bent under 80°, that shade with one normal.
+  const splitCorners = (m) => {
+    const at = new Map();
+    for (let v = 0; v < m.positions.length / 3; v++) {
+      const key = [0, 1, 2].map((c) => Math.round(m.positions[v * 3 + c] * 1e3)).join();
+      (at.get(key) ?? at.set(key, new Set()).get(key)).add([0, 1, 2].map((c) => m.normals[v * 3 + c].toFixed(2)).join());
+    }
+    return [...at.values()].filter((n) => n.size > 1).length;
+  };
+  const plain = splitCorners(carved().label("Hair").toMesh());
+  const before = carved().label("Hair", { shading: "smooth" }).at([5, 0, 0]).toMesh();
+  const after = carved().at([5, 0, 0]).label("Hair", { shading: "smooth" }).toMesh();
+  expect(splitCorners(before)).toBeLessThan(plain / 2);
+  expect(splitCorners(after)).toBe(splitCorners(before));
+  expect(segments(after)).toBe(0);
+});
+
+test('label shading: "smooth" leaves the seam against another solid crisp', () => {
+  const box = () => k.box({ min: [-20, -20, -4], max: [20, 20, 2] });
+  const m = box().union(carved().label("Hair", { shading: "smooth" })).toMesh();
+  expect(segments(m)).toBeGreaterThan(segments(box().toMesh()));
+});
+
+test("label refuses an option it does not know", () => {
+  const s = k.box({ min: [0, 0, 0], max: [4, 4, 4] });
+  expect(() => s.label("A", { shading: "faceted" })).toThrow('label: shading must be "smooth"');
+  expect(() => s.label("A", { smooth: true })).toThrow("takes only { shading");
+  expect(() => s.label("A", {})).not.toThrow();
+});

@@ -423,7 +423,7 @@ Normative signatures: `kernel.js`'s `@typedef Solid`.
 | `translate(v)` · `rotate(deg, center, axis)` · `mirror("XY"\|"XZ"\|"YZ")` · `scale(factor, center?)` | Transforms — but only two are **rigid** (pose): `translate`/`rotate` move a solid without altering it (position + orientation, shape and handedness preserved). `mirror` **reflects** — it returns the opposite-handed (chiral) solid, which no rotation can reproduce; `scale` **resizes**. So `mirror`/`scale` change the solid *itself*, not just where it sits — think of them as build operations, and never as the difference between a display pose and an export pose (see AUTHORING-PARTS.md, the `views` map). `translate`/`rotate` are the primitives; the placement sugar below is composed *purely from them* (`solid-sugar.js`), so it is geometry-identical on every backend and a host gets it for free via `addSugar()`. |
 | `rotateX(deg)` / `rotateY(deg)` / `rotateZ(deg)` · `rotateAbout({axis, deg, through?})` · `along(dir)` · `at(v)` | The readable placement vocabulary parts actually use. `along` maps the canonical +Z build axis to `"±X"\|"±Y"\|"±Z"`. |
 | `clone()` | Independent handle (see value semantics). |
-| `label(name)` | Name this solid's surface for feature attribution; must survive transforms and booleans; equal names merge into one feature. Affects mesh metadata only, never geometry. |
+| `label(name, { shading? })` | Name this solid's surface for feature attribution; must survive transforms and booleans; equal names merge into one feature. `shading: "smooth"` also shades the whole solid as one soft skin (see [Shading intent](#shading-intent-tomesh-normals-and-edges)). Affects mesh metadata only, never geometry. |
 | `boundingBox()` | `{min, max, center, size}`; `center`/`size` are derived by `addSugar` from the backend's `{min, max}`. |
 | `volume()` | Solid volume in mm³. |
 | `genus()` / `isEmpty()` | Optional (`SOLID_OPTIONAL_OPS`): mesh-topology queries — through-hole count / no-geometry test. The mesh backend provides them; OCCT has no cheap equivalent. |
@@ -517,6 +517,12 @@ the surface it replaces; a face with no registered policy of its own (e.g. a
 plain boolean tool) shades SMOOTH, the policy it actually renders with. All the
 resulting surfaces carry the one label, so hover/pick still reads a single
 feature.
+
+`label(name, { shading: "smooth" })` replaces those policies: every surface of the
+solid joins one skin, which shades soft across any bend up to 80°, its own boolean
+seams included, and draws no feature lines. A seam against a solid outside the
+label keeps the ordinary seam rule. Any other option or value throws. The OCCT
+backend validates the option and ignores it.
 
 **Selectors** (`fillet`/`chamfer` `edges` selector, `shell` `open` face selector) are
 declarative objects, criteria AND-combined:

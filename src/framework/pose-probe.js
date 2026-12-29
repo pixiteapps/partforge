@@ -29,7 +29,9 @@ function assetSources(part, p) {
 // Probe every subpart the view shows. Never throws; a failing/queried/weird
 // subpart yields { trusted: false } and the others still probe. `data` (the Map
 // resolveData returns) is what k.data reads; without it such a build is refused.
-export function probePoses(part, view, params, { scope = "full", purpose = "display", data } = {}) {
+// `known(name, assets)` may answer for a sub-part, which is then not probed, and
+// `onProbed(name, entry, assets)` hears of each one that was (probe-data.js).
+export function probePoses(part, view, params, { scope = "full", purpose = "display", data, known, onProbed } = {}) {
   const out = new Map();
   let resolved, assets;
   try {
@@ -40,6 +42,8 @@ export function probePoses(part, view, params, { scope = "full", purpose = "disp
     return out;
   }
   for (const name of viewSubParts(part, view, params)) {
+    const answer = known?.(name, assets);
+    if (answer) { out.set(name, answer); continue; }
     const sink = newReadSink();
     sink.attribution = resolved.attribution;
     const rec = recordedParams(resolved, sink);
@@ -54,6 +58,7 @@ export function probePoses(part, view, params, { scope = "full", purpose = "disp
     out.set(name, entry.trusted
       ? { ...withShape, baseHash: scope === "place" ? entry.baseHash : h("with-assets", entry.baseHash, assets), reads: expandReads(sink) }
       : withShape);
+    onProbed?.(name, out.get(name), assets);
   }
   return out;
 }
