@@ -398,15 +398,15 @@ export interface RenderSpotPair {
 export interface AlignPhotoRequest {
   /** 6 to 24. */
   pairs: Array<PhotoPair | RenderSpotPair>;
-  /** The view of the part to align (default: the part's default view). */
-  view?: string;
+  /** The view of the part to align (default: the part's default view). A null here, as in any optional field, counts as left out. */
+  view?: string | null;
   /** The vertical angle of view, 1 to 150 degrees, when it is known. */
-  fov?: number;
+  fov?: number | null;
   /** The photo's size, 1 to 8192 pixels each. */
   width: number;
   height: number;
   /** The longest side of the picture, 1 to 2048 pixels (default 1024). It is never larger than the photo. */
-  maxEdge?: number;
+  maxEdge?: number | null;
 }
 
 /** What `photoView` takes to draw a photo saved in the part's `photos` block. */
@@ -455,8 +455,13 @@ export function photoView(kernel: GeometryKernel, part: PartDefinition, request:
 
 /**
  * The point of the part, mm, under the spot `at` (`[u, v]`, fractions from the top left) of its
- * `view` render; null on the background. `subparts` is everything the render drew, and `aspect`
- * its width / height (default 1). Throws on a view that is not a canonical one.
+ * `view` render; null on the background. `aspect` is the render's width / height (default 1).
+ * Throws on a view that is not a canonical one.
+ *
+ * `subparts` must be everything the render drew, or the framing differs and the point is a wrong
+ * one. `buildView`'s output alone is not that: it has no `display`, so a sub-part drawn at
+ * opacity 0 is still hit, and no tubes for the part's declared `lines`, so on a part with lines
+ * the render is framed around more than `subparts` holds.
  */
 export function pointInView(request: {
   subparts: Array<{ mesh: Mesh; display?: SubPartDefinition["display"]; opacity?: number }>;

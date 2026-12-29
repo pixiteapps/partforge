@@ -41,6 +41,8 @@ const ANGLES = CANONICAL_VIEWS.join(", ");
 const quoted = (names) => names.map((n) => JSON.stringify(n)).join(", ");
 const isObject = (v) => v !== null && typeof v === "object";
 const isSpot = (v) => isNumbers(v, 2) && v.every((c) => c >= 0 && c <= 1);
+/** An object without its null fields: a caller that fills in every field sends null for the ones it leaves out. */
+const given = (o) => Object.fromEntries(Object.entries(o).filter(([, value]) => value !== null));
 const inRange = (v, max) => Number.isFinite(v) && v >= 1 && v <= max;
 
 /**
@@ -199,7 +201,8 @@ async function drawFrom(subparts, camera, size) {
 const pixels = (...sides) => sides.map((side) => Math.max(1, Math.round(side)));
 
 async function alignPhoto(kernel, part, request) {
-  const { pairs, fov, width, height, maxEdge = DEFAULT_EDGE } = request;
+  const { fov, width, height, maxEdge = DEFAULT_EDGE } = request;
+  const pairs = Array.isArray(request.pairs) ? request.pairs.map((pair) => (isObject(pair) ? given(pair) : pair)) : request.pairs;
   const problem = alignProblem({ pairs, fov, width, height, maxEdge });
   if (problem) return { error: problem };
   const view = request.view ?? resolveDefaultView(part);
@@ -253,13 +256,16 @@ async function savedPhoto(kernel, part, { name, maxWidth, maxHeight }) {
 /**
  * Draw a part from a photo's camera: solved from `pairs`, or, given a `name`, read from the
  * part's `photos` block. Answers `{ ok: true, ... }` with the picture as a PNG data URL on a
- * clear background, or `{ ok: false, error }`. It throws only what the worker's job loop
- * handles itself (job-errors.js): the caller loads what is missing or changes backend, and
- * asks again.
+ * clear background, or `{ ok: false, error }`. A null field is one left out. It throws only
+ * what the worker's job loop handles itself (job-errors.js): the caller loads what is missing
+ * or changes backend, and asks again.
  */
 export async function photoView(kernel, part, request) {
   try {
-    const answer = await (request?.name === undefined ? alignPhoto : savedPhoto)(kernel, part, request ?? {});
+    const asked = given(request ?? {});
+    const { name, pairs } = asked;
+    if (name !== undefined && pairs !== undefined) return { ok: false, error: "give either name, for a photo saved in the part, or pairs, to align one, not both" };
+    const answer = await (name === undefined ? alignPhoto : savedPhoto)(kernel, part, asked);
     return answer.error ? { ok: false, error: answer.error } : { ok: true, ...answer };
   } catch (e) {
     if (isJobLoopError(e)) throw e;

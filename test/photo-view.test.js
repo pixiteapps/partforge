@@ -3,6 +3,7 @@
 import { PNG } from "pngjs";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { projectPoint } from "../src/framework/geometry/photo-camera.js";
+import { LOADERS } from "../src/framework/job-errors.js";
 import { photoView, pointInView, viewSubpartList } from "../src/framework/oracle/photo-view.js";
 import { encodePng } from "../src/framework/oracle/profile-draw/png.js";
 import { renderStyled } from "../src/framework/softrender/index.js";
@@ -200,6 +201,17 @@ describe("photoView, aligning a photo", () => {
     expect((await photoView(k, drilled, align(pairs))).error).toMatch(/far side/);
   });
 
+  test("a field given as null counts as left out", async () => {
+    const pairs = pairsFrom(FRONT_CAMERA, FACING);
+    const spots = (await spotPairs()).map((p) => without(p, "point"));
+    const nulls = { name: null, view: null, fov: null, maxEdge: null };
+    const size = { ...PHOTO, width: 200, height: 160 };
+    expect(await photoView(k, part, { ...size, ...nulls, pairs: pairs.map((p) => ({ ...p, view: null, at: null })) }))
+      .toEqual(await photoView(k, part, { ...size, pairs }));
+    expect(await photoView(k, part, { ...size, pairs: spots.map((p) => ({ ...p, point: null })) }))
+      .toEqual(await photoView(k, part, { ...size, pairs: spots }));
+  });
+
   test("what the solver refuses is refused in its words", async () => {
     const line = pairsFrom(FRONT_CAMERA, [0, 5, 10, 15, 20, 25].map((x) => [x, 0, 12]));
     expect(await photoView(k, part, align(line))).toEqual({ ok: false, error: expect.stringMatching(/all on one line/) });
@@ -212,12 +224,13 @@ describe("photoView, aligning a photo", () => {
     const second = (pair) => good.map((p, i) => (i === 1 ? pair : p));
     const { photo, point } = good[1];
     const cases = [
-      [null, /pairs/], [{}, /pairs/], [align("no"), /pairs/],
+      [null, /pairs/], [{}, /pairs/], [align("no"), /pairs/], [{ ...align(null), name: null }, /pairs/],
+      [align(good, { name: "side" }), /either name.*or pairs.*not both/],
       [align(good.slice(0, 5)), /6 to 24 pairs.*got 5/], [align(Array.from({ length: 25 }, (_, i) => good[i % 10])), /6 to 24 pairs.*got 25/],
       [align(second(null)), /pair 2\b/], [align(second({ photo })), /pair 2\b/], [align(second({ photo, point, view: "front", at: [0.5, 0.5] })), /pair 2\b.*not both/],
       [align(second({ photo, point: [0, NaN, 1] })), /pair 2\b.*point/], [align(second({ photo: [0.5, 1.2], point })), /pair 2\b.*photo/],
       [align(second({ photo, view: "sideways", at: [0.5, 0.5] })), /pair 2\b.*iso, front/], [align(second({ photo, view: "front", at: [0.5, -1] })), /pair 2\b.*at/],
-      [align(good, { width: 0 }), /width.*8192/], [align(good, { height: 8193 }), /height.*8192/], [align(good, { width: NaN }), /width/],
+      [align(good, { width: 0 }), /width.*8192/], [align(good, { height: 8193 }), /height.*8192/], [align(good, { width: NaN }), /width/], [align(good, { width: null }), /width/],
       [align(good, { maxEdge: 0 }), /maxEdge.*2048/], [align(good, { maxEdge: 1e6 }), /maxEdge.*2048/], [align(good, { fov: 500 }), /fov/],
     ];
     for (const [request, error] of cases) expect(await photoView(k, unbuilt, request)).toEqual({ ok: false, error: expect.stringMatching(error) });
@@ -246,6 +259,11 @@ describe("photoView, a saved photo", () => {
     expect([picture.width, picture.height]).toEqual([100, 200]);
   });
 
+  test("the fields of the other kind of request may be null", async () => {
+    const request = { name: "side", ...box200 };
+    expect(await photoView(k, saved, { ...request, pairs: null, view: null, fov: null })).toEqual(await photoView(k, saved, request));
+  });
+
   test("an unknown name lists the names that exist", async () => {
     expect(await photoView(k, saved, { name: "back", ...box200 })).toEqual({ ok: false, error: expect.stringMatching(/"back".*"side", "plain"/) });
   });
@@ -272,7 +290,8 @@ describe("photoView, when the build fails", () => {
   });
 
   test("what the job loop answers itself is thrown on", async () => {
-    const coded = ["NEEDS_OCCT", "NEEDS_IMPORT_MESH", "NEEDS_FULL_CORE", "NEEDS_MESH_FIELD"].map((code) => Object.assign(new Error(code), { code }));
+    expect(Object.keys(LOADERS)).toEqual(["NEEDS_FULL_CORE", "NEEDS_MESH_FIELD"]);
+    const coded = ["NEEDS_OCCT", "NEEDS_IMPORT_MESH", ...Object.keys(LOADERS)].map((code) => Object.assign(new Error(code), { code }));
     for (const error of [...coded, new WebAssembly.RuntimeError("unreachable")]) {
       await expect(photoView(k, failing(error), request())).rejects.toBe(error);
     }

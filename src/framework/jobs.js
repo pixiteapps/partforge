@@ -23,9 +23,9 @@ import { controlNodes } from "./panel/model.js";
 import { desugar } from "./panel/legacy.js";
 import { probeSubPartPose } from "./pose-probe-core.js";
 import { concatMeshPayloads } from "./geometry/mesh-concat.js";
-import { NEEDS_FULL_CORE, setFullCoreRequired } from "./core/core-status.js";
+import { setFullCoreRequired } from "./core/core-status.js";
 import { NEEDS_MESH_FIELD } from "./geometry/implicit/mesh-field-slot.js";
-import { isJobLoopError } from "./job-errors.js";
+import { isJobLoopError, LOADERS } from "./job-errors.js";
 import { withNamedDisplay } from "./materials/named-display.js";
 
 export const FONT_SOURCE_CACHE_MAX = 4;
@@ -266,13 +266,7 @@ function nudgedFor(part, p) {
 // engine answers; the builder has no fallback, so a builder that cannot load fails the
 // job, and a second NEEDS_MESH_FIELD is reported as the job's error. loadFullCore never
 // rejects; a core module that cannot be imported rejects out of handle() to worker.js's
-// error boundary, as it did before the builder.
-// A code added here goes in job-errors.js too.
-const LOADERS = {
-  [NEEDS_FULL_CORE]: async () => { await (await import("./core/core.js")).loadFullCore(); },
-  [NEEDS_MESH_FIELD]: async () => { await (await import("./geometry/implicit/mesh-field-loader.js")).loadMeshFieldBuilder(); },
-};
-
+// error boundary, as it did before the builder. The loaders are job-errors.js's LOADERS.
 export async function handle(kernel, part, msg, post, opts = {}) {
   part = withNamedDisplay(part); // export colours and the kit's material column read the merged look
   const was = setFullCoreRequired(true);
