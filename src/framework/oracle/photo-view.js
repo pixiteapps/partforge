@@ -222,9 +222,11 @@ async function alignPhoto(kernel, part, request) {
   }
 
   const scale = Math.min(1, maxEdge / Math.max(width, height));
+  // Drawn at supersample 1: there may be seven, and at 2 four of them take over 3 s in a
+  // browser on a part of 200k triangles.
   const marked = [];
   for (const angle of new Set(pairs.flatMap((p) => p.view ?? []))) {
-    const { rgba } = renderStyled(subparts, { view: angle, style: "cad", size: [MARKED_SIDE, MARKED_SIDE] });
+    const { rgba } = renderStyled(subparts, { view: angle, style: "cad", size: [MARKED_SIDE, MARKED_SIDE], supersample: 1 });
     marked.push({
       angle, image: await pngDataUrl(rgba, MARKED_SIDE, MARKED_SIDE),
       marks: pairs.flatMap((p, i) => (p.view === angle ? [{ pair: i + 1, at: p.at }] : [])),

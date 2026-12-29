@@ -876,6 +876,18 @@ the installed package, so let the publish finish before bumping the dep there.
   photo, belong to the part and the host. Tests: `test/solve-lm.test.js`,
   `test/fit-golden.test.js`, `test/fit-declaration.test.js`, `test/oracle-fit.test.js`, `test/lint-fit.test.js`,
   `test/jobs-fit.test.js`, `test/fit-cli.test.js`, `test/fit-docs.test.js`.
+- **A photo's camera** (`part.photos`; `runtime.photoView`): the part drawn from where a photo
+  was taken, for a host to lay over the photo, which partforge never sees.
+  `geometry/photo-camera.js` is the camera as plain numbers (`validCamera`, `projectPoint`,
+  `photoRay`), import-free; `photos.js` is the ONE reader of the `photos` block, shared by lint's
+  `photo-bad-declaration` and the renderer. `oracle/solve-camera.js` (`solveCamera`) finds the
+  camera from pairs of spots and refuses rather than guess between two that fit;
+  `oracle/photo-view.js` (`photoView`) builds the view at the part's DEFAULTS, solves or reads the
+  camera, and draws with the CPU renderer. It throws only what the job loop acts on
+  (`job-errors.js`). The `photo-view` worker job is that function, loaded lazily;
+  `photo-view-request.js` is the main thread's side, off the regen loop, on ids
+  `photo-<b>-<n>`. Tests: `test/photo-*.test.js`, `test/solve-camera.test.js`,
+  `test/lint-photos.test.js`, `test/jobs-photo-view.test.js`.
 - **`src/framework/export/`** - the cut & print kit's writers, process-agnostic.
   `formats.js` is IMPORT-FREE: `EXPORT_FORMATS`, the kit's option contract
   (`validateKitOptions`, `resolveStock`, `KIT_DEFAULTS`, `KIT_LIMITS`) and

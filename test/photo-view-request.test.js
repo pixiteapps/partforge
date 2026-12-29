@@ -1,0 +1,156 @@
+// The main thread's side of `runtime.photoView`: one worker job per request, answered on the
+// caller's promise and never on mount's own message switch.
+import { describe, expect, it, vi } from "vitest";
+import { createPhotoViewRequest, paramsDiffer } from "../src/framework/photo-view-request.js";
+
+const REQUEST = { name: "front", maxWidth: 100, maxHeight: 100 };
+const CLOSED = { ok: false, error: "the viewer was closed" };
+
+function setup({ backend = "manifold", differs = false } = {}) {
+  const sent = [];
+  const live = { differs };
+  const channel = createPhotoViewRequest({
+    send: (msg, to) => sent.push({ msg, to }),
+    backendFor: () => backend,
+    liveDiffers: () => live.differs,
+  });
+  const reply = (type, more) => channel.handleMessage({ type, jobId: sent.at(-1).msg.jobId, ...more });
+  return { channel, sent, live, reply };
+}
+
+describe("a photo view request", () => {
+  it("sends one job and answers with the report, less its envelope", async () => {
+    const { channel, sent, reply } = setup();
+    const answer = channel.request(REQUEST);
+    expect(sent).toEqual([{ msg: { type: "photo-view", jobId: expect.stringMatching(/^photo-\d+-1$/), request: REQUEST }, to: "manifold" }]);
+    expect(reply("photo-view-report", { ok: true, view: "assembly", image: "data:x" })).toBe(true);
+    expect(await answer).toEqual({ ok: true, view: "assembly", image: "data:x" });
+  });
+
+  it("says when the user's sliders differ from the ones drawn, as they are at the answer", async () => {
+    const { channel, live, reply } = setup();
+    const answer = channel.request(REQUEST);
+    live.differs = true;
+    reply("photo-view-report", { ok: true, image: "data:x" });
+    expect(await answer).toEqual({ ok: true, image: "data:x", liveDiffers: true });
+    const refused = channel.request(REQUEST);
+    reply("photo-view-report", { ok: false, error: "no" });
+    expect(await refused).toEqual({ ok: false, error: "no" });
+  });
+
+  it("claims its job's progress and goes on waiting", async () => {
+    const { channel, reply } = setup();
+    const answer = channel.request(REQUEST);
+    expect(reply("progress", { phase: "resolving fonts" })).toBe(true);
+    reply("photo-view-report", { ok: true });
+    expect(await answer).toEqual({ ok: true });
+  });
+
+  it("answers two requests out of order, each with its own report", async () => {
+    const { channel, sent } = setup();
+    const [a, b] = [channel.request(REQUEST), channel.request(REQUEST)];
+    const [first, second] = sent.map(({ msg }) => msg.jobId);
+    channel.handleMessage({ type: "photo-view-report", jobId: second, ok: true, image: "b" });
+    channel.handleMessage({ type: "photo-view-report", jobId: first, ok: true, image: "a" });
+    expect([(await a).image, (await b).image]).toEqual(["a", "b"]);
+  });
+});
+
+describe("a job that failed", () => {
+  it("goes once to the occt worker when it needs that kernel", async () => {
+    const { channel, sent, reply } = setup();
+    const answer = channel.request(REQUEST);
+    expect(reply("needs-occt")).toBe(true);
+    expect(sent.map(({ to }) => to)).toEqual(["manifold", "occt"]);
+    expect(sent[1].msg).toMatchObject({ type: "photo-view", request: REQUEST });
+    reply("photo-view-report", { ok: true, image: "exact" });
+    expect(await answer).toEqual({ ok: true, image: "exact" });
+  });
+
+  it.each([["manifold", 2], ["occt", 1]])("answers plainly when occt cannot do it either, starting on %s", async (backend, sends) => {
+    const { channel, sent, reply } = setup({ backend });
+    const answer = channel.request(REQUEST);
+    for (let i = 0; i < sends; i++) reply("needs-occt");
+    expect(await answer).toEqual({ ok: false, error: "neither geometry kernel can build this view of the part" });
+    expect(sent).toHaveLength(sends);
+  });
+
+  it("answers an unloaded import and an error", async () => {
+    const { channel, reply } = setup();
+    const importing = channel.request(REQUEST);
+    expect(reply("needs-import-mesh")).toBe(true);
+    expect(await importing).toEqual({ ok: false, error: "an imported file is still loading; try again" });
+    const failing = channel.request(REQUEST);
+    expect(reply("error", { message: "out of memory" })).toBe(true);
+    expect(await failing).toEqual({ ok: false, error: "out of memory" });
+  });
+
+  const refuse = () => { throw new Error("could not be cloned"); };
+  it.each([["sent", { send: refuse, backendFor: () => "manifold" }], ["routed", { send: () => {}, backendFor: refuse }]])(
+    "answers when the job cannot be %s", async (_, given) => {
+      const channel = createPhotoViewRequest({ ...given, liveDiffers: () => false });
+      expect(await channel.request(REQUEST)).toEqual({ ok: false, error: "the photo view could not be asked for: could not be cloned" });
+    });
+});
+
+describe("after dispose", () => {
+  it("a waiting request and a new one both answer that the viewer was closed", async () => {
+    const { channel, sent } = setup();
+    const waiting = channel.request(REQUEST);
+    channel.dispose();
+    expect(await waiting).toEqual(CLOSED);
+    expect(await channel.request(REQUEST)).toEqual(CLOSED);
+    expect(sent).toHaveLength(1);
+  });
+
+  // A host that keeps its worker across mounts: the old mount's job still answers, to the
+  // mount listening now.
+  it.each(["photo-view-report", "error", "needs-occt", "needs-import-mesh", "progress"])(
+    "a late %s for the old mount is claimed by the next one and settles nothing", async (type) => {
+      const old = setup();
+      old.channel.request(REQUEST);
+      old.channel.dispose();
+      const next = setup();
+      const settled = vi.fn();
+      next.channel.request(REQUEST).then(settled);
+      expect(next.channel.handleMessage({ type, jobId: old.sent[0].msg.jobId, ok: true, message: "stale" })).toBe(true);
+      await Promise.resolve();
+      expect(settled).not.toHaveBeenCalled();
+      expect(next.sent).toHaveLength(1);
+    });
+});
+
+it("leaves every other channel's messages alone", () => {
+  const { channel } = setup();
+  expect(channel.handleMessage({ type: "meshes", meshes: [] })).toBe(false);
+  for (const jobId of ["cap-1-1", "export-1-1", "warm-1-1", "tess-1", 1]) {
+    expect(channel.handleMessage({ type: "error", message: "x", jobId })).toBe(false);
+  }
+});
+
+describe("paramsDiffer", () => {
+  const bytes = (...b) => new Uint8Array(b);
+  it.each([
+    ["equal numbers", 1, 1, false],
+    ["different numbers", 1, 2, true],
+    ["a number and its text", 1, "1", true],
+    ["equal JSON values", { a: [1, { b: 2 }], c: null }, { c: null, a: [1, { b: 2 }] }, false],
+    ["a changed value deep inside", { a: [1, { b: 2 }] }, { a: [1, { b: 3 }] }, true],
+    ["a longer list", [1], [1, 2], true],
+    ["a list and an object", [], {}, true],
+    ["an extra key", { a: 1 }, { a: 1, b: 2 }, true],
+    ["a key in place of another", { a: undefined }, { b: undefined }, true],
+    ["equal bytes in another buffer", bytes(1, 2), bytes(1, 2).buffer, false],
+    ["different bytes", bytes(1, 2), bytes(1, 3), true],
+    ["bytes and an empty object", bytes(1), {}, true],
+  ])("%s", (_, a, b, differs) => {
+    expect(paramsDiffer({ x: a }, { x: b })).toBe(differs);
+    expect(paramsDiffer({ x: b }, { x: a })).toBe(differs);
+  });
+
+  it("looks at declared parameters only", () => {
+    expect(paramsDiffer({ x: 1 }, { x: 1, extra: 5 })).toBe(false);
+    expect(paramsDiffer({ x: 1 }, {})).toBe(true);
+    expect(paramsDiffer(undefined, { x: 1 })).toBe(false);
+  });
+});

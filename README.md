@@ -157,6 +157,21 @@ cutaway on; pass `{ cutaway: true }` to keep the section. Each entry is
 the user's view, so it keeps the cutaway unless given `{ cutaway: false }`.
 `runtime.getViewerState().cutaway?.enabled` says whether one is on.
 
+**Draw the part from a photo's camera (0.243.0+).** `runtime.photoView(request)` gives a
+picture of the part as a photo's camera saw it, on a clear background, to lay over the photo.
+partforge never sees the photo. Ask in one of two ways:
+
+- `{ pairs, width, height, view?, fov?, maxEdge? }` finds the camera from 6 to 24 pairs of
+  matching spots, each `{ photo: [u, v], point: [x, y, z] }` or `{ photo: [u, v], view, at: [u, v] }`
+  (a spot on one of the part's square canonical renders). Spots are fractions from the top left.
+- `{ name, maxWidth, maxHeight }` draws a photo saved in the part's `photos` block.
+
+It resolves to `{ ok: true, view, camera, image, ... }`, with `image` a PNG data URL, or to
+`{ ok: false, error }`; it never rejects. The part is drawn at its default parameters, whatever
+the user has set, and `liveDiffers: true` on the answer says that the two are not the same. The
+user's view does not change. It runs in the geometry worker, so a build the user starts meanwhile
+waits for it. `photoView` from `partforge/oracle` is the same function for Node.
+
 **Carry the view across a remount.** A host that applies edits by mounting a
 new part — rather than by `setParams` — starts each mount from the part's
 default framing, so the camera snaps back and the cutaway closes every time the

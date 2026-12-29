@@ -47,6 +47,7 @@ import { exportableRows, exportFormatList } from "./export-rows.js";
 import { describeKitRows } from "./export/kit/describe.js";
 import { createExportController } from "./export-controller.js";
 import { createCaptureBuild } from "./capture-build.js";
+import { createPhotoViewRequest, paramsDiffer } from "./photo-view-request.js";
 import { attachAnimationControls } from "./animation-controls.js";
 import { resolveDefaultView } from "./default-view.js";
 import { createMeasureMode } from "./measure/measure-mode.js";
@@ -107,7 +108,7 @@ const IMPORT_MESH_BROKEN_MESSAGE = "STEP import tessellation failed to satisfy t
 // carries the worker's own error text. See the correlated "error" case below.
 const importTessellateFailedMessage = (workerMessage) => `STEP import tessellation failed — ${workerMessage}`;
 
-export function makeHandle({ ready, dispose, viewer, setParams, whenSettled, listExportableParts, listExportFormats, exportParts, describeKit, exportKit, warmExportKernel, setHostPane, setRailLayout, animation, getView, setView, captureView, attachTooltips, measure, picking, annotate, pose, poseState, projection, pickMarker, getPanelState, getPanelErrors, controlsFor, renderMode, environment, declaresMaterials, renderViews, isPreviewActive, exportPreview, getMorphTarget, pendingCutaway, listSubParts, openAppearance, setDisplaySaveState, selection, selectionState, beforeCapture, units }) {
+export function makeHandle({ ready, dispose, viewer, setParams, whenSettled, listExportableParts, listExportFormats, exportParts, describeKit, exportKit, warmExportKernel, setHostPane, setRailLayout, animation, getView, setView, captureView, photoView, attachTooltips, measure, picking, annotate, pose, poseState, projection, pickMarker, getPanelState, getPanelErrors, controlsFor, renderMode, environment, declaresMaterials, renderViews, isPreviewActive, exportPreview, getMorphTarget, pendingCutaway, listSubParts, openAppearance, setDisplaySaveState, selection, selectionState, beforeCapture, units }) {
   // Run before every capture of the live scene: mount puts a pose drag's deformed
   // meshes back to their exact bases (skin/skin-drag.js), so no capture reads them.
   // beforeCapture may return a release function: the hold it took lasts until the
@@ -154,6 +155,9 @@ export function makeHandle({ ready, dispose, viewer, setParams, whenSettled, lis
     setView,
     // Offscreen render of a named view (default when omitted, or on an unknown name).
     captureView,
+    // The part at its defaults from the camera a photo was taken with (partforge/oracle's
+    // photoView, in the worker). Always resolves: `{ ok: false, error }` when it cannot.
+    photoView,
     // Always CAD, whatever the live render mode: these are the agent's renders.
     // `{ cutaway: true }` keeps the user's cutaway; the default draws the whole part.
     captureViews: (viewNames, opts) => prepared(() => viewer.captureCanonicalViews(viewNames, opts)),
@@ -434,6 +438,11 @@ function createCleanupStack() {
 //                                 // a name for a specific view, falling back to the default for
 //                                 // an unknown one), never disturbing the active tab or the live
 //                                 // scene; null on failure (never throws)
+//   await runtime.photoView(request);     // partforge/oracle's photoView, run in the worker: the
+//                                 // part at its DEFAULT params from a photo's camera, solved from
+//                                 // pairs or saved in the part's `photos` → its result, plus
+//                                 // liveDiffers: true on a picture the live params differ from;
+//                                 // { ok: false, error } on failure (never rejects)
 //   runtime.captureCurrent({ size: 2048 });  // one offscreen render of the user's current
 //                                         // framing (live camera pose + viewport aspect) at the
 //                                         // given long-edge resolution → JPEG data URL, or null
@@ -2180,6 +2189,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       // Like exportCtl, it also claims a disposed mount's late capture reply on
       // a worker the host kept, so a stale "error" never reads as a failed build.
       if (captureBuild.handleMessage(data)) return;
+      if (photoViews.handleMessage(data)) return; // photoView's channel, for the same reasons
       switch (data.type) {
         case "ready":
           loop.ready(); // auto-build the default view (keeps the busy spinner up)
@@ -2485,6 +2495,14 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
 
     const captureBuild = createCaptureBuild({ send: (msg, backend) => service.send(msg, backend) });
     cleanup.defer(() => captureBuild.dispose());
+
+    // Routed at the defaults, which a photo view is drawn at, not at the live params.
+    const photoViews = createPhotoViewRequest({
+      send: (msg, backend) => service.send(msg, backend),
+      backendFor: () => backendPolicy.backendFor({ ...part.defaults }),
+      liveDiffers: () => paramsDiffer(part.defaults, params),
+    });
+    cleanup.defer(() => photoViews.dispose());
 
     const exportCtl = createExportController({
       send: (msg, backend) => service.send(msg, backend),
@@ -3038,6 +3056,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       },
       setView: (name) => tabsCtl.select(name),
       captureView,
+      photoView: photoViews.request,
       getPanelState: () => panelRef?.getState() ?? {},
       getPanelErrors: () => panelRef?.errors() ?? [],
       // The param keys relevant to a pick — today the clicked sub-part's recorded
