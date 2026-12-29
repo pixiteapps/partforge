@@ -1,7 +1,7 @@
 // The photo fit's answers to the last bit, recorded before its camera code moved to
 // solve/camera-pose.js: sharing that code must not move one of them. The clock stands
 // still, so no answer depends on the machine's speed. Then the camera problem that code
-// also makes, which the fit does not use.
+// also makes, whose parts the fit is built from.
 //
 // Re-record only for a change that is meant to move the fit's answers:
 //   PARTFORGE_RECORD_FIT_GOLDEN=1 npx vitest run test/fit-golden.test.js
@@ -86,6 +86,21 @@ describe("cameraProblem", () => {
     const c = Math.cos(Math.PI / 9), s = Math.sin(Math.PI / 9);
     [[c, -s, 0], [0, 0, -1], [s, c, 0]].forEach((row, i) => row.forEach((v, j) => expect(R[i][j]).toBeCloseTo(v, 5)));
     [0, 0, 400].forEach((v, i) => expect(t[i]).toBeCloseTo(v, 2));
+  });
+
+  it("takes an optical centre away from the photo's middle", () => {
+    // The same view on a photo cut down by 130 px on the left and 70 px at the top.
+    const cut = uv.map((v, i) => v - (i % 2 ? 70 : 130));
+    const view = { f: 1000, cx: front.width / 2 - 130, cy: front.height / 2 - 70 };
+    const first = firstCamera(X, cut, uv.slice(0, uv.length / 2).fill(1), view);
+    const whole = problem(1000);
+    const { residuals, jacobian, pose } = cameraProblem({ X, uv: cut, ...view, ...first });
+    const x = [0.02, -0.01, 0.03, 0.01, -0.02, 0.05];
+    const same = (got, want) => want.forEach((v, i) => expect(got[i]).toBeCloseTo(v, 6));
+    same(pose(x).R.flat(), whole.pose(x).R.flat());
+    same(pose(x).t, whole.pose(x).t);
+    same(residuals(x), whole.residuals(x));
+    same(jacobian(x), whole.jacobian(x));
   });
 
   it("gives NaN for a point behind the camera, and only for that point", () => {

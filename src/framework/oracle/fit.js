@@ -19,7 +19,7 @@
 import { readFit, thrownText } from "../fit/declaration.js";
 import { solveLM } from "../solve/lm.js";
 import { snapValues } from "../pose/param-solve.js";
-import { cross, firstCamera, product, rotation, turnJacobian } from "../solve/camera-pose.js";
+import { firstCamera, moveCamera, pixelMisses, pixelSlopes, toCamera, turnJacobian, writeCameraRow } from "../solve/camera-pose.js";
 
 /** Past this many sigmas a point's pull stops growing, across and down the photo separately. */
 export const FIT_HUBER = 2;
@@ -239,17 +239,10 @@ function solve(part, { shared, perPhoto, bounds, points }, photos, { params, dat
   };
   /** Photo i under x: its camera, the points in the part's frame `X` and in the camera's `C`. Null when out of time. */
   const place = (x, i) => {
-    const s = seen[i], q = left(i) + np;
-    const turn = [x[q], x[q + 1], x[q + 2]];
-    const R = product(rotation(turn), s.R);
-    const t = s.t.map((v, k) => v + s.depth * x[q + 3 + k]);
     const X = partPoints(x, i);
     if (!X) return null;
-    const C = new Float64Array(X.length);
-    for (let k = 0; k < X.length; k += 3) {
-      for (let j = 0; j < 3; j++) C[k + j] = R[j][0] * X[k] + R[j][1] * X[k + 1] + R[j][2] * X[k + 2] + t[j];
-    }
-    return { turn, R, t, X, C };
+    const camera = moveCamera(seen[i], x, left(i) + np);
+    return { ...camera, X, C: toCamera(camera, X) };
   };
   // Kept by the solver's own x: it asks for the Jacobian at an x it has the residuals of, and
   // its answer is one too, so neither calls `points` again for it. Null when out of time.
@@ -267,16 +260,6 @@ function solve(part, { shared, perPhoto, bounds, points }, photos, { params, dat
     return kept.get(x);
   };
 
-  /** How far each point of photo i lands from the photo's, flat pixels. NaN behind the camera. */
-  const misses = (s, C) => {
-    const out = new Float64Array(s.uv.length);
-    for (let k = 0; k < s.names.length; k++) {
-      const z = C[3 * k + 2] > 0 ? C[3 * k + 2] : NaN; // the solver backs off from a NaN
-      out[2 * k] = (s.f * C[3 * k]) / z + s.cx - s.uv[2 * k];
-      out[2 * k + 1] = (s.f * C[3 * k + 1]) / z + s.cy - s.uv[2 * k + 1];
-    }
-    return out;
-  };
   // Two residuals a point, across and down. Huber's loss is on each by itself, on purpose: it
   // is how the settings above were measured. So it depends slightly on the image's axes: a
   // miss along a diagonal is held a little harder than the same miss along an edge.
@@ -286,7 +269,7 @@ function solve(part, { shared, perPhoto, bounds, points }, photos, { params, dat
     const r = new Float64Array(rows); // new every call: the solver keeps the last one
     let row = 0;
     placed.forEach(({ C }, i) => {
-      misses(seen[i], C).forEach((v, k) => { r[row++] = v / seen[i].sigma[k >> 1]; });
+      pixelMisses(seen[i], C, seen[i].uv).forEach((v, k) => { r[row++] = v / seen[i].sigma[k >> 1]; });
     });
     for (const j of sliders) r[row++] = REST_ROW * x[j];
     return r;
@@ -296,7 +279,7 @@ function solve(part, { shared, perPhoto, bounds, points }, photos, { params, dat
     if (!placed) return null;
     const J = new Float64Array(rows * n);
     let top = 0;
-    for (const [i, { turn, R, t, X, C }] of placed.entries()) {
+    for (const [i, { R, t, X, C }] of placed.entries()) {
       const s = seen[i], q = left(i) + np;
       // A slider moves the points on the part: by differences, one call of `points` each.
       const moves = [];
@@ -308,21 +291,15 @@ function solve(part, { shared, perPhoto, bounds, points }, photos, { params, dat
         if (!Xp) return null;
         moves.push({ col, dX: Xp.map((v, k) => (v - X[k]) / d) });
       }
-      const L = turnJacobian(turn);
+      const camera = { t, depth: s.depth, L: turnJacobian([x[q], x[q + 1], x[q + 2]]) };
       for (let k = 0; k < s.names.length; k++) {
         const c = [C[3 * k], C[3 * k + 1], C[3 * k + 2]];
-        const arm = c.map((v, j) => v - t[j]); // the turned point, before the camera's move
-        const g = s.f / c[2] / s.sigma[k];
-        // d(u) and d(v) over the point in the camera's frame, in sigmas.
-        [[g, 0, (-g * c[0]) / c[2]], [0, g, (-g * c[1]) / c[2]]].forEach((D, half) => {
+        // In sigmas, like the residuals.
+        pixelSlopes(c, s.f / c[2] / s.sigma[k]).forEach((D, half) => {
           const row = (top + 2 * k + half) * n;
           const DR = [0, 1, 2].map((j) => D[0] * R[0][j] + D[1] * R[1][j] + D[2] * R[2][j]);
           for (const { col, dX } of moves) J[row + col] = DR[0] * dX[3 * k] + DR[1] * dX[3 * k + 1] + DR[2] * dX[3 * k + 2];
-          const spin = cross(arm, D); // D . (w x arm) = w . (arm x D)
-          for (let j = 0; j < 3; j++) {
-            J[row + q + j] = spin[0] * L[0][j] + spin[1] * L[1][j] + spin[2] * L[2][j];
-            J[row + q + 3 + j] = s.depth * D[j];
-          }
+          writeCameraRow(J, row + q, D, c, camera);
         });
       }
       top += 2 * s.names.length;
@@ -334,7 +311,7 @@ function solve(part, { shared, perPhoto, bounds, points }, photos, { params, dat
   const out = solveLM({ x0: new Float64Array(n), lo, hi, residuals, jacobian, robust: 2 * used, huber: FIT_HUBER, deadline, now });
   if (!Number.isFinite(out.cost)) throw new Error("the photos' points are too far out to fit");
   if (moved) checkPure(); // again: a write scaled by a slider that rests at 0 does nothing until the slider moves
-  const squares = placeAll(out.x).map(({ C }, i) => misses(seen[i], C).reduce((s, v) => s + v * v, 0));
+  const squares = placeAll(out.x).map(({ C }, i) => pixelMisses(seen[i], C, seen[i].uv).reduce((s, v) => s + v * v, 0));
   return finish(out.x, {
     rms: squares.map((s, i) => Math.sqrt(s / seen[i].names.length)),
     rmsPx: Math.sqrt(squares.reduce((s, v) => s + v, 0) / used),

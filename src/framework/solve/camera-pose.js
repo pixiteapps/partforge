@@ -1,7 +1,8 @@
 // A photo's camera as numbers: the turn and move that put points of a part where they are
 // on a photo. The first guess in closed form, and the least-squares problem that improves it
-// (for solve/lm.js). The photo fit (oracle/fit.js) uses the same guess and the same six
-// unknowns inside its larger problem.
+// (for solve/lm.js). The photo fit (oracle/fit.js) puts the same guess, projection and
+// derivatives inside its larger problem, so the order of the arithmetic here is part of its
+// answers (test/fit-golden.test.js).
 //
 // Camera frame: X right, Y down, Z away from the camera, as pixels count from the top left.
 // A point X of the part is at R X + t, and lands on pixel (f x / z + cx, f y / z + cy).
@@ -10,9 +11,9 @@
 import { eigen3 } from "./eigen3.js";
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-export const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const times = (M, v) => M.map((row) => dot(row, v));
-export const product = (A, B) => A.map((row) => [0, 1, 2].map((j) => row[0] * B[0][j] + row[1] * B[1][j] + row[2] * B[2][j]));
+const product = (A, B) => A.map((row) => [0, 1, 2].map((j) => row[0] * B[0][j] + row[1] * B[1][j] + row[2] * B[2][j]));
 
 /** Sum of f(eigenvalue) v v^T over a symmetric 3x3's eigenvectors v. */
 function spectral(M, f) {
@@ -32,7 +33,7 @@ function aboutVector(w, a, b) {
 }
 
 /** The rotation matrix of a rotation vector (radians). */
-export function rotation(w) {
+function rotation(w) {
   const a = Math.hypot(...w);
   return a < 1e-6 ? aboutVector(w, 1, 0.5) : aboutVector(w, Math.sin(a) / a, (1 - Math.cos(a)) / a ** 2);
 }
@@ -96,56 +97,78 @@ export function firstCamera(X, uv, sigma, { f, cx, cy }) {
 }
 
 /**
+ * The camera six numbers of `x`, from index `at`, away from the first camera `{ R, t, depth }`:
+ * a rotation vector (radians) applied after R, then a move in units of `depth`.
+ */
+export function moveCamera({ R, t, depth }, x, at = 0) {
+  return {
+    R: product(rotation([x[at], x[at + 1], x[at + 2]]), R),
+    t: t.map((v, k) => v + depth * x[at + 3 + k]),
+  };
+}
+
+/** The points `X` (flat xyz) in the camera's frame, flat. */
+export function toCamera({ R, t }, X) {
+  const C = new Float64Array(X.length);
+  for (let k = 0; k < X.length; k += 3) {
+    for (let j = 0; j < 3; j++) C[k + j] = R[j][0] * X[k] + R[j][1] * X[k + 1] + R[j][2] * X[k + 2] + t[j];
+  }
+  return C;
+}
+
+/** How far each point `C` (flat, camera frame) lands from the photo's `uv`, flat pixels. NaN behind the camera. */
+export function pixelMisses({ f, cx, cy }, C, uv) {
+  const out = new Float64Array(uv.length);
+  for (let k = 0; 2 * k < uv.length; k++) {
+    const z = C[3 * k + 2] > 0 ? C[3 * k + 2] : NaN; // the solver backs off from a NaN
+    out[2 * k] = (f * C[3 * k]) / z + cx - uv[2 * k];
+    out[2 * k + 1] = (f * C[3 * k + 1]) / z + cy - uv[2 * k + 1];
+  }
+  return out;
+}
+
+/**
+ * The derivatives, across and down the photo, of where the point `c` (camera frame) lands,
+ * over c itself. `g` is f / c[2], over the point's sigma for a derivative in sigmas.
+ */
+export const pixelSlopes = (c, g) => [[g, 0, (-g * c[0]) / c[2]], [0, g, (-g * c[1]) / c[2]]];
+
+/**
+ * Write one residual's derivatives over a camera's six numbers into `J` from index `at`.
+ * `D` is the residual's derivative over the point `c` in the camera's frame, `t` and `depth`
+ * the camera's, and `L` the turnJacobian of its rotation vector.
+ */
+export function writeCameraRow(J, at, D, c, { t, depth, L }) {
+  const arm = [c[0] - t[0], c[1] - t[1], c[2] - t[2]]; // the turned point, before the camera's move
+  const spin = cross(arm, D); // D . (w x arm) = w . (arm x D)
+  for (let j = 0; j < 3; j++) {
+    J[at + j] = spin[0] * L[0][j] + spin[1] * L[1][j] + spin[2] * L[2][j];
+    J[at + 3 + j] = depth * D[j];
+  }
+}
+
+/**
  * The camera alone as a least-squares problem, about the first camera `R`, `t`, `depth` (from
  * `firstCamera`, with the same `f`): `X` is flat xyz on the part, `uv` flat pixels.
  *
- * `x` is six numbers, all zero at the first camera: a rotation vector (radians) applied after
- * R, then a move in units of `depth`. `residuals(x)` is how far each point lands from the
- * photo's, across and down, in pixels; NaN for a point that is not in front of the camera,
- * which makes `solveLM` back off. `jacobian(x)` is its derivative, row after row, for an `x`
- * whose residuals are finite. `pose(x)` is the camera `{ R, t }`.
+ * `x` is `moveCamera`'s six numbers, all zero at the first camera. `residuals(x)` is how far
+ * each point lands from the photo's, across and down, in pixels; NaN for a point that is not
+ * in front of the camera, which makes `solveLM` back off. `jacobian(x)` is its derivative, row
+ * after row, for an `x` whose residuals are finite. `pose(x)` is the camera `{ R, t }`.
  */
-export function cameraProblem({ X, uv, R: R0, t: t0, depth, f, cx, cy }) {
-  const count = uv.length / 2;
-  const pose = (x) => ({
-    R: product(rotation([x[0], x[1], x[2]]), R0),
-    t: t0.map((v, k) => v + depth * x[3 + k]),
-  });
-  /** Point i turned by R, before the camera's move. */
-  const turned = (R, i) => times(R, [X[3 * i], X[3 * i + 1], X[3 * i + 2]]);
-
-  const residuals = (x) => {
-    const { R, t } = pose(x);
-    const r = new Float64Array(2 * count);
-    for (let i = 0; i < count; i++) {
-      const c = turned(R, i).map((v, k) => v + t[k]);
-      const z = c[2] > 0 ? c[2] : NaN;
-      r[2 * i] = (f * c[0]) / z + cx - uv[2 * i];
-      r[2 * i + 1] = (f * c[1]) / z + cy - uv[2 * i + 1];
-    }
-    return r;
-  };
-
+export function cameraProblem({ X, uv, R, t, depth, f, cx, cy }) {
+  const pose = (x) => moveCamera({ R, t, depth }, x);
+  const residuals = (x) => pixelMisses({ f, cx, cy }, toCamera(pose(x), X), uv);
   const jacobian = (x) => {
-    const { R, t } = pose(x);
-    const L = turnJacobian([x[0], x[1], x[2]]);
-    const J = new Float64Array(2 * count * 6);
-    for (let i = 0; i < count; i++) {
-      const arm = turned(R, i);
-      const c = arm.map((v, k) => v + t[k]);
-      const g = f / c[2];
-      // d(u) and d(v) over the point in the camera's frame.
-      [[g, 0, (-g * c[0]) / c[2]], [0, g, (-g * c[1]) / c[2]]].forEach((D, half) => {
-        const row = (2 * i + half) * 6;
-        const spin = cross(arm, D); // D . (w x arm) = w . (arm x D)
-        for (let j = 0; j < 3; j++) {
-          J[row + j] = spin[0] * L[0][j] + spin[1] * L[1][j] + spin[2] * L[2][j];
-          J[row + 3 + j] = depth * D[j];
-        }
-      });
+    const at = pose(x);
+    const C = toCamera(at, X);
+    const camera = { t: at.t, depth, L: turnJacobian([x[0], x[1], x[2]]) };
+    const J = new Float64Array(uv.length * 6);
+    for (let k = 0; 2 * k < uv.length; k++) {
+      const c = [C[3 * k], C[3 * k + 1], C[3 * k + 2]];
+      pixelSlopes(c, f / c[2]).forEach((D, half) => writeCameraRow(J, (2 * k + half) * 6, D, c, camera));
     }
     return J;
   };
-
   return { residuals, jacobian, pose };
 }

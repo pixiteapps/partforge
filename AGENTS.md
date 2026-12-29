@@ -857,9 +857,9 @@ the installed package, so let the publish finish before bumping the dep there.
   block, shared by lint's `fit-bad-declaration` and the fit, so both refuse the same block in
   the same words; it imports the panel's schema walk alone and must stay a leaf, since lint is
   in the worker's eager closure. `src/framework/solve/camera-pose.js` holds a photo's camera
-  as numbers: `firstCamera` (the closed-form first guess the fit starts from) and
-  `cameraProblem` (the camera alone, for `solveLM`, at any focal length `f`; the fit does not
-  use it); it imports only `solve/eigen3.js`, which `oracle/flex-root.js` shares.
+  as numbers: `firstCamera` (the closed-form first guess), the projection and its derivatives
+  (the fit's problem is built from them, so reordering their arithmetic moves its answers) and
+  `cameraProblem` (the camera alone, for `solveLM`, at any focal length `f`); it imports only `solve/eigen3.js`, which `oracle/flex-root.js` shares.
   `src/framework/oracle/fit.js` (`fitPhotos`, on
   `partforge/oracle`) builds nothing, changes nothing and never throws: it answers
   `{ error }`, or lists a photo with `skipped`. All four are DOM-free, three-free and
