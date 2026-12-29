@@ -2,8 +2,8 @@
 // interpolated normal, and which sub-part owns each sample. No culling — the
 // z-buffer resolves closed meshes, and a no-normals mesh gets a two-sided face
 // normal turned toward the camera. A triangle crossing the near plane is
-// skipped: the framing keeps the camera well outside the part, so only
-// degenerate input can produce one, and clipping it buys nothing here.
+// skipped, not clipped: the framing keeps the camera well outside the part, so
+// only a photo's camera inside the part, or touching it, loses triangles to this.
 import { triangleCount } from "./triangles.js";
 
 export const NEAR = 1e-3;
