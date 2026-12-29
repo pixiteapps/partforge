@@ -170,9 +170,9 @@ test("the ranges sweep loads lazily, and its lazy import resolves", () => {
 
 test("the photo fit loads lazily, and its lazy import resolves", () => {
   // jobs.js's loadFit, taken only by a `fit` job: the same two halves as the drawer. The
-  // solver behind it is not under oracle/, so the eager guard above would not refuse it.
+  // solver and camera behind it are not under oracle/, so the eager guard above would not refuse it.
   const eager = walk(ENTRY, "eager worker walk", { eager: true }).files;
-  for (const file of [`${ROOT}/src/framework/oracle/fit.js`, `${ROOT}/src/framework/solve/lm.js`]) {
+  for (const file of [`${ROOT}/src/framework/oracle/fit.js`, `${ROOT}/src/framework/solve/lm.js`, `${ROOT}/src/framework/solve/camera-pose.js`]) {
     expect(graph().files.has(file)).toBe(true);
     expect(eager.has(file)).toBe(false);
   }

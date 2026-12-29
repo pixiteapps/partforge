@@ -850,15 +850,19 @@ the installed package, so let the publish finish before bumping the dep there.
   docs/AUTHORING-PARTS.md, which says only what a part author sees. Tests:
   `test/oracle-ranges.test.js`, `test/jobs-ranges.test.js`.
 - **The photo fit** (`part.fit`; the CLI's `measure --fit`): the slider values, and a camera
-  for each photo, that put a part's named points nearest to where they are on photos. Three
+  for each photo, that put a part's named points nearest to where they are on photos. Four
   modules. `src/framework/solve/lm.js` (`solveLM`) is a bounded, robust least-squares solver
   for many residuals and few unknowns, the opposite shape to `solve/dls.js`; pure, it imports
   nothing. `src/framework/fit/declaration.js` (`readFit`) is the ONE reader of the `fit`
   block, shared by lint's `fit-bad-declaration` and the fit, so both refuse the same block in
   the same words; it imports the panel's schema walk alone and must stay a leaf, since lint is
-  in the worker's eager closure. `src/framework/oracle/fit.js` (`fitPhotos`, on
+  in the worker's eager closure. `src/framework/solve/camera-pose.js` holds a photo's camera
+  as numbers: `firstCamera` (the closed-form first guess the fit starts from) and
+  `cameraProblem` (the camera alone, for `solveLM`, at any focal length `f`; the fit does not
+  use it); it imports only `solve/eigen3.js`, which `oracle/flex-root.js` shares.
+  `src/framework/oracle/fit.js` (`fitPhotos`, on
   `partforge/oracle`) builds nothing, changes nothing and never throws: it answers
-  `{ error }`, or lists a photo with `skipped`. All three are DOM-free, three-free and
+  `{ error }`, or lists a photo with `skipped`. All four are DOM-free, three-free and
   `node:`-free. A host reaches it through the `fit` worker job:
   `{ type: "fit", jobId, photos, params?, budgetMs? }` is answered with
   `{ type: "fit-report", jobId, values, photos, rmsPx, iterations, stopped? }` or
@@ -870,7 +874,7 @@ the installed package, so let the publish finish before bumping the dep there.
   job's start, file loading included. `points` reads files through `kernel.data`, which the
   job's prologue has filled. The code knows no subject: which points, and who finds them on a
   photo, belong to the part and the host. Tests: `test/solve-lm.test.js`,
-  `test/fit-declaration.test.js`, `test/oracle-fit.test.js`, `test/lint-fit.test.js`,
+  `test/fit-golden.test.js`, `test/fit-declaration.test.js`, `test/oracle-fit.test.js`, `test/lint-fit.test.js`,
   `test/jobs-fit.test.js`, `test/fit-cli.test.js`, `test/fit-docs.test.js`.
 - **`src/framework/export/`** - the cut & print kit's writers, process-agnostic.
   `formats.js` is IMPORT-FREE: `EXPORT_FORMATS`, the kit's option contract

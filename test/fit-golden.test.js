@@ -1,12 +1,15 @@
 // The photo fit's answers to the last bit, recorded before its camera code moved to
 // solve/camera-pose.js: sharing that code must not move one of them. The clock stands
-// still, so no answer depends on the machine's speed.
+// still, so no answer depends on the machine's speed. Then the camera problem that code
+// also makes, which the fit does not use.
 //
 // Re-record only for a change that is meant to move the fit's answers:
 //   PARTFORGE_RECORD_FIT_GOLDEN=1 npx vitest run test/fit-golden.test.js
 import { readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { fitPhotos } from "../src/framework/oracle/fit.js";
+import { cameraProblem, firstCamera } from "../src/framework/solve/camera-pose.js";
+import { solveLM } from "../src/framework/solve/lm.js";
 import part, { table } from "./fixtures/fit-part.js";
 import { fitPhoto } from "./helpers/fit-photo.js";
 
@@ -41,5 +44,53 @@ describe("fitPhotos' recorded answers", () => {
 
   it.each(Object.keys(inputs))("%s", (name) => {
     expect(got[name]).toEqual(golden[name]); // exact, no tolerance
+  });
+});
+
+describe("cameraProblem", () => {
+  const at = part.fit.points({ ...part.defaults, a: 1.2, b: -0.8, c: 0.4 }, data);
+  const X = Object.values(at).flat();
+  const uv = Object.keys(at).flatMap((name) => front.points[name].slice(0, 2));
+  const problem = (f) => {
+    const view = { f, cx: front.width / 2, cy: front.height / 2 };
+    return cameraProblem({ X, uv, ...view, ...firstCamera(X, uv, uv.slice(0, uv.length / 2).fill(1), view) });
+  };
+
+  // At the first camera, a little off it, and far off it; each with its own focal length.
+  it.each([
+    [1000, [0, 0, 0, 0, 0, 0]],
+    [700, [0.02, -0.01, 0.03, 0.01, -0.02, 0.05]],
+    [1800, [0.9, -0.6, 1.4, -0.1, 0.2, 0.4]],
+  ])("has the derivative of its residuals at f %d, x %j", (f, x) => {
+    const { residuals, jacobian } = problem(f);
+    const J = jacobian(x), h = 1e-5;
+    expect(J).toHaveLength(uv.length * 6);
+    for (let j = 0; j < 6; j++) {
+      const [up, down] = [h, -h].map((d) => residuals(x.map((v, k) => (k === j ? v + d : v))));
+      // Relative to the column's largest entry: a single entry may be zero.
+      const size = Math.max(...uv.map((_, i) => Math.abs(J[6 * i + j])));
+      expect(size).toBeGreaterThan(1);
+      uv.forEach((_, i) => {
+        expect(Math.abs(J[6 * i + j] - (up[i] - down[i]) / (2 * h)) / size, `row ${i}, unknown ${j}`).toBeLessThan(1e-5);
+      });
+    }
+  });
+
+  it("is solved by the camera that took the photo", () => {
+    const { residuals, jacobian, pose } = problem(1000);
+    const free = new Float64Array(6).fill(Infinity);
+    const out = solveLM({ x0: new Float64Array(6), lo: free.map((v) => -v), hi: free, residuals, jacobian, now: () => 0, deadline: 1 });
+    expect(Math.max(...residuals(out.x).map(Math.abs))).toBeLessThan(1e-3);
+    // fitPhoto's level camera, 400 mm off, with the part turned by 20 degrees about Z.
+    const { R, t } = pose(out.x);
+    const c = Math.cos(Math.PI / 9), s = Math.sin(Math.PI / 9);
+    [[c, -s, 0], [0, 0, -1], [s, c, 0]].forEach((row, i) => row.forEach((v, j) => expect(R[i][j]).toBeCloseTo(v, 5)));
+    [0, 0, 400].forEach((v, i) => expect(t[i]).toBeCloseTo(v, 2));
+  });
+
+  it("gives NaN for a point behind the camera, and only for that point", () => {
+    const camera = { R: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], t: [0, 0, 10], depth: 10, f: 100, cx: 50, cy: 50 };
+    const { residuals } = cameraProblem({ X: [1, 2, 0, 1, 2, -30, 0, 0, -10], uv: [50, 50, 50, 50, 50, 50], ...camera });
+    expect([...residuals([0, 0, 0, 0, 0, 0])]).toEqual([10, 20, NaN, NaN, NaN, NaN]);
   });
 });
