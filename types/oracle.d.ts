@@ -8,6 +8,8 @@
 import type { CameraCue, Easing, Keyframes, ParamValue, PartDefinition } from "./part.js";
 import type { DataArray } from "./kernel.js";
 import type { GeometryKernel } from "./testing.js";
+import type { PhotoCamera } from "./geometry.js";
+export { photoRay, type PhotoCamera } from "./geometry.js";
 export type { GeometryKernel, Mesh, PartDefinition, ResolvedParams, Solid } from "./testing.js";
 export {
   // measurement + verification
@@ -356,6 +358,33 @@ export const FIT_BUDGET_MS: number;
  * at any pose or returns no points, or a fit whose numbers are not finite, returns `{ error }`.
  */
 export function fitPhotos(part: PartDefinition, request?: FitPhotosRequest | null): FitResult | { error: string };
+
+/** A point on the part (mm) and the spot where the photo shows it, `[u, v]` as fractions 0 to 1 from the top left. */
+export interface PhotoPair {
+  photo: [number, number];
+  point: [number, number, number];
+}
+
+/** What `solveCamera` takes. */
+export interface SolveCameraRequest {
+  /** At least 6, at different points that are not all on one line. */
+  pairs: PhotoPair[];
+  /** The photo's size, pixels. */
+  width: number;
+  height: number;
+  /** The vertical angle of view, 1 to 150 degrees, when it is known. Left out, it is solved when the pairs decide it, else 28. */
+  fov?: number;
+}
+
+/**
+ * The camera that took a photo, and how far each pair misses with it, in pair order, as a
+ * fraction of the photo's longer side. Never throws: a request it cannot answer, and pairs that
+ * two different cameras fit about equally, return `{ error }`. A large miss is not an error.
+ */
+export function solveCamera(request: SolveCameraRequest): { camera: PhotoCamera; misses: number[] } | { error: string };
+
+/** Where a point of the part lands on the camera's photo, `[u, v]`; null at or behind the camera. */
+export function projectPoint(camera: PhotoCamera, point: [number, number, number]): [number, number] | null;
 
 /** One joint of a posed limb in the measure report's `limbs`. */
 export interface LimbJointFacts {

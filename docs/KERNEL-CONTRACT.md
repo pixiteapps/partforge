@@ -883,6 +883,9 @@ the helpers come along unmodified. (`test/kernel-contract.test.js` asserts every
 - **Numeric data** (0.234) — `parseDataFile` takes a numeric data file's bytes and returns
   the arrays `data(name)` hands out, or throws an error with code `BAD_DATA_FILE`. Plain
   JS, no kernel and no contract entry of its own.
+- **Photo rays** — `photoRay` — `photoRay(camera, [u, v])` returns `{ origin, dir }`, the ray (mm, `dir`
+  of length 1) from a photo's camera `{ from, at, up, fov, aspect }` through a spot given as
+  fractions of the photo from its top left. It throws on a camera or a spot that cannot be real.
 - **Implicit field** (0.179) — `implicitDistance` —
   `implicitDistance(node, { images })` returns `(x, y, z) => mm`, a `k.implicit` node's field (negative inside) evaluated by
   the engine's own program, in part coordinates; the node names no frames. On the plain

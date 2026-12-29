@@ -60,6 +60,7 @@ vi.mock("../src/framework/oracle/profile-sheets.js", () => refuse("profile-sheet
 vi.mock("../src/framework/oracle/ranges.js", () => refuse("ranges.js"));
 vi.mock("../src/framework/oracle/shape-probe.js", () => refuse("shape-probe.js"));
 vi.mock("../src/framework/oracle/silhouette.js", () => refuse("silhouette.js"));
+vi.mock("../src/framework/oracle/solve-camera.js", () => refuse("solve-camera.js"));
 vi.mock("../src/framework/oracle/sweep.js", () => refuse("sweep.js"));
 vi.mock("../src/framework/oracle/verify.js", () => refuse("verify.js"));
 
@@ -76,7 +77,7 @@ const MOCKED = [
   "annotation-ray.js", "assert-dsl.js", "bed-contact.js", "build.js", "bvh.js", "cases.js", "changes.js", "compare.js", "dfm-profiles.js", "drag.js", "export-edges.js", "fit.js", "flex-members.js", "flex-root.js", "gaps.js",
   "gates.js", "handles.js", "held.js", "limb-sections.js", "line-contacts.js", "lines.js", "match.js", "measure.js", "mesh.js", "min-wall.js", "op-graph.js", "overhang.js",
   "profile-draw/font.js", "profile-draw/index.js", "profile-draw/png.js", "profile-draw/raster.js",
-  "profile-sheets.js", "ranges.js", "shape-probe.js", "silhouette.js", "sweep.js", "verify.js",
+  "profile-sheets.js", "ranges.js", "shape-probe.js", "silhouette.js", "solve-camera.js", "sweep.js", "verify.js",
 ];
 
 test("the mock list names every oracle module", () => {
