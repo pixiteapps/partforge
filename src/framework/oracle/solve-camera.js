@@ -5,9 +5,10 @@
 // the same points in nearly the same places. So the solve tries a list of lenses, and unless
 // one is clearly better it answers with DEFAULT_FOV.
 //
-// It also rarely says which of two mirrored tilts it saw. Points on one flat face land in
-// nearly the same places when the face leans toward the camera as when it leans away. Every
-// lens is therefore solved from both tilts, and when both still fit there is no answer.
+// It may not say which of two mirrored tilts it saw. Points on or near one plane land in
+// nearly the same places when it leans toward the camera as when it leans away. Every lens is
+// therefore solved from both tilts, and when both still fit there is no answer. The points'
+// depth is not asked: with enough of it the wrong tilt fits worse by itself.
 //
 // It never throws: what it cannot answer is `{ error }`, worded for the agent that marked the
 // pairs. A large miss is an answer, not an error: the picture drawn from the camera is what
@@ -24,7 +25,7 @@ const DEFAULT_FOV = 28;
 const FREE_FOV = [8, 75]; // the range a lens solved with the pose may take
 const LENS_MATTERS = 0.0015; // DEFAULT_FOV fits well enough under this rms: keep it
 const LENS_GAIN = 0.5; // another lens must bring the rms down to this share of DEFAULT_FOV's
-const THIN = 0.02; // spread across a line or plane, over the longest spread, to count as on it
+const THIN = 0.02; // spread across a line, over the longest spread, to count as on it
 const TWIN_ANGLE = 10; // degrees apart, for two answers to be different cameras
 const TWIN_RMS = 1.25; // times the better rms, for the other to fit about as well
 const MARKING = 0.002; // careful marks are about this far off, so a smaller rms proves nothing
@@ -169,8 +170,8 @@ export function solveCamera(request) {
   const [best, other] = lens === null ? [] : solve.posesAt(lens);
   const none = { error: "no camera in front of the model fits these pairs: check that each spot and its point are the same feature, and that the spots are not all on one line" };
   if (!best) return none;
-  if (shape.spread[2] < THIN && other && apart(best.R, other.R) > TWIN_ANGLE && other.rms <= TWIN_RMS * Math.max(best.rms, MARKING)) {
-    return { error: "the points are all on one flat face, and two cameras, tilted opposite ways, fit it about equally: add a pair at a point well off that face" };
+  if (other && apart(best.R, other.R) > TWIN_ANGLE && other.rms <= TWIN_RMS * Math.max(best.rms, MARKING)) {
+    return { error: `two cameras, tilted different ways, fit these pairs about equally. Points on or near one plane cause this: add a pair off that plane, well in front of or behind the others. If the model has no such point, ${fov === undefined ? "give fov if the lens is known, or " : ""}use a photo taken from a clearer angle. A spot matched to the wrong point can cause it too, so check the pairs` };
   }
 
   const { R, t } = best;

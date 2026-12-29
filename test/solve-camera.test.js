@@ -102,6 +102,32 @@ describe("points on one flat face", () => {
   });
 });
 
+describe("points with little depth, from far away", () => {
+  const deep = (share) => P.map(([x, y, z]) => [x, y * share, z]);
+
+  test("a mirrored tilt that fits as well is refused, though the points are not flat", () => {
+    // Depth 0.03 of the longest spread. With these seeds the mirrored tilt fits a little
+    // better than the true one, and puts a point off the face 16% of the photo away.
+    for (const seed of [3, 6, 15, 19]) {
+      const { error } = solveCamera({ pairs: off(deep(0.04), FAR, 0.005, seed), ...SIZE });
+      expect(error, `seed ${seed}`).toMatch(/near one plane.*in front of or behind.*fov.*clearer angle/);
+    }
+  });
+
+  test("a given fov is not asked for again", () => {
+    const { error } = solveCamera({ pairs: off(deep(0.04), FAR, 0.005, 3), ...SIZE, fov: 2 });
+    expect(error).toMatch(/near one plane/);
+    expect(error).not.toMatch(/fov/);
+  });
+
+  test("points with real depth are answered", () => {
+    for (const seed of seeds) {
+      const { camera } = solveCamera({ pairs: off(deep(0.3), FAR, 0.005, seed), ...SIZE });
+      expect(missOf(camera, FAR, [0, -40, 60]), `seed ${seed}`).toBeLessThan(0.05);
+    }
+  });
+});
+
 const spoiled = (index, change) => exact(P, C).map((p, i) => (i === index ? { ...p, ...change } : p));
 const line = P.map((_, i) => [i * 10 - 50, i * 3, i * 8]);
 test.each([
