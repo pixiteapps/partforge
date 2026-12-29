@@ -12,7 +12,7 @@ import { grainAxisFor, setGrainAxis } from "./materials/patterns.js";
 import { ensureBoxUVs } from "./materials/uv.js";
 import { loadEnvironmentRig } from "./materials/environment.js";
 import { assetUrl } from "./materials/assets.js";
-import { resolveEnvironmentId } from "./materials/resolve.js";
+import { cadAppearance, resolveEnvironmentId } from "./materials/resolve.js";
 import { boxPlyFrame, burnsFor, realisticDisplay } from "./materials/sheet-look.js";
 import { effectiveDisplay, mergeOverride, sanitizeDisplayPatch, subPartVisibility, APPEARANCE_OVERRIDE_KEYS, VIEWING_KEYS } from "./materials/overrides.js";
 import { neutralToneMapToSrgb8 } from "./materials/tonemap-readback.js";
@@ -765,18 +765,24 @@ export function createViewer(container, part, {
   // one may legitimately be negative, which would be a broken perspective
   // matrix), and setProjection re-runs this on the camera it swaps in.
   function updateDepthRange() {
+    const range = liveDepthRange();
+    if (!range) return; // nothing shown — leave the planes where they are
+    const { near, far } = range;
+    if (activeCamera.near === near && activeCamera.far === far) return;
+    activeCamera.near = near;
+    activeCamera.far = far;
+    activeCamera.updateProjectionMatrix();
+  }
+
+  // The planes the live camera should have now, or null with nothing shown.
+  function liveDepthRange() {
     const bounds = sceneDepthBounds({ withGrid: grid.visible });
-    if (!bounds) return; // nothing shown — leave the planes where they are
-    const { near, far } = depthRangeFor({
+    return bounds && depthRangeFor({
       // _depthCenter is the vector sceneDepthBounds just wrote its centre into.
       distance: activeCamera.position.distanceTo(_depthCenter),
       radius: bounds.radius,
       projection: projectionMode,
     });
-    if (activeCamera.near === near && activeCamera.far === far) return;
-    activeCamera.near = near;
-    activeCamera.far = far;
-    activeCamera.updateProjectionMatrix();
   }
 
   const cutaway = createCutaway({
@@ -2369,6 +2375,29 @@ export function createViewer(container, part, {
       indices: geo.index ? Uint32Array.from(geo.index.array) : null,
       triangles: geo.userData.triangles ?? (geo.index ? geo.index.count : pos.count) / 3,
       pose: pose.toArray(),
+    };
+  }
+
+  // What is on screen as partforge/morph's become() takes it: the visible sub-parts,
+  // posed, in their CAD colours and finish, and the camera. A camera that has moved since the
+  // last frame is read as it is now. Changes nothing but matrices the next frame
+  // would bring up to date anyway.
+  function getMorphTarget() {
+    partsGroup.updateWorldMatrix(true, false);
+    activeCamera.updateMatrixWorld();
+    // The live camera's planes were fitted to the last frame drawn, so a copy gets the
+    // ones that fit now.
+    const camera = Object.assign(activeCamera.clone(false), liveDepthRange());
+    camera.updateProjectionMatrix();
+    return {
+      meshes: effectiveVisible().filter((name) => subCache[name]).map((name) => {
+        const { positions, normals, indices } = getSubMeshPayload(name);
+        const { color, metalness, roughness } = cadAppearance(effectiveDisplayOf(name));
+        return { positions, normals, indices, color, metalness, roughness };
+      }),
+      matrix: partsGroup.matrixWorld.toArray(),
+      view: activeCamera.matrixWorldInverse.toArray(),
+      projection: camera.projectionMatrix.toArray(),
     };
   }
 
@@ -4156,6 +4185,7 @@ export function createViewer(container, part, {
     hasSubMesh,
     subTriangles,
     getSubMeshPayload,
+    getMorphTarget,
     getSubOrigins,
     getSubBounds,
     getSubMeshLocal,

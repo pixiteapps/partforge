@@ -5,6 +5,7 @@
 // their geometry helpers from "partforge/geometry".
 
 import type { BackendName } from "./kernel.js";
+import type { MorphTarget } from "./morph.js";
 import type { CameraCue, CameraOrbit, CanonicalView, ParamValue, PartDefinition } from "./part.js";
 
 export * from "./kernel.js";
@@ -1039,6 +1040,17 @@ export interface PartRuntime {
    * other than the one on screen, and after `dispose()`.
    */
   exportPreview(opts?: { view?: string }): Promise<Uint8Array>;
+  /**
+   * What is on screen, for `partforge/morph`'s `become()`: the visible sub-parts, posed
+   * as drawn, and the camera as it is now. Add `rect`, the viewer's canvas in the morph
+   * player's element. Null while `previewActive`, before the view is fully built at the
+   * current params (a pending rebuild counts) and after `dispose()`. Changes nothing.
+   *
+   * Each sub-part has the color and finish the CAD view shows, the user's own choices
+   * included. Opacity, the realistic and cel looks, a cutaway, edge lines and
+   * declared `lines` are not carried.
+   */
+  getMorphTarget(): Omit<MorphTarget, "rect"> | null;
   /** Every custom control's non-empty transient state, keyed by param. Hand back as `panelState`. */
   getPanelState(): PanelState;
   /** What custom controls reported failing this mount, in order. */
