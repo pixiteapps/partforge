@@ -138,7 +138,7 @@ export function strainFor(part, process) {
   return typeof v === "number" && Number.isFinite(v) ? v : DEFAULT_STRAIN;
 }
 
-// The steepest a flexing member's long axis may rise off the bed, in degrees, before
+// The steepest a flexing member may run up off the bed from its root, in degrees, before
 // its layers stack across the root (a COST, `standing`), or null when not checked. Like
 // overhangAngleFor: the PROFILE alone arms it (the FDM profiles carry `flexTilt`; resin
 // is isotropic and carries none), or an authored `flexTilt` expectation, read against

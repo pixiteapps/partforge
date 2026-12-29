@@ -28,7 +28,7 @@
 // from every snap-fit guide; the stress riser is the same in any material, so resin
 // carries it too); `strain` the largest root strain, in percent, the material takes
 // for a one-time snap (an advisory, read from a declared deflection: PLA is brittle,
-// PETG forgiving); `flexTilt` the steepest the member's long axis may rise off the bed,
+// PETG forgiving); `flexTilt` the steepest the member may run up off the bed,
 // in degrees, before its layers stack across the root (a COST, `standing`: the layer
 // bond is a fraction of the in-plane strength, so a standing arm snaps along a layer;
 // resin is isotropic and carries none).

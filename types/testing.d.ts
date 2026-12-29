@@ -558,9 +558,9 @@ export interface SubPartFacts {
     sharpLength: number; maxTurn: number | null; at: number[] | null;
     /** The root's fillet radius in mm: 0 where sharp, `null` where the member meets the body flush everywhere. */
     rootRadius: number | null;
-    /** The member's own extents (mm) along its principal axes, and the unit direction of the longest. */
+    /** The member's smallest extent (mm), its extent along the way it runs from its root, and that unit direction (never its width). */
     thickness: number; length: number; axis: number[] | null;
-    /** Degrees the long axis rises off the bed in the print pose; `null` when that pose could not be read. */
+    /** Degrees the member's run (`axis`) rises off the bed in the print pose; `null` when that pose could not be read. */
     tilt: number | null;
   }[] | null;
   /**

@@ -251,7 +251,7 @@ A notch in the outline sharper than 60° leaves the rim square at every distance
 ## flex-member-standing
 
 - **Symptom:** A `flexTilt` cost from `verify` under an FDM profile, e.g. `"Arm": 90° off the bed` against `<=45`; or, in use, a snap arm that breaks cleanly along a layer line at its root.
-- **Cause:** In the print pose the member's long axis stands up off the bed, so its layers are stacked across its root; a layer bond is a fraction of the in-plane strength, and bending loads exactly that bond.
+- **Cause:** In the print pose the member runs up off the bed from its root (its width does not count, however tall: a C-shaped clip extruded from a flat profile bends within its layers and reads 0°), so its layers are stacked across its root; a layer bond is a fraction of the in-plane strength, and bending loads exactly that bond.
 - **Fix:** Pose the piece in `place(..., { purpose: "export" })` so the arm lies along the bed (its root corner then sits within one layer), or split the part so the arm prints flat and joins afterwards. A standing arm the user keeps is a cost they accept (`accept: ["standing"]`): use PETG or anneal, and round the root generously. Resin is isotropic and never reports this. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Printed parts".
 
 ## expect-static-across-presets
