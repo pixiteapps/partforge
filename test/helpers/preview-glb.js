@@ -28,6 +28,22 @@ export function boxSoup(name, min = [0, 0, 0], max = [1, 1, 1]) {
   return { name, positions, normals, triangles: indices.length / 3, edges: new Float32Array(0) };
 }
 
+// A closed cylinder of radius 0.9 and length 2 whose side is `facets` thin strips, two
+// triangles each: few triangles, all of them slivers.
+export function sliverCylinder(facets) {
+  const positions = new Float32Array(facets * 36);
+  const turn = (i) => [0.9 * Math.cos((2 * Math.PI * i) / facets), 0.9 * Math.sin((2 * Math.PI * i) / facets)];
+  for (let i = 0; i < facets; i++) {
+    const [a, b] = [turn(i), turn(i + 1)];
+    positions.set([
+      ...a, -1, ...b, -1, ...b, 1, ...a, -1, ...b, 1, ...a, 1,
+      0, 0, 1, ...a, 1, ...b, 1, 0, 0, -1, ...b, -1, ...a, -1,
+    ], 36 * i);
+  }
+  const normals = Float32Array.from(positions, (_, i) => (i % 3 === 2 ? 1 : 0));
+  return { name: "cylinder", positions, normals, triangles: 4 * facets, edges: new Float32Array(0) };
+}
+
 // The box [min, max] as 8 shared vertices + 36 indices (smooth corner normals).
 export function indexedBox(name, min = [0, 0, 0], max = [1, 1, 1]) {
   const { positions: corners, indices } = cubeSoup(1);

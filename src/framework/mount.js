@@ -107,7 +107,7 @@ const IMPORT_MESH_BROKEN_MESSAGE = "STEP import tessellation failed to satisfy t
 // carries the worker's own error text. See the correlated "error" case below.
 const importTessellateFailedMessage = (workerMessage) => `STEP import tessellation failed — ${workerMessage}`;
 
-export function makeHandle({ ready, dispose, viewer, setParams, whenSettled, listExportableParts, listExportFormats, exportParts, describeKit, exportKit, warmExportKernel, setHostPane, setRailLayout, animation, getView, setView, captureView, attachTooltips, measure, picking, annotate, pose, poseState, projection, pickMarker, getPanelState, getPanelErrors, controlsFor, renderMode, environment, declaresMaterials, renderViews, isPreviewActive, exportPreview, pendingCutaway, listSubParts, openAppearance, setDisplaySaveState, selection, selectionState, beforeCapture, units }) {
+export function makeHandle({ ready, dispose, viewer, setParams, whenSettled, listExportableParts, listExportFormats, exportParts, describeKit, exportKit, warmExportKernel, setHostPane, setRailLayout, animation, getView, setView, captureView, attachTooltips, measure, picking, annotate, pose, poseState, projection, pickMarker, getPanelState, getPanelErrors, controlsFor, renderMode, environment, declaresMaterials, renderViews, isPreviewActive, exportPreview, getMorphTarget, pendingCutaway, listSubParts, openAppearance, setDisplaySaveState, selection, selectionState, beforeCapture, units }) {
   // Run before every capture of the live scene: mount puts a pose drag's deformed
   // meshes back to their exact bases (skin/skin-drag.js), so no capture reads them.
   // beforeCapture may return a release function: the hold it took lasts until the
@@ -140,6 +140,9 @@ export function makeHandle({ ready, dispose, viewer, setParams, whenSettled, lis
     get previewActive() { return isPreviewActive?.() ?? false; },
     // The view on screen as a preview GLB (partforge/gltf), poses baked in.
     exportPreview: exportPreview ?? (() => Promise.reject(new Error("exportPreview: this mount cannot encode a preview"))),
+    // What partforge/morph's become() grows into, less the `rect` the host adds. Null
+    // unless the live view is fully built.
+    getMorphTarget: getMorphTarget ?? (() => null),
     // Part-declared animation playback (spec 2026-08-02): animations are
     // VIEW-owned, so this is null only when NO view declares any.
     // { play(name?), pause(), seek(t), stop(), state() } — play(name) resolves
@@ -573,6 +576,10 @@ function createCleanupStack() {
 //                          // previewActive, before the view is fully built (a pending
 //                          // rebuild counts), for a view other than the one on screen,
 //                          // and after dispose
+//   runtime.getMorphTarget();  // the visible sub-parts, posed and in their CAD look, and the
+//                          // camera as they are now: partforge/morph's MorphTarget
+//                          // without its `rect`. Null while previewActive, before the
+//                          // view is fully built and after dispose. Changes nothing
 // onBuild fires per completed build, so it does NOT fire for a pose-only edit —
 // those are repaired in the viewer and produce no build at all.
 // onViewChange fires once synchronously during mount with the initial resolved
@@ -2933,6 +2940,16 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       });
     }
 
+    // The sub-parts of the view on screen, or null unless every one is built at the
+    // live params.
+    function builtSubParts() {
+      const needed = viewSubParts(part, view(), params);
+      return needed.length > 0 && missingParts().length === 0 ? needed : null;
+    }
+
+    // runtime.getMorphTarget: what the morph player grows into (viewer.js).
+    const getMorphTarget = () => (disposed || previewGate.isActive() || !builtSubParts() ? null : viewer.getMorphTarget());
+
     // runtime.exportPreview: the view on screen as a preview GLB — every sub-part's
     // drawn mesh with its fast-path pose baked in, the posed meshes a headless
     // buildView returns. Only the view on screen (no other view's meshes are held),
@@ -2962,10 +2979,8 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       if (wanted != null && wanted !== current) {
         throw new Error(`exportPreview: "${wanted}" is not the view on screen ("${current}")`);
       }
-      const needed = viewSubParts(part, current, params);
-      if (needed.length === 0 || missingParts().length > 0) {
-        throw new Error("exportPreview: the view on screen is not fully built");
-      }
+      const needed = builtSubParts();
+      if (!needed) throw new Error("exportPreview: the view on screen is not fully built");
       const meshes = needed.map((name) => viewer.getSubMeshPayload(name)).filter(Boolean).map(withTies);
       // The view's autoplay animation, sampled at the params the meshes above were
       // built at. Build reads come from the cache's stamps; null (no stamp, or an
@@ -2999,6 +3014,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       isPreviewActive: () => previewGate.isActive(),
       pendingCutaway: () => (!cutawayRestored ? viewerState?.cutaway ?? null : null),
       exportPreview,
+      getMorphTarget,
       attachTooltips: attachHostTooltips,
       setHostPane: paneTabs.setHostPane,
       setRailLayout: paneTabs.setRailLayout,

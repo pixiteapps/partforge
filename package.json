@@ -1,6 +1,6 @@
 {
   "name": "partforge",
-  "version": "0.241.4",
+  "version": "0.242.1",
   "description": "Turn a declarative part definition into a parametric-CAD web app (three.js + Manifold/Replicad). Requires a Vite-based consumer.",
   "type": "module",
   "license": "MIT",
@@ -87,6 +87,14 @@
       "types": "./types/organic.d.ts",
       "default": "./src/framework/domains/organic/index.js"
     },
+    "./morph": {
+      "types": "./types/morph.d.ts",
+      "default": "./src/morph.js"
+    },
+    "./morph/worker": {
+      "types": "./types/morph-worker.d.ts",
+      "default": "./src/framework/morph/worker.js"
+    },
     "./tokens.css": "./src/framework/tokens.css",
     "./chrome.css": "./src/framework/chrome.css"
   },
@@ -133,6 +141,12 @@
       ],
       "organic": [
         "./types/organic.d.ts"
+      ],
+      "morph": [
+        "./types/morph.d.ts"
+      ],
+      "morph/worker": [
+        "./types/morph-worker.d.ts"
       ]
     }
   },
@@ -155,6 +169,7 @@
     "check:softrender": "node scripts/check-softrender-parity.mjs",
     "check:pose": "node scripts/check-pose.mjs",
     "check:frames": "node scripts/check-frames.mjs",
+    "check:morph": "node scripts/check-morph.mjs",
     "bench:pose": "node scripts/bench-pose.mjs",
     "bench:core": "vitest run --config scripts/bench-core/vitest.config.js",
     "bench:implicit": "node scripts/bench-implicit.mjs",
