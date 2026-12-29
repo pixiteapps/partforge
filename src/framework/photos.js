@@ -1,13 +1,16 @@
 // Reads a part's `photos` block: the camera each photo was taken with, and the lines traced
 // on it, by a name the author picks. partforge never sees the photos: `ref` is the host's own
 // handle for one, any non-empty string. The one reader, shared by lint and by whatever draws
-// the part from a photo's camera, so both refuse the same entries in the same words. Nothing
-// here throws, whatever the block holds.
+// the part from a photo's camera, so both refuse the same entries in the same words. The one
+// exception is an entry with no `view` in a part with no views: it cannot be drawn, and lint
+// leaves it to its rules on `views`. Nothing here throws, whatever the block holds.
 
 import { resolveDefaultView } from "./default-view.js";
 import { isNumbers, validCamera } from "./geometry/photo-camera.js";
 
 export const PHOTO_NAME_RE = /^[a-z0-9_-]{1,32}$/;
+
+const ENTRY_KEYS = ["ref", "view", "camera", "lines"];
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const own = (o, key) => isObj(o) && Object.hasOwn(o, key);
@@ -23,6 +26,7 @@ function lineProblem(line) {
   if (!Array.isArray(line) || line.length < 2) return "must be a list of at least 2 points, each [u, v]";
   for (let i = 0; i < line.length; i++) {
     if (!isNumbers(line[i], 2)) return `has a point ${i + 1} that is not two finite numbers [u, v]`;
+    if (line[i].some((c) => c < 0 || c > 1)) return `has a point ${i + 1} that is outside the photo: give fractions 0 to 1 from its top left, not pixels`;
   }
   return null;
 }
@@ -36,6 +40,9 @@ function checkEntry(part, name) {
   if (!isObj(entry)) {
     add(path, "must be an object { ref, view, camera, lines }");
     return out;
+  }
+  for (const key of Object.keys(entry)) {
+    if (!ENTRY_KEYS.includes(key)) add(under(path, key), "is not a key of a photo, which holds ref, view, camera and lines");
   }
   const { ref, view, camera, lines } = entry;
   if (typeof ref !== "string" || !ref) add(`${path}.ref`, "must be the photo's ref, a non-empty string");

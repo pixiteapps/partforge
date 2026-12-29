@@ -6760,8 +6760,9 @@ and reports a throw, an empty result, or a point that is not three finite number
 
 **Photos** — `photo-bad-declaration` (error): an entry of the `photos` block cannot be used. Its
 name is outside the allowed characters, its `ref` is missing or empty, its `view` is not a view
-of the part, its `camera` cannot be real, or a line in `lines` has fewer than 2 points or a point
-that is not two finite numbers. The path names the field. See "Photos" and
+of the part, its `camera` cannot be real, it holds a key other than those and `lines`, or a line in
+`lines` has fewer than 2 points or a point that is not two fractions from 0 to 1 (pixels, for
+example). The path names the field. See "Photos" and
 [photo-bad-declaration](ERROR-PATTERNS.md#photo-bad-declaration).
 
 **Sheet parts** — `sheet-invalid`, `sheet-thickness-invalid`, `sheet-pose-invalid`

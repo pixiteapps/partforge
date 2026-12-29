@@ -58,6 +58,9 @@ const BAD = [
   ["a line with one point", withBust({ lines: { fringe: [[0.4, 0.2]] } }), "bust", "photos.bust.lines.fringe", "2 points"],
   ["a line that is no list", withBust({ lines: { "left ear": 3 } }), "bust", 'photos.bust.lines["left ear"]', "2 points"],
   ["a line holding NaN", withBust({ lines: { fringe: [[0.4, 0.2], [NaN, 0.3]] } }), "bust", "photos.bust.lines.fringe", "point 2"],
+  ["a line traced in pixels", withBust({ lines: { fringe: [[0.4, 0.2], [412, 220]] } }), "bust", "photos.bust.lines.fringe", "point 2 that is outside the photo: give fractions 0 to 1 from its top left, not pixels"],
+  ["a line point just past the left edge", withBust({ lines: { fringe: [[-0.001, 0.2], [0.5, 0.5]] } }), "bust", "photos.bust.lines.fringe", "point 1 that is outside the photo"],
+  ["a misspelled key", withBust({ lnes: bust.lines }), "bust", "photos.bust.lnes", "not a key of a photo, which holds ref, view, camera and lines"],
   ["a line with a gap in it", withBust({ lines: { fringe: [[0.4, 0.2], , [0.3, 0.3]] } }), "bust", "photos.bust.lines.fringe", "point 2"], // eslint-disable-line no-sparse-arrays
 ];
 
@@ -76,6 +79,19 @@ describe("one fault is one error on its own path, and readPhoto refuses the same
 test("each distinct fault has its own finding", () => {
   const part = withPhotos({ bust: { ...bust, ref: 3, lines: { a: [], b: [[0, 0], [1, 1]], c: [] } }, side: "x" });
   expect(photoFindings(part).map((f) => f.path)).toEqual(["photos.bust.ref", "photos.bust.lines.a", "photos.bust.lines.c", "photos.side"]);
+});
+
+test("a line may run along the photo's own edges", () => {
+  const part = withBust({ lines: { frame: [[0, 0], [1, 0], [1, 1], [0, 1]] } });
+  expect(photoFindings(part)).toEqual([]);
+  expect(readPhoto(part, "bust").lines).toEqual(part.photos.bust.lines);
+});
+
+// The one entry that only readPhoto refuses. A part with no views has lint rules of its own.
+test("an omitted view on a part with no views passes the rule and cannot be drawn", () => {
+  const viewless = { photos: { bust: { ref: "x", camera } } };
+  expect(photoProblems(viewless)).toEqual([]);
+  expect(readPhoto(viewless, "bust").error).toContain("declares no views");
 });
 
 test("a block that is no object of entries is one error on `photos`", () => {
