@@ -57,29 +57,55 @@ describe("a photo view request", () => {
 });
 
 describe("a job that failed", () => {
-  it("goes once to the occt worker when it needs that kernel", async () => {
+  // A STEP import's triangles come from the live build, which may never ask for them; occt
+  // reads the file itself.
+  it.each(["needs-occt", "needs-import-mesh"])("goes once to the occt worker on %s", async (needs) => {
     const { channel, sent, reply } = setup();
     const answer = channel.request(REQUEST);
-    expect(reply("needs-occt")).toBe(true);
+    expect(reply(needs)).toBe(true);
     expect(sent.map(({ to }) => to)).toEqual(["manifold", "occt"]);
     expect(sent[1].msg).toMatchObject({ type: "photo-view", request: REQUEST });
     reply("photo-view-report", { ok: true, image: "exact" });
     expect(await answer).toEqual({ ok: true, image: "exact" });
   });
 
-  it.each([["manifold", 2], ["occt", 1]])("answers plainly when occt cannot do it either, starting on %s", async (backend, sends) => {
+  it.each([
+    ["manifold", "needs-occt", 2], ["occt", "needs-occt", 1],
+    ["manifold", "needs-import-mesh", 2], ["occt", "needs-import-mesh", 1],
+  ])("answers plainly when occt cannot do it either, starting on %s with %s", async (backend, needs, sends) => {
     const { channel, sent, reply } = setup({ backend });
     const answer = channel.request(REQUEST);
-    for (let i = 0; i < sends; i++) reply("needs-occt");
+    for (let i = 0; i < sends; i++) reply(needs);
     expect(await answer).toEqual({ ok: false, error: "neither geometry kernel can build this view of the part" });
     expect(sent).toHaveLength(sends);
   });
 
-  it("answers an unloaded import and an error", async () => {
+  it.each(["needs-occt", "needs-import-mesh"])("says the view mixes kernels when occt refuses a piece after %s", async (needs) => {
+    const { channel, sent, reply } = setup();
+    const answer = channel.request(REQUEST);
+    reply(needs);
+    reply("photo-view-report", { ok: false, error: "the view did not build: set `meta.backend: \"manifold\"`" });
+    const { ok, error } = await answer;
+    expect(ok).toBe(false);
+    expect(error).toMatch(/^this view mixes pieces/);
+    expect(error).not.toMatch(/meta\.backend/);
+    expect(sent).toHaveLength(2);
+  });
+
+  it("keeps occt's own words for any other failure, and for a part that started there", async () => {
+    const resent = setup();
+    const other = resent.channel.request(REQUEST);
+    resent.reply("needs-import-mesh");
+    resent.reply("photo-view-report", { ok: false, error: "photos.front is not declared" });
+    expect(await other).toEqual({ ok: false, error: "photos.front is not declared" });
+    const pinned = setup({ backend: "occt" });
+    const refused = pinned.channel.request(REQUEST);
+    pinned.reply("photo-view-report", { ok: false, error: "meta.backend pins it there" });
+    expect(await refused).toEqual({ ok: false, error: "meta.backend pins it there" });
+  });
+
+  it("answers an error", async () => {
     const { channel, reply } = setup();
-    const importing = channel.request(REQUEST);
-    expect(reply("needs-import-mesh")).toBe(true);
-    expect(await importing).toEqual({ ok: false, error: "an imported file is still loading; try again" });
     const failing = channel.request(REQUEST);
     expect(reply("error", { message: "out of memory" })).toBe(true);
     expect(await failing).toEqual({ ok: false, error: "out of memory" });

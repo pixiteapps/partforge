@@ -3661,19 +3661,20 @@ const onTop = (spot) => {
 };
 
 export default {
-  meta: { title: "Leaf tile", units: "mm" },
-  parameters: [], defaults: {}, photos,
-  views: { tile: { label: "Tile" } },
+  meta: { title: "Leaf tile" }, parameters: [], defaults: {}, photos, views: { tile: { label: "Tile" } },
   parts: { tile: { views: { tile: true }, build: (k) => k.box({ min: [0, 0, 0], max: [60, 40, TOP] })
+    // 3 mm high from 1 mm below the top: it stands 2 mm proud, sunk 1 mm so that the union joins.
     .union(k.prism({ points: photos.tile.lines.leaf.map(onTop), h: 3 }).translate([0, 0, TOP - 1])) } },
 };
 ```
 
-The camera is in the part's millimetres. `fov` is its vertical angle in degrees and `aspect` the
-photo's width / height. Copy a solved one; do not write it by hand. Spots are `[u, v]`, fractions
-of the photo from its top left. A ray gives a direction, not a distance: meet it with a surface
-you know, as above. **Near the outline of the thing on the photo, depth is a guess**, because the
-rays there only graze it: check such shapes from other angles.
+Copy a solved `camera`; do not write it by hand (`fov` is vertical, in degrees; `aspect` is width /
+height). It is in mm, in the frame of its view as assembled at the default sliders. So if the view
+moves a sub-part (`place`, or a `views` entry), undo that move before its `build` uses a point.
+Spots are `[u, v]`, fractions of the photo from its top left. `photoRay` returns `origin`, the camera,
+and `dir`, length 1, pointing from it into the scene: `origin + t * dir` is `t` mm from the camera.
+The photo does not say what `t`, the depth, is: meet the ray with a surface you know, as above. **Near
+the outline of the thing on the photo, depth is a guess**: check such shapes from other angles.
 
 ---
 

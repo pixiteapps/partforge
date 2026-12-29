@@ -5,6 +5,14 @@
 
 const CLOSED = { ok: false, error: "the viewer was closed" };
 
+const NO_KERNEL = { ok: false, error: "neither geometry kernel can build this view of the part" };
+const MIXED = { ok: false, error: "this view mixes pieces that need the exact kernel, such as a STEP import or a shell, with pieces the exact kernel cannot build, such as a k.implicit or k.subdiv body or an STL import. A photo view is built by one kernel, so it can draw only a view that does not mix them" };
+
+// Every refusal of the exact kernel to build a mesh-only piece speaks of `meta.backend`
+// (occt-backend.js, imports.js). That is no help after a resend: the mesh kernel has already
+// said that it cannot build the view.
+const refusedByExact = (error) => typeof error === "string" && error.includes("meta.backend");
+
 // `photo-<b>-<n>`: <b> numbers the channels this module has made, so a late reply on a
 // worker the host kept across mounts cannot settle the next mount's request.
 let channels = 0;
@@ -40,7 +48,7 @@ export function createPhotoViewRequest({ send, backendFor, liveDiffers }) {
   const channel = ++channels;
   let nextId = 1;
   let disposed = false;
-  const pending = new Map(); // jobId -> { request, backend, resolve }; `backend` is the worker asked last
+  const pending = new Map(); // jobId -> { request, backend, resent, resolve }; `backend` is the worker asked last
 
   function post(jobId, job) {
     try {
@@ -61,7 +69,7 @@ export function createPhotoViewRequest({ send, backendFor, liveDiffers }) {
     if (disposed) return Promise.resolve({ ...CLOSED }); // the workers are gone: a send would never be answered
     const jobId = `photo-${channel}-${nextId++}`;
     return new Promise((resolve) => {
-      const job = { request: asked, backend: null, resolve };
+      const job = { request: asked, backend: null, resent: false, resolve };
       pending.set(jobId, job);
       post(jobId, job);
     });
@@ -75,14 +83,17 @@ export function createPhotoViewRequest({ send, backendFor, liveDiffers }) {
     if (!job) return typeof jobId === "string" && JOB_ID.test(jobId);
     if (data.type === "photo-view-report") {
       const { type: _type, jobId: _jobId, ...answer } = data;
-      settle(jobId, answer.ok && liveDiffers() ? { ...answer, liveDiffers: true } : answer);
-    } else if (data.type === "needs-occt" && job.backend !== "occt") {
-      job.backend = "occt";
-      post(jobId, job);
-    } else if (data.type === "needs-occt") {
-      settle(jobId, { ok: false, error: "neither geometry kernel can build this view of the part" });
-    } else if (data.type === "needs-import-mesh") {
-      settle(jobId, { ok: false, error: "an imported file is still loading; try again" });
+      if (job.resent && !answer.ok && refusedByExact(answer.error)) settle(jobId, { ...MIXED });
+      else settle(jobId, answer.ok && liveDiffers() ? { ...answer, liveDiffers: true } : answer);
+    } else if (data.type === "needs-occt" || data.type === "needs-import-mesh") {
+      // The mesh kernel lacks a STEP import's triangles until a live build has asked for them,
+      // which may be never. The exact kernel reads the file itself.
+      if (job.backend === "occt") settle(jobId, { ...NO_KERNEL });
+      else {
+        job.backend = "occt";
+        job.resent = true;
+        post(jobId, job);
+      }
     } else if (data.type === "error") {
       settle(jobId, { ok: false, error: data.message });
     }

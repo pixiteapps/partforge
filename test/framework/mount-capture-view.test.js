@@ -440,6 +440,7 @@ test("a failed photo view is no failed build, and dispose answers one that is wa
   const failing = runtime.photoView({ name: "front" });
   const failed = photoJobs(workers.manifold).at(-1);
   workers.manifold.onmessage({ data: { type: "progress", phase: "resolving fonts", jobId: failed.jobId } });
+  expect(elements.status.busy.classList.contains("show")).toBe(false);
   workers.manifold.onmessage({ data: { type: "error", message: "trap", jobId: failed.jobId } });
   expect(await failing).toEqual({ ok: false, error: "trap" });
 
@@ -453,4 +454,24 @@ test("a failed photo view is no failed build, and dispose answers one that is wa
   const closed = { ok: false, error: "the viewer was closed" };
   expect(await rerouted).toEqual(closed);
   expect(await runtime.photoView({ name: "front" })).toEqual(closed);
+});
+
+test("a photo view that needs occt leaves the live builds on manifold", async () => {
+  seedActiveViewToDetail();
+  const { workers, createWorker } = makeWorkers();
+  // No `meta.backend`: a pinned part stays on its backend whatever a build answers.
+  const runtime = mount({ ...makePart(), meta: { title: PART_TITLE } }, { createWorker, elements: makeElements() });
+  finishFirstBuild(workers, ["body"]);
+  await runtime.ready;
+  runtime.photoView({ name: "front" });
+  workers.manifold.onmessage({ data: { type: "needs-occt", jobId: photoJobs(workers.manifold).at(-1).jobId } });
+  expect(photoJobs(workers.occt)).toHaveLength(1);
+
+  const builds = (worker) => worker.postMessage.mock.calls.map(([m]) => m).filter((m) => m.type === "generate");
+  const before = builds(workers.manifold).length;
+  // At the same params, which is what a live needs-occt would have latched to occt.
+  runtime.setView("assembly");
+  await vi.waitFor(() => expect(builds(workers.manifold).length).toBe(before + 1));
+  expect(builds(workers.occt)).toEqual([]);
+  runtime.dispose();
 });
