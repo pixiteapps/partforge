@@ -59,6 +59,25 @@ const ccw = (r) => {
   return ringArea(ring) >= 0 ? ring : [...ring].reverse();
 };
 
+// Whether offset point i belongs to ring point i, which is what the loft assumes: it must
+// lie `delta` from both edges that meet at ring point i. An equal point count does not
+// prove it. A notch past offsetPolygon's mitre limit adds a point, an edge that shrinks to
+// nothing drops one, and the two cancel in the count while every point between them is
+// joined to its neighbour's partner. An edge between repeated points has no direction.
+const PAIR_TOL = 1e-4; // mm
+const paired = (ring, off, delta) => {
+  const n = ring.length;
+  if (off.length !== n) return false;
+  for (let e = 0; e < n; e++) {
+    const j = (e + 1) % n, a = ring[e];
+    const dx = ring[j][0] - a[0], dy = ring[j][1] - a[1], len = Math.hypot(dx, dy);
+    if (len <= 1e-9) continue;
+    for (const p of [off[e], off[j]])
+      if (Math.abs(((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / len - delta) > PAIR_TOL) return false;
+  }
+  return true;
+};
+
 // The largest offset (inset for the outer rim, outset for a hole rim — the sign
 // of `delta`) the ring can take, starting from the requested distance. Narrow
 // features cap the bevel (the same geometric limit OCCT's chamfer hits — see
@@ -66,14 +85,14 @@ const ccw = (r) => {
 // on the 2-D outline, not a kernel op, so backing off is effectively free. The
 // loop is deterministic, preserving build purity. `corners: "sharp"` keeps the
 // offset 1:1 with the input points — loft stitching requires every ring to
-// share the profile's exact point count (a mismatch is treated as a failed try).
+// pair point for point with the profile (a mismatch is treated as a failed try).
 const fit = (ring, delta, what, record) => {
   const requested = Math.abs(delta), sign = Math.sign(delta);
   let c = requested;
   for (;;) {
     try {
       const off = offsetPolygon(ring, sign * c, { corners: "sharp" });
-      if (off.length === ring.length) {
+      if (paired(ring, off, sign * c)) {
         if (c < requested)
           record(`extrude bevel ${requested} exceeds what the ${what} can take — reduced to ${c.toFixed(2)}`);
         return { ring: off, c };
