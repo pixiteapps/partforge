@@ -1,0 +1,64 @@
+{
+  "one photo": {
+    "values": {
+      "a": 1.2,
+      "b": -0.8
+    },
+    "photos": [
+      {
+        "id": "front",
+        "values": {
+          "c": 0.4
+        },
+        "pointsUsed": 40,
+        "rmsPx": 0.046691053681173926
+      }
+    ],
+    "rmsPx": 0.046691053681173926,
+    "iterations": 6
+  },
+  "two photos": {
+    "values": {
+      "a": 1.2,
+      "b": -0.8
+    },
+    "photos": [
+      {
+        "id": "front",
+        "values": {
+          "c": 0.4
+        },
+        "pointsUsed": 40,
+        "rmsPx": 0.041827650458069215
+      },
+      {
+        "id": "side",
+        "values": {
+          "c": 0.8
+        },
+        "pointsUsed": 40,
+        "rmsPx": 0.05274809332380675
+      }
+    ],
+    "rmsPx": 0.0476020676659084,
+    "iterations": 6
+  },
+  "one photo with noise": {
+    "values": {
+      "a": 1.2,
+      "b": -0.8
+    },
+    "photos": [
+      {
+        "id": "front",
+        "values": {
+          "c": 0.4
+        },
+        "pointsUsed": 40,
+        "rmsPx": 1.9335004814415386
+      }
+    ],
+    "rmsPx": 1.9335004814415386,
+    "iterations": 9
+  }
+}
