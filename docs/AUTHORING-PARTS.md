@@ -48,7 +48,7 @@ description, read that guide first.
 |---|---|---|---|
 | Kinematics | jointed limbs, fingers, arms, robot hands; posing links about joints; reach and grip | `import { … } from "partforge/kinematics"` | [`docs/domains/kinematics.md`](domains/kinematics.md) |
 | Mechanisms | gears, gear trains, pulleys and belts, capstan rope drives, racks, cranks and sliders; parts that move together | `import { … } from "partforge/mechanisms"` | [`docs/domains/mechanisms.md`](domains/mechanisms.md) |
-| Organic | smooth organic bodies: hands, paws, creatures, blobby or sculpted forms; blended signed-distance shapes with surface detail; one smooth skin box-modelled from a subdivision cage (k.cage, k.subdiv) | `import { … } from "partforge/organic"` | [`docs/domains/organic.md`](domains/organic.md) |
+| Organic | smooth organic bodies: hands, paws, creatures, blobby or sculpted forms; blended signed-distance shapes with surface detail; one smooth skin box-modelled from a subdivision cage (k.cage, k.subdiv); a closed surface the build computes itself (k.mesh) | `import { … } from "partforge/organic"` | [`docs/domains/organic.md`](domains/organic.md) |
 <!-- end generated -->
 
 ---
@@ -6639,7 +6639,7 @@ empty-string and raw-bytes exemptions from `image-source.js`) (warning).
 every `k.implicit` / `k.implicitFrames` spec the probe records, at the lint params:
 `implicit-spec-invalid` (the engine's compiler rejects the spec — the same error the
 build throws; image names are checked only against a static `images` object)
-(error); `implicit-needs-manifold` (a `k.implicit` or `k.subdiv` call in a part that
+(error); `implicit-needs-manifold` (a `k.implicit`, `k.subdiv` or `k.mesh` call in a part that
 builds on OCCT — `meta.backend: "occt"`, a `shell` that routes it there, or a
 `fillet`/`chamfer` with a function selector in any sub-part; the message names the op)
 (error);

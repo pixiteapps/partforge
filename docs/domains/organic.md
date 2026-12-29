@@ -11,6 +11,9 @@ The domain has a second way to build a smooth body: box-model a coarse cage of q
 with `k.cage` and smooth it into a solid with `k.subdiv`. See "A controlled surface:
 the subdivision cage" near the end of this guide for that, and for when to use which.
 
+When the build works out every point of the surface itself, `k.mesh` takes the finished
+surface. See "A surface you compute: `k.mesh`".
+
 ```js
 import { validateImplicit, ImplicitSpecError, ImplicitSizeError, IMPLICIT_NODE_KINDS, IMPLICIT_DETAIL_KINDS, cage, gooRandom, gooStrand, gooSheet, gooDrip, goo, onSurface, gooPuddle, gooWeb, gooSection } from "partforge/organic";
 ```
@@ -64,7 +67,7 @@ To round, grow, shrink or texture a solid you already have, put it in a tree as 
 
 ## Backend: Manifold only
 
-`k.implicit` and `k.subdiv` are mesh-native. They build on the Manifold backend only.
+`k.implicit`, `k.subdiv` and `k.mesh` are mesh-native. They build on the Manifold backend only.
 For `k.implicit`, the OCCT backend throws:
 
 ```text
@@ -702,13 +705,13 @@ Relevant entries in `docs/ERROR-PATTERNS.md`: `implicit-limbs-miss-target`, `imp
 The domain adds lint rules and no verify metrics. Lint runs every `k.implicit` and
 `k.implicitFrames` spec that the build makes at the lint params, so it judges the
 **default pose**. A pose a slider reaches but the defaults do not is not checked. Of
-these rules, only `implicit-needs-manifold` applies to `k.subdiv`. Lint does not mesh a
+these rules, only `implicit-needs-manifold` applies to `k.subdiv` and `k.mesh`. Lint does not mesh a
 cage, so the build finds a cage that passes through itself (see "Validity").
 
 | Rule | Severity | Reports |
 |---|---|---|
 | `implicit-spec-invalid` | error | The engine's compiler rejects the spec: a bad node or field, a frame cycle, a formula error, a contact below the root, an attach naming a missing label, an undeclared image. The message is the build's own error. Image names are checked only against a static `images` object. |
-| `implicit-needs-manifold` | error | `k.implicit` or `k.subdiv` (the message names which) in a part that builds on OCCT: `meta.backend: "occt"`, a `shell` that routes the part there, or a `fillet`/`chamfer` with a function selector in any sub-part (whatever the pin). |
+| `implicit-needs-manifold` | error | `k.implicit`, `k.subdiv` or `k.mesh` (the message names which) in a part that builds on OCCT: `meta.backend: "occt"`, a `shell` that routes the part there, or a `fillet`/`chamfer` with a function selector in any sub-part (whatever the pin). |
 | `implicit-thin-feature` | warning | The thinnest feature is under 2 cells of the preview grid (the spec's `preview`, or the automatic choice) or the print grid. |
 | `implicit-blend-eats-child` | warning | A blend's `k`, or a contact `attach` entry's `k`, is wider than a child it joins: the child melts into a blob. Lint has no geometry for a `solid` leaf, so the rule does not check a solid leaf. It still checks the other children of that blend. A `damped` blend with two children warns like a plain one. A `damped` blend with three or more children warns only when a child is thinner than `k / 4`, and only for a child that two other children come within `k` of (by bounding box): a heuristic for many pieces melting together, not a bound (the true bound is `c · (1 − 1/√n)`, `c = 0.854 · k`). A thin child that meets only one other piece is a two-way joint and warns at `k`. |
 | `implicit-lipschitz-low` | warning | An `expr` formula, sampled on 512 points of its `box`, changes faster per mm than its `lipschitz`. A spot check, not a proof. Formulas that read a texture are skipped. |
@@ -1510,6 +1513,57 @@ Drips (0 to 6), Puddle size (0.5 to 1.6), Contact thickness (2 to 6) and Clearan
 2). Lint warns about a section of more than 12 controls, so the last two are in a section
 of their own. Give each control a `description` (its help text) and `unit: "mm"` where it
 is a length, as `src/parts/slime-stand.js` does.
+
+## A surface you compute: `k.mesh`
+
+`k.mesh({ points, faces })` makes a solid from a finished closed surface. The points stay
+where you put them. Use it for a dense surface the build works out point by point, for
+example a head of hair: a smooth base shape with a height carved into it at every point.
+
+- `points` is a list of `[x, y, z]` in mm, or one flat array `x, y, z, x, y, z, …`.
+- `faces` is a list of faces, each three or four indices into `points`, counter-clockwise
+  seen from outside, or one flat array of triangles `a, b, c, a, b, c, …`. A four-point
+  face is cut along its shorter diagonal.
+- For more than a few thousand points, use flat typed arrays (`Float64Array`,
+  `Uint32Array`). They are faster to fill and to read.
+
+```js
+/** A ball of radius r with a ripple of height a, as rings of points from pole to pole. */
+function rippled(r, a, rings = 60, around = 120) {
+  const points = [], faces = [];
+  const at = (i, j) => (i === 0 ? 0 : i === rings ? 1 + (rings - 1) * around : 1 + (i - 1) * around + (j % around));
+  for (let i = 0; i <= rings; i++) for (let j = 0; j < (i % rings ? around : 1); j++) {
+    const down = (i / rings) * Math.PI, turn = (j / around) * 2 * Math.PI;
+    const d = r + a * Math.sin(down) ** 2 * Math.cos(8 * turn);
+    points.push([d * Math.sin(down) * Math.cos(turn), d * Math.sin(down) * Math.sin(turn), d * Math.cos(down)]);
+  }
+  for (let i = 0; i < rings; i++) for (let j = 0; j < around; j++) {
+    const face = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+    faces.push(face.filter((p, n) => p !== face[(n + 1) % 4]));
+  }
+  return { points, faces };
+}
+const ripples = k.mesh(rippled(20, 1));
+ripples.genus();   // 0
+ripples.cut(k.box({ size: [60, 60, 10], center: [0, 0, -18] })).volume() < ripples.volume();   // true
+```
+
+- **The surface must be closed.** Every edge belongs to exactly two faces. A surface that
+  is not gets a `mesh: …` error that names the edge and where it is. A surface that is
+  inside out as a whole is turned round.
+- **It must not pass through itself.** The build does not check this. When you move points
+  out from a base shape, keep each move smaller than the curve of the base at that point,
+  and average the directions of neighbouring points so that they do not cross in a groove.
+- **Spread the points evenly.** Shading follows the triangles, so long thin triangles and
+  sudden changes of size show as streaks. Space the points along the surface itself, not
+  by angle. A groove needs at least four points across it.
+- **It shades smooth and draws no lines**, and takes every ordinary `Solid` op afterwards.
+- **Preview and print are the same mesh.** The build picks the number of points. About
+  0.5 mm between points is as fine as an ordinary printer can show, and 200,000 triangles
+  build in a fraction of a second.
+- It is Manifold only, like the rest of this guide. A STEP file holds it as triangles.
+- For a shape with few points that the engine should smooth for you, use `k.subdiv`. For a
+  height map on a flat plate, use `k.heightfield`.
 
 ## A controlled surface: the subdivision cage
 

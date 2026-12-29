@@ -13,7 +13,7 @@ const src = (text) => ({ files: { "part.js": text }, entrypoint: "part.js" });
 test("the registry carries organic, tagging k.implicit and k.implicitFrames", () => {
   const d = DOMAINS.find((m) => m.id === "organic");
   expect(d).toMatchObject({ title: "Organic", subpath: "partforge/organic", guide: "docs/domains/organic.md" });
-  expect(d.kernelOps.map((op) => op.name)).toEqual(["implicit", "implicitFrames", "subdiv", "cage"]);
+  expect(d.kernelOps.map((op) => op.name)).toEqual(["implicit", "implicitFrames", "subdiv", "mesh", "cage"]);
   expect(domainOfOp("implicit")).toBe("organic");
   expect(domainOfOp("implicitFrames")).toBe("organic");
   expect(domainOfOp("subdiv")).toBe("organic");
