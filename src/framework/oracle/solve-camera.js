@@ -12,7 +12,8 @@
 //
 // It never throws: what it cannot answer is `{ error }`, worded for the agent that marked the
 // pairs. A large miss is an answer, not an error: the picture drawn from the camera is what
-// shows which pair to move. DOM-free, three-free and node:-free like the rest of the oracle.
+// shows which pair to move. Badly matched pairs are refused only when two cameras fit them
+// about equally badly, so that error says to check the pairs too. DOM-free, three-free and node:-free like the rest of the oracle.
 
 import { isNumbers, projectPoint, validCamera } from "../geometry/photo-camera.js";
 import { cameraProblem, firstCamera } from "../solve/camera-pose.js";
@@ -35,6 +36,9 @@ const times = (M, v) => M.map((row) => dot(row, v));
 const round = (v) => Math.round(v * 1e4) / 1e4 + 0; // + 0: no minus zero
 const focal = (fov, height) => height / 2 / Math.tan((fov * Math.PI) / 360); // pixels
 
+/** The largest of `of(item)`. A loop: Math.max(...list) throws on a long list. */
+const largest = (list, of) => list.reduce((most, item) => Math.max(most, of(item)), 0);
+
 /** What is wrong with the request, or null. */
 function problemWith({ pairs, width, height, fov }) {
   if (!Array.isArray(pairs)) return "pairs must be a list of { photo: [u, v], point: [x, y, z] }";
@@ -51,19 +55,19 @@ function problemWith({ pairs, width, height, fov }) {
 }
 
 /**
- * The points' centre, how far they spread along their three own directions (longest first,
+ * The points' centre, each point from it (`off`), how far they spread along their three own directions (longest first,
  * as shares of the longest) and `thin`, the direction they spread least in.
  */
 function shapeOf(points) {
   const n = points.length;
   const middle = [0, 1, 2].map((k) => points.reduce((s, p) => s + p[k] / n, 0));
   const off = points.map((p) => p.map((c, k) => c - middle[k]));
-  const size = Math.max(...off.flat().map(Math.abs)); // eigen3 stops at an absolute size
+  const size = largest(off, (p) => Math.max(Math.abs(p[0]), Math.abs(p[1]), Math.abs(p[2]))); // eigen3 stops at an absolute size
   const S = [0, 1, 2].map((i) => [0, 1, 2].map((j) => off.reduce((s, p) => s + (p[i] / size) * (p[j] / size), 0)));
   const { w, v } = eigen3(S);
   const order = [0, 1, 2].sort((a, b) => w[b] - w[a]);
   const spread = order.map((k) => Math.sqrt(Math.max(0, w[k]) / w[order[0]]));
-  return { middle, spread, thin: v.map((row) => row[order[2]]) };
+  return { middle, off, spread, thin: v.map((row) => row[order[2]]) };
 }
 
 /**
@@ -92,7 +96,7 @@ function apart(A, B) {
 function solver(X, uv, shape, width, height) {
   const n = uv.length / 2;
   const centre = { cx: width / 2, cy: height / 2 };
-  const reach = Math.max(...Array.from({ length: n }, (_, i) => Math.hypot(...shape.middle.map((c, k) => X[3 * i + k] - c))));
+  const reach = largest(shape.off, (p) => Math.hypot(...p));
   const rmsOf = (cost) => Math.sqrt((2 * cost) / n) / Math.max(width, height);
   const unbounded = (value) => new Float64Array(6).fill(value);
 

@@ -139,7 +139,7 @@ test.each([
   ["a value that is not finite", { pairs: spoiled(2, { point: [0, NaN, 0] }) }, /pair 3/],
   ["a spot in pixels", { pairs: spoiled(2, { photo: [400, 500] }) }, /pair 3.*0 to 1/],
   ["a pair that is missing", { pairs: Object.assign(exact(P, C), { 2: null }) }, /pair 3/],
-  ["numbers too big to work with", { pairs: P.map((p, i) => ({ photo: [i / 12, (i % 5) / 5], point: p.map((c) => c * 1e306) })) }, /./],
+  ["numbers too big to work with", { pairs: P.map((p, i) => ({ photo: [i / 12, (i % 5) / 5], point: p.map((c) => c * 1e306) })) }, /no camera in front/],
   ["no pairs", { pairs: undefined }, /pairs/],
   ["no size", { pairs: exact(P, C), width: undefined }, /width/],
   ["a lens that cannot be", { pairs: exact(P, C), fov: 200 }, /fov/],
@@ -151,6 +151,35 @@ test.each([
 
 test("a request that is not one is an error, never a throw", () => {
   for (const request of [undefined, null, 5, {}]) expect(solveCamera(request)).toEqual({ error: expect.any(String) });
+});
+
+test("a very long list of pairs is solved, not thrown on", () => {
+  const points = Array.from({ length: 50000 }, (_, i) => [(i % 97) - 48, (i % 89) - 44, i % 113]);
+  expect(solveCamera({ pairs: exact(points, C), ...SIZE }).camera.fov).toBeCloseTo(40, 0);
+});
+
+test("at any scale and photo size it never throws, and every point is in front of an answer", () => {
+  const next = random(9);
+  const pick = (list) => list[Math.floor(next() * list.length)];
+  let answered = 0;
+  for (let i = 0; i < 600; i++) {
+    const scale = pick([1e-6, 1e-3, 1, 1e3, 1e9, 1e200]), away = pick([0, 0, 10, 1e4]) * scale;
+    const [width, height] = [pick([1, 37, 800, 12000]), pick([1, 50, 1000, 9000])];
+    const depth = pick([0, 0.05, 1]);
+    const points = Array.from({ length: 6 + Math.floor(next() * 12) }, () => [next(), next() * depth, next()].map((c) => (c - 0.5) * scale + away));
+    // Half the photos show the points; in the rest the spots mean nothing.
+    const [angle, far] = [6.28 * next(), scale * (1 + 4 * next())];
+    const middle = [0, 1, 2].map((k) => points.reduce((s, p) => s + p[k] / points.length, 0));
+    const camera = { from: [middle[0] + far * Math.cos(angle), middle[1] + far * Math.sin(angle), middle[2] + far * next()], at: middle, up: [0, 0, 1], fov: 60, aspect: width / height };
+    const seen = i % 2 ? exact(points, camera).filter(({ photo }) => photo?.every((c) => c >= 0 && c <= 1)) : [];
+    const pairs = seen.length ? seen : points.map((point) => ({ photo: [next(), next()], point }));
+    const answer = solveCamera({ pairs, width, height, fov: pick([undefined, undefined, 1, 40, 150]) });
+    if (answer.error) continue;
+    answered++;
+    expect(answer.misses.every(Number.isFinite), `run ${i}`).toBe(true);
+    for (const { point } of pairs) expect(projectPoint(answer.camera, point), `run ${i}`).not.toBeNull();
+  }
+  expect(answered).toBeGreaterThan(100); // the loop must reach answers, not only refusals
 });
 
 test("the oracle publishes the solve beside the projection that reads its camera", async () => {

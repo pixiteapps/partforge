@@ -383,7 +383,7 @@ export interface SolveCameraRequest {
  */
 export function solveCamera(request: SolveCameraRequest): { camera: PhotoCamera; misses: number[] } | { error: string };
 
-/** Where a point of the part lands on the camera's photo, `[u, v]`; null at or behind the camera. */
+/** Where a point of the part lands on the camera's photo, `[u, v]`; null at or behind the camera. The camera must be a valid one, such as `solveCamera` returns: it is not checked. */
 export function projectPoint(camera: PhotoCamera, point: [number, number, number]): [number, number] | null;
 
 /** One joint of a posed limb in the measure report's `limbs`. */

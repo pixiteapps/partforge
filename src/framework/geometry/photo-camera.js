@@ -42,7 +42,10 @@ function frameOf({ from, at, up, fov, aspect }) {
   return { x, y: cross(z, x), z, halfHeight, halfWidth: halfHeight * aspect };
 }
 
-/** Where a point of the part lands on the photo, [u, v]; null when it is not in front of the camera. */
+/**
+ * Where a point of the part lands on the photo, [u, v]; null when it is not in front of the
+ * camera. The camera must be one `validCamera` accepts: it is not checked here.
+ */
 export function projectPoint(camera, point) {
   const { x, y, z, halfWidth, halfHeight } = frameOf(camera);
   const p = minus(point, camera.from);
