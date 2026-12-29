@@ -2,14 +2,9 @@ import { writeFileSync, mkdirSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { safeName } from "../framework/safe-name.js";
 import { ORIENTATIONS, cameraOrbitProblem, cameraPoseForView, cameraCueLabel } from "../framework/view-angles.js";
-import { buildView } from "../framework/oracle/build.js";
+import { viewSubpartList } from "../framework/oracle/photo-view.js";
 import { renderStyled } from "../framework/softrender/index.js";
 import { getRenderStyle } from "../framework/renderStyles.js";
-import { normalizeLines } from "../framework/lines/read.js";
-import { lineMeshes } from "../framework/lines/meshes.js";
-import { resolveParams } from "../framework/part-model.js";
-import { withNamedDisplay } from "../framework/materials/named-display.js";
-import { loadMeshFieldBuilder } from "../framework/geometry/implicit/mesh-field-loader.js";
 
 // Canonical view directions in MODEL space (Z-up). `dir` is the direction from
 // the part centre toward the camera; `up` is the camera up vector.
@@ -68,7 +63,6 @@ export async function renderViewImages(kernel, part, view = Object.keys(part.vie
   style = "cad", supersample = 2,
 } = {}) {
   const { PNG } = await import("pngjs");
-  part = withNamedDisplay(part);
   const resolved = getRenderStyle(style); // a bad style fails here, before the kernel build
   // No size given: a style with its own aspect (the thumbnail's 4:3) sets the
   // shape — 640 wide, the viewer's thumbnail size — else the 800×600 default.
@@ -77,25 +71,7 @@ export async function renderViewImages(kernel, part, view = Object.keys(part.vie
   for (const angle of views) {
     if (!renderAngle(angle)) throw new Error(`unknown angle ${JSON.stringify(angle)} (use: ${RENDER_VIEWS.join(", ")}, a view-cube orientation such as top-front-left, or an { azimuth, elevation, distance? } orbit)`);
   }
-  // Own-key lookups only — a part named "constructor" must not inherit a value
-  // off Object.prototype and vanish from the render.
-  const opacityOf = (name) => {
-    if (!Object.hasOwn(opacity ?? {}, name)) return 1;
-    const v = Number(opacity[name]);
-    return Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 1; // a junk value renders solid
-  };
-  await loadMeshFieldBuilder(); // a k.implicit `solid` leaf's builder: it builds the caller's part
-  const subparts = buildView(kernel, part, view, params) // meshes are JS-owned: safe after cleanup
-    .map((b) => ({ name: b.name, mesh: b.mesh, display: part.parts?.[b.name]?.display, opacity: opacityOf(b.name) }));
-  kernel.cleanup?.();
-  // A declared rope is drawn as a tube after the sub-parts: a display mesh, no feature
-  // edges, never exported. A part with no `lines` block derives nothing extra.
-  if (normalizeLines(part).length) {
-    const { d } = resolveParams(part, params);
-    for (const l of lineMeshes(part, view, d)) {
-      if (l.mesh) subparts.push({ name: l.name, mesh: { ...l.mesh, edges: new Float32Array(0) }, display: l.display, opacity: 1 });
-    }
-  }
+  const subparts = await viewSubpartList(kernel, part, view, params, opacity);
   return views.map((angle) => {
     const img = renderStyled(subparts, { view: angle, style, size, supersample, edges });
     const png = new PNG({ width: img.width, height: img.height });

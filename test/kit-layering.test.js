@@ -52,6 +52,7 @@ vi.mock("../src/framework/oracle/mesh.js", () => refuse("mesh.js"));
 vi.mock("../src/framework/oracle/min-wall.js", () => refuse("min-wall.js"));
 vi.mock("../src/framework/oracle/op-graph.js", () => refuse("op-graph.js"));
 vi.mock("../src/framework/oracle/overhang.js", () => refuse("overhang.js"));
+vi.mock("../src/framework/oracle/photo-view.js", () => refuse("photo-view.js"));
 vi.mock("../src/framework/oracle/profile-draw/font.js", () => refuse("profile-draw/font.js"));
 vi.mock("../src/framework/oracle/profile-draw/index.js", () => refuse("profile-draw/index.js"));
 vi.mock("../src/framework/oracle/profile-draw/png.js", () => refuse("profile-draw/png.js"));
@@ -75,7 +76,7 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
 // honest — a new oracle module fails here until it is mocked too.
 const MOCKED = [
   "annotation-ray.js", "assert-dsl.js", "bed-contact.js", "build.js", "bvh.js", "cases.js", "changes.js", "compare.js", "dfm-profiles.js", "drag.js", "export-edges.js", "fit.js", "flex-members.js", "flex-root.js", "gaps.js",
-  "gates.js", "handles.js", "held.js", "limb-sections.js", "line-contacts.js", "lines.js", "match.js", "measure.js", "mesh.js", "min-wall.js", "op-graph.js", "overhang.js",
+  "gates.js", "handles.js", "held.js", "limb-sections.js", "line-contacts.js", "lines.js", "match.js", "measure.js", "mesh.js", "min-wall.js", "op-graph.js", "overhang.js", "photo-view.js",
   "profile-draw/font.js", "profile-draw/index.js", "profile-draw/png.js", "profile-draw/raster.js",
   "profile-sheets.js", "ranges.js", "shape-probe.js", "silhouette.js", "solve-camera.js", "sweep.js", "verify.js",
 ];

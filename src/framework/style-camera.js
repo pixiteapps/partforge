@@ -127,6 +127,15 @@ export function stylePose(style, view, box, opts = {}) {
   return strip(out);
 }
 
+// stylePose for a set of meshes, given as world positions: what renderStyled draws by, and what
+// anything that reads a spot off such a picture has to look through. Every mesh counts, drawn
+// or not: a fade must not reframe.
+export function styleFraming(style, view, meshes, { aspect = 1, box = boundsOf(meshes) } = {}) {
+  const points = new Float32Array(meshes.reduce((n, m) => n + m.length, 0));
+  meshes.reduce((o, m) => { points.set(m, o); return o + m.length; }, 0);
+  return stylePose(style, view, box, { aspect, points });
+}
+
 // Enclosing sphere of a part's box, for the depth planes and the edge lines' depth bias; a
 // shadow plane reaches 2·blur·diag past the footprint (contact-shadow.js pads by that much).
 export function sceneBoundsOf(style, box) {

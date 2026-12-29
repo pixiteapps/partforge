@@ -25,6 +25,7 @@ import { probeSubPartPose } from "./pose-probe-core.js";
 import { concatMeshPayloads } from "./geometry/mesh-concat.js";
 import { NEEDS_FULL_CORE, setFullCoreRequired } from "./core/core-status.js";
 import { NEEDS_MESH_FIELD } from "./geometry/implicit/mesh-field-slot.js";
+import { isJobLoopError } from "./job-errors.js";
 import { withNamedDisplay } from "./materials/named-display.js";
 
 export const FONT_SOURCE_CACHE_MAX = 4;
@@ -68,8 +69,6 @@ const loadFit = () => import("./oracle/fit.js");
 
 /** The most time a `fit` job may ask for, in ms. */
 export const FIT_BUDGET_MAX_MS = 60000;
-// The codes runJob's catch answers with `needs-occt` / `needs-import-mesh`.
-const REROUTE_CODES = new Set(["NEEDS_OCCT", "NEEDS_IMPORT_MESH"]);
 const countOr = (n, fallback) => (Number.isInteger(n) && n >= 0 ? n : fallback);
 
 // `profileDrawings: true` on an inspect: measure() captured the profile probes as sheets
@@ -262,6 +261,7 @@ function nudgedFor(part, p) {
 // job, and a second NEEDS_MESH_FIELD is reported as the job's error. loadFullCore never
 // rejects; a core module that cannot be imported rejects out of handle() to worker.js's
 // error boundary, as it did before the builder.
+// A code added here goes in job-errors.js too.
 const LOADERS = {
   [NEEDS_FULL_CORE]: async () => { await (await import("./core/core.js")).loadFullCore(); },
   [NEEDS_MESH_FIELD]: async () => { await (await import("./geometry/implicit/mesh-field-loader.js")).loadMeshFieldBuilder(); },
@@ -906,7 +906,7 @@ async function runJob(kernel, part, msg, post, opts, retryable, startedAt) {
         // leaves the kernel corrupt, so every later pose would fail falsely. The catch below
         // answers each as it does for every job: a rerun, a reroute reply or an `error`
         // (a loader's code a second time is the job's error, never a failed pose).
-        rethrow: (e) => Object.hasOwn(LOADERS, e?.code) || REROUTE_CODES.has(e?.code) || e instanceof WebAssembly.RuntimeError,
+        rethrow: isJobLoopError,
       });
       post({ type: "ranges-report", jobId: msg.jobId, ...result });
     } else if (msg.type === "fit") {

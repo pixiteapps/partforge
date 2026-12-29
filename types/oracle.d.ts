@@ -5,9 +5,9 @@
 // report/mask/gap types a caller needs to annotate results. The semantic mesh
 // oracle (`describe`) is its own closed package now — its types ship with it, and
 // the direction of this seam is what lets that package consume these helpers.
-import type { CameraCue, Easing, Keyframes, ParamValue, PartDefinition } from "./part.js";
+import type { CameraCue, CanonicalView, Easing, Keyframes, ParamValue, PartDefinition, SubPartDefinition } from "./part.js";
 import type { DataArray } from "./kernel.js";
-import type { GeometryKernel } from "./testing.js";
+import type { GeometryKernel, Mesh } from "./testing.js";
 import type { PhotoCamera } from "./geometry.js";
 export { photoRay, type PhotoCamera } from "./geometry.js";
 export type { GeometryKernel, Mesh, PartDefinition, ResolvedParams, Solid } from "./testing.js";
@@ -385,6 +385,85 @@ export function solveCamera(request: SolveCameraRequest): { camera: PhotoCamera;
 
 /** Where a point of the part lands on the camera's photo, `[u, v]`; null at or behind the camera. The camera must be a valid one, such as `solveCamera` returns: it is not checked. */
 export function projectPoint(camera: PhotoCamera, point: [number, number, number]): [number, number] | null;
+
+/** A spot on the photo and the same spot on one of the part's canonical renders, both `[u, v]` as fractions from the top left. */
+export interface RenderSpotPair {
+  photo: [number, number];
+  view: CanonicalView;
+  /** The spot on that view's square cad render. */
+  at: [number, number];
+}
+
+/** What `photoView` takes to find a photo's camera. */
+export interface AlignPhotoRequest {
+  /** 6 to 24. */
+  pairs: Array<PhotoPair | RenderSpotPair>;
+  /** The view of the part to align (default: the part's default view). */
+  view?: string;
+  /** The vertical angle of view, 1 to 150 degrees, when it is known. */
+  fov?: number;
+  /** The photo's size, 1 to 8192 pixels each. */
+  width: number;
+  height: number;
+  /** The longest side of the picture, 1 to 2048 pixels (default 1024). It is never larger than the photo. */
+  maxEdge?: number;
+}
+
+/** What `photoView` takes to draw a photo saved in the part's `photos` block. */
+export interface SavedPhotoRequest {
+  name: string;
+  /** The box the picture has to fit, 1 to 2048 pixels each. */
+  maxWidth: number;
+  maxHeight: number;
+}
+
+/** `photoView`'s answer to an `AlignPhotoRequest`. Images are PNG data URLs. */
+export interface AlignedPhoto {
+  ok: true;
+  view: string;
+  camera: PhotoCamera;
+  /** Each pair's miss, in pair order, as a fraction of the photo's longer side. */
+  misses: number[];
+  /** Each pair's two ends on the photo, in pair order. `model` may lie outside 0 to 1. */
+  ends: Array<{ photo: [number, number]; model: [number, number] }>;
+  /** The part from the camera, on a clear background. */
+  image: string;
+  /** Each render the pairs name, 1024 x 1024 on the usual background, and the spots on it. `pair` counts from 1. */
+  marked: Array<{ angle: CanonicalView; image: string; marks: Array<{ pair: number; at: [number, number] }> }>;
+}
+
+/** `photoView`'s answer to a `SavedPhotoRequest`. */
+export interface SavedPhoto {
+  ok: true;
+  name: string;
+  ref: string;
+  view: string;
+  camera: PhotoCamera;
+  lines: Record<string, Array<[number, number]>>;
+  /** The part from the camera, on a clear background: a PNG data URL. */
+  image: string;
+}
+
+/**
+ * Draw a part, at its default params, from the camera a photo was taken with. What it cannot
+ * do is `{ ok: false, error }`. It throws only what a host has to act on: an error whose `code`
+ * is `NEEDS_OCCT`, `NEEDS_IMPORT_MESH`, `NEEDS_FULL_CORE` or `NEEDS_MESH_FIELD`, and a
+ * `WebAssembly.RuntimeError`, after which the kernel cannot be used again.
+ */
+export function photoView(kernel: GeometryKernel, part: PartDefinition, request: AlignPhotoRequest): Promise<AlignedPhoto | { ok: false; error: string }>;
+export function photoView(kernel: GeometryKernel, part: PartDefinition, request: SavedPhotoRequest): Promise<SavedPhoto | { ok: false; error: string }>;
+
+/**
+ * The point of the part, mm, under the spot `at` (`[u, v]`, fractions from the top left) of its
+ * `view` render; null on the background. `subparts` is everything the render drew, and `aspect`
+ * its width / height (default 1). Throws on a view that is not a canonical one.
+ */
+export function pointInView(request: {
+  subparts: Array<{ mesh: Mesh; display?: SubPartDefinition["display"]; opacity?: number }>;
+  view: CanonicalView;
+  at: [number, number];
+  aspect?: number;
+}): [number, number, number] | null;
 
 /** One joint of a posed limb in the measure report's `limbs`. */
 export interface LimbJointFacts {

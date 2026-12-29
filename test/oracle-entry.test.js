@@ -30,6 +30,8 @@ test("the entry exports the oracle surface", async () => {
     "fitPhotos", "FIT_HUBER", "FIT_REST_PULL", "FIT_MIN_POINTS", "FIT_MAX_PHOTOS", "FIT_BUDGET_MS",
     // A photo's camera from matching points
     "solveCamera", "projectPoint", "photoRay",
+    // The part drawn from that camera
+    "photoView", "pointInView",
   ]) expect(oracle[name], name).toBeDefined();
 });
 

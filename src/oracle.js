@@ -38,6 +38,9 @@ export { fitPhotos, FIT_HUBER, FIT_REST_PULL, FIT_MIN_POINTS, FIT_MAX_PHOTOS, FI
 // projection both ways.
 export { solveCamera } from "./framework/oracle/solve-camera.js";
 export { projectPoint, photoRay } from "./framework/geometry/photo-camera.js";
+// A part drawn from a photo's camera, solved from pairs or saved in its `photos` block, and
+// the point of the part under a spot on one of its renders.
+export { photoView, pointInView } from "./framework/oracle/photo-view.js";
 // Bone lengths and body sizes at each joint of a posed limb: the `limbs` measure reports.
 export { limbFacts, sectionAt } from "./framework/oracle/limb-sections.js";
 // Change tracking — the `inspect` job's opt-in "what changed since my last

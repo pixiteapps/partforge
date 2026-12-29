@@ -17,7 +17,7 @@
 // colour is straight, not premultiplied: the model's own, with no background in it, so nothing
 // pale shows at the edges over a photo. Where alpha is 0 the colour is 0. There is no shadow.
 import { getRenderStyle, srgbHexToLinear, SRGB8 } from "../renderStyles.js";
-import { stylePose, cameraPose, sceneBoundsOf, modelToWorld, boundsOf } from "../style-camera.js";
+import { styleFraming, cameraPose, sceneBoundsOf, modelToWorld, boundsOf } from "../style-camera.js";
 import { validCamera } from "../geometry/photo-camera.js";
 import { contactShadowMask, sampleShadowMask } from "../contact-shadow.js";
 import { cadAppearance, hasAppearance } from "../materials/resolve.js";
@@ -28,6 +28,11 @@ import { drawEdges } from "./edges.js";
 
 const NORMAL_SAME = 0.9995; // samples this aligned share one shading evaluation
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+
+/** How solid a sub-part is drawn, 0 (not at all) to 1: its own opacity times its display's. */
+export function drawnOpacity({ opacity, display }) {
+  return (Number.isFinite(opacity) ? clamp01(opacity) : 1) * (hasAppearance(display) ? cadAppearance(display).opacity : 1);
+}
 
 export function renderStyled(subparts, { view, style = "cad", size = [1024, 1024], supersample = 2, edges = true, background } = {}) {
   const st = getRenderStyle(style);
@@ -43,25 +48,21 @@ export function renderStyled(subparts, { view, style = "cad", size = [1024, 1024
   const WS = W * ss, HS = H * ss;
 
   const parts = subparts.map((sp) => {
-    const opacity = Number.isFinite(sp.opacity) ? clamp01(sp.opacity) : 1;
     const look = hasAppearance(sp.display) ? cadAppearance(sp.display) : { ...st.material, opacity: 1 };
     return {
       positions: modelToWorld(sp.mesh.positions ?? []),
       normals: sp.mesh.normals?.length ? modelToWorld(sp.mesh.normals) : null,
       indices: sp.mesh.indices,
       edges: sp.mesh.edges?.length ? modelToWorld(sp.mesh.edges) : null,
-      opacity: opacity * (Number.isFinite(look.opacity) ? look.opacity : 1),
+      opacity: drawnOpacity(sp),
       material: prepareMaterial(look),
     };
   });
-  // Framing counts EVERY sub-part, visible or not: a fade must not reframe.
-  const box = boundsOf(parts.map((p) => p.positions));
-  const framed = () => {
-    const points = new Float32Array(parts.reduce((n, p) => n + p.positions.length, 0));
-    parts.reduce((o, p) => { points.set(p.positions, o); return o + p.positions.length; }, 0);
-    return stylePose(st, angle, box, { aspect: W / H, points });
-  };
-  const { pose, fov, sceneBounds } = fromCamera ? { ...cameraPose(angle.camera), sceneBounds: sceneBoundsOf(st, box) } : framed();
+  const meshes = parts.map((p) => p.positions);
+  const box = boundsOf(meshes);
+  const { pose, fov, sceneBounds } = fromCamera
+    ? { ...cameraPose(angle.camera), sceneBounds: sceneBoundsOf(st, box) }
+    : styleFraming(st, angle, meshes, { aspect: W / H, box });
   const cam = makeCamera(pose, { fov, width: WS, height: HS });
   const visible = parts.map((p, i) => ({ ...p, owner: i })).filter((p) => p.opacity > 0);
 
