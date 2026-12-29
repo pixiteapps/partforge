@@ -258,9 +258,10 @@ export interface Solid {
   /**
    * Name this solid's surface for hover/pick feature attribution. Survives
    * transforms and booleans; the same name on several solids merges into one
-   * feature.
+   * feature. `shading: "smooth"` also shades the whole solid as one soft skin
+   * with no feature lines (Manifold; OCCT ignores it).
    */
-  label(name: string): Solid;
+  label(name: string, options?: { shading?: "smooth" }): Solid;
   /** Axis-aligned bounds (a query, not a transform). */
   boundingBox(): BoundingBox3;
   /** Volume in mm³. */

@@ -1112,6 +1112,11 @@ if (p.drain > 0) s = s.cut(k.cylinder({ r: d.drainR, h: p.floor + 4 }).at([0, 0,
   new surface inherits the policy of the surface it replaces (a face with no
   policy shades smooth), so a faceted face keeps its lines and a smooth one
   does not gain any.
+- **`label(name, { shading: "smooth" })`** shades the whole solid as one soft skin with
+  no feature lines: for carved hair, cloth, bark or rock joined from several pieces, where
+  the seams and grooves are surface detail. Only the look changes, never the mesh or the
+  print. Bends sharper than 80° still shade hard. Put it on the finished organic piece,
+  before joining it to a mechanical one, whose edges should stay crisp.
 - **Same label merges; distinct siblings need distinct names.** The same label on
   several solids merges into one feature — label a ring of four bolt holes
   `"Mounting holes"` and they hover/highlight as one. Conversely, when two similar

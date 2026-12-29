@@ -29,7 +29,7 @@ import { makeProfileWarner } from "./profile-warnings.js";
 import { meshToStl } from "./mesh-stl.js";
 import { creasedNormals } from "./creased-normals.js";
 import { applyFieldNormals, fieldNormalRecord } from "./field-normals.js";
-import { loftShadingPolicy, BLEND, ORGANIC, CREASED_SKIN } from "./shading-policy.js";
+import { loftShadingPolicy, labelIsSmooth, BLEND, ORGANIC, CREASED_SKIN } from "./shading-policy.js";
 import { meshFillet, meshChamfer, UnsupportedEdgeError, BLEND_SAG_BY_TIER, blendSegs, rimProfile, TOL as RIM_TOL } from "./mesh-fillet.js";
 import { bandStretches, rimRequest, spineSegmentGrid, stitchRimRound } from "./rim-round.js";
 import { affineAt, IDENTITY, invertAffine, mapSurface } from "./blend-surfaces.js";
@@ -1274,7 +1274,10 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
     // originalIDs survive transforms and booleans, so every surviving triangle of
     // this surface can be traced back to the label. The registry entries live exactly as long as the cache pins the solid — eviction
     // disposes both, so the registry can't grow unboundedly across regenerates.
-    label: (name) => {
+    // `shading: "smooth"` also makes the whole labelled solid one skin (CREASED_SKIN with
+    // no hard parts): soft shading across its own seams, and no lines on it.
+    label: (name, opts) => {
+      const smooth = labelIsSmooth(opts);
       S();
       // Labeling only re-stamps surface ids, so it commutes with the trailing
       // transform. This is load-bearing rather than an optimization: the common
@@ -1284,12 +1287,12 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
         // The replayed result is a fresh wrapper over a transformed Manifold: hand
         // it the base label's id map, or provenance would see runs with new ids and
         // no way back to the records made under the old ones.
-        const base = wrap(canon.m, canon.hash).label(name);
+        const base = wrap(canon.m, canon.hash).label(name, opts);
         const out = replay(base, canon.chain);
         if (base._idMap && out !== base) { idMaps.set(out._m, base._idMap); out._idMap = base._idMap; }
         return out;
       }
-      const lh = h("label", hash, name);
+      const lh = smooth ? h("label", hash, name, "smooth") : h("label", hash, name);
       return cache.lookup(lh, () => {
         // Re-stamp every distinct originalID 1:1 onto fresh reserved ids. Folding
         // them into one id (asOriginal(), or one base id beside the blend ids) would
@@ -1317,10 +1320,11 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
         } finally {
           g0.delete?.();
         }
-        const fieldRecs = new Set();
+        const fieldRecs = new Set(), skinId = [...idMap.values()][0], noHardParts = new Set();
         for (const [oldId, newId] of idMap) {
           featureLabels.set(newId, name);
-          const pol = oidPolicies.get(oldId);
+          const pol = smooth ? Object.freeze({ ...CREASED_SKIN, skin: skinId, part: newId - skinId, hard: noHardParts })
+            : oidPolicies.get(oldId);
           if (pol !== undefined) oidPolicies.set(newId, pol);
           const surf = blendSurfaces.get(oldId);
           if (surf) blendSurfaces.set(newId, surf);
