@@ -110,6 +110,16 @@ store and mesh in place, and only the final mesh is copied out (`ip_positions`,
 inputs before any call, treats a refusal (a nonzero code) as "let the JS
 answer", and poisons the instance only on a trap or failed allocation.
 
+**Narrowing.** `ipe::eval` does not run a union of many primitives whole at
+every point (`narrow`, `eval_cluster` in `implicit_eval.cpp`): it bounds the
+primitives over the points' ball with interval.js's rules, drops the operands
+that cannot reach the result there, and halves the cluster while that still
+helps. The JS has no twin of it, and needs none: a dropped operand would have
+added exactly nothing, so every value keeps the JS's bits
+(`test/implicit-native-narrow.test.js`). It reads only programs of rigid
+frames, primitives and unions; a new op makes a program run whole until
+`narrow` has bounds for it.
+
 **The cached sample.** A preview build with a sample cache
 (`implicit/sample-cache.js`) samples through `ip_sample_cached`, which is
 `ip_sample` (that one is now `ip_sample_cached` with four nulls) plus two
