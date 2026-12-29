@@ -80,3 +80,15 @@ export function loftShadingPolicy(resolvedLoft, { shading, ruled } = {}) {
   for (const r of resolvedLoft?.resolved ?? []) if (r.pts2d.length > maxSides) maxSides = r.pts2d.length;
   return maxSides >= SMOOTH_SIDES_MIN ? SMOOTH : FACETED;
 }
+
+// label(name, { shading }): true when the labelled solid is to shade as one smooth skin.
+// Both backends validate through here; OCCT then ignores the hint, as it does loft's.
+export function labelIsSmooth(opts) {
+  if (opts === undefined) return false;
+  if (opts === null || typeof opts !== "object" || Object.keys(opts).some((key) => key !== "shading")) {
+    throw new Error('label: the second argument takes only { shading: "smooth" }');
+  }
+  if (opts.shading === undefined) return false;
+  if (opts.shading !== "smooth") throw new Error('label: shading must be "smooth"');
+  return true;
+}

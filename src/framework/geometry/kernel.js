@@ -140,7 +140,7 @@ export function meshNativeOpsText(ops, ...more) {
  * @property {(other: Solid) => Solid} intersect     boolean intersection (both backends)
  * @property {(other: Solid) => Solid} union         boolean union with one other solid (n-ary: k.union([...]))
  * @property {() => Solid} clone   independent copy (replicad consumes solids on transform)
- * @property {(name: string) => Solid} label   name this solid's surface for hover/pick feature attribution (survives transforms + booleans; same name on several solids merges into one feature)
+ * @property {(name: string, opts?: {shading?: "smooth"}) => Solid} label   name this solid's surface for hover/pick feature attribution (survives transforms + booleans; same name on several solids merges into one feature); shading "smooth" shades the whole solid as one soft skin with no feature lines
  * @property {() => {min:number[],max:number[],center:number[],size:number[]}} boundingBox   axis-aligned bounds (query)
  * @property {(v: number[]) => Solid} translate
  * @property {(deg: number, center: number[], axis: number[]) => Solid} rotate   internal primitive — prefer rotateX/Y/Z / rotateAbout
