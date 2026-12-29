@@ -6716,6 +6716,8 @@ once where the fit starts (each listed key at its `rest` value, everything else 
 and reports a throw, an empty result, or a point that is not three finite numbers. See
 "Fitting sliders to points on a photo" and [fit-bad-declaration](ERROR-PATTERNS.md#fit-bad-declaration).
 
+**Photos** — `photo-bad-declaration` (error): an entry of the `photos` block cannot be used.
+
 **Sheet parts** — `sheet-invalid`, `sheet-thickness-invalid`, `sheet-pose-invalid`
 (errors); `sheet-thickness-literal`, `sheet-kerf-control`, `sheet-custom-build`,
 `verify-process-sheets-only`, `laser-thickness-range` (warnings). Each carries
