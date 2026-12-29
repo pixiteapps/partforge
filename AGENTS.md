@@ -759,7 +759,7 @@ the installed package, so let the publish finish before bumping the dep there.
   little off the member's face into the air, against the profile's `rootFillet` share of
   its thickness), `flexStrain` (an advisory from a declared `deflection` — 1.5·t·y/L², a
   straight cantilever, against the profile's `strain`) and `flexTilt` (the `standing`
-  cost, armed by an FDM profile's `flexTilt` alone — the member's long axis off the bed
+  cost, armed by an FDM profile's `flexTilt` alone — the way the member runs from its root, never its width, off the bed
   in the print pose). measure() reads geometry only (`flexRoots` per printed sub-part,
   stamped `measuredFlex` by label group, in the memo key); verify stamps each member's
   `required`, `deflection` and `strain` before `check()`, and the registry's worst-member

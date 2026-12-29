@@ -553,7 +553,7 @@ export interface DfmProfile {
    */
   strain?: number | null;
   /**
-   * The steepest a flexing member's long axis may rise off the bed in the print pose, in
+   * The steepest a flexing member may run up off the bed from its root in the print pose, in
    * degrees (45 on the FDM profiles; absent on resin, which is isotropic), before its
    * layers stack across the root. A cost (`standing`), armed by the profile alone.
    */
