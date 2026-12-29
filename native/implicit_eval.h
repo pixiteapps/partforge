@@ -68,6 +68,14 @@ struct Program {
   int maxKid = -1;              // highest child index a CONTACT's child map names
   std::vector<PlaneBlend> planes; // decoded constants for blended affine expressions
   std::vector<Inst> insts;      // the decoded ops, END last (only when ok)
+  bool narrows = false;         // a union tree of many primitives: eval narrows it to each cluster of points
+};
+
+// The ops of a program that can matter near a cluster of points (narrow): the instructions, in
+// order, and which value registers they still compute.
+struct Focus {
+  std::vector<int32_t> insts;
+  std::vector<uint8_t> alive;
 };
 
 struct Session {
@@ -85,6 +93,11 @@ struct Session {
   std::vector<double> csh;         // the CONTACT capture's per-slot shares
   std::vector<int32_t> cpair;   // CONTACT's slot pair -> first attachment (-1: none), per op
   std::vector<int32_t> cap32;   // ip_sample's per-lane piece capture (owner plans)
+
+  // narrow's scratch: one Focus per split depth, and per register the centre's values.
+  std::vector<Focus> focus;
+  std::vector<double> npx, npy, npz, nlo, nhi, ncut, fOut, nbuf;
+  std::vector<int32_t> lanes;
 
   // The leaf store (implicit_mesh.cpp, sparse.js's Store): the sampled plan's grid,
   // its leaves (i0, j0, l0, program per leaf) and their (LEAF+1)^3 float32 samples
@@ -161,7 +174,7 @@ struct Capture {
 // runProgram over n <= BATCH lanes. The program must be runnable (eval checks).
 // `cap` (null on the hot path) captures the contact op's lanes at offset `off`.
 void run(Session& s, const Program& p, const double* X, const double* Y, const double* Z, int n, double* out,
-         const Capture* cap = nullptr, int off = 0);
+         const Capture* cap = nullptr, int off = 0, const Focus* focus = nullptr);
 
 // evalBatch: any n, in chunks of BATCH. Returns 0, or nonzero for a malformed
 // program / missing texture or mesh slot (nothing written then).

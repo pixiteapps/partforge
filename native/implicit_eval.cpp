@@ -44,6 +44,7 @@
 // lookup (lane-invariant: it reads only the program) is tabled once per op.
 #include "implicit_eval.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -53,6 +54,10 @@
 #include "js_math.h"
 
 namespace ipe {
+
+// narrow (below): a program of fewer primitives than NARROW_PRIMS runs whole; a cluster of
+// NARROW_LANES points, or one with NARROW_ENOUGH primitives left, is not split again. Timed on hair.
+constexpr int NARROW_PRIMS = 24, NARROW_LANES = 14, NARROW_ENOUGH = 32;
 
 using jsmath::hypot3;
 // WASM min/max preserve the sign of zero and propagate NaNs, unlike
@@ -359,9 +364,11 @@ __attribute__((always_inline)) inline double prim_at(int code, const double* P, 
       const double xx = pax * l2 - bax * yv, xy = pay * l2 - bay * yv, xz = paz * l2 - baz * yv;
       const double x2 = xx * xx + xy * xy + xz * xz, y2 = yv * yv * l2, z2 = zv * zv * l2;
       const double k = sgn(rr) * rr * rr * x2;
-      if (sgn(zv) * a2 * z2 > k) return std::sqrt(x2 + z2) * il2 - P[11];
-      if (sgn(yv) * a2 * y2 < k) return std::sqrt(x2 + y2) * il2 - P[10];
-      return (std::sqrt(x2 * a2 * il2) + yv * rr) * il2 - P[10];
+      // The JS's three returns as selects, with one square root: the lanes then run without branches.
+      const bool atB = sgn(zv) * a2 * z2 > k, atA = sgn(yv) * a2 * y2 < k;
+      const double q = std::sqrt(atB ? x2 + z2 : atA ? x2 + y2 : x2 * a2 * il2);
+      const double side = (q + yv * rr) * il2, end = q * il2;
+      return (atB || atA ? end : side) - (atB ? P[11] : P[10]);
     }
     case 5: {
       const double r = P[3];
@@ -643,7 +650,16 @@ void decode(Program& p) {
   for (;;) {
     Inst I{(int32_t)c[pc], -1, 0, 0, 0, 0, 0, 0};
     switch (I.op) {
-      case END: I.a = (int32_t)c[pc + 1]; out.push_back(I); fuse_planes(p); return;
+      case END: {
+        I.a = (int32_t)c[pc + 1]; out.push_back(I);
+        // Only rigid frames, primitives and unions: what narrow() has bounds for.
+        int prims = 0;
+        bool tree = true;
+        for (const Inst& J : out) { if (J.op == PRIM) prims++; else if (J.op != XFORM && J.op != UNION && J.op != UNION_D && J.op != END) tree = false; }
+        p.narrows = tree && prims >= NARROW_PRIMS;
+        fuse_planes(p);
+        return;
+      }
       case XFORM: case XDIR: I.d = (int32_t)c[pc + 1]; I.a = (int32_t)c[pc + 2]; I.at = (int32_t)(pc + 3); pc += 15; break;
       case PRIM:
         I.sub = (int32_t)c[pc + 1]; I.d = (int32_t)c[pc + 2]; I.a = (int32_t)c[pc + 3]; I.at = (int32_t)(pc + 5);
@@ -784,7 +800,7 @@ void damped_lanes(Session& s, const double* const* src, int cnt, double k, int n
 }  // namespace
 
 void run(Session& s, const Program& p, const double* X, const double* Y, const double* Z, int n, double* out,
-         const Capture* cap, int off) {
+         const Capture* cap, int off, const Focus* focus) {
   const size_t needP = (size_t)p.nP * BATCH, needV = (size_t)(p.nV > 0 ? p.nV : 1) * BATCH;
   if (s.PX.size() < needP) { s.PX.resize(needP); s.PY.resize(needP); s.PZ.resize(needP); }
   if (s.V.size() < needV) s.V.resize(needV);
@@ -801,7 +817,9 @@ void run(Session& s, const Program& p, const double* X, const double* Y, const d
   std::memcpy(PY, Y, sizeof(double) * n);
   std::memcpy(PZ, Z, sizeof(double) * n);
   const double* c = p.code.data();
-  for (const Inst& I : p.insts) {
+  const size_t steps = focus ? focus->insts.size() : p.insts.size();
+  for (size_t step = 0; step < steps; step++) {
+    const Inst& I = p.insts[focus ? (size_t)focus->insts[step] : step];
     switch (I.op) {
       case END: {
         const double* v = vr(I.a);
@@ -852,11 +870,15 @@ void run(Session& s, const Program& p, const double* X, const double* Y, const d
         const double k = c[I.at];
         if ((int)s.gsrc.size() < I.cnt) s.gsrc.resize(I.cnt);
         const double** src = s.gsrc.data();
-        for (int j = 0; j < I.cnt; j++) src[j] = vr((int32_t)c[I.at + 2 + j]);
-        if (I.op == UNION) blend_lanes<true>(s, src, I.cnt, k, n, vr(I.d));
-        else if (I.op == INTER) blend_lanes<false>(s, src, I.cnt, k, n, vr(I.d));
-        else if (I.op == UNION_D) damped_lanes<true>(s, src, I.cnt, k, n, vr(I.d));
-        else damped_lanes<false>(s, src, I.cnt, k, n, vr(I.d));
+        int cnt = 0;
+        for (int j = 0; j < I.cnt; j++) {
+          const int32_t v = (int32_t)c[I.at + 2 + j];
+          if (!focus || focus->alive[v]) src[cnt++] = vr(v);
+        }
+        if (I.op == UNION) blend_lanes<true>(s, src, cnt, k, n, vr(I.d));
+        else if (I.op == INTER) blend_lanes<false>(s, src, cnt, k, n, vr(I.d));
+        else if (I.op == UNION_D) damped_lanes<true>(s, src, cnt, k, n, vr(I.d));
+        else damped_lanes<false>(s, src, cnt, k, n, vr(I.d));
         break;
       }
       case CONTACT: {
@@ -1073,8 +1095,132 @@ void run(Session& s, const Program& p, const double* X, const double* Y, const d
   }
 }
 
+namespace {
+
+// Which of `from`'s ops can matter at points within r of (x, y, z): interval.js's rules, on the
+// decoded program. Every value is 1-Lipschitz, so at the centre value v it lies in v +- r there.
+// A union's operand is dropped when it stays further above the union's least upper bound than the
+// blend reaches; and an operand of a nested union also when it stays above every value of that
+// union its parent can use (interval.js's `limit`). A dropped operand would have changed no bit
+// of the result, so a run over the rest gives what the whole program gives. The margin (NARROW_REL,
+// interval.js's FIRM_REL) is far above the rounding of these bounds. Returns the primitives left.
+constexpr double NARROW_REL = 1e-9;
+int narrow(Session& s, const Program& p, const Focus* from, double x, double y, double z, double r, Focus& to) {
+  const double* c = p.code.data();
+  double *px = s.npx.data(), *py = s.npy.data(), *pz = s.npz.data(), *lo = s.nlo.data(), *hi = s.nhi.data(), *cut = s.ncut.data();
+  px[0] = x; py[0] = y; pz[0] = z;
+  const double slack = NARROW_REL * (r + std::fabs(x) + std::fabs(y) + std::fabs(z));
+  const size_t steps = from ? from->insts.size() : p.insts.size();
+  auto at = [&](size_t i) -> const Inst& { return p.insts[from ? (size_t)from->insts[i] : i]; };
+  auto idx = [&](size_t i) { return from ? from->insts[i] : (int32_t)i; };
+  auto live = [&](int32_t v) { return !from || from->alive[v]; };
+  // Up: each value's bounds. For a union, `cut` holds the limit its own operands set.
+  for (size_t i = 0; i < steps; i++) {
+    const Inst& I = at(i);
+    if (I.op == XFORM) {
+      const double* M = c + I.at;
+      const double a = px[I.a], b = py[I.a], d = pz[I.a];
+      px[I.d] = M[0] * a + M[1] * b + M[2] * d + M[9];
+      py[I.d] = M[3] * a + M[4] * b + M[5] * d + M[10];
+      pz[I.d] = M[6] * a + M[7] * b + M[8] * d + M[11];
+    } else if (I.op == PRIM) {
+      const double v = prim_at(I.sub, c + I.at, px[I.a], py[I.a], pz[I.a]);
+      lo[I.d] = v - r; hi[I.d] = v + r;
+    } else if (I.op != END) {
+      const double k = c[I.at], w = I.op == UNION_D ? k * DAMPED_WIDTH : k;
+      double H = INFINITY, L = INFINITY;
+      for (int j = 0; j < I.cnt; j++) { const int32_t v = (int32_t)c[I.at + 2 + j]; if (live(v) && hi[v] < H) H = hi[v]; }
+      const double T = H + w + slack + NARROW_REL * (std::fabs(H) + w);
+      int kept = 0;
+      for (int j = 0; j < I.cnt; j++) {
+        const int32_t v = (int32_t)c[I.at + 2 + j];
+        if (!live(v) || lo[v] > T) continue;
+        kept++;
+        if (lo[v] < L) L = lo[v];
+      }
+      // The blend's largest sink with `kept` operands tied: every operand's share of k/4, or the damped blend's whole width.
+      const double sink = kept < 2 || !(k > 0) ? 0 : I.op == UNION_D ? w : (kept - 1) * k / 4;
+      lo[I.d] = L - sink; hi[I.d] = H;
+      cut[I.d] = T; s.npx[(size_t)p.nP + I.d] = sink + w;
+    }
+  }
+  // Down: from the result, which operands are still wanted.
+  to.alive.assign((size_t)p.nV, 0);
+  to.insts.clear();
+  int prims = 0;
+  for (size_t i = steps; i-- > 0;) {
+    const Inst& I = at(i);
+    if (I.op == END) { to.alive[I.a] = 1; s.fOut[(size_t)I.a] = INFINITY; to.insts.push_back(idx(i)); continue; }
+    if (I.op == XFORM) { to.insts.push_back(idx(i)); continue; }
+    if (!to.alive[I.d]) continue;
+    to.insts.push_back(idx(i));
+    if (I.op == PRIM) { prims++; continue; }
+    const double most = s.fOut[(size_t)I.d], reach = s.npx[(size_t)p.nP + I.d];   // the largest value of this union its parent can use
+    const double limit = most + reach + slack + NARROW_REL * (std::fabs(most) + reach);
+    const double T = limit < cut[I.d] ? limit : cut[I.d];
+    for (int j = 0; j < I.cnt; j++) {
+      const int32_t v = (int32_t)c[I.at + 2 + j];
+      if (!live(v) || lo[v] > T) continue;
+      to.alive[v] = 1;
+      s.fOut[(size_t)v] = T;
+    }
+  }
+  std::reverse(to.insts.begin(), to.insts.end());
+  return prims;
+}
+
+// eval over the lanes named in L[0..n): narrow the program to their ball, then split them in two
+// along their longest side while that can still drop primitives. Each lane's value is the whole
+// program's, bit for bit, whatever the clusters.
+void eval_cluster(Session& s, const Program& p, const Focus* from, const double* X, const double* Y, const double* Z, int32_t* L, int n, double* out, int depth) {
+  double a[3] = {INFINITY, INFINITY, INFINITY}, b[3] = {-INFINITY, -INFINITY, -INFINITY};
+  for (int i = 0; i < n; i++) {
+    const double q[3] = {X[L[i]], Y[L[i]], Z[L[i]]};
+    for (int k = 0; k < 3; k++) { if (q[k] < a[k]) a[k] = q[k]; if (q[k] > b[k]) b[k] = q[k]; }
+  }
+  const double m[3] = {(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2};
+  double r2 = 0;
+  for (int i = 0; i < n; i++) {
+    const double dx = X[L[i]] - m[0], dy = Y[L[i]] - m[1], dz = Z[L[i]] - m[2], d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 > r2) r2 = d2;
+  }
+  Focus& f = s.focus[(size_t)depth];
+  const int prims = narrow(s, p, from, m[0], m[1], m[2], std::sqrt(r2), f);
+  if (n > NARROW_LANES && prims > NARROW_ENOUGH && depth + 1 < (int)s.focus.size()) {
+    const int k = b[0] - a[0] >= b[1] - a[1] ? (b[0] - a[0] >= b[2] - a[2] ? 0 : 2) : (b[1] - a[1] >= b[2] - a[2] ? 1 : 2);
+    const double* Q = k == 0 ? X : k == 1 ? Y : Z;
+    int32_t* mid = std::partition(L, L + n, [&](int32_t i) { return Q[i] < m[k]; });
+    const int h = (int)(mid - L);
+    if (h > 0 && h < n) {
+      eval_cluster(s, p, &f, X, Y, Z, L, h, out, depth + 1);
+      eval_cluster(s, p, &f, X, Y, Z, mid, n - h, out, depth + 1);
+      return;
+    }
+  }
+  double *bx = s.nbuf.data(), *by = bx + BATCH, *bz = by + BATCH, *bo = bz + BATCH;   // not on the stack: it is small, and this recurses
+  for (int at = 0; at < n; at += BATCH) {
+    const int g = n - at < BATCH ? n - at : BATCH;
+    for (int i = 0; i < g; i++) { const int32_t q = L[at + i]; bx[i] = X[q]; by[i] = Y[q]; bz[i] = Z[q]; }
+    run(s, p, bx, by, bz, g, bo, nullptr, 0, &f);
+    for (int i = 0; i < g; i++) out[L[at + i]] = bo[i];
+  }
+}
+
+}  // namespace
+
 int eval(Session& s, const Program& p, const double* X, const double* Y, const double* Z, int n, double* out) {
   if (!runnable(s, p) || n < 0) return 1;
+  if (p.narrows && n > 1) {
+    const size_t nP = (size_t)p.nP, nV = (size_t)p.nV;
+    if (s.npx.size() < nP + nV) s.npx.resize(nP + nV);
+    if (s.npy.size() < nP) { s.npy.resize(nP); s.npz.resize(nP); }
+    if (s.nlo.size() < nV) { s.nlo.resize(nV); s.nhi.resize(nV); s.ncut.resize(nV); s.fOut.resize(nV); }
+    if (s.focus.empty()) { s.focus.resize(12); s.nbuf.resize(4 * BATCH); }
+    s.lanes.resize((size_t)n);
+    for (int i = 0; i < n; i++) s.lanes[(size_t)i] = i;
+    eval_cluster(s, p, nullptr, X, Y, Z, s.lanes.data(), n, out, 0);
+    return 0;
+  }
   for (int at = 0; at < n; at += BATCH) {
     const int m = n - at < BATCH ? n - at : BATCH;
     run(s, p, X + at, Y + at, Z + at, m, out + at);

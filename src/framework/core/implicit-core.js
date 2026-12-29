@@ -109,6 +109,11 @@ export class NativeSession {
     return slot;
   }
 
+  /** Grows the memory by `bytes` ahead of many small allocations (a refused growth is no fault: they then grow it themselves). */
+  reserve(bytes) {
+    if (bytes > 1 << 20) try { this.c.x.memory.grow(Math.ceil((bytes * 1.35) / 65536)); } catch { /* as before */ }
+  }
+
   /** An emitted program (program.js's Float64Array format); returns its index. */
   addProgram(prog) {
     const { c } = this;
@@ -662,6 +667,9 @@ export function meshImplicitCore(compiled, edge, plan, opts = CLEANUP, { owners 
     // and plan.textures.meshes IS compiled.meshes, in first-use order).
     plan.textures.forEach((t, i) => { if (s.addTexture(t) !== i) throw refusal("implicit: the core numbered a texture out of plan order"); });
     (plan.textures.meshes ?? []).forEach((f, i) => { if (s.addMesh(f) !== i) throw refusal("implicit: the core numbered a mesh field out of plan order"); });
+    // Room for every program at once: the module's allocator grows its memory a little at a time,
+    // and each growth detaches every view of it.
+    s.reserve(plan.programs.reduce((sum, p) => sum + p.byteLength, 0));
     plan.programs.forEach((p, i) => { if (s.addProgram(p) !== i) throw refusal("implicit: the core numbered a program out of plan order"); });
     if (ownerPath) s.setContact(compiled.ir.nodes[compiled.ownerRoot]);
     ({ clipped, cacheHits } = s.sample(plan, { readBack: false, cache }));
