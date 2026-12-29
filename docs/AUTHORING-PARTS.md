@@ -2565,10 +2565,13 @@ sub-part carrying a member:
   and the body, a face that only continues flush into the body is not a corner, and a
   45° chamfer is still a corner.
 - `flexStrain` — the root strain in percent at the declared deflection, against the
-  process's `strain` (1.5 on PLA, 3 on PETG, 2 on resin). An advisory, since the
+  process's `strain` (1.5 on PLA, 3 on PETG, 2 on resin). The length is the member's
+  reach from its root, not its width. An advisory, since the
   cantilever formula is a first approximation; a member with no `deflection` is not read.
-- `flexTilt` — the degrees the member's long axis rises off the bed in the print pose,
-  against the FDM profiles' `flexTilt` (45°). A cost, `standing`, that the user may
+- `flexTilt` — the degrees the member rises off the bed as it runs from its root, in the
+  print pose, against the FDM profiles' `flexTilt` (45°). Its width does not count: a
+  clip or tab bending within its layers reads 0 however tall it is extruded. One that
+  bends round (a C, a ring) reads the steepest way it runs. A cost, `standing`, that the user may
   accept (`accept: ["standing"]`); resin is isotropic and never asks.
 
 Only what you declare is checked: the oracle cannot tell an arm that bends from a wall,
@@ -7015,8 +7018,8 @@ member's thickness (`feature` names the member, `location` is the longest sharp 
 `note` lists every member the sub-part carries with its radius and need); `flexStrain`
 is the worst member's root strain in percent at its declared deflection, 1.5 × thickness ×
 deflection / length² for a straight cantilever, against `<=` the profile's `strain`;
-`flexTilt` is the degrees the worst member's long axis rises off the bed in the print
-pose, against `<=` the profile's `flexTilt`, a cost (`standing`). The root and strain
+`flexTilt` is the degrees the worst member rises off the bed as it runs from its root (its
+width never counts) in the print pose, against `<=` the profile's `flexTilt`, a cost (`standing`). The root and strain
 readings are independent of the process and of the print pose; the tilt is read in the
 print pose, like bed contact, and withheld when that pose cannot be read. Three
 declaration problems are reported per member rather than per sub-part: a member no

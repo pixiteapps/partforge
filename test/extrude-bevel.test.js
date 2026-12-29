@@ -132,3 +132,61 @@ test("resolveBevel normalizes and validates without a kernel", () => {
 test("an unknown extrude option still gets the did-you-mean error (bevel joined the key list)", () => {
   expect(() => k.extrude({ profile: SQUARE, h: H, bevle: 1 })).toThrow(/did you mean bevel/);
 });
+
+// ---- vertex pairing (cloud assistant feedback 312) --------------------------
+//
+// The bevel lofts the rim to its offset by point INDEX, and used to accept any offset
+// with the same point COUNT. A sharp notch adds a point (past the mitre limit) while an
+// edge that shrinks to nothing drops one: same count, but every point between the two
+// is joined to its neighbour's partner, and the rim folds over itself.
+
+// Bounds on the material a bevel of depth c may remove, both rims, from a prism of
+// outline `ring`: never more than its perimeter * c^2.
+const perimeter = (ring) => ring.reduce((sum, [x, y], i) => {
+  const [nx, ny] = ring[(i + 1) % ring.length];
+  return sum + Math.hypot(nx - x, ny - y);
+}, 0);
+
+const bevelledQuietly = (profile, bevel) => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const solid = k.extrude({ profile, h: 3, bevel });
+  const messages = warn.mock.calls.map((c) => c[0]).join("\n");
+  warn.mockRestore();
+  return { solid, messages };
+};
+
+// A 45° bevel has only flat, upright and 45° faces; a rim joined to the wrong points has others.
+const strayFacetArea = (solid) => {
+  const { positions: p, indices } = solid.toMesh();
+  const count = indices ? indices.length : p.length / 3;
+  let stray = 0, facets = 0;
+  for (let f = 0; f < count; f += 3) {
+    const [a, b, c] = [0, 1, 2].map((v) => { const i = 3 * (indices ? indices[f + v] : f + v); return [p[i], p[i + 1], p[i + 2]]; });
+    const u = b.map((x, i) => x - a[i]), w = c.map((x, i) => x - a[i]);
+    const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+    const len = Math.hypot(...n);
+    if (len < 1e-3) continue;
+    facets++;
+    const nz = Math.abs(n[2] / len);
+    if (Math.min(nz, 1 - nz, Math.abs(nz - Math.SQRT1_2)) > 0.02) stray += len / 2;
+  }
+  expect(facets).toBeGreaterThan(5); // the checker saw a mesh
+  return stray;
+};
+
+test("a rim whose offset loses one point and gains another is not joined to the wrong vertices", () => {
+  // A plain plate with one triangular key cut from its edge, every size a half millimetre.
+  const plate = k.shape2d([[-8, -6], [8, -6], [8, 6], [-8, 6]])
+    .cut(k.shape2d([[-6, -8.5], [-8, -7], [-6, -5.5]]));
+  const { solid, messages } = bevelledQuietly(plate, 0.5);
+  expect(strayFacetArea(solid)).toBeLessThan(0.01);
+  expect(messages).toMatch(/extrude bevel 0\.5 (exceeds|has no valid offset)/);
+});
+
+test("a repeated outline point beside a sharp notch does not shift the rim", () => {
+  const ring = [[-10, -6], [10, -6], [10, -6], [10, 6], [1.5, 6], [0, 0.4], [-1.5, 6], [-10, 6]];
+  const plain = k.extrude({ profile: ring, h: 3 }).volume();
+  const { solid } = bevelledQuietly(ring, 0.5);
+  expect(strayFacetArea(solid)).toBeLessThan(0.01);
+  expect(plain - solid.volume()).toBeLessThanOrEqual(perimeter(ring) * 0.25 + 1e-6);
+});

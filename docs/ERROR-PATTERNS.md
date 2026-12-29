@@ -108,6 +108,8 @@ Variant literals under this entry: `extrude: unknown bevel option`, `extrude: be
 - **Cause:** Offsetting the rim by the bevel distance would pinch a narrow feature (a tooth land, a thin bar, a thin web beside a hole) shut, so the bevel deterministically backs off to the largest offset the outline can take — the same geometric limit OCCT's chamfer hits, resolved in pure JS instead of kernel re-runs.
 - **Fix:** Usually nothing — the reduced bevel is the correct maximum for the geometry. To silence it, clamp the bevel parameter below the printed value or widen the narrow feature. Since partforge 0.69 this warning also rides the build result's `warnings` (see [feature-skipped-warning](#feature-skipped-warning)), so a host or agent is told the rim was left square rather than having to read the console.
 
+A notch in the outline sharper than 60° leaves the rim square at every distance: its offset needs an extra point there, and the bevel joins the two outlines point for point. Widen the notch, or cut it from the bevelled solid instead of from the profile. Before partforge 0.242.2 such a notch could, when the same offset also closed a short edge exactly, pass unnoticed and give a folded rim with no warning.
+
 ## roundedbox-rim-clamped
 
 - **Symptom:** `roundedBox: round.top <n> clamped to round.side <m> (side must be 0 or ≥ rim radii; use side: 0 for a rim-only round-over)` in the console — and, since partforge 0.69, on the build result's `warnings` (see [feature-skipped-warning](#feature-skipped-warning)) — with the built rim round-over smaller than the `round.top`/`round.bottom` you passed.
@@ -249,7 +251,7 @@ Variant literals under this entry: `extrude: unknown bevel option`, `extrude: be
 ## flex-member-standing
 
 - **Symptom:** A `flexTilt` cost from `verify` under an FDM profile, e.g. `"Arm": 90° off the bed` against `<=45`; or, in use, a snap arm that breaks cleanly along a layer line at its root.
-- **Cause:** In the print pose the member's long axis stands up off the bed, so its layers are stacked across its root; a layer bond is a fraction of the in-plane strength, and bending loads exactly that bond.
+- **Cause:** In the print pose the member runs up off the bed from its root (its width does not count, however tall: a C-shaped clip extruded from a flat profile bends within its layers and reads 0°), so its layers are stacked across its root; a layer bond is a fraction of the in-plane strength, and bending loads exactly that bond.
 - **Fix:** Pose the piece in `place(..., { purpose: "export" })` so the arm lies along the bed (its root corner then sits within one layer), or split the part so the arm prints flat and joins afterwards. A standing arm the user keeps is a cost they accept (`accept: ["standing"]`): use PETG or anneal, and round the root generously. Resin is isotropic and never reports this. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Printed parts".
 
 ## expect-static-across-presets
