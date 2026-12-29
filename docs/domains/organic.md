@@ -2182,6 +2182,11 @@ To keep a drag fast:
    too, or give them their own sub-part: each sub-part is checked alone, so the body still
    follows the pointer (the added piece rebuilds when the drag changes it). Or accept a
    rebuild on each move.
+4. Give slow work a sub-part of its own: a sculpted surface computed point by point (hair,
+   fur, bark). The viewer dry-runs a build to see whether it can follow a drag, and stops
+   doing so for a sub-part whose own code takes about a second. That sub-part then rebuilds
+   off the page, and the others still follow. Read only the parameters the piece needs, one
+   by one: a spread of `p` reads them all, so every slider rebuilds it.
 
 ```js
 const smoothBox = (segs) => k.subdiv(k.cage({ box: { size: [20, 20, 20], segs } })).boundingBox();

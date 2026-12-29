@@ -2,7 +2,7 @@
 // the skin: one dry run per change, and never an answer from another moment. What it does with
 // a part's data is in test/mount-cage-drag.test.js.
 import { expect, test, vi } from "vitest";
-import { createProbeData } from "../src/framework/probe-data.js";
+import { createProbeData, GIVE_UP_MS, SLOW_MS } from "../src/framework/probe-data.js";
 import { twoCageBytes } from "./fixtures/two-cage-data.js";
 
 function setup({ data } = {}) {
@@ -63,4 +63,53 @@ test("it is dropped when the data is taken up, and on dispose", async () => {
   pd.dispose();
   expect(runs(live)).toBe(1);
   expect(runs(live)).toBe(1);   // nothing is kept after it
+});
+
+// Two sub-parts, each reading its own param; `cost(name)` is what its dry run takes on the clock.
+function pair(cost = () => 0) {
+  let clock = 0, version = 0;
+  const ran = [], params = { a: 1, b: 1, list: null };
+  const make = (key) => ({ views: ["v"], build(k, p) { ran.push(key); clock += cost(key); return k.box([p[key], 1, p.list ? p.list[0] : 1]); } });
+  const part = { meta: { title: "P" }, defaults: { ...params }, parameters: [], views: { v: { label: "V" } }, parts: { a: make("a"), b: make("b") } };
+  const pd = createProbeData(part, { params, getParamsVersion: () => version, onReady() {}, now: () => clock });
+  const live = (change = {}) => {
+    Object.assign(params, change); version++; ran.length = 0;
+    const entries = pd.probe(part, "v", params, { scope: "build" });
+    return { ran: ran.join(""), entries, fresh: () => createProbeData(part, { params: null, onReady() {} }).probe(part, "v", params, { scope: "build" }) };
+  };
+  return { part, params, pd, live, ran };
+}
+
+test("a change re-runs only the sub-parts that read it, and every answer is a fresh probe's", () => {
+  const { live } = pair();
+  for (const [change, expected] of [[{}, "ab"], [{ a: 2 }, "a"], [{ b: 3 }, "b"], [{ a: 4, b: 4 }, "ab"], [{ other: 1 }, "ab"], [{ list: [2] }, "ab"]]) {
+    const { ran, entries, fresh } = live(change);
+    expect(ran).toBe(expected);
+    for (const [name, e] of fresh()) expect(entries.get(name).baseHash).toBe(e.baseHash);
+  }
+});
+
+test("an object param written in place is seen", () => {
+  const { params, live } = pair();
+  const before = live({ list: [2] }).entries.get("a").baseHash;
+  params.list[0] = 5;
+  expect(live().entries.get("a").baseHash).not.toBe(before);
+});
+
+test("a build too slow for the page is run there once, and its neighbour stays live", () => {
+  const { part, pd, live, ran } = pair((name) => (name === "b" ? GIVE_UP_MS : 1));
+  expect(live().entries.get("b").trusted).toBe(true);
+  const { ran: again, entries } = live({ a: 2, b: 2 });
+  expect(again).toBe("a");
+  expect(entries.get("a").trusted).toBe(true);
+  expect(entries.get("b")).toMatchObject({ trusted: false });
+  ran.length = 0;
+  pd.probe(part, "v", { a: 9, b: 9 }, { scope: "build" });   // a delivery's own probe
+  expect(ran.join("")).toBe("a");
+});
+
+test("one slow run is forgiven, two in a row are not", () => {
+  const times = [SLOW_MS, 1, SLOW_MS, SLOW_MS], { live } = pair((name) => (name === "b" ? times.shift() ?? 0 : 0));
+  for (const b of [1, 2, 3, 4]) expect(live({ b }).ran).toContain("b");
+  expect(live({ b: 5 }).ran).toBe("");
 });
