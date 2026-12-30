@@ -34,6 +34,22 @@ const CAD_MATERIAL = { color: 0x9fb4cc, metalness: 0.25, roughness: 0.55 };
 // the frame, centred on it. cad's 0.9 leaves a margin so a silhouette never
 // touches the frame edge. "canonical" (cameraPoseForView's fixed distance)
 // stays valid for a caller-supplied style.
+// The LIVE CAD view in an app, light theme (createViewer's `floor: "mat"`): a
+// near-white backdrop, softer and brighter light, and an unmetallic drafting
+// material, so a part's own colour reads true. Kept apart from CAD_LIGHTS and
+// CAD_MATERIAL on purpose: the agent's renders and the thumbnails must not move
+// when the workbench is retuned. `material` applies to sub-parts that name no
+// library material.
+export const BENCH_LOOK = Object.freeze({
+  bg: 0xfbfcfe,
+  lights: {
+    hemisphere: { ...CAD_LIGHTS.hemisphere, ground: 0x8f9db0, intensity: 2.3 },
+    key: { ...CAD_LIGHTS.key, intensity: 1.9 },
+    fill: { ...CAD_LIGHTS.fill, intensity: 1.5 },
+  },
+  material: { metalness: 0, roughness: 0.6 },
+});
+
 const STYLES = {
   cad: {
     camera: { projection: "perspective", fov: 45, framing: "fit", fill: 0.9 },

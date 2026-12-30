@@ -538,7 +538,7 @@ async function checkRobotArm(page, url, errors) {
   const aimParam = await page.evaluate((i) => window.__pfPart?.handles?.tool?.params?.aim?.[i] ?? null, ["pitch", "yaw", "roll"].indexOf(name));
   if (added.length !== 1) errors.push(`${added.length} onParamsCommit calls after the ${name} ring drag, expected exactly 1`);
   else if (!aimParam || !added[0].changed?.includes(aimParam)) errors.push(`the ${name} ring drag committed ${JSON.stringify(added[0].changed)}, not ${aimParam}`);
-  const joint = await checkJointRing(page, box, { limb: "arm", joint: "elbow", param: "elbow", alsoMoves: ["toolX", "toolY", "toolZ"] }, errors);
+  const joint = await checkJointRing(page, box, { limb: "arm", joint: "elbow", param: "elbow", alsoMoves: ["toolX", "toolY", "toolZ"], back: true }, errors);
   const pin = await checkJointPin(page, box, errors);
   const midJoint = await checkMidJointGrab(page, box, errors);
   const floor = await checkRealisticFloor(page, box, errors);
@@ -728,9 +728,10 @@ async function checkMidJointGrab(page, box, errors) {
 
 /**
  * Hover a joint's dot, then drag its ring: the ring shows and highlights, one commit writes
- * `param` (and moves each of `alsoMoves`), no generate job during the drag.
+ * `param` (and moves each of `alsoMoves`), no generate job during the drag. `back` drags the
+ * ring the other way, for a joint an earlier drag left at its limit.
  */
-async function checkJointRing(page, box, { limb, joint, param, alsoMoves = [] }, errors) {
+async function checkJointRing(page, box, { limb, joint, param, alsoMoves = [], back = false }, errors) {
   const label = `${limb}.${joint}`;
   const points = await page.evaluate(() => window.__pfRuntime.pose.__jointRings());
   const dot = points.find((p) => p.limb === limb && p.joint === joint);
@@ -746,7 +747,8 @@ async function checkJointRing(page, box, { limb, joint, param, alsoMoves = [] },
   const name = Object.keys(g.rings)[0];
   const ring = g.rings[name];
   if (!ring?.ahead) { errors.push(`no grabbable point on ${label}'s ring (${JSON.stringify(g.rings)})`); return null; }
-  const from = at(ring), to = at(ring.ahead);
+  const from = at(ring), ahead = at(ring.ahead);
+  const to = back ? { x: 2 * from.x - ahead.x, y: 2 * from.y - ahead.y } : ahead;
   await page.mouse.move(from.x, from.y, { steps: 4 });
   await sleep(50);
   const hov = await page.evaluate(() => window.__pfRuntime.pose.__jointGizmo()?.hovered ?? null);

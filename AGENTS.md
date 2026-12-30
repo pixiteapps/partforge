@@ -1375,6 +1375,20 @@ the installed package, so let the publish finish before bumping the dep there.
   (`createManifoldKernel`, `measure`, `verify`, `assemblyOverlaps`,
   `bootOcctKernel`, `renderViews`, ...); downstream sees one surface and not the
   split.
+- **The workbench floor** (`src/framework/cutting-mat.js`, `createViewer(…, { floor: "mat" })`,
+  0.245.0): what `mount()` draws in CAD mode in place of the grid. `mountPreview` and a bare
+  `createViewer` keep the grid. A ruled mat in set sizes (`matSpec`, pure; a ladder per unit,
+  following the mm/in switch through `viewer.setFloorUnits`), a contact shadow that follows the
+  part, and in the LIGHT theme `renderStyles.js`'s `BENCH_LOOK` (backdrop, light intensities, the
+  finish of sub-parts that name no material, tagged `userData.pfDraft`). `BENCH_LOOK` is apart from
+  the `cad` style on purpose: `withCaptureLook` puts the shared style back for every agent-facing
+  capture (the canonical views, `captureCurrent` with `renderMode: "cad"` or `includeHidden`) and
+  for `renderMeshPayloads`, so those images do not move when the bench is retuned. A capture of the
+  user's own view keeps the bench's light and shadow, without the mat. The mat hides what is under
+  it, so `followBench` lowers and widens it in the same frame the part reaches past it; it rises
+  only after `BENCH_SETTLE_MS` still, and shrinks only on a reframe. The shadow's CPU mask runs on a
+  budget (`BENCH_SHADOW_BUDGET`). `getMorphTarget` carries the bench's `lights` so the goo lands in
+  the same light. A host's cover over the viewer must use the bench's backdrop colour.
 - **Capture styles** (`src/framework/renderStyles.js`): the two offscreen looks as
   data — `cad` (agent renders; in the browser its background/edge colour still
   follow the live theme) and `thumbnail` (the product shot: light background,

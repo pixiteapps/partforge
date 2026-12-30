@@ -38,6 +38,21 @@ export function createScene(element, onLook = () => {}) {
   const lights = [viewerLights.hemisphere, viewerLights.key, viewerLights.fill];
   const lightDirections = lights.map((light) => light.position.clone().normalize());
 
+  // A live viewer may be lit otherwise (its light theme is brighter): its target says
+  // so in `lights`, and the light moves over with the pose.
+  const ownLight = { intensities: lights.map((light) => light.intensity), ground: viewerLights.hemisphere.groundColor.clone() };
+  const targetGround = new THREE.Color();
+  function setLight(share) {
+    const theirs = target?.lights;
+    lights.forEach((light, i) => {
+      const own = ownLight.intensities[i];
+      light.intensity = theirs ? own + share * (theirs.intensities[i] - own) : own;
+    });
+    const { groundColor } = viewerLights.hemisphere;
+    groundColor.copy(ownLight.ground);
+    if (theirs) groundColor.lerp(targetGround.set(theirs.ground), share);
+  }
+
   const { metalness, roughness } = cadAppearance(null);
   const surface = (options) => new THREE.MeshStandardMaterial({ color: BALL_COLOR, metalness, roughness, ...options });
   const add = (geometry, material, parent = stage) => {
@@ -199,6 +214,7 @@ export function createScene(element, onLook = () => {}) {
     camera.projectionMatrix.copy(pose.projection);
     camera.projectionMatrixInverse.copy(pose.projection).invert();
     lights.forEach((light, i) => light.position.copy(pose.lights[i]));
+    setLight(blend > 0 ? smoothstep(blend) : 0);
     const { rect } = pose;
     renderer.setViewport(rect.left, height - rect.top - rect.height, rect.width, rect.height);
     renderer.render(scene, camera);
