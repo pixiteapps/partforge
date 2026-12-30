@@ -27,6 +27,7 @@ import { SOLID_OPS, SOLID_OPTIONAL_OPS, SHAPE2D_OPS, OCCT_ONLY_OPS } from "./geo
 import { MAX_PROBE_OPS, ProbeRunawayError } from "./geometry/probe.js";
 import { createCage, isCage } from "./geometry/subdiv/cage.js";
 import { topologyKey } from "./geometry/subdiv/surface.js";
+import { meshKey } from "./geometry/surface-mesh.js";
 import { MAX_TIED_CAGES } from "./geometry/subdiv/ties.js";
 import { createDryRunData } from "./geometry/data-store.js";
 
@@ -188,6 +189,8 @@ function makeProbeSession(data) {
           const cageHash = h(key, snap);
           return token(cageHash, [], { _cage: true, _cageSpace: true }, cageHash, h(key, topologyKey(snap)));
         }
+        // A k.mesh surface can be hundreds of thousands of numbers: key it on their bits.
+        if (key === "mesh") return token(h(key, meshKey(args[0])), []);
         const hash = h(key, ...args.map(argKey));
         if (key === "implicit") {
           state.implicitSpecs.push(args[0]);

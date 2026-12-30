@@ -52,6 +52,8 @@ const IMPLICIT_ON_OCCT = "implicit: OCCT cannot build k.implicit (it is mesh-nat
 // k.subdiv is mesh-native for the same reasons, and reaches OCCT the same ways: the same
 // sentence, naming k.subdiv.
 const SUBDIV_ON_OCCT = IMPLICIT_ON_OCCT.replace(/^implicit:/, "subdiv:").replaceAll("k.implicit", "k.subdiv");
+// And k.mesh, which is a triangle mesh by definition.
+const MESH_ON_OCCT = IMPLICIT_ON_OCCT.replace(/^implicit:/, "mesh:").replaceAll("k.implicit", "k.mesh");
 const MESH = { preview: { tolerance: 0.1, angularTolerance: 0.25 }, print: { tolerance: 0.01, angularTolerance: 0.1 } };
 
 // Heightfield sew-time warning threshold, in triangles. Measured by the plan's
@@ -899,6 +901,7 @@ export function createOcctKernel(replicad) {
     roundedBox,
     prism, extrude, revolve, loft: loftOp, sweep, helixSweptTube, heightfield, implicit, implicitFrames: frameReport,
     cage: (opts) => createCage(opts), subdiv,
+    mesh: () => { throw new Error(MESH_ON_OCCT); },
     sphere: (r) => cached(h("sphere", r), () => wrap(makeSphere(r), [], h("sphere", r))),
     union: (solids) => {
       const key = h("union", solids.map((s) => s._hash));

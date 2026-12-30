@@ -718,6 +718,14 @@ export interface ImplicitFrameSet {
   report(): ImplicitFramesReport;
 }
 
+/** k.mesh — a closed surface the build worked out itself. */
+export interface SurfaceMeshOptions {
+  /** Points in mm: a list of [x, y, z], or one flat array x, y, z, x, y, z, … */
+  points: readonly (readonly number[])[] | ArrayLike<number>;
+  /** Faces, counter-clockwise from outside: a list of three or four point indices each, or one flat array of triangles. */
+  faces: readonly (readonly number[])[] | ArrayLike<number>;
+}
+
 /** k.heightfield — a depth map as a relief solid. */
 export interface HeightfieldOptions {
   w: number;
@@ -817,6 +825,8 @@ export interface GeometryKernel {
   cage(o: CageOptions): Cage;
   /** The cage's smooth (Catmull-Clark) limit surface as a Solid, read at the call. Mesh-native: OCCT throws. */
   subdiv(cage: Cage): Solid;
+  /** A finished closed surface as a smooth-shaded Solid, its points kept as given. Mesh-native: OCCT throws. */
+  mesh(o: SurfaceMeshOptions): Solid;
 
   // Backend-optional: the sub-part cache brackets and WASM lifetime hooks. Every
   // framework caller reaches these through `?.`, so a third-party backend may

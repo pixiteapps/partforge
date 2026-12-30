@@ -19,6 +19,7 @@ import {
 } from "./kernel.js";
 import { KERNEL_OP_SPECS, SOLID_OP_SPECS, isPlainOptions } from "./op-options.js";
 import { createCage, isCage } from "./subdiv/cage.js";
+import { meshKey } from "./surface-mesh.js";
 import { isHelperPoints } from "./helper-points.js";
 import { createDryRunData } from "./data-store.js";
 
@@ -270,7 +271,7 @@ export function createValidatingProbe({ maxOps = MAX_PROBE_OPS, data } = {}) {
       for (const ring of pointRings(arg, isHandle)) profiles.push({ op, ring });
     }
     const solids = scope === "kernel" && SOLID_IN_SPEC_OPS.has(op) && args.length === 1 && args[0] !== solidProxy ? solidPaths(args[0]) : [];
-    calls.push({ scope, op, args: args.map(describe), ...(fn ? { fn: true } : {}), ...(solids.length ? { solids } : {}) });
+    calls.push({ scope, op, args: op === "mesh" && scope === "kernel" ? [`<mesh ${meshKey(args[0])}>`] : args.map(describe), ...(fn ? { fn: true } : {}), ...(solids.length ? { solids } : {}) });
   };
 
   const onQuery = (scope, op) => {

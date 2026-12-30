@@ -47,6 +47,7 @@ export function detectBackends(part, params = {}, { data } = {}) {
 const HOLLOW_ADVICE = {
   implicit: "for a hollow organic body use an onion node inside the k.implicit spec",
   subdiv: "for a hollow subdivision body cut the hollow with an ordinary boolean (subtract a smaller body)",
+  mesh: "for a hollow k.mesh body cut the hollow with an ordinary boolean (subtract a smaller body)",
 };
 for (const op of MESH_NATIVE_OPS) {
   if (!HOLLOW_ADVICE[op]) throw new Error(`backend-select: no hollow advice for mesh-native op "${op}"`);
@@ -95,7 +96,7 @@ function probeOrganicParts(part, { view, params = {}, parts, data } = {}) {
 
 /**
  * The organic sub-parts of an export: those whose build calls a mesh-native op
- * (MESH_NATIVE_OPS: k.implicit, k.subdiv) or reads k.data, which hides from the probe
+ * (MESH_NATIVE_OPS: k.implicit, k.subdiv, k.mesh) or reads k.data, which hides from the probe
  * whether it calls one, among the sub-parts the export writes
  * (`parts`, else the view's — as jobs.js selects them). A STEP export meshes these on
  * Manifold and writes them as tessellated solids, since OCCT cannot build them, except
@@ -110,15 +111,15 @@ export function organicExportParts(part, options = {}) {
 }
 
 /**
- * The organic export sub-parts whose build calls k.subdiv and not k.implicit: the ones a
- * STEP export tries to write as exact B-rep solids (an implicit body has no exact form),
+ * The organic export sub-parts whose only mesh-native op is k.subdiv: the ones a
+ * STEP export tries to write as exact B-rep solids (an implicit body or a k.mesh one has no exact form),
  * each falling back to its tessellated mesh. A build that reads k.data is never one, since
  * the probe cannot see its k.subdiv. Same arguments and the same shell refusal
  * as organicExportParts; always a subset of it.
  */
 export function exactExportParts(part, options = {}) {
   return probeOrganicParts(part, options)
-    .filter(({ ops }) => ops.includes("subdiv") && !ops.includes("implicit"))
+    .filter(({ ops }) => ops.length === 1 && ops[0] === "subdiv")
     .map(({ name }) => name);
 }
 
