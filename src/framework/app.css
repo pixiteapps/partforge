@@ -44,10 +44,10 @@ canvas { display: block; }
 .seg button {
   flex: 1; padding: 6px 0; border: 0; border-radius: var(--pf-radius-control);
   background: transparent; color: var(--pf-muted); cursor: pointer;
-  font-family: var(--pf-mono); font-size: 11px; letter-spacing: 0.02em;
+  font: 500 13px/1.25 var(--pf-sans);
 }
 .seg button:hover { color: var(--pf-text-2); }
-.seg button.on { background: var(--pf-accent); color: var(--pf-on-accent); }
+.seg button.on { background: var(--pf-accent-soft); color: var(--pf-accent-ink); }
 
 /* Full-bleed rows: the divider spans the rail's whole width while the content
    sits at the rail's own padding, so each slider gains the ~22px the old box
@@ -56,7 +56,7 @@ canvas { display: block; }
   /* No vertical padding at the top: the header band (below) owns the space
      around the title so a section's title sits at the same offset whether
      the section is open or collapsed — toggling must not move it. */
-  padding: 0 var(--pf-rail-pad) 11px;
+  padding: 0 var(--pf-rail-pad) 10px;
 }
 /* Divider BETWEEN visible sections. `~` walks all preceding siblings, and a
    relevance-hidden section (.section-hidden, display:none) fails the :not(),
@@ -78,7 +78,7 @@ canvas { display: block; }
    ⓘ, chevron on the far right. */
 .sec-header {
   display: flex; align-items: center; gap: 6px;
-  margin: 0 calc(-1 * var(--pf-rail-pad)) 6px;
+  margin: 0 calc(-1 * var(--pf-rail-pad)) 2px;
   /* The same 13px band open or collapsed: the title never moves on toggle
      and the hover target keeps one size. */
   padding: 13px var(--pf-rail-pad);
@@ -89,26 +89,24 @@ canvas { display: block; }
   flex: 1; display: flex; align-items: center;
   margin: 0; padding: 0; border: 0; background: transparent; cursor: pointer;
   text-align: left;
-  font-family: var(--pf-mono); font-size: 12px; font-weight: 600;
-  letter-spacing: 0.12em; text-transform: uppercase; color: var(--pf-text-2);
+  font: 600 14px/1.3 var(--pf-sans); letter-spacing: -0.005em; color: var(--pf-text);
 }
 .sec-header:hover .sec-title { color: var(--pf-text); }
-/* Disclosure triangle: closes the header row on the right, after the ⓘ.
+/* Disclosure chevron: closes the header row on the right, after the ⓘ.
    Glyph via ::before — the span must stay text-free (tests match .sec-title
    by exact textContent). Rotation keys off the collapsed class because the
    chevron sits beside, not inside, the aria-carrying button. */
-/* A real equilateral triangle (clip-path, not a font glyph): the box is
-   exactly the triangle's bounds, so rotating about the center is wobble-free
-   — a font's ▾ sits off-center in its em box and lurches when rotated.
-   Height = width × √3/2 keeps it equilateral. */
+/* A drawn stroke (a mask, not a font glyph), centred in a square box, so
+   rotating about the center is wobble-free. */
 .sec-header .chev, .adv-header .chev {
-  display: inline-block; width: 8px; height: 7px; color: var(--pf-muted-2);
+  display: inline-block; width: 14px; height: 14px; color: var(--pf-muted);
   transition: transform 0.15s ease;
 }
 .sec-header .chev::before, .adv-header .chev::before {
   content: ""; display: block; width: 100%; height: 100%;
   background: currentColor;
-  clip-path: polygon(50% 100%, 0 0, 100% 0);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 .section.collapsed > .sec-header .chev, .adv-wrap.collapsed > .adv-header .chev { transform: rotate(-90deg); }
 /* Collapsed section: the header band sits flush between the section's top
@@ -122,20 +120,20 @@ canvas { display: block; }
 .section.collapsed .sec-header { margin-bottom: 0; }
 .sec-body.hidden { display: none; }
 /* Native menulist arrows hug the right border and ignore padding, so the
-   panel's selects draw their own — the header chevrons' equilateral triangle
-   as a data-URI, inset 10px from the edge. Fixed slate fill: url() can't
+   panel's selects draw their own — the header chevrons' stroke as a data-URI,
+   inset 10px from the edge. Fixed slate stroke: url() can't
    read theme variables, and this shade reads on both themes. */
 select.preset, select.select-input {
   width: 100%; background: var(--pf-input-bg); color: var(--pf-text-2);
   border: 1px solid var(--pf-border); border-radius: var(--pf-radius-control);
-  padding: 7px 26px 7px 9px;
-  font-family: var(--pf-mono); font-size: 11px;
+  padding: 8px 30px 8px 11px;
+  font: 400 13px/1.3 var(--pf-sans);
   appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='7'%3E%3Cpolygon points='0,0 8,0 4,7' fill='%238b8b94'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2384848d' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-size: 14px;
   background-position: right 10px center;
 }
-.feat { display: flex; align-items: center; gap: 8px; margin: 6px 0;
+.feat { display: flex; align-items: center; gap: 8px; margin: 8px 0; font-size: 13px;
   color: var(--pf-text-2); cursor: pointer; }
 .feat input { cursor: pointer; accent-color: var(--pf-accent); }
 .feat-group { margin: 2px 0 8px; padding-left: 10px; border-left: 1px solid var(--pf-border); }
@@ -151,7 +149,7 @@ select.preset, select.select-input {
    moving it. */
 .adv-header {
   display: flex; align-items: center; gap: 6px;
-  margin: 8px -6px 0; padding: 8px 6px;
+  margin: 6px -6px 0; padding: 8px 6px;
   /* Transparent borders reserve the collapsed rules' pixels so toggling
      swaps only their color — the title never moves and the hover target
      keeps one size, matching the section-header treatment. */
@@ -161,11 +159,10 @@ select.preset, select.select-input {
 .adv-header:hover { background: var(--pf-surface-2); }
 .adv-toggle {
   flex: 1; margin: 0; padding: 0; border: 0;
-  background: transparent; color: var(--pf-muted); cursor: pointer;
-  font-family: var(--pf-mono); font-size: 12px; font-weight: 600;
-  letter-spacing: 0.08em; text-transform: uppercase; text-align: left;
+  background: transparent; color: var(--pf-muted-2); cursor: pointer;
+  font: 500 13px/1.3 var(--pf-sans); text-align: left;
 }
-.adv-header:hover .adv-toggle { color: var(--pf-muted-2); }
+.adv-header:hover .adv-toggle { color: var(--pf-text); }
 /* Collapsed fold: the reserved borders take color — rules above and below,
    text vertically centered between them (the section-band treatment at fold
    scale). Square corners while the rules show. */
@@ -176,21 +173,26 @@ select.preset, select.select-input {
 .adv.hidden { display: none; }
 .adv { margin-top: 4px; }
 
-.slider { margin: 9px 0; }
+.slider { margin: 11px 0; }
 .row { display: flex; justify-content: space-between; align-items: center;
-  margin: 0 0 4px; gap: 8px; }
-.row label { font-family: var(--pf-mono); font-size: 11px; color: var(--pf-muted-2); letter-spacing: 0.01em; }
+  margin: 0 0 3px; gap: 8px; }
+.row label { font: 400 13px/1.3 var(--pf-sans); color: var(--pf-text-2); }
 .row .val { display: flex; align-items: baseline; gap: 4px; flex: none; }
-.row .num {
-  width: 54px; text-align: right; font-family: var(--pf-mono); font-size: 12px; font-variant-numeric: tabular-nums;
-  background: var(--pf-input-bg); color: var(--pf-text-strong);
-  border: 1px solid var(--pf-border); border-radius: var(--pf-radius-control); padding: 3px 6px;
+/* A typed value and its unit share one tinted box: the box is the field (it
+   takes the focus ring and the warning), the input inside it is bare. */
+.row .val:has(> .num) {
+  align-items: center; gap: 3px; height: 28px; padding: 0 9px 0 4px;
+  background: var(--pf-field); border: 1px solid transparent; border-radius: 8px;
 }
-.row .num:focus { outline: none; border-color: var(--pf-accent);
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--pf-accent) 35%, transparent); }
+.row .val:has(> .num):hover { border-color: var(--pf-track-band); }
+.row .num {
+  width: 52px; text-align: right; font: 500 13px/1.3 var(--pf-sans); font-variant-numeric: tabular-nums;
+  background: none; color: var(--pf-text-strong); border: 0; padding: 3px 0;
+}
+.row .num:focus { outline: none; }
 .row .num::-webkit-outer-spin-button, .row .num::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .row .num { -moz-appearance: textfield; }
-.row .unit { font-family: var(--pf-mono); color: var(--pf-muted); font-size: 10px; }
+.row .unit { font: 400 12px/1.3 var(--pf-sans); color: var(--pf-muted-2); }
 /* The mm/in display-units switch: two small segmented buttons, right-aligned.
    With no host slot it leads the controls at the rail's own padding. In a
    host's `data-pf-units-slot` (a row of its own in the rail foot, above the
@@ -200,23 +202,23 @@ select.preset, select.select-input {
    [data-units]. */
 .pf-units { display: flex; justify-content: flex-end; gap: 0; padding: 10px var(--pf-rail-pad) 0; }
 .pf-units button[data-units] {
-  flex: none; font-family: var(--pf-mono); font-size: 10px; font-weight: 500; line-height: 1;
+  flex: none; font: 500 12px/1 var(--pf-sans);
   letter-spacing: 0; cursor: pointer;
-  padding: 4px 8px; color: var(--pf-muted); background: transparent;
+  padding: 6px 10px; color: var(--pf-muted); background: transparent;
   border: 1px solid var(--pf-border); border-radius: 0; margin: 0;
 }
 .pf-units button[data-units] + button { border-left: 0; }
 .pf-units button[data-units]:first-child { border-radius: var(--pf-radius-control) 0 0 var(--pf-radius-control); }
 .pf-units button[data-units]:last-child { border-radius: 0 var(--pf-radius-control) var(--pf-radius-control) 0; }
 .pf-units button[data-units]:hover:not(:disabled) { color: var(--pf-text-strong); border-color: var(--pf-border); }
-.pf-units button[data-units][aria-pressed="true"] { color: var(--pf-text-strong); background: var(--pf-surface-2); }
+.pf-units button[data-units][aria-pressed="true"] { color: var(--pf-accent-ink); background: var(--pf-accent-soft); }
 .pf-units button[data-units]:focus-visible { outline: none; border-color: var(--pf-accent); position: relative; z-index: 1;
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--pf-accent) 35%, transparent); }
 [data-pf-units-slot] { display: flex; justify-content: flex-end; margin-bottom: 8px; }
 [data-pf-units-slot][hidden] { display: none; }
 [data-pf-units-slot] .pf-units { padding: 0; }
 .text-input {
-  display: block; width: 100%; font: 12px/1.4 var(--pf-mono);
+  display: block; width: 100%; font: 13px/1.4 var(--pf-sans);
   background: var(--pf-input-bg); color: var(--pf-text-strong);
   border: 1px solid var(--pf-border); border-radius: var(--pf-radius-control); padding: 6px 8px;
 }
@@ -362,42 +364,45 @@ textarea.text-input { min-height: 64px; resize: vertical; }
 .pk-img-cap { font: 9px/1.3 var(--pf-mono); color: var(--pf-hint);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* crafted range slider — hairline track + CAD-blue handle (the panel's signature control) */
-input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 18px; margin: 0; background: transparent; cursor: pointer; }
-input[type="range"]::-webkit-slider-runnable-track { height: 3px; border-radius: 2px; background: var(--pf-border); }
-input[type="range"]::-moz-range-track { height: 3px; border-radius: 2px; background: var(--pf-border); }
-input[type="range"]::-moz-range-progress { height: 3px; border-radius: 2px; background: var(--pf-accent); }
+/* crafted range slider — a track filled up to a white, blue-ringed handle (the panel's signature control) */
+input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 20px; margin: 0; background: transparent; cursor: pointer; }
+input[type="range"]::-webkit-slider-runnable-track { height: 5px; border-radius: 3px;
+  /* --fill is set by the slider widget; a bare range input shows a plain track. */
+  background: linear-gradient(to right, var(--pf-track-fill) var(--fill, 0%), transparent var(--fill, 0%)), var(--pf-track); }
+input[type="range"]::-moz-range-track { height: 5px; border-radius: 3px; background: var(--pf-track); }
+input[type="range"]::-moz-range-progress { height: 5px; border-radius: 3px; background: var(--pf-track-fill); }
 input[type="range"]::-webkit-slider-thumb {
-  -webkit-appearance: none; appearance: none; width: 14px; height: 14px; margin-top: -5.5px;
-  border-radius: 50%; background: var(--pf-accent); border: 2px solid var(--pf-surface); box-shadow: 0 0 0 1px var(--pf-accent);
+  -webkit-appearance: none; appearance: none; width: 18px; height: 18px; margin-top: -6.5px;
+  box-sizing: border-box; border-radius: 50%; background: #fff; border: 2px solid var(--pf-accent);
+  box-shadow: 0 1px 4px color-mix(in oklab, var(--pf-accent) 30%, transparent);
   transition: box-shadow .12s ease;
 }
 input[type="range"]::-moz-range-thumb {
-  width: 14px; height: 14px; border-radius: 50%; background: var(--pf-accent);
-  border: 2px solid var(--pf-surface); box-shadow: 0 0 0 1px var(--pf-accent);
+  box-sizing: border-box; width: 18px; height: 18px; border-radius: 50%; background: #fff;
+  border: 2px solid var(--pf-accent); box-shadow: 0 1px 4px color-mix(in oklab, var(--pf-accent) 30%, transparent);
 }
 input[type="range"]:hover::-webkit-slider-thumb { box-shadow: 0 0 0 5px color-mix(in oklab, var(--pf-accent) 35%, transparent); }
 input[type="range"]:focus-visible { outline: none; }
 input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 5px color-mix(in oklab, var(--pf-accent) 35%, transparent); }
 input[type="range"]:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 5px color-mix(in oklab, var(--pf-accent) 35%, transparent); }
 
-/* recommended band: a tinted span of the track between --band-lo and --band-hi */
+/* recommended band: a tinted span of the track between --band-lo and --band-hi,
+   under the fill */
+.slider.has-band input[type="range"] {
+  --pf-band: linear-gradient(to right,
+    var(--pf-track) var(--band-lo), var(--pf-track-band) var(--band-lo),
+    var(--pf-track-band) var(--band-hi), var(--pf-track) var(--band-hi));
+}
 .slider.has-band input[type="range"]::-webkit-slider-runnable-track {
-  background: linear-gradient(to right,
-    var(--pf-border) var(--band-lo),
-    color-mix(in oklab, var(--pf-accent) 30%, var(--pf-border)) var(--band-lo),
-    color-mix(in oklab, var(--pf-accent) 30%, var(--pf-border)) var(--band-hi),
-    var(--pf-border) var(--band-hi));
+  background: linear-gradient(to right, var(--pf-track-fill) var(--fill, 0%), transparent var(--fill, 0%)), var(--pf-band);
 }
-.slider.has-band input[type="range"]::-moz-range-track {
-  background: linear-gradient(to right,
-    var(--pf-border) var(--band-lo),
-    color-mix(in oklab, var(--pf-accent) 30%, var(--pf-border)) var(--band-lo),
-    color-mix(in oklab, var(--pf-accent) 30%, var(--pf-border)) var(--band-hi),
-    var(--pf-border) var(--band-hi));
-}
-/* value box outside the recommended band */
-.row .num.warn { border-color: var(--pf-err); color: var(--pf-err); }
+.slider.has-band input[type="range"]::-moz-range-track { background: var(--pf-band); }
+/* value outside the slider's range */
+.row .num.warn { color: var(--pf-err); }
+.row .val:has(> .num.warn) { border-color: var(--pf-err); }
+/* Last, so a focused warning still shows where the caret is. */
+.row .val:has(> .num:focus) { border-color: var(--pf-accent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--pf-accent) 35%, transparent); }
 
 button.action {
   width: 100%; margin-top: 8px; padding: 9px; border: 0; border-radius: var(--pf-radius-control);
@@ -488,7 +493,7 @@ button.action:disabled { opacity: .5; cursor: default; }
 .dl-row button {
   flex: 1; padding: 8px 0; border: 1px solid var(--pf-border); border-radius: var(--pf-radius-control);
   background: transparent; color: var(--pf-text-2);
-  font-family: var(--pf-mono); font-weight: 600; font-size: 11px; letter-spacing: 0.06em; cursor: pointer;
+  font: 600 13px/1.3 var(--pf-sans); cursor: pointer;
 }
 .dl-row button:hover:not(:disabled) { border-color: var(--pf-accent); color: var(--pf-text-strong); }
 .dl-row button:disabled { opacity: .45; cursor: default; }
@@ -568,13 +573,13 @@ button.action:focus-visible, .adv-toggle:focus-visible, .sec-title:focus-visible
   padding: 0 24px 0 9px;
   border: 0; border-radius: var(--pf-radius-control);
   background: transparent; color: var(--pf-text-2);
-  font-family: var(--pf-mono); font-size: 11px; letter-spacing: 0.02em;
+  font: 500 13px/1.25 var(--pf-sans);
   cursor: pointer; appearance: none; text-overflow: ellipsis;
   /* Size to the SELECTED option, not the longest one. view-tabs.js's fitSelect
      sets the same width inline for browsers without field-sizing. */
   field-sizing: content;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='7'%3E%3Cpolygon points='0,0 8,0 4,7' fill='%238b8b94'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2384848d' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-size: 14px;
   background-position: right 9px center;
 }
 /* `hidden` is the switch view-tabs.js flips between the two representations,
@@ -972,7 +977,7 @@ button.action:focus-visible, .adv-toggle:focus-visible, .sec-title:focus-visible
 .pf-selection-controls .slider { margin: 0; }
 /* Number boxes share one right edge whatever the unit: the value column is a fixed
    width with the box first, so "mm", "°" and no unit all leave the box in place. */
-.pf-selection-controls .row .val:has(> .num) { width: 78px; justify-content: flex-start; }
+.pf-selection-controls .row .val:has(> .num) { width: 90px; justify-content: flex-start; }
 .pf-selection-more {
   align-self: flex-start; display: inline-flex; align-items: center; gap: 4px;
   margin: -4px 0 0; border: 0; background: none; padding: 2px 0; border-radius: 4px;
@@ -993,7 +998,7 @@ button.action:focus-visible, .adv-toggle:focus-visible, .sec-title:focus-visible
    and the same hints are on the rail. */
 @media (pointer: coarse) {
   .pf-selection-controls input[type="range"] { height: 36px; margin: -9px 0; }
-  .pf-selection-controls input[type="range"]::-webkit-slider-thumb { width: 20px; height: 20px; margin-top: -8.5px; }
+  .pf-selection-controls input[type="range"]::-webkit-slider-thumb { width: 20px; height: 20px; margin-top: -7.5px; }
   .pf-selection-controls input[type="range"]::-moz-range-thumb { width: 20px; height: 20px; }
   .pf-selection-controls .info { display: none; }
   .pf-selection-eye, .pf-selection-close { width: 40px; height: 40px; }

@@ -733,7 +733,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
 
   const cleanup = createCleanupStack();
   try {
-    const viewer = createViewer(els.viewer, part);
+    const viewer = createViewer(els.viewer, part, { floor: "mat" });
     cleanup.defer(() => viewer.dispose());
     const tooltip = createTooltipPresenter({ id: null });
     cleanup.defer(() => tooltip.dispose());
@@ -1307,8 +1307,10 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
     }
     // A unit change: remember it, redraw a live drag readout in the new unit, and
     // hide the values chip (its numbers were typed in the old one).
+    viewer.setFloorUnits?.(units.get());
     cleanup.defer(units.onChange((u) => {
       saveUnits(u);
+      viewer.setFloorUnits?.(u);
       poseMode?.refreshReadout?.();
       poseChipHide?.();
     }));

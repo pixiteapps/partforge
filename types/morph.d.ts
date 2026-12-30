@@ -32,6 +32,8 @@ export interface MorphMesh {
 /** The live viewer's model and camera, for the goo to grow into. Matrices are column-major. */
 export interface MorphTarget {
   meshes: MorphMesh[];
+  /** The live viewer's light when it is not the shared CAD style's: hemisphere, key and fill intensities, and the hemisphere's ground colour. */
+  lights?: { intensities: [number, number, number]; ground: number };
   /** Model to world: rigid, or with one scale for all axes. */
   matrix: number[];
   /** World to camera. */
