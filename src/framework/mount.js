@@ -38,6 +38,7 @@ import { createDebugOverlay } from "./debug-overlay.js";
 import { createRegenLoop } from "./regen-loop.js";
 import { createPoseFastPath } from "./pose-fast-path.js";
 import { createSkinDrag, SKIN_PAUSE_MS } from "./skin/skin-drag.js";
+import { FINER_ONLY, PASSES_THROUGH } from "./geometry/subdiv/smooth.js";
 import { createProbeData } from "./probe-data.js";
 import { createStatusUi } from "./status-ui.js";
 import { createViewTabs } from "./view-tabs.js";
@@ -2625,9 +2626,11 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       if (valid) writeHeldValues(valid);
     }
 
-    const THROUGH_ITSELF = "subdiv: the body passes through itself";
-    const passesThroughItself = (data) => Array.isArray(data.warnings)
-      && data.warnings.some((w) => String(w?.message ?? w).startsWith(THROUGH_ITSELF));
+    // A crossing only a stroked body's finer mesh shows does not count: strokes send no drag back.
+    const passesThroughItself = (data) => Array.isArray(data.warnings) && data.warnings.some((w) => {
+      const message = String(w?.message ?? w);
+      return message.startsWith(PASSES_THROUGH) && !message.endsWith(FINER_ONLY);
+    });
 
     // The full build after a cage drag refused the pose: the keys the drag changed go back to
     // their values where it began, and the drag's held commit goes out with them. False,

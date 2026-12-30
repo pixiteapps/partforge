@@ -328,7 +328,8 @@ export function provenanceKernel(kernel, prov) {
         return out;
       };
     }
-    p = Object.freeze({ ...c, ...changed });
+    // `skinned` is a getter: the spread alone would keep the answer it gave at the wrap.
+    p = Object.freeze({ ...c, ...changed, get skinned() { return c.skinned; } });
     proxyOf.set(c, p);
     targetOf.set(p, c);
     return p;

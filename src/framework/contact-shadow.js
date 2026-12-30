@@ -5,6 +5,13 @@
 // renderer (sampled per background pixel) draw the SAME shadow.
 import { triangleCount, triangleOffsets } from "./softrender/triangles.js";
 
+/**
+ * How often the viewer redraws the CAD floor's shadow while the part moves: no sooner than
+ * `minMs`, nor than `budget` times what the last one cost; and in a pose drag not at all while
+ * one costs over `hitchMs` (viewer.js's followBench; scripts/bench-stroke-drag.mjs counts by it).
+ */
+export const LIVE_SHADOW_PACE = { minMs: 60, budget: 12, hitchMs: 40 };
+
 export function contactShadowMask(meshes, box, shadow) {
   const size = [0, 1, 2].map((k) => box.max[k] - box.min[k]);
   const diag = Math.hypot(...size);

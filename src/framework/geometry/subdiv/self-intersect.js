@@ -32,18 +32,93 @@ export const SELF_INTERSECT_EPS_REL = 1e-6;
 /**
  * Pairs of cage faces whose subdivided triangles cross.
  * @param {{ positions: Float64Array, indices: Uint32Array, triFace: Uint32Array }} mesh
- * @param {{ limit?: number }} [options]
+ * @param {{ limit?: number, eps?: number }} [options]
+ *   `eps` is the tolerance (mm), the mesh's own without it: give the whole mesh's for a part of one
  * @returns {Array<[number, number]>} distinct pairs, `a <= b`, in the order first found, at most `limit`
  */
-export function selfIntersections({ positions: P, indices: I, triFace }, { limit = 8 } = {}) {
+export function selfIntersections({ positions: P, indices: I, triFace }, { limit = 8, eps: given } = {}) {
   const T = I.length / 3;
   const out = [];
   if (T < 2 || limit <= 0) return out;
 
   const w = workArrays(T);
-  const { box, cen } = w;
-  // Per-triangle boxes and centroids, and the mesh's size for the tolerance.
+  const box = boxTriangles(P, I, w), eps = given ?? box;
+  const nodes = buildTree(w, T);
+  if (!crosses(P, I, w, T, eps)) return out;
+  return crossingPairs(P, I, triFace, w, T, nodes, eps, limit);
+}
+
+/**
+ * The triangles in crossing pairs that have a marked triangle in them, both of each pair:
+ * what a mesh's moved triangles ran into, or each other. By the same test as
+ * selfIntersections, at a cost that goes with the marked ones.
+ * @param {{ positions: Float64Array, indices: Uint32Array }} mesh
+ * @param {Uint8Array} marked  one a triangle, not 0 for a marked one
+ * @param {{ eps?: number, except?: (a: number, b: number) => boolean }} [options]
+ *   `eps` is the tolerance (mm), the mesh's own without it; `except` is asked about each pair
+ *   that crosses, and one it says yes to is left out
+ * @returns {Uint32Array} triangle numbers, ascending
+ */
+export function crossingTriangles({ positions: P, indices: I }, marked, { eps = meshTolerance(P, I), except = () => false } = {}) {
+  const T = I.length / 3, list = [];
+  for (let t = 0; t < T; t++) if (marked[t]) list.push(t);
+  const M = list.length;
+  if (M === 0) return new Uint32Array(0);
+
+  // The marked triangles as a mesh of their own, in a tree: first against themselves.
+  const own = new Uint32Array(3 * M), crossing = new Uint8Array(T), w = workArrays(M);
+  const met = (a, b) => { if (!except(a, b)) crossing[a] = crossing[b] = 1; };
+  for (let i = 0; i < M; i++) for (let c = 0; c < 3; c++) own[3 * i + c] = I[3 * list[i] + c];
+  boxTriangles(P, own, w);
+  const nodes = buildTree(w, M);
+  crosses(P, own, w, M, eps, (a, b) => met(list[a], list[b]));
+
+  // Then every other triangle against the tree.
+  const { bounds, left, start, count, leafBox, leafVerts, perm } = w, box = new Float64Array(6), stack = new Int32Array(nodes);
+  for (let t = 0; t < T; t++) {
+    if (marked[t]) continue;
+    const a = I[3 * t], b = I[3 * t + 1], c = I[3 * t + 2];
+    for (let k = 0; k < 3; k++) {
+      const x = P[3 * a + k], y = P[3 * b + k], z = P[3 * c + k];
+      box[k] = Math.min(x, y, z); box[k + 3] = Math.max(x, y, z);
+    }
+    let sp = 0;
+    stack[sp++] = 0;
+    while (sp > 0) {
+      const n = stack[--sp];
+      if (!overlaps(bounds, 6 * n, box, 0)) continue;
+      if (count[n] === 0) { stack[sp++] = left[n]; stack[sp++] = left[n] + 1; continue; }
+      for (let q = start[n], e = q + count[n]; q < e; q++) {
+        if (!overlaps(leafBox, 6 * q, box, 0)) continue;
+        const i = leafVerts[3 * q], j = leafVerts[3 * q + 1], k = leafVerts[3 * q + 2];
+        if (i === a || i === b || i === c || j === a || j === b || j === c || k === a || k === b || k === c) continue;
+        if (trianglesCross(P, a, b, c, i, j, k, eps)) met(t, list[perm[q]]);
+      }
+    }
+  }
+  return Uint32Array.from(crossing.keys()).filter((t) => crossing[t]);
+}
+
+/** Do triangles s and t of a mesh cross, by the same test? They must share no vertex. */
+export function pairCrosses({ positions: P, indices: I }, s, t, eps) {
+  return trianglesCross(P, I[3 * s], I[3 * s + 1], I[3 * s + 2], I[3 * t], I[3 * t + 1], I[3 * t + 2], eps);
+}
+
+/** The tolerance (mm) selfIntersections tests a mesh with. */
+export function meshTolerance(P, I) {
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < I.length; i++) for (let k = 0; k < 3; k++) {
+    const x = P[3 * I[i] + k];
+    if (x < lo[k]) lo[k] = x;
+    if (x > hi[k]) hi[k] = x;
+  }
+  return toleranceOf(lo, hi);
+}
+const toleranceOf = (lo, hi) => SELF_INTERSECT_EPS_REL * Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+
+// Each triangle's box and centroid, into the working arrays. Returns the tolerance.
+function boxTriangles(P, I, { box, cen }) {
+  const T = I.length / 3, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (let k = 0; k < 3; k++) {
     let low = Infinity, high = -Infinity;
     for (let t = 0; t < T; t++) {
@@ -62,11 +137,7 @@ export function selfIntersections({ positions: P, indices: I, triFace }, { limit
     }
     lo[k] = low; hi[k] = high;
   }
-  const eps = SELF_INTERSECT_EPS_REL * Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
-
-  const nodes = buildTree(w, T);
-  if (!crosses(P, I, w, T, eps)) return out;
-  return crossingPairs(P, I, triFace, w, T, nodes, eps, limit);
+  return toleranceOf(lo, hi);
 }
 
 function workArrays(T) {
@@ -83,10 +154,11 @@ function workArrays(T) {
   return w;
 }
 
-// Does any candidate pair cross? The tree against itself: a node paired with itself splits
+// Does any candidate pair cross? With `each`, called with every pair that does, the walk goes
+// on to the end and answers false. The tree against itself: a node paired with itself splits
 // into its two children and the pair of them; two nodes whose boxes overlap split the one
 // with more in it, down to two leaves.
-function crosses(P, I, { box, perm, bounds, left, start, count, leafBox: B, leafVerts: V }, T, eps) {
+function crosses(P, I, { box, perm, bounds, left, start, count, leafBox: B, leafVerts: V }, T, eps, each = null) {
   // Boxes and corners in leaf order, so a leaf's triangles sit together in memory.
   for (let q = 0; q < T; q++) {
     const t = perm[q], o = 6 * q, b = 6 * t;
@@ -123,8 +195,10 @@ function crosses(P, I, { box, perm, bounds, left, start, count, leafBox: B, leaf
         if (!overlaps(B, 6 * q, B, 6 * r)) continue;
         const r0 = V[3 * r], r1 = V[3 * r + 1], r2 = V[3 * r + 2];
         if (r0 === q0 || r0 === q1 || r0 === q2 || r1 === q0 || r1 === q1 || r1 === q2 || r2 === q0 || r2 === q1 || r2 === q2) continue;
-        // The same six edge tests as crossingPairs makes, whichever triangle comes first.
-        if (trianglesCross(P, q0, q1, q2, r0, r1, r2, eps)) return true;
+        // The same edge tests as crossingPairs makes, whichever triangle comes first.
+        if (!trianglesCross(P, q0, q1, q2, r0, r1, r2, eps)) continue;
+        if (!each) return true;
+        each(perm[q], perm[r]);
       }
     }
   }
@@ -230,12 +304,12 @@ function buildTree({ box, cen, perm, bounds, left, start, count }, T) {
 
 // Non-coplanar triangles cross only if an edge of one passes through the other.
 function trianglesCross(P, a0, a1, a2, b0, b1, b2, eps) {
-  return edgeThrough(P, a0, a1, b0, b1, b2, eps) || edgeThrough(P, a1, a2, b0, b1, b2, eps) || edgeThrough(P, a2, a0, b0, b1, b2, eps)
-    || edgeThrough(P, b0, b1, a0, a1, a2, eps) || edgeThrough(P, b1, b2, a0, a1, a2, eps) || edgeThrough(P, b2, b0, a0, a1, a2, eps);
+  return edgeThrough(P, a0, a1, a2, b0, b1, b2, eps) || edgeThrough(P, b0, b1, b2, a0, a1, a2, eps);
 }
 
-// Does segment pq pass strictly through triangle abc (by more than eps on every side)?
-function edgeThrough(P, p, q, a, b, c, eps) {
+// Does an edge of triangle pqr pass strictly through triangle abc (by more than eps on every
+// side)? Most pairs end at the plane of abc, with p, q and r all on one side.
+function edgeThrough(P, p, q, r, a, b, c, eps) {
   const ax = P[3 * a], ay = P[3 * a + 1], az = P[3 * a + 2];
   const ux = P[3 * b] - ax, uy = P[3 * b + 1] - ay, uz = P[3 * b + 2] - az;
   const vx = P[3 * c] - ax, vy = P[3 * c + 1] - ay, vz = P[3 * c + 2] - az;
@@ -243,13 +317,19 @@ function edgeThrough(P, p, q, a, b, c, eps) {
   const nl = Math.hypot(nx, ny, nz);
   if (nl === 0) return false;
   nx /= nl; ny /= nl; nz /= nl;
-  const px = P[3 * p], py = P[3 * p + 1], pz = P[3 * p + 2];
-  const qx = P[3 * q], qy = P[3 * q + 1], qz = P[3 * q + 2];
-  const dp = nx * (px - ax) + ny * (py - ay) + nz * (pz - az);
-  const dq = nx * (qx - ax) + ny * (qy - ay) + nz * (qz - az);
+  const dp = nx * (P[3 * p] - ax) + ny * (P[3 * p + 1] - ay) + nz * (P[3 * p + 2] - az);
+  const dq = nx * (P[3 * q] - ax) + ny * (P[3 * q + 1] - ay) + nz * (P[3 * q + 2] - az);
+  const dr = nx * (P[3 * r] - ax) + ny * (P[3 * r + 1] - ay) + nz * (P[3 * r + 2] - az);
+  if (!((dp > eps || dq > eps || dr > eps) && (dp < -eps || dq < -eps || dr < -eps))) return false;
+  return through(P, p, dp, q, dq, a, b, c, nx, ny, nz, eps) || through(P, q, dq, r, dr, a, b, c, nx, ny, nz, eps) || through(P, r, dr, p, dp, a, b, c, nx, ny, nz, eps);
+}
+
+// The same for the one edge pq, with how far p and q are over the plane of abc.
+function through(P, p, dp, q, dq, a, b, c, nx, ny, nz, eps) {
   if (!((dp > eps && dq < -eps) || (dp < -eps && dq > eps))) return false;
+  const px = P[3 * p], py = P[3 * p + 1], pz = P[3 * p + 2];
   const s = dp / (dp - dq);
-  const x = px + (qx - px) * s, y = py + (qy - py) * s, z = pz + (qz - pz) * s;
+  const x = px + (P[3 * q] - px) * s, y = py + (P[3 * q + 1] - py) * s, z = pz + (P[3 * q + 2] - pz) * s;
   return inside(P, a, b, x, y, z, nx, ny, nz, eps) && inside(P, b, c, x, y, z, nx, ny, nz, eps) && inside(P, c, a, x, y, z, nx, ny, nz, eps);
 }
 

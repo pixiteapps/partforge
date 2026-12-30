@@ -44,6 +44,7 @@ import { createDataStore } from "./data-store.js";
 import { writeStep } from "./occt-step.js";
 import { implicitFrames } from "./implicit/frame-report.js";
 import { createCage, isCage } from "./subdiv/index.js";
+import { readStrokes } from "./subdiv/stroke-read.js";
 import { subdivSolid, solidProblem } from "./occt-subdiv.js";
 import { loftSolid } from "./occt-loft.js";
 import { labelIsSmooth } from "./shading-policy.js";
@@ -850,13 +851,16 @@ export function createOcctKernel(replicad) {
   // `meta.backend: "occt"` pin) it throws SUBDIV_ON_OCCT as before. A boot path with no
   // raw OCCT instance refuses the same way. The exact solid's key ("subdiv-exact") is one
   // the switch-off path never makes; subdivSolid's warning lives beside the cached value
-  // and is recorded again on every hit, as Manifold's subdiv does.
+  // and is recorded again on every hit, as Manifold's subdiv does. Strokes (`detail`) have no
+  // exact surface: refused by name, or the export would keep the smooth body, which is within
+  // its volume check of one with shallow strokes.
   let exactSubdiv = false;
   const subdivWarnings = new WeakMap();   // cached solid -> its warning (string | null)
-  const subdiv = (cage) => {
+  const subdiv = (cage, options) => {
     if (!exactSubdiv || !occtInstance) throw new Error(SUBDIV_ON_OCCT);
     if (!isCage(cage)) throw new Error("subdiv: expected a cage from k.cage(...)");
     const snapshot = cage.snapshot();
+    if (readStrokes(options, snapshot)) throw new Error("subdiv: k.subdiv with detail has no exact surface");
     const key = h("subdiv-exact", snapshot);
     const solid = cached(key, () => {
       const { shape, warning } = subdivSolid(occtInstance, snapshot);

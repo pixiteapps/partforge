@@ -3,6 +3,7 @@
 // error is only ever something the build would also throw; the rest are warnings or notes.
 import { expect, test } from "vitest";
 import { lintPart } from "../src/lint.js";
+import { limb } from "../src/framework/domains/kinematics/index.js";
 
 const all = (r) => [...r.errors, ...r.warnings, ...r.notes];
 const of = (r, rule) => all(r).filter((f) => f.rule === rule);
@@ -368,6 +369,58 @@ test("a cage edit that throws is lint's ordinary build-throws error", () => {
   const thrown = r.errors.filter((f) => /cage: no face "nope"/.test(f.message));
   expect(thrown).toHaveLength(1);
   expect(thrown[0].rule).toBe("build-throws");
+});
+
+// --- surface strokes: k.subdiv(cage, { detail, on }) --------------------------
+
+const fold = (more = {}) => ({ kind: "fold", path: [[-4, 0, 12], [4, 0, 12]], from: "-y", width: 1.5, depth: 0.5, ...more });
+const stem = (k, bend) => {
+  const c = k.cage({ box: { size: [20, 20, 20] } });
+  let cur = "+z:0,0";
+  for (let i = 0; i < 6; i++) cur = c.extrude(cur, { by: 6, id: `ring${i}` });
+  if (bend !== undefined) c.skin(limb("stem", {
+    at: [0, 0, 25], toward: [0, 0, 1], bendToward: [0, -1, 0], joints: [{ name: "knee", range: [0, 90] }], lengths: [21], r: [13, 13],
+  }).pose({ bend: { knee: bend } }));
+  return c;
+};
+const strokesNeedOn = (build) => of(lintPart(partWith(build)), "subdiv-strokes-need-on");
+
+test("a malformed stroke is lint's ordinary build-throws error, with the build's own message", () => {
+  const refused = {
+    'subdiv: detail[0] kind must be "fold", "soft" or "panel", not "crease"': { detail: [fold({ kind: "crease" })] },
+    'subdiv: detail[1] ("lip") depth is missing: a fold needs path, width and depth': { detail: [fold(), fold({ name: "lip", depth: undefined })] },
+    "subdiv: detail[0] width must be a number of mm above 0, not NaN": { detail: [fold({ width: NaN })] },
+    'subdiv: unknown option "details" — subdiv takes detail and on': { details: [fold()] },
+  };
+  for (const [message, options] of Object.entries(refused)) {
+    const r = lintPart(partWith((k) => k.subdiv(stem(k), options)));
+    expect(r.errors.map((f) => [f.rule, f.path])).toEqual([["build-throws", "parts.body.build"]]);
+    expect(r.errors[0].message).toContain(message);
+  }
+  const other = lintPart(partWith((k) => k.subdiv(stem(k), { on: k.cage({ box: { size: [9, 9, 9] } }), detail: [fold()] })));
+  expect(other.errors.map((f) => f.message).join()).toContain("the cage in `on` must have the same faces");
+});
+
+test("strokes on an unposed cage lint clean", () => {
+  const r = lintPart(partWith((k) => k.subdiv(stem(k), { detail: [fold()] })));
+  expect(all(r).filter((f) => /subdiv|build-throws|invalid-op/.test(f.rule))).toEqual([]);
+});
+
+test("subdiv-strokes-need-on: strokes on a cage that skin posed, with no `on`, are one warning", () => {
+  const [f, ...rest] = strokesNeedOn((k) => k.union([k.subdiv(stem(k, 40), { detail: [fold()] }), k.subdiv(stem(k, 10), { detail: [fold()] })]));
+  expect(rest).toEqual([]);
+  expect(f.severity).toBe("warning");
+  expect(f.message).toBe("the strokes are placed on the posed cage, so they slide over the skin as it moves; pass the unposed cage as `on`");
+  expect(f.hint).toContain("#subdiv-strokes-need-on");
+  // At a rest pose too: skin was called, so a slider will move the skin.
+  expect(strokesNeedOn((k) => k.subdiv(stem(k, 0), { detail: [fold()] }))).toHaveLength(1);
+});
+
+test("subdiv-strokes-need-on: quiet with `on`, without skin, and with no strokes", () => {
+  expect(strokesNeedOn((k) => k.subdiv(stem(k, 40), { on: stem(k), detail: [fold()] }))).toEqual([]);
+  expect(strokesNeedOn((k) => k.subdiv(stem(k), { detail: [fold()] }))).toEqual([]);
+  expect(strokesNeedOn((k) => k.subdiv(stem(k, 40)))).toEqual([]);
+  expect(strokesNeedOn((k) => k.subdiv(stem(k, 40), { detail: [] }))).toEqual([]);
 });
 
 // --- solid leaves in the geometry-free probe --------------------------------

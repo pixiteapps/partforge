@@ -14,7 +14,7 @@ export default {
   when: "smooth organic bodies: hands, paws, creatures, blobby or sculpted forms; blended signed-distance shapes with surface detail; one smooth skin box-modelled from a subdivision cage (k.cage, k.subdiv); a closed surface the build computes itself (k.mesh)",
   subpath: "partforge/organic",
   guide: "docs/domains/organic.md",
-  referenceParts: ["src/parts/organic-hand.js", "src/parts/organic-whale.js", "src/parts/cage-hand.js", "src/parts/slime-stand.js"],
+  referenceParts: ["src/parts/organic-hand.js", "src/parts/organic-whale.js", "src/parts/cage-hand.js", "src/parts/skin-hand.js", "src/parts/slime-stand.js"],
   kernelOps: [
     {
       name: "implicit",

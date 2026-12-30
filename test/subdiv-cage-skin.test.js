@@ -211,6 +211,20 @@ describe("cage.skin", () => {
     });
   });
 
+  it("says whether it was skinned, as a read-only value its snapshot leaves out", () => {
+    const c = armCage(), rest = c.snapshot();
+    c.move("+z:0,0", [0, 0, 1]); c.move("+z:0,0", [0, 0, -1]);
+    expect(c.skinned).toBe(false);
+    expect(() => c.skin(arm().pose({}), { blnd: 3 })).toThrow();
+    expect(c.skinned).toBe(false);   // a refused skin poses nothing
+    c.skin(arm().pose({}));
+    expect(c.skinned).toBe(true);
+    expect(() => { c.skinned = false; }).toThrow(TypeError);
+    expect(() => c.move("+z:0,0", 1)).toThrow(/after skin/);
+    expect(c.skinned).toBe(true);
+    expect(Object.keys(c.snapshot())).toEqual(Object.keys(rest));
+  });
+
   it("locks the cage after skin, and reads return posed values", () => {
     const c = armCage();
     const rest = c.snapshot();

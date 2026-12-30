@@ -996,6 +996,7 @@ function makeCage(state) {
     rotate,
     crease,
     skin,
+    get skinned() { return skinned; },   // read-only, and never in the snapshot: it changes no key or mesh
     centroid: (id) => noNegZero(mean(ptsOf(resolve(id)))),
     normal: (id) => noNegZero(unit(newell(ptsOf(resolve(id))))),
     size,

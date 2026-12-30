@@ -225,8 +225,9 @@ function limit(m) {
   return limitPositions(m, m.pos);
 }
 
-// Limit positions from this level's topology and `pos` (as stepPositions).
-function limitPositions(m, pos) {
+// Limit positions from this level's topology and `pos` (as stepPositions). Exported for
+// refine.js.
+export function limitPositions(m, pos) {
   const { V, F, E, faceVerts, edgeVerts } = m;
   const valence = new Uint32Array(V);
   const edgeSum = new Float64Array(3 * V);
@@ -391,9 +392,9 @@ export function subdivPlan(snapshot, level) {
   return withParts({ key: topologyKey(snapshot), level, pointCount: snapshot.points.length, levels, indices, triFace }, parts);
 }
 
-// Limit positions at `level` (1 .. plan.level) for `points`, the cage's points in the
-// snapshot's order. The level's triangles are plan.levels[level].indices.
-export function applySubdivPlanAt(plan, points, level) {
+// The control points at `level` (1 .. plan.level) for `points`, the cage's points in the
+// snapshot's order: the level's positions before the limit. Exported for refine.js.
+export function planControls(plan, points, level) {
   if (!Number.isInteger(level) || level < MIN_SUBDIV_LEVEL || level > plan.level) {
     fail(`level must be an integer from ${MIN_SUBDIV_LEVEL} to ${plan.level}, got ${level}`);
   }
@@ -404,7 +405,14 @@ export function applySubdivPlanAt(plan, points, level) {
     pos.set(p, 3 * i);
   });
   for (let l = 0; l < level; l++) pos = stepPositions(plan.levels[l], pos);
-  return limitPositions(plan.levels[level], pos);
+  return pos;
+}
+
+// Limit positions at `level` for `points`, both as planControls takes them. The level's
+// triangles are plan.levels[level].indices.
+export function applySubdivPlanAt(plan, points, level) {
+  const controls = planControls(plan, points, level);
+  return limitPositions(plan.levels[level], controls);
 }
 
 // subdivide's mesh for `points` at plan.level. Everything but `positions` is the plan's

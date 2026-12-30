@@ -452,6 +452,22 @@ expectType<Solid>(k.screwSweep({ profile: [[4, 0], [5, 0.5], [4, 1]], pitch: 2, 
 expectType<Solid>(k.union([k.sphere({ r: 1 }), k.sphere({ r: 2 })]));
 expectType<Promise<ArrayBuffer>>(k.toSTEP([{ name: "body", solid: k.sphere({ r: 1 }) }]));
 
+// k.subdiv's surface strokes: each kind takes its own fields.
+const strokedCage = k.cage({ box: { size: [20, 20, 20] } });
+expectType<Solid>(k.subdiv(strokedCage));
+expectType<Solid>(k.subdiv(strokedCage, {
+  on: strokedCage,
+  detail: [
+    { kind: "fold", path: [[0, 0, 0], [5, 0, 0]], from: "-y", width: 2, depth: 1, rim: 0.2 },
+    { kind: "soft", path: [[0, 0, 0], [5, 0, 0]], width: 6, height: -2, fade: 0.1, wobble: 1, name: "hollow" },
+    { kind: "panel", path: [[0, 0, 0], [5, 0, 0], [5, 5, 0]], from: [0, 0, 1], height: 0.4, edge: 0.5 },
+  ],
+}));
+// @ts-expect-error - a panel has no ends to fade
+k.subdiv(strokedCage, { detail: [{ kind: "panel", path: [[0, 0, 0], [5, 0, 0], [5, 5, 0]], height: 1, fade: 0.2 }] });
+// @ts-expect-error - a fold needs its depth
+k.subdiv(strokedCage, { detail: [{ kind: "fold", path: [[0, 0, 0], [5, 0, 0]], width: 2 }] });
+
 // Shape2D composition, including the sugar the kernel.js JSDoc omits.
 const plate: Shape2D = k
   .shape2d(roundedRectPolygon(40, 24, 4))
