@@ -850,15 +850,19 @@ the installed package, so let the publish finish before bumping the dep there.
   docs/AUTHORING-PARTS.md, which says only what a part author sees. Tests:
   `test/oracle-ranges.test.js`, `test/jobs-ranges.test.js`.
 - **The photo fit** (`part.fit`; the CLI's `measure --fit`): the slider values, and a camera
-  for each photo, that put a part's named points nearest to where they are on photos. Three
+  for each photo, that put a part's named points nearest to where they are on photos. Four
   modules. `src/framework/solve/lm.js` (`solveLM`) is a bounded, robust least-squares solver
   for many residuals and few unknowns, the opposite shape to `solve/dls.js`; pure, it imports
   nothing. `src/framework/fit/declaration.js` (`readFit`) is the ONE reader of the `fit`
   block, shared by lint's `fit-bad-declaration` and the fit, so both refuse the same block in
   the same words; it imports the panel's schema walk alone and must stay a leaf, since lint is
-  in the worker's eager closure. `src/framework/oracle/fit.js` (`fitPhotos`, on
+  in the worker's eager closure. `src/framework/solve/camera-pose.js` holds a photo's camera
+  as numbers: `firstCamera` (the closed-form first guess), the projection and its derivatives
+  (the fit's problem is built from them, so reordering their arithmetic moves its answers) and
+  `cameraProblem` (the camera alone, for `solveLM`, at any focal length `f`); it imports only `solve/eigen3.js`, which `oracle/flex-root.js` shares.
+  `src/framework/oracle/fit.js` (`fitPhotos`, on
   `partforge/oracle`) builds nothing, changes nothing and never throws: it answers
-  `{ error }`, or lists a photo with `skipped`. All three are DOM-free, three-free and
+  `{ error }`, or lists a photo with `skipped`. All four are DOM-free, three-free and
   `node:`-free. A host reaches it through the `fit` worker job:
   `{ type: "fit", jobId, photos, params?, budgetMs? }` is answered with
   `{ type: "fit-report", jobId, values, photos, rmsPx, iterations, stopped? }` or
@@ -870,8 +874,20 @@ the installed package, so let the publish finish before bumping the dep there.
   job's start, file loading included. `points` reads files through `kernel.data`, which the
   job's prologue has filled. The code knows no subject: which points, and who finds them on a
   photo, belong to the part and the host. Tests: `test/solve-lm.test.js`,
-  `test/fit-declaration.test.js`, `test/oracle-fit.test.js`, `test/lint-fit.test.js`,
+  `test/fit-golden.test.js`, `test/fit-declaration.test.js`, `test/oracle-fit.test.js`, `test/lint-fit.test.js`,
   `test/jobs-fit.test.js`, `test/fit-cli.test.js`, `test/fit-docs.test.js`.
+- **A photo's camera** (`part.photos`; `runtime.photoView`): the part drawn from where a photo
+  was taken, for a host to lay over the photo, which partforge never sees.
+  `geometry/photo-camera.js` is the camera as plain numbers (`validCamera`, `projectPoint`,
+  `photoRay`), import-free; `photos.js` is the ONE reader of the `photos` block, shared by lint's
+  `photo-bad-declaration` and the renderer. `oracle/solve-camera.js` (`solveCamera`) finds the
+  camera from pairs of spots and refuses rather than guess between two that fit;
+  `oracle/photo-view.js` (`photoView`) builds the view at the part's DEFAULTS, solves or reads the
+  camera, and draws with the CPU renderer. It throws only what the job loop acts on
+  (`job-errors.js`). The `photo-view` worker job is that function, loaded lazily;
+  `photo-view-request.js` is the main thread's side, off the regen loop, on ids
+  `photo-<b>-<n>`. Tests: `test/photo-*.test.js`, `test/solve-camera.test.js`,
+  `test/lint-photos.test.js`, `test/jobs-photo-view.test.js`.
 - **`src/framework/export/`** - the cut & print kit's writers, process-agnostic.
   `formats.js` is IMPORT-FREE: `EXPORT_FORMATS`, the kit's option contract
   (`validateKitOptions`, `resolveStock`, `KIT_DEFAULTS`, `KIT_LIMITS`) and

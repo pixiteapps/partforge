@@ -19,7 +19,7 @@
 import { readFit, thrownText } from "../fit/declaration.js";
 import { solveLM } from "../solve/lm.js";
 import { snapValues } from "../pose/param-solve.js";
-import { eigen3 } from "./flex-root.js";
+import { firstCamera, moveCamera, pixelMisses, pixelSlopes, toCamera, turnJacobian, writeCameraRow } from "../solve/camera-pose.js";
 
 /** Past this many sigmas a point's pull stops growing, across and down the photo separately. */
 export const FIT_HUBER = 2;
@@ -39,91 +39,6 @@ const REST_ROW = Math.sqrt(FIT_REST_PULL); // each slider unknown is one more re
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);
 const firstLine = (e) => thrownText(e).split("\n")[0].slice(0, 160);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const times = (M, v) => M.map((row) => dot(row, v));
-const product = (A, B) => A.map((row) => [0, 1, 2].map((j) => row[0] * B[0][j] + row[1] * B[1][j] + row[2] * B[2][j]));
-
-/** Sum of f(eigenvalue) v v^T over a symmetric 3x3's eigenvectors v. */
-function spectral(M, f) {
-  const { w, v } = eigen3(M);
-  const g = w.map(f);
-  return [0, 1, 2].map((i) => [0, 1, 2].map((j) => g[0] * v[i][0] * v[j][0] + g[1] * v[i][1] * v[j][1] + g[2] * v[i][2] * v[j][2]));
-}
-
-/** I + a [w]x + b [w]x[w]x */
-function aboutVector(w, a, b) {
-  const s = dot(w, w);
-  return [
-    [1 + b * (w[0] * w[0] - s), b * w[0] * w[1] - a * w[2], b * w[0] * w[2] + a * w[1]],
-    [b * w[1] * w[0] + a * w[2], 1 + b * (w[1] * w[1] - s), b * w[1] * w[2] - a * w[0]],
-    [b * w[2] * w[0] - a * w[1], b * w[2] * w[1] + a * w[0], 1 + b * (w[2] * w[2] - s)],
-  ];
-}
-
-/** The rotation matrix of a rotation vector (radians). */
-function rotation(w) {
-  const a = Math.hypot(...w);
-  return a < 1e-6 ? aboutVector(w, 1, 0.5) : aboutVector(w, Math.sin(a) / a, (1 - Math.cos(a)) / a ** 2);
-}
-
-/** J with d(rotation(w) v) = (J dw) x (rotation(w) v). */
-function turnJacobian(w) {
-  const a = Math.hypot(...w);
-  return a < 1e-6 ? aboutVector(w, 0.5, 1 / 6) : aboutVector(w, (1 - Math.cos(a)) / a ** 2, (a - Math.sin(a)) / a ** 3);
-}
-
-/**
- * A camera in closed form, as if the view had no perspective: the best linear map from the
- * points `X` (flat xyz) to `uv` (flat pixels), then the nearest rotation to it. `null` when
- * the picture does not decide one: every point at one place, or on one line.
- */
-function firstCamera(X, uv, sigma, { f, cx, cy }) {
-  const n = sigma.length;
-  let total = 0;
-  const Xm = [0, 0, 0], um = [0, 0];
-  for (let i = 0; i < n; i++) {
-    const w = 1 / sigma[i] ** 2;
-    total += w;
-    for (let k = 0; k < 3; k++) Xm[k] += w * X[3 * i + k];
-    for (let k = 0; k < 2; k++) um[k] += w * uv[2 * i + k];
-  }
-  for (let k = 0; k < 3; k++) Xm[k] /= total;
-  for (let k = 0; k < 2; k++) um[k] /= total;
-  const S = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], B = [[0, 0, 0], [0, 0, 0]];
-  for (let i = 0; i < n; i++) {
-    const w = 1 / sigma[i] ** 2;
-    const d = [0, 1, 2].map((k) => X[3 * i + k] - Xm[k]);
-    for (let j = 0; j < 3; j++) {
-      for (let k = 0; k < 3; k++) S[j][k] += w * d[j] * d[k];
-      for (let k = 0; k < 2; k++) B[k][j] += w * d[j] * (uv[2 * i + k] - um[k]);
-    }
-  }
-  const spread = S[0][0] + S[1][1] + S[2][2];
-  if (!(spread > 0)) return null;
-  // Points on a flat part leave one direction undecided; the pseudo-inverse gives it zero.
-  const inverse = spectral(S.map((row) => row.map((v) => v / spread)), (e) => (e > 1e-10 ? 1 / e : 0));
-  const [p, q] = B.map((row) => times(inverse, row.map((v) => v / spread)));
-
-  const lp = Math.hypot(...p), lq = Math.hypot(...q), size = (lp + lq) / 2; // px per mm
-  if (!(size > 0) || !Number.isFinite(size)) return null;
-  const M = [p.map((v) => v / size), q.map((v) => v / size)];
-  M.push(cross(M[0], M[1]));
-  // M = R (M^T M)^(1/2), and its determinant is positive, so R is a rotation, never a mirror.
-  const MtM = [0, 1, 2].map((i) => [0, 1, 2].map((j) => M[0][i] * M[0][j] + M[1][i] * M[1][j] + M[2][i] * M[2][j]));
-  let least = Infinity;
-  const root = spectral(MtM, (e) => { least = Math.min(least, e); return 1 / Math.sqrt(e); });
-  if (!(least > 1e-6)) return null;
-  const R = product(M, root);
-
-  let nearest = 0; // how far a point stands in front of the middle of them all
-  for (let i = 0; i < n; i++) nearest = Math.min(nearest, dot(R[2], [0, 1, 2].map((k) => X[3 * i + k] - Xm[k])));
-  // Every point must start in front of the camera, even in a very close view.
-  const depth = Math.max(f / Math.sqrt((lp * lp + lq * lq) / 2), -1.5 * nearest);
-  const m = times(R, Xm);
-  const t = [((um[0] - cx) * depth) / f - m[0], ((um[1] - cy) * depth) / f - m[1], depth - m[2]];
-  return [...R.flat(), ...t, depth].every(Number.isFinite) ? { R, t, depth } : null;
-}
 
 const isTyped = (v) => ArrayBuffer.isView(v) && !(v instanceof DataView);
 const isRecord = (v) => v != null && typeof v === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(v));
@@ -324,17 +239,10 @@ function solve(part, { shared, perPhoto, bounds, points }, photos, { params, dat
   };
   /** Photo i under x: its camera, the points in the part's frame `X` and in the camera's `C`. Null when out of time. */
   const place = (x, i) => {
-    const s = seen[i], q = left(i) + np;
-    const turn = [x[q], x[q + 1], x[q + 2]];
-    const R = product(rotation(turn), s.R);
-    const t = s.t.map((v, k) => v + s.depth * x[q + 3 + k]);
     const X = partPoints(x, i);
     if (!X) return null;
-    const C = new Float64Array(X.length);
-    for (let k = 0; k < X.length; k += 3) {
-      for (let j = 0; j < 3; j++) C[k + j] = R[j][0] * X[k] + R[j][1] * X[k + 1] + R[j][2] * X[k + 2] + t[j];
-    }
-    return { turn, R, t, X, C };
+    const camera = moveCamera(seen[i], x, left(i) + np);
+    return { ...camera, X, C: toCamera(camera, X) };
   };
   // Kept by the solver's own x: it asks for the Jacobian at an x it has the residuals of, and
   // its answer is one too, so neither calls `points` again for it. Null when out of time.
@@ -352,16 +260,6 @@ function solve(part, { shared, perPhoto, bounds, points }, photos, { params, dat
     return kept.get(x);
   };
 
-  /** How far each point of photo i lands from the photo's, flat pixels. NaN behind the camera. */
-  const misses = (s, C) => {
-    const out = new Float64Array(s.uv.length);
-    for (let k = 0; k < s.names.length; k++) {
-      const z = C[3 * k + 2] > 0 ? C[3 * k + 2] : NaN; // the solver backs off from a NaN
-      out[2 * k] = (s.f * C[3 * k]) / z + s.cx - s.uv[2 * k];
-      out[2 * k + 1] = (s.f * C[3 * k + 1]) / z + s.cy - s.uv[2 * k + 1];
-    }
-    return out;
-  };
   // Two residuals a point, across and down. Huber's loss is on each by itself, on purpose: it
   // is how the settings above were measured. So it depends slightly on the image's axes: a
   // miss along a diagonal is held a little harder than the same miss along an edge.
@@ -371,7 +269,7 @@ function solve(part, { shared, perPhoto, bounds, points }, photos, { params, dat
     const r = new Float64Array(rows); // new every call: the solver keeps the last one
     let row = 0;
     placed.forEach(({ C }, i) => {
-      misses(seen[i], C).forEach((v, k) => { r[row++] = v / seen[i].sigma[k >> 1]; });
+      pixelMisses(seen[i], C, seen[i].uv).forEach((v, k) => { r[row++] = v / seen[i].sigma[k >> 1]; });
     });
     for (const j of sliders) r[row++] = REST_ROW * x[j];
     return r;
@@ -381,7 +279,7 @@ function solve(part, { shared, perPhoto, bounds, points }, photos, { params, dat
     if (!placed) return null;
     const J = new Float64Array(rows * n);
     let top = 0;
-    for (const [i, { turn, R, t, X, C }] of placed.entries()) {
+    for (const [i, { R, t, X, C }] of placed.entries()) {
       const s = seen[i], q = left(i) + np;
       // A slider moves the points on the part: by differences, one call of `points` each.
       const moves = [];
@@ -393,21 +291,15 @@ function solve(part, { shared, perPhoto, bounds, points }, photos, { params, dat
         if (!Xp) return null;
         moves.push({ col, dX: Xp.map((v, k) => (v - X[k]) / d) });
       }
-      const L = turnJacobian(turn);
+      const camera = { t, depth: s.depth, L: turnJacobian([x[q], x[q + 1], x[q + 2]]) };
       for (let k = 0; k < s.names.length; k++) {
         const c = [C[3 * k], C[3 * k + 1], C[3 * k + 2]];
-        const arm = c.map((v, j) => v - t[j]); // the turned point, before the camera's move
-        const g = s.f / c[2] / s.sigma[k];
-        // d(u) and d(v) over the point in the camera's frame, in sigmas.
-        [[g, 0, (-g * c[0]) / c[2]], [0, g, (-g * c[1]) / c[2]]].forEach((D, half) => {
+        // In sigmas, like the residuals.
+        pixelSlopes(c, s.f / c[2] / s.sigma[k]).forEach((D, half) => {
           const row = (top + 2 * k + half) * n;
           const DR = [0, 1, 2].map((j) => D[0] * R[0][j] + D[1] * R[1][j] + D[2] * R[2][j]);
           for (const { col, dX } of moves) J[row + col] = DR[0] * dX[3 * k] + DR[1] * dX[3 * k + 1] + DR[2] * dX[3 * k + 2];
-          const spin = cross(arm, D); // D . (w x arm) = w . (arm x D)
-          for (let j = 0; j < 3; j++) {
-            J[row + q + j] = spin[0] * L[0][j] + spin[1] * L[1][j] + spin[2] * L[2][j];
-            J[row + q + 3 + j] = s.depth * D[j];
-          }
+          writeCameraRow(J, row + q, D, c, camera);
         });
       }
       top += 2 * s.names.length;
@@ -419,7 +311,7 @@ function solve(part, { shared, perPhoto, bounds, points }, photos, { params, dat
   const out = solveLM({ x0: new Float64Array(n), lo, hi, residuals, jacobian, robust: 2 * used, huber: FIT_HUBER, deadline, now });
   if (!Number.isFinite(out.cost)) throw new Error("the photos' points are too far out to fit");
   if (moved) checkPure(); // again: a write scaled by a slider that rests at 0 does nothing until the slider moves
-  const squares = placeAll(out.x).map(({ C }, i) => misses(seen[i], C).reduce((s, v) => s + v * v, 0));
+  const squares = placeAll(out.x).map(({ C }, i) => pixelMisses(seen[i], C, seen[i].uv).reduce((s, v) => s + v * v, 0));
   return finish(out.x, {
     rms: squares.map((s, i) => Math.sqrt(s / seen[i].names.length)),
     rmsPx: Math.sqrt(squares.reduce((s, v) => s + v, 0) / used),

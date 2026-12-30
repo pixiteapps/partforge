@@ -6,6 +6,7 @@
 
 import type { BackendName } from "./kernel.js";
 import type { MorphTarget } from "./morph.js";
+import type { AlignedPhoto, AlignPhotoRequest, SavedPhoto, SavedPhotoRequest } from "./oracle.js";
 import type { CameraCue, CameraOrbit, CanonicalView, ParamValue, PartDefinition } from "./part.js";
 
 export * from "./kernel.js";
@@ -967,6 +968,16 @@ export interface PartRuntime {
    * disturbs the active tab, the live camera, or the on-screen scene.
    */
   captureView(viewName?: string, opts?: CaptureViewOptions): Promise<string | null>;
+  /**
+   * 0.244.0: draw the part from the camera a photo was taken with: `photoView` of
+   * `partforge/oracle`, run in the geometry worker. The part is drawn at its `defaults`, and
+   * the view on screen, its camera and the parameters stay as they are. `liveDiffers` is
+   * there, and `true`, when a parameter had another value than its default as the picture
+   * arrived. Never rejects: a failure is `{ ok: false, error }`, and so is a disposed viewer.
+   * A worker that dies leaves it waiting until `dispose()`.
+   */
+  photoView(request: AlignPhotoRequest): Promise<(AlignedPhoto & { liveDiffers?: true }) | { ok: false; error: string }>;
+  photoView(request: SavedPhotoRequest): Promise<(SavedPhoto & { liveDiffers?: true }) | { ok: false; error: string }>;
   /**
    * Park/unpark the viewer: stops the render loop and releases the drawing
    * buffer and cached capture target. For a host that hides the canvas without

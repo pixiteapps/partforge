@@ -24,7 +24,8 @@ import { dirname, resolve } from "node:path";
 // must obey the same DOM/Node bans.
 export const importsOf = (rawSrc, { eager = false } = {}) => {
   const src = stripComments(rawSrc);
-  const specs = [...src.matchAll(/^\s*(?:import|export)[\s\S]*?from\s*["']([^"']+)["']/gm)].map((m) => m[1])
+  // a quote right before `from` makes it a string in the code (["from", "at"]), not the keyword
+  const specs = [...src.matchAll(/^\s*(?:import|export)[\s\S]*?(?<!["'])from\s*["']([^"']+)["']/gm)].map((m) => m[1])
     .concat([...src.matchAll(/^\s*import\s*["']([^"']+)["']/gm)].map((m) => m[1]));
   if (eager) return specs;
   return specs.concat([...src.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g)].map((m) => m[1]));

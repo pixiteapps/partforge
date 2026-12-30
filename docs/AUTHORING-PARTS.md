@@ -94,6 +94,7 @@ export default {
   vectors?,                                // { name: source } — declared vector files k.vector2d() places: authored partforge-vector JSON or ingested SVG; same source grammar and preload timing as fonts
   data?,                                   // { name: source } — numeric data files k.data() reads as typed arrays (see "Numeric data" below)
   fit?,                                    // { points, shared, perPhoto, rest? } — sliders a fit to photos may change (see "Fitting sliders to points on a photo")
+  photos?,                                 // { name: { ref, view?, camera, lines? } } — where each photo was taken from, and lines traced on it (see "Photos")
   derive?,                                 // (p) => d, or { group: (p, d) => {…}, … } — dependent values computed once per build
   parts: {                                 // named sub-parts; each builds ONE solid
     <name>: {
@@ -3634,6 +3635,47 @@ not solve.
 - Nothing is written to the part. To keep the values, put them in `defaults` or in a preset
   with an ordinary edit, then look at the part.
 
+## Photos
+
+`photos` records where each photo of the real thing was taken from, and any lines traced on
+it. The block changes nothing that is built, but the part's code may read its numbers.
+
+```js
+import { photoRay } from "partforge/geometry";
+
+const TOP = 6; // the tile's top face, mm
+const photos = {
+  tile: {                 // the photo's name: 1 to 32 of a-z, 0-9, _ and -
+    ref: "a3f2c1d9",      // which photo: the handle you were given for it
+    view: "tile",         // the view it was aligned in (default: the part's default view)
+    camera: { from: [80, -130, 140], at: [30, 20, 3], up: [0, 0, 1], fov: 24, aspect: 1.5 },
+    lines: { leaf: [[0.387, 0.438], [0.419, 0.519], [0.505, 0.556], [0.617, 0.512], [0.551, 0.416], [0.465, 0.396]] },
+  },
+};
+
+// Where the ray through a spot on the photo meets the top face, as [x, y].
+const onTop = (spot) => {
+  const { origin, dir } = photoRay(photos.tile.camera, spot);
+  const t = (TOP - origin[2]) / dir[2];
+  return [origin[0] + t * dir[0], origin[1] + t * dir[1]];
+};
+
+export default {
+  meta: { title: "Leaf tile" }, parameters: [], defaults: {}, photos, views: { tile: { label: "Tile" } },
+  parts: { tile: { views: { tile: true }, build: (k) => k.box({ min: [0, 0, 0], max: [60, 40, TOP] })
+    // 3 mm high from 1 mm below the top: it stands 2 mm proud, sunk 1 mm so that the union joins.
+    .union(k.prism({ points: photos.tile.lines.leaf.map(onTop), h: 3 }).translate([0, 0, TOP - 1])) } },
+};
+```
+
+Copy a solved `camera`; do not write it by hand (`fov` is vertical, in degrees; `aspect` is width /
+height). It is in mm, in the frame of its view as assembled at the default sliders. So if the view
+moves a sub-part (`place`, or a `views` entry), undo that move before its `build` uses a point.
+Spots are `[u, v]`, fractions of the photo from its top left. `photoRay` returns `origin`, the camera,
+and `dir`, length 1, pointing from it into the scene: `origin + t * dir` is `t` mm from the camera.
+The photo does not say what `t`, the depth, is: meet the ray with a surface you know, as above. **Near
+the outline of the thing on the photo, depth is a guess**: check such shapes from other angles.
+
 ---
 
 ## Importing geometry (STEP/STL/3MF)
@@ -6715,6 +6757,13 @@ solve; or `points` is not a function. When the part declares no `data`, lint als
 once where the fit starts (each listed key at its `rest` value, everything else at its default),
 and reports a throw, an empty result, or a point that is not three finite numbers. See
 "Fitting sliders to points on a photo" and [fit-bad-declaration](ERROR-PATTERNS.md#fit-bad-declaration).
+
+**Photos** — `photo-bad-declaration` (error): an entry of the `photos` block cannot be used. Its
+name is outside the allowed characters, its `ref` is missing or empty, its `view` is not a view
+of the part, its `camera` cannot be real, it holds a key other than those and `lines`, or a line in
+`lines` has fewer than 2 points or a point that is not two fractions from 0 to 1 (pixels, for
+example). The path names the field. See "Photos" and
+[photo-bad-declaration](ERROR-PATTERNS.md#photo-bad-declaration).
 
 **Sheet parts** — `sheet-invalid`, `sheet-thickness-invalid`, `sheet-pose-invalid`
 (errors); `sheet-thickness-literal`, `sheet-kerf-control`, `sheet-custom-build`,

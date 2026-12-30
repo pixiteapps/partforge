@@ -23,6 +23,8 @@ export {
   type RangePosesOptions, type SweepRangesOptions,
   fitPhotos, FIT_HUBER, FIT_REST_PULL, FIT_MIN_POINTS, FIT_MAX_PHOTOS, FIT_BUDGET_MS,
   type FitPhoto, type FitPhotosRequest, type FitPhotoResult, type FitResult,
+  solveCamera, projectPoint, photoRay, type PhotoCamera, type PhotoPair, type SolveCameraRequest,
+  photoView, pointInView, type RenderSpotPair, type AlignPhotoRequest, type SavedPhotoRequest, type AlignedPhoto, type SavedPhoto,
   limbFacts, sectionAt, type LimbFacts, type LimbJointFacts, type SectionFrame,
 } from "./oracle.js";
 

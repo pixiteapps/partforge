@@ -73,3 +73,12 @@ export async function encodePng(rgba, width, height) {
   for (const p of parts) { out.set(p, at); at += p.length; }
   return out;
 }
+
+function base64(bytes) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+/** The same picture as a `data:image/png;base64,` URL. */
+export const pngDataUrl = async (rgba, width, height) => `data:image/png;base64,${base64(await encodePng(rgba, width, height))}`;

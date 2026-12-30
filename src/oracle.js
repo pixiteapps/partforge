@@ -34,6 +34,13 @@ export { dragHandle } from "./framework/oracle/drag.js";
 export { rangePoses, sweepRanges } from "./framework/oracle/ranges.js";
 // A part's `fit` sliders solved from named points found on photos: values only, nothing built.
 export { fitPhotos, FIT_HUBER, FIT_REST_PULL, FIT_MIN_POINTS, FIT_MAX_PHOTOS, FIT_BUDGET_MS } from "./framework/oracle/fit.js";
+// A photo's camera from pairs of a point on the part and its spot on the photo, and the
+// projection both ways.
+export { solveCamera } from "./framework/oracle/solve-camera.js";
+export { projectPoint, photoRay } from "./framework/geometry/photo-camera.js";
+// A part drawn from a photo's camera, solved from pairs or saved in its `photos` block, and
+// the point of the part under a spot on one of its renders.
+export { photoView, pointInView } from "./framework/oracle/photo-view.js";
 // Bone lengths and body sizes at each joint of a posed limb: the `limbs` measure reports.
 export { limbFacts, sectionAt } from "./framework/oracle/limb-sections.js";
 // Change tracking — the `inspect` job's opt-in "what changed since my last

@@ -399,3 +399,79 @@ test("captureView() draws the view's declared lines after the sub-parts, each wi
   expect(fakeViewers[0].renderMeshPayloads.mock.calls[1][0].map((m) => m.name)).toEqual(["body"]);
   runtime.dispose();
 });
+
+// photoView(): the same kind of off-loop job, on a channel of its own (photo-view-request.js).
+const photoJobs = (worker) => worker.postMessage.mock.calls.map(([m]) => m).filter((m) => m.type === "photo-view");
+
+test("photoView() asks the worker, says the sliders moved, and leaves the user's view alone", async () => {
+  const { runtime, workers } = await mountFixture();
+  const viewer = fakeViewers[0];
+  const request = { name: "front", maxWidth: 100, maxHeight: 100 };
+  const asked = (more) => {
+    const answer = runtime.photoView(request);
+    const job = photoJobs(workers.manifold).at(-1);
+    expect(job).toEqual({ type: "photo-view", jobId: expect.stringMatching(/^photo-/), request });
+    workers.manifold.onmessage({ data: { type: "photo-view-report", jobId: job.jobId, ...more } });
+    return answer;
+  };
+  const drawn = viewer.setSubGeometry.mock.calls.length;
+  expect(await asked({ ok: true, image: "data:x" })).toEqual({ ok: true, image: "data:x" });
+  expect(viewer.setSubGeometry.mock.calls).toHaveLength(drawn);
+  expect(runtime.getView()).toBe("detail");
+
+  runtime.setParams({ h: 7 });
+  expect(await asked({ ok: true, image: "data:x" })).toEqual({ ok: true, image: "data:x", liveDiffers: true });
+  runtime.setParams({ h: 4 });
+  expect(await asked({ ok: true, image: "data:x" })).toEqual({ ok: true, image: "data:x" });
+  runtime.dispose();
+});
+
+test("a failed photo view is no failed build, and dispose answers one that is waiting", async () => {
+  seedActiveViewToDetail();
+  const { workers, createWorker } = makeWorkers();
+  const onBuild = vi.fn();
+  const elements = makeElements();
+  const runtime = mount(makePart(), { createWorker, elements, onBuild });
+  finishFirstBuild(workers, ["body"]);
+  await runtime.ready;
+  onBuild.mockClear();
+  const status = elements.status.status.textContent;
+
+  const failing = runtime.photoView({ name: "front" });
+  const failed = photoJobs(workers.manifold).at(-1);
+  workers.manifold.onmessage({ data: { type: "progress", phase: "resolving fonts", jobId: failed.jobId } });
+  expect(elements.status.busy.classList.contains("show")).toBe(false);
+  workers.manifold.onmessage({ data: { type: "error", message: "trap", jobId: failed.jobId } });
+  expect(await failing).toEqual({ ok: false, error: "trap" });
+
+  const rerouted = runtime.photoView({ name: "front" });
+  workers.manifold.onmessage({ data: { type: "needs-occt", jobId: photoJobs(workers.manifold).at(-1).jobId } });
+  expect(photoJobs(workers.occt)).toHaveLength(1);
+  expect(onBuild).not.toHaveBeenCalled();
+  expect(elements.status.status.textContent).toBe(status);
+
+  runtime.dispose();
+  const closed = { ok: false, error: "the viewer was closed" };
+  expect(await rerouted).toEqual(closed);
+  expect(await runtime.photoView({ name: "front" })).toEqual(closed);
+});
+
+test("a photo view that needs occt leaves the live builds on manifold", async () => {
+  seedActiveViewToDetail();
+  const { workers, createWorker } = makeWorkers();
+  // No `meta.backend`: a pinned part stays on its backend whatever a build answers.
+  const runtime = mount({ ...makePart(), meta: { title: PART_TITLE } }, { createWorker, elements: makeElements() });
+  finishFirstBuild(workers, ["body"]);
+  await runtime.ready;
+  runtime.photoView({ name: "front" });
+  workers.manifold.onmessage({ data: { type: "needs-occt", jobId: photoJobs(workers.manifold).at(-1).jobId } });
+  expect(photoJobs(workers.occt)).toHaveLength(1);
+
+  const builds = (worker) => worker.postMessage.mock.calls.map(([m]) => m).filter((m) => m.type === "generate");
+  const before = builds(workers.manifold).length;
+  // At the same params, which is what a live needs-occt would have latched to occt.
+  runtime.setView("assembly");
+  await vi.waitFor(() => expect(builds(workers.manifold).length).toBe(before + 1));
+  expect(builds(workers.occt)).toEqual([]);
+  runtime.dispose();
+});
