@@ -969,7 +969,7 @@ export interface PartRuntime {
    */
   captureView(viewName?: string, opts?: CaptureViewOptions): Promise<string | null>;
   /**
-   * 0.243.0: draw the part from the camera a photo was taken with: `photoView` of
+   * 0.244.0: draw the part from the camera a photo was taken with: `photoView` of
    * `partforge/oracle`, run in the geometry worker. The part is drawn at its `defaults`, and
    * the view on screen, its camera and the parameters stay as they are. `liveDiffers` is
    * there, and `true`, when a parameter had another value than its default as the picture

@@ -9,14 +9,14 @@ const NO_KERNEL = { ok: false, error: "neither geometry kernel can build this vi
 
 // How the exact kernel refuses a piece that only the mesh kernel builds (occt-backend.js,
 // imports.js). Any other failure there is about the piece itself, and passes on as it is.
-const MESH_ONLY = /OCCT cannot build k\.(implicit|subdiv)|STL\/3MF imports need the Manifold backend/;
+const MESH_ONLY = /OCCT cannot build k\.(implicit|subdiv|mesh)|STL\/3MF imports need the Manifold backend/;
 
 /**
  * The answer for a view the mesh kernel passed on (`needs` is how) and the exact kernel refused.
  * Its words are left out when they advise a `meta.backend`: neither one builds this view.
  */
 function mixedKernels(needs, refusal) {
-  const parts = ["this view mixes pieces that need the exact kernel, such as a STEP import, a shell or a fillet or chamfer the mesh kernel cannot make, with pieces the exact kernel cannot build, such as a k.implicit or k.subdiv body or an STL or 3MF import. A photo view is built by one kernel, so it can draw only a view that does not mix them."];
+  const parts = ["this view mixes pieces that need the exact kernel, such as a STEP import, a shell or a fillet or chamfer the mesh kernel cannot make, with pieces the exact kernel cannot build, such as a k.implicit, k.subdiv or k.mesh body or an STL or 3MF import. A photo view is built by one kernel, so it can draw only a view that does not mix them."];
   // A live build has a STEP import turned into triangles, and then the mesh kernel can use it.
   if (needs === "needs-import-mesh") parts.push("If the STEP import is the only piece that needs the exact kernel, show this view on screen once and ask again: the mesh kernel can use the import after that.");
   if (!refusal.includes("meta.backend")) parts.push(`The exact kernel's words: ${refusal}`);

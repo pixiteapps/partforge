@@ -108,6 +108,8 @@ Variant literals under this entry: `extrude: unknown bevel option`, `extrude: be
 - **Cause:** Offsetting the rim by the bevel distance would pinch a narrow feature (a tooth land, a thin bar, a thin web beside a hole) shut, so the bevel deterministically backs off to the largest offset the outline can take — the same geometric limit OCCT's chamfer hits, resolved in pure JS instead of kernel re-runs.
 - **Fix:** Usually nothing — the reduced bevel is the correct maximum for the geometry. To silence it, clamp the bevel parameter below the printed value or widen the narrow feature. Since partforge 0.69 this warning also rides the build result's `warnings` (see [feature-skipped-warning](#feature-skipped-warning)), so a host or agent is told the rim was left square rather than having to read the console.
 
+A notch in the outline sharper than 60° leaves the rim square at every distance: its offset needs an extra point there, and the bevel joins the two outlines point for point. Widen the notch, or cut it from the bevelled solid instead of from the profile. Before partforge 0.242.2 such a notch could, when the same offset also closed a short edge exactly, pass unnoticed and give a folded rim with no warning.
+
 ## roundedbox-rim-clamped
 
 - **Symptom:** `roundedBox: round.top <n> clamped to round.side <m> (side must be 0 or ≥ rim radii; use side: 0 for a rim-only round-over)` in the console — and, since partforge 0.69, on the build result's `warnings` (see [feature-skipped-warning](#feature-skipped-warning)) — with the built rim round-over smaller than the `round.top`/`round.bottom` you passed.
@@ -948,14 +950,14 @@ The causes, by the words after `data file: `:
 ## data-step-faceted
 
 - **Symptom:** The STEP export of a part that reads `k.data` holds a mesh body (`TESSELLATED_SOLID`) where exact surfaces were expected, with no error or note, even for a shape with no organic op.
-- **Cause:** The geometry-free dry run has no data files, so the export cannot tell whether a build that reads `k.data` goes on to `k.subdiv` or `k.implicit`, which OCCT cannot build as ordinary geometry. It meshes every such sub-part on Manifold.
+- **Cause:** The geometry-free dry run has no data files, so the export cannot tell whether a build that reads `k.data` goes on to `k.subdiv`, `k.mesh` or `k.implicit`, which OCCT cannot build as ordinary geometry. It meshes every such sub-part on Manifold.
 - **Fix:** If the part calls neither op, set `meta.backend: "occt"`: the export then builds it exactly. Otherwise the mesh is the result; keep the CAD features that must be exact in sub-parts that read no data. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Numeric data".
 
 ## data-step-needs-occt
 
 - **Symptom:** `needs OCCT backend` from the STEP export of a part that reads `k.data`, while the preview shows the part correctly.
 - **Cause:** Without a pin, the export meshes a sub-part that reads `k.data` on Manifold ([data-step-faceted](#data-step-faceted)), and this one calls an op Manifold cannot do: a `shell`, or a fillet or chamfer on an edge the mesh backend cannot blend. The preview moves such a sub-part to OCCT; the export does not.
-- **Fix:** Set `meta.backend: "occt"`; the STEP is then exact. OCCT cannot build `k.subdiv` or `k.implicit`, so in a part that calls either, replace the `shell` with a boolean and make the fillet or chamfer mesh-buildable instead ([implicit-with-occt-fallback](#implicit-with-occt-fallback)). See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Numeric data".
+- **Fix:** Set `meta.backend: "occt"`; the STEP is then exact. OCCT cannot build `k.subdiv`, `k.mesh` or `k.implicit`, so in a part that calls any of them, replace the `shell` with a boolean and make the fillet or chamfer mesh-buildable instead ([implicit-with-occt-fallback](#implicit-with-occt-fallback)). See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Numeric data".
 
 ## svg-stroke-collapsed
 
@@ -1012,6 +1014,12 @@ The causes, by the words after `data file: `:
 - **Symptom:** The preview shows stale geometry after a parameter edit, or a part behaves differently across rebuilds with identical params — often intermittent.
 - **Cause:** The source contains `Math.random`, `Date.now`, `performance.now`, or an argless `new Date()`. A build must be a pure function of `(k, p, d)`; the memoizing kernel hashes inputs, so an impure value silently serves stale geometry (see impure-build-stale-preview, above). The behavioral lint probe catches impurity only when it changes the recorded call sequence between two probe runs; a value stable within one pass escapes it, which is why the source scan warns on the token itself.
 - **Fix:** Replace the impure value with a parameter or a `derive()` output. `new Date(0)` and other argument-carrying forms are deterministic and not flagged; only `.js`/`.mjs` files are scanned, so the same words in a `README.md` are prose. One finding is emitted per (file, token) pair, carrying the occurrence count and the first occurrence's line. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Caching & determinism".
+
+## mesh-not-closed
+
+- **Symptom:** `mesh: the surface is open: the edge from point … to point … has a face on one side only`, `mesh: the two faces at the edge from point … face opposite ways`, or `mesh: the edge from point … is shared by … faces, not two`, from a build calling `k.mesh`.
+- **Cause:** The faces do not make one closed surface. Usual reasons: rings that go round but never join the last point back to the first, a missing cap or base, the same point listed twice under two indices (at a pole or a seam), or one row of faces listed clockwise.
+- **Fix:** Look at the place the message gives. Wrap the last point of each ring to the first by index (`j % around`), give a pole one point instead of a ring of equal ones, close the ends, and list every face counter-clockwise seen from outside. See docs/domains/organic.md, "A surface you compute: `k.mesh`".
 
 ## heightfield-unknown-image
 
@@ -1116,8 +1124,8 @@ Some `k.implicit` results carry a few folded triangles on rims and tapers, for e
 ## implicit-step-export
 
 - **Symptom:** A STEP export of a part with a `k.implicit` sub-part fails with `implicit: OCCT cannot build k.implicit (it is mesh-native) — this part reached OCCT because …`, or with `sub-part "<name>" calls k.implicit and shell, which no backend can build together`.
-- **Cause:** A STEP export finds the organic sub-parts (those calling `k.implicit` or `k.subdiv`, the mesh-native ops) with the geometry-free probe, meshes them on Manifold and writes them as tessellated solids (a sub-part that calls `k.subdiv` and not `k.implicit` is first tried as an exact solid on OCCT, and its mesh is the fallback); every other sub-part is built on OCCT. The first message means a sub-part's `k.implicit` call was not seen — it is made only after reading a geometry query (`boundingBox()`, `contains()`, …), which the probe answers with a placeholder — or `meta.backend: "occt"` pins the part. The second means one sub-part needs both backends. A `k.subdiv` sub-part fails the same two ways, with `subdiv: OCCT cannot build k.subdiv (it is mesh-native)` and `calls k.subdiv and shell`.
-- **Fix:** Make the `k.implicit` or `k.subdiv` call unconditional (decide from params, not from a measured solid), and pin `meta.backend: "manifold"` rather than `"occt"`. For a hollow organic body, use an `onion` node inside the `k.implicit` spec instead of `shell`; a cage has no `onion`, so hollow a `k.subdiv` body with an ordinary boolean (subtract a smaller body). Keep a `shell`ed CAD body in its own sub-part.
+- **Cause:** A STEP export finds the organic sub-parts (those calling `k.implicit`, `k.subdiv` or `k.mesh`, the mesh-native ops) with the geometry-free probe, meshes them on Manifold and writes them as tessellated solids (a sub-part that calls `k.subdiv` and not `k.implicit` is first tried as an exact solid on OCCT, and its mesh is the fallback); every other sub-part is built on OCCT. The first message means a sub-part's `k.implicit` call was not seen — it is made only after reading a geometry query (`boundingBox()`, `contains()`, …), which the probe answers with a placeholder — or `meta.backend: "occt"` pins the part. The second means one sub-part needs both backends. A `k.subdiv` sub-part fails the same two ways, with `subdiv: OCCT cannot build k.subdiv (it is mesh-native)` and `calls k.subdiv and shell`.
+- **Fix:** Make the `k.implicit`, `k.subdiv` or `k.mesh` call unconditional (decide from params, not from a measured solid), and pin `meta.backend: "manifold"` rather than `"occt"`. For a hollow organic body, use an `onion` node inside the `k.implicit` spec instead of `shell`; a cage has no `onion`, so hollow a `k.subdiv` body with an ordinary boolean (subtract a smaller body). Keep a `shell`ed CAD body in its own sub-part.
 
 ## implicit-thin-feature
 

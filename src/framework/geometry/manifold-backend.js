@@ -15,6 +15,7 @@ import { implicitFrames } from "./implicit/frame-report.js";
 import { bindVertices, MAX_BIND_FRAMES } from "./implicit/bindings.js";
 import { implicitShapeHash } from "./implicit/call-id.js";
 import { createCage, isCage, meshSubdiv } from "./subdiv/index.js";
+import { readSurfaceMesh, meshKey } from "./surface-mesh.js";
 import { topologyKey } from "./subdiv/surface.js";
 import { tiesFor, tiesForCages, tiesHold, tiesHoldFor, MAX_TIED_CAGES } from "./subdiv/ties.js";
 import { encodeBindingProps, decodeBindings, BIND_PROPS } from "./mesh-bindings.js";
@@ -1764,6 +1765,18 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
       for (const w of subdivWarnings.get(solid) ?? []) recordWarning(w);
       return solid;
     },
+    // A finished closed surface as a solid, its points kept as given (surface-mesh.js reads and
+    // checks it). One welded run shading ORGANIC, like a crease-free subdiv: whoever hands
+    // over a mesh sampled a smooth surface, so it draws no lines of its own. The same at both
+    // tiers. Cached on the numbers' bits, so a repeat build skips the checks and the import.
+    mesh: (o) => cache.lookup(h("mesh", meshKey(o)), () => {
+      const { positions, indices } = readSurfaceMesh(o);
+      const id = wasm.Manifold.reserveIDs(1);
+      const m = T(manifoldFromWeldedMesh(wasm, positions, indices, id));
+      if (m.status() !== "NoError") throw new Error(`mesh: the surface does not make a solid (${m.status()})`);
+      oidPolicies.set(id, ORGANIC);
+      return { value: wrap(m, h("mesh", meshKey(o))), pin: m, dispose: () => { oidPolicies.delete(id); m.delete?.(); } };
+    }),
     // Sweep a fixed 2-D profile along a 3-D polyline: hand-meshed from the shared station
     // list (sweep.js), so it agrees with OCCT's ruled loft of the same stations by
     // construction. Cached atomically; the hash folds profile pts, path pts, and opts

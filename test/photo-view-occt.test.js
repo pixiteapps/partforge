@@ -41,6 +41,7 @@ it("draws a STEP import that no live build has tessellated", async () => {
 it.each([
   ["k.implicit", (kernel) => kernel.implicit({ root: { kind: "sphere", r: 1 } })],
   ["k.subdiv", (kernel) => kernel.subdiv(kernel.cage({ box: { size: [4, 4, 4] } }))],
+  ["k.mesh", (kernel) => kernel.mesh({ points: [[0, 0, 0], [4, 0, 0], [0, 4, 0], [0, 0, 4]], faces: [[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]] })],
   ["an STL import", (kernel) => kernel.import("stl")],
 ])("says plainly that the view mixes kernels when it also holds %s", async (_, other) => {
   const { ok, error } = await ask(part((kernel) => { kernel.import("step"); return other(kernel); }));

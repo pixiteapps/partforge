@@ -157,7 +157,7 @@ cutaway on; pass `{ cutaway: true }` to keep the section. Each entry is
 the user's view, so it keeps the cutaway unless given `{ cutaway: false }`.
 `runtime.getViewerState().cutaway?.enabled` says whether one is on.
 
-**Draw the part from a photo's camera (0.243.0+).** `runtime.photoView(request)` gives a
+**Draw the part from a photo's camera (0.244.0+).** `runtime.photoView(request)` gives a
 picture of the part as a photo's camera saw it, on a clear background, to lay over the photo.
 partforge never sees the photo. Ask in one of two ways:
 
