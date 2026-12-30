@@ -29,7 +29,7 @@ import { makeCaptureCamera, recenteredView, captureDepthRange, coverRenderFrame 
 import { CANONICAL_VIEWS, cameraPoseForView, cameraCueForPose } from "./view-angles.js";
 
 import { srgbEncodeInPlace, RENDER_STYLES, getRenderStyle, CAD_LIGHT_THEME, CAD_DARK_THEME, BENCH_LOOK } from "./renderStyles.js";
-import { createCuttingMat } from "./cutting-mat.js";
+import { createCuttingMat, paintUnderPart } from "./cutting-mat.js";
 import { stylePose, modelToWorld } from "./style-camera.js";
 import { contactShadowMask } from "./contact-shadow.js";
 import { CEL, celGroundLightWorld, celField } from "./cel/cel-style.js";
@@ -1344,6 +1344,10 @@ export function createViewer(container, part, {
       const mask = contactShadowMask(meshes, box, LIVE_SHADOW);
       if (!mask) return;
       liveShadow = buildContactShadowPlane(mask, LIVE_SHADOW);
+      if (mat) { // on the mat, under the part, like the mat itself
+        paintUnderPart(liveShadow.material);
+        liveShadow.renderOrder = mat.object.renderOrder + 1;
+      }
       scene.add(liveShadow);
       requestRender();
     } catch (e) {

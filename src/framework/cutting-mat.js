@@ -44,6 +44,26 @@ export function matSpec(footprint, units = "mm") {
   for (let k = 1; ; k *= 10) for (const row of inch ? IN_LADDER : MM_LADDER) if (row[0] * k >= need) return answer(row, k);
 }
 
+/**
+ * Make a floor material paint before the part instead of being depth-tested
+ * against it. The part's surface is pushed back in depth (polygonOffset, for its
+ * edge lines), so a floor drawn after it won the last pixel along the base and
+ * showed as a pale blue line there. Nothing of the part is ever under the mat,
+ * so painting it first is exact. Blended, yet in three's opaque list (which draws
+ * first, by renderOrder): hence custom blending with `transparent` off.
+ */
+export function paintUnderPart(material) {
+  material.transparent = false;
+  material.blending = THREE.CustomBlending; // NormalBlending's own factors
+  material.blendSrc = THREE.SrcAlphaFactor;
+  material.blendDst = THREE.OneMinusSrcAlphaFactor;
+  material.blendSrcAlpha = THREE.OneFactor;
+  material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor;
+  material.depthTest = false;
+  material.depthWrite = false;
+  return material;
+}
+
 function drawMat(ctx, spec, palette, px) {
   const u = px / OUTER; // one ruled size, in pixels
   const mm = u / 100;   // the drawing's own unit: a hundredth of it
@@ -84,7 +104,7 @@ function drawMat(ctx, spec, palette, px) {
 
   // Numerals on the two edges nearest the default camera; the last one names the unit.
   ctx.fillStyle = palette.ink;
-  ctx.font = `500 ${5 * mm}px "Geist Variable", system-ui, sans-serif`;
+  ctx.font = `500 ${3.3 * mm}px "Geist Variable", system-ui, sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   const steps = Math.floor(spec.size / spec.major + 1e-6);
@@ -114,14 +134,13 @@ export function createCuttingMat({ theme = "dark", units = "mm", anisotropy = 1,
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.anisotropy = anisotropy;
   }
-  // One-sided, so the part's underside is in plain view from below. No depth
-  // write: the part's bottom face and its contact shadow lie on it.
-  const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, toneMapped: false });
+  // One-sided, so the part's underside is in plain view from below.
+  const material = paintUnderPart(new THREE.MeshBasicMaterial({ map: texture, toneMapped: false }));
   const geometry = new THREE.PlaneGeometry(1, 1);
   geometry.rotateX(-Math.PI / 2);
   const object = new THREE.Mesh(geometry, material);
   object.name = "cutting-mat";
-  object.renderOrder = -10; // under every other transparent thing
+  object.renderOrder = -10; // before everything else
 
   let footprint = 0, spec = null, disposed = false;
   const palette = () => MAT_THEMES[theme] ?? MAT_THEMES.dark;

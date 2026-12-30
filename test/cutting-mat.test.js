@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, test } from "vitest";
+import * as THREE from "three";
 import { createCuttingMat, matSpec } from "../src/framework/cutting-mat.js";
 import { makeNumeric } from "../src/framework/panel/widgets/numeric.js";
 
@@ -41,6 +42,15 @@ test("the mat goes up a size while a part grows, and down only on a fit that may
   expect(mat.spec.size).toBe(100);
   mat.setUnits("in");
   expect(mat.spec).toMatchObject({ units: "in", size: 4 });
+  mat.dispose();
+});
+
+// The part's surface is pushed back in depth for its edge lines, so a floor drawn
+// after it (three's transparent list) and depth-tested shows along its base.
+test("the mat paints before the part and is never depth-tested against it", () => {
+  const mat = createCuttingMat();
+  expect(mat.object.material).toMatchObject({ transparent: false, depthTest: false, depthWrite: false, blending: THREE.CustomBlending });
+  expect(mat.object.renderOrder).toBeLessThan(0);
   mat.dispose();
 });
 
