@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, test } from "vitest";
 import * as THREE from "three";
-import { createCuttingMat, matNumerals, matSpec } from "../src/framework/cutting-mat.js";
+import { createCuttingMat, matSpec } from "../src/framework/cutting-mat.js";
 import { makeNumeric } from "../src/framework/panel/widgets/numeric.js";
 
 describe("matSpec", () => {
@@ -12,35 +12,23 @@ describe("matSpec", () => {
     expect(matSpec(8).size).toBe(10);
     expect(matSpec(2500).size).toBe(3000);
   });
-  test("goes up 50 mm at a time from 50 mm to a metre", () => {
+  test("goes up 50 mm at a time to 300 mm, then 100 at a time to a metre", () => {
     const sizes = new Set();
     for (let mm = 45; mm <= 900; mm++) sizes.add(matSpec(mm).size);
-    expect([...sizes]).toEqual(Array.from({ length: 20 }, (_, i) => 50 * (i + 1)));
-    expect(matSpec(901).size).toBe(1500);
-  });
-  test("numbers every heavy step and the full size, never two too close to read", () => {
-    expect(matNumerals(matSpec(220))).toEqual([0, 50, 100, 150, 200, 250]);
-    expect(matNumerals(matSpec(310))).toEqual([0, 100, 200, 300, 350]);
-    expect(matNumerals(matSpec(400))).toEqual([0, 100, 200, 300, 450]); // 400 would touch "450 mm"
-    expect(matNumerals(matSpec(490))).toEqual([0, 100, 200, 300, 400, 550]);
-    for (const units of ["mm", "in"]) for (let mm = 1; mm < 20000; mm *= 1.07) {
-      const spec = matSpec(mm, units), at = matNumerals(spec);
-      expect(at.at(-1)).toBe(spec.size);
-      for (let i = 1; i < at.length; i++) expect((at[i] - at[i - 1]) / spec.size).toBeGreaterThan(0.12);
-    }
+    expect([...sizes]).toEqual([50, 100, 150, 200, 250, 300, 400, 500, 600, 700, 800, 900, 1000]);
   });
   test("rules inches on their own ladder and reports millimetres", () => {
     const s = matSpec(160, "in");
     expect(s).toMatchObject({ units: "in", size: 8, cell: 0.5, major: 2 });
     expect(s.sizeMm).toBeCloseTo(203.2);
   });
-  test("every size is ruled in whole cells, with two to six numbered steps", () => {
+  test("every size is ruled in whole cells, with two to seven numbered steps", () => {
     for (const units of ["mm", "in"]) for (let mm = 1; mm < 20000; mm *= 1.07) {
       const { size, cell, major, sizeMm } = matSpec(mm, units);
       expect(sizeMm * 0.9).toBeGreaterThanOrEqual(mm - 1e-9);
-      for (const ratio of [size / cell, major / cell]) expect(Math.abs(ratio - Math.round(ratio))).toBeLessThan(1e-9);
+      for (const ratio of [size / cell, size / major, major / cell]) expect(Math.abs(ratio - Math.round(ratio))).toBeLessThan(1e-9);
       expect(size / major).toBeGreaterThanOrEqual(2 - 1e-9);
-      expect(size / major).toBeLessThanOrEqual(6);
+      expect(size / major).toBeLessThanOrEqual(7);
     }
   });
   test("survives an empty or broken footprint", () => {

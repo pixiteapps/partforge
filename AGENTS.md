@@ -1377,7 +1377,7 @@ the installed package, so let the publish finish before bumping the dep there.
   split.
 - **The workbench floor** (`src/framework/cutting-mat.js`, `createViewer(…, { floor: "mat" })`,
   0.245.0): what `mount()` draws in CAD mode in place of the grid. `mountPreview` and a bare
-  `createViewer` keep the grid. A ruled mat in set sizes (`matSpec`, pure; every 50 mm from 50 mm to a metre, a ladder in inches,
+  `createViewer` keep the grid. A ruled mat in set sizes (`matSpec`, pure; every 50 mm to 300 mm, then every 100; a ladder in inches,
   following the mm/in switch through `viewer.setFloorUnits`), a contact shadow that follows the
   part, and in the LIGHT theme `renderStyles.js`'s `BENCH_LOOK` (backdrop, light intensities, the
   finish of sub-parts that name no material, tagged `userData.pfDraft`). `BENCH_LOOK` is apart from

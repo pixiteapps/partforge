@@ -25,30 +25,16 @@ const TEXTURE_PX = 2048;
 // The part takes at most this much of the ruled square before the next size up.
 const MAX_COVER = 0.9;
 
-// [size, cell, major]. Millimetres past the small sizes go up in even steps (mmSize);
-// inches need their own ladder up to 12 in, since rulers divide an inch by halves.
+// [size, cell, major]: the small sizes once, then a ladder that repeats ten times
+// bigger. Millimetres go up by 50 to 300, then by 100; inches need their own small
+// sizes, since rulers divide an inch by halves.
 const MM_SMALL = [[10, 1, 5], [20, 1, 5], [30, 1, 10], [40, 5, 10], [50, 5, 10]];
+const MM_LADDER = [
+  [100, 10, 50], [150, 10, 50], [200, 10, 50], [250, 10, 50], [300, 10, 50],
+  [400, 50, 100], [500, 50, 100], [600, 50, 100], [700, 50, 100], [800, 50, 200], [900, 50, 300], [1000, 50, 200],
+];
 const IN_SMALL = [[1, 0.125, 0.5], [2, 0.25, 1], [4, 0.5, 1], [8, 0.5, 2]];
 const IN_LADDER = [[12, 1, 3], [20, 1, 5], [40, 2, 10], [80, 5, 20]];
-
-// 100 to 1000 mm in steps of 50, then the same again ten times bigger.
-function mmSize(need) {
-  let k = 1;
-  while (need > 1000 * k) k *= 10;
-  const size = Math.max(2, Math.ceil(need / (50 * k) - 1e-9)) * 50;
-  return [[size, size <= 300 ? 10 : 50, size <= 300 ? 50 : size <= 600 ? 100 : 200], k];
-}
-
-/**
- * The numbered steps along a mat's edge: every `major`, and always the full size,
- * which need not be a whole number of them. A step too close to that last numeral
- * to be read beside it goes without its own.
- */
-export function matNumerals({ size, major }) {
-  const at = [];
-  for (let i = 0; i * major < 0.88 * size; i++) at.push(i * major);
-  return [...at, size];
-}
 
 /**
  * The mat for a part whose footprint is `footprint` mm across: the ruled size,
@@ -60,8 +46,7 @@ export function matSpec(footprint, units = "mm") {
   const need = (Number.isFinite(footprint) && footprint > 0 ? footprint : 0) / mmPer / MAX_COVER;
   const answer = ([size, cell, major], k) => ({ units: inch ? "in" : "mm", size: size * k, cell: cell * k, major: major * k, sizeMm: size * k * mmPer });
   for (const row of inch ? IN_SMALL : MM_SMALL) if (row[0] >= need) return answer(row, 1);
-  if (!inch) return answer(...mmSize(need));
-  for (let k = 1; ; k *= 10) for (const row of IN_LADDER) if (row[0] * k >= need) return answer(row, k);
+  for (let k = 1; ; k *= 10) for (const row of inch ? IN_LADDER : MM_LADDER) if (row[0] * k >= need) return answer(row, k);
 }
 
 /**
@@ -114,7 +99,7 @@ function drawMat(ctx, spec, palette, px) {
     ctx.lineWidth = (major ? 0.8 : 0.4) * mm;
     ctx.beginPath();
     for (let i = 0; i <= cells; i++) {
-      if ((i % perMajor === 0 || i === cells) !== major) continue; // the far edge is always a heavy line
+      if ((i % perMajor === 0) !== major) continue;
       const p = o + (i / cells) * u;
       ctx.moveTo(p, o); ctx.lineTo(p, o + u);
       ctx.moveTo(o, p); ctx.lineTo(o + u, p);
@@ -127,11 +112,12 @@ function drawMat(ctx, spec, palette, px) {
   ctx.font = `500 ${3.3 * mm}px "Geist Variable", system-ui, sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  for (const value of matNumerals(spec)) {
-    const at = (value / spec.size) * u;
-    const text = `${+value.toFixed(3)}${value === spec.size ? ` ${spec.units}` : ""}`;
+  const steps = Math.floor(spec.size / spec.major + 1e-6);
+  for (let i = 0; i <= steps; i++) {
+    const at = (i * spec.major / spec.size) * u;
+    const text = `${+(i * spec.major).toFixed(3)}${i === steps ? ` ${spec.units}` : ""}`;
     ctx.fillText(text, o + at, o + 1.065 * u);
-    if (!value) continue; // the corner's 0 is already there
+    if (!i) continue; // the corner's 0 is already there
     ctx.save();
     ctx.translate(o + 1.065 * u, o + u - at);
     ctx.rotate(-Math.PI / 2);
