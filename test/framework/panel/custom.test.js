@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { expect, test, vi } from "vitest";
 import { buildControls } from "../../../src/framework/panel/render.js";
+import { relevantParamKeys } from "../../../src/framework/param-deps.js";
 
 const root = () => { document.body.innerHTML = '<div id="root"></div>'; return document.getElementById("root"); };
 const sec = (control, extra = []) => [{ id: "s", title: "S", controls: [control, ...extra] }];
@@ -322,4 +323,29 @@ test("a throwing onUnitsChange listener retires the widget, not the panel", asyn
   expect(() => units.set("in")).not.toThrow();
   expect(errors.map((e) => e.message)).toEqual(["boom"]);
   expect(r.querySelector(".pf-custom-error")).not.toBeNull();
+});
+
+test("a display-only widget stays on screen when no build reads its key (feedback #341)", () => {
+  const r = root();
+  const widget = (host) => { host.el.append(host.svg('<svg viewBox="0 0 10 10"><path d="M0 0H10"/></svg>')); };
+  const part = {
+    parameters: [
+      { id: "guide", title: "Guide", controls: [{ key: "guideNote", type: "custom", label: "Guide", widget }] },
+      { id: "body", title: "Body", controls: [{ key: "od", min: 1, max: 9 }] },
+      { id: "spare", title: "Spare", controls: [{ key: "unused", min: 1, max: 9 }] },
+    ],
+    defaults: { guideNote: 0, od: 5, unused: 5 },
+    parts: { body: { views: { main: true }, build: (k, p) => k.cylinder({ r: p.od, h: 2 }) } },
+    views: { main: { label: "Main" } },
+  };
+  const params = { ...part.defaults };
+  const panel = buildControls(r, part.parameters, params, () => {});
+  const relevant = relevantParamKeys(part, "main", params);
+  expect([...relevant]).toEqual(["od"]);          // the case is real: nothing reads guideNote
+  panel.refresh({ relevant });
+  const [guide, , spare] = r.querySelectorAll(".section");
+  expect(guide.querySelector(".pf-custom-slot svg")).not.toBeNull();
+  expect(guide.classList.contains("section-hidden")).toBe(false);
+  expect(guide.querySelector(".irrelevant")).toBeNull();
+  expect(spare.classList.contains("section-hidden")).toBe(true);   // ordinary controls still go
 });

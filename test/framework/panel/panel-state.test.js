@@ -149,3 +149,24 @@ test("a bare group is always open — it has no disclosure of its own", () => {
   ] })]);
   expect(computeState(tree, { params: {}, relevant: null }).get("s/b").open).toBe(true);
 });
+
+// partforge-cloud feedback #341: a section of measuring diagrams, drawn by a custom
+// control whose key no build reads, was display:none on every real mount.
+test("a custom control is never irrelevant, so its section stays", () => {
+  const t = buildTree([
+    group({ id: "guide", children: [control("guideNote", { type: "custom" })] }),
+    group({ id: "mixed", children: [control("plain"), control("art", { type: "custom" })] }),
+  ]);
+  const st = computeState(t, { params: {}, relevant: new Set(["elsewhere"]) });
+  expect(st.get("guide")).toMatchObject({ visible: true, dimmed: false, dimmedSection: false });
+  expect(st.get("guide/0").dimmed).toBe(false);
+  expect(st.get("mixed").dimmedSection).toBe(false);
+  expect(st.get("mixed/0").dimmed).toBe(true);    // an ordinary control beside it still dims
+  expect(st.get("mixed/1").dimmed).toBe(false);
+});
+
+test("a custom control's own `when` still hides it", () => {
+  const t = buildTree([group({ id: "s", children: [control("art", { type: "custom", when: { m: "x" } })] })]);
+  const st = computeState(t, { params: { m: "y" }, relevant: new Set(["elsewhere"]) });
+  expect(st.get("s/0").visible).toBe(false);
+});
