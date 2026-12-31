@@ -1220,19 +1220,152 @@ test("a pick still loading is carried", async () => {
   second.runtime.dispose();
 });
 
-test("a pick left behind by a tab switch stays that tab's, unreported", async () => {
+test("clicking the open tab leaves a pick loading there alone", async () => {
+  const { runtime, els, picks } = await mountTabs();
+  const open = gateLoads();
+  pickTile(els, "outdoor");
+  showTab(els, "main");
+  expect(tileOf(els, "outdoor").dataset.busy).toBe("true");
+  open();
+  await vi.waitFor(() => expect(picks).toEqual([{ view: "main", style: "outdoor", main: true }]));
+  expect(runtime.environment.get()).toBe("outdoor");
+  expect(storedStyle()).toEqual(["realistic", "outdoor"]);
+  runtime.dispose();
+});
+
+test("clicking the open tab while a pick there fails still keeps the tab's scene", async () => {
+  const { runtime, els, picks } = await mountTabs();
+  showTab(els, "showcase");
+  await looksLike(runtime, "realistic", "workshop");
+  quiet();
+  const errors = [];
+  runtime.renderMode.onChange((e) => { if (e.error) errors.push(e.error); });
+  const open = gateLoads();
+  rigState.fail = "outdoor";
+  pickTile(els, "outdoor");
+  showTab(els, "showcase");
+  open();
+  await vi.waitFor(() => expect(errors).toEqual(["couldn't load that environment"]));
+  await settle();
+  expect(runtime.renderMode.get()).toBe("realistic");
+  expect(runtime.environment.get()).toBe("workshop");
+  expect(runtime.getViewerState().viewStyles).toEqual({});
+  expect(picks).toEqual([]);
+  runtime.dispose();
+});
+
+test("clicking the open tab tries a scene that failed again", async () => {
+  const { runtime, els } = await mountTabs();
+  quiet();
+  rigState.fail = "print-bed";
+  showTab(els, "print");
+  await vi.waitFor(() => expect(rigState.loads).toEqual(["print-bed"]));
+  await settle();
+  expect(runtime.renderMode.get()).toBe("cad");
+  rigState.fail = false;
+  showTab(els, "print");
+  await looksLike(runtime, "realistic", "print-bed");
+  runtime.dispose();
+});
+
+// Pick `style` on the main tab, then leave for `print` before its scene lands.
+async function leavePickLoading(style, failing = false) {
+  const mounted = await mountTabs();
+  const open = gateLoads();
+  pickTile(mounted.els, style);
+  showTab(mounted.els, "print");
+  expect(tileOf(mounted.els, style).dataset.busy).toBeUndefined();
+  if (failing) { quiet(); rigState.fail = style; }
+  open();
+  await looksLike(mounted.runtime, "realistic", "print-bed");
+  await settle();
+  expect(mounted.picks).toEqual([]);
+  expect(storedStyle()).toEqual([null, null]);
+  expect(mounted.runtime.getViewerState().viewStyles).toEqual({ main: style });
+  return mounted;
+}
+const captureScene = async (runtime) => {
+  const spy = vi.spyOn(viewers.at(-1), "renderViews").mockResolvedValue([]);
+  await runtime.renderViews(["iso"], { renderMode: "realistic" });
+  const { environment } = spy.mock.calls[0][1];
+  spy.mockRestore();
+  return environment;
+};
+
+test("a pick left loading by a tab switch is confirmed when its tab is reopened", async () => {
+  const { runtime, els, picks } = await leavePickLoading("outdoor");
+  expect(await captureScene(runtime)).toBe("studio");
+  showTab(els, "main");
+  await vi.waitFor(() => expect(picks).toEqual([{ view: "main", style: "outdoor", main: true }]));
+  expect(runtime.environment.get()).toBe("outdoor");
+  expect(storedStyle()).toEqual(["realistic", "outdoor"]);
+  expect(await captureScene(runtime)).toBe("outdoor");
+  showTab(els, "print");
+  await looksLike(runtime, "realistic", "print-bed");
+  showTab(els, "main");
+  await looksLike(runtime, "realistic", "outdoor");
+  await settle();
+  expect(picks).toHaveLength(1); // reported once
+  runtime.dispose();
+});
+
+test("a pick left loading that fails when its tab is reopened is dropped", async () => {
+  const { runtime, els, picks } = await leavePickLoading("outdoor", true);
+  showTab(els, "main");
+  await looksLike(runtime, "cad");
+  await settle();
+  expect(runtime.getViewerState().viewStyles).toEqual({});
+  expect(runtime.environment.get()).toBe("studio");
+  expect(picks).toEqual([]);
+  expect(storedStyle()).toEqual([null, null]);
+  expect(await captureScene(runtime)).toBe("studio");
+  runtime.dispose();
+});
+
+test("a remount carries an unconfirmed pick", async () => {
+  const first = await leavePickLoading("outdoor");
+  const viewerState = first.runtime.getViewerState();
+  first.runtime.dispose();
+  const second = await mountTabs({ viewerState });
+  showTab(second.els, "main");
+  await looksLike(second.runtime, "realistic", "outdoor");
+  second.runtime.dispose();
+});
+
+test("unconfirmed picks on two tabs are each confirmed on their own", async () => {
   const { runtime, els, picks } = await mountTabs();
   const open = gateLoads();
   pickTile(els, "outdoor");
   showTab(els, "print");
-  expect(tileOf(els, "outdoor").dataset.busy).toBeUndefined();
+  pickTile(els, "studio");
+  showTab(els, "showcase");
+  expect(runtime.getViewerState().viewStyles).toEqual({ main: "outdoor", print: "studio" });
   open();
-  await looksLike(runtime, "realistic", "print-bed");
+  await looksLike(runtime, "realistic", "workshop");
   await settle();
   expect(picks).toEqual([]);
+  showTab(els, "print");
+  await vi.waitFor(() => expect(picks).toEqual([{ view: "print", style: "studio", main: false }]));
   expect(storedStyle()).toEqual([null, null]);
   showTab(els, "main");
-  await looksLike(runtime, "realistic", "outdoor");
+  await vi.waitFor(() => expect(picks).toHaveLength(2));
+  expect(picks[1]).toEqual({ view: "main", style: "outdoor", main: true });
+  runtime.dispose();
+});
+
+test("a failed pick on a CAD tab puts the environment back, and the error stands", async () => {
+  const { runtime, els } = await mountTabs();
+  quiet();
+  rigState.fail = "outdoor";
+  const envs = [], modes = [];
+  runtime.environment.onChange((id) => envs.push(id));
+  runtime.renderMode.onChange((e) => modes.push(e));
+  pickTile(els, "outdoor");
+  await vi.waitFor(() => expect(envs).toEqual(["outdoor", "studio"]));
+  await settle();
+  expect(runtime.environment.get()).toBe("studio");
+  expect(runtime.getViewerState()).not.toHaveProperty("environment"); // nobody named studio
+  expect(modes.at(-1).error).toBe("couldn't load realistic view");
   runtime.dispose();
 });
 

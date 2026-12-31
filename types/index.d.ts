@@ -487,8 +487,8 @@ export interface ViewerState {
   projection: "perspective" | "orthographic";
   cutaway: CutawayState | null;
   /**
-   * The looks the person picked in the View style popover, by view key, one still loading
-   * included. `"realistic"` is a realistic look with no scene named. Holds picks only: never a
+   * The looks the person picked in the View style popover, by view key, one whose look
+   * has not loaded yet included. `"realistic"` is a realistic look with no scene named. Holds picks only: never a
    * look that came from the part, a host call or a forced style. On the way in, a state WITH it
    * decides every tab's look and its `renderMode` and `environment` are ignored; a state without
    * it (an older partforge, or a host's own remembered style) has those two read as a pick on the
@@ -1166,7 +1166,8 @@ export interface PartRuntime {
     get(): ViewStyleId;
     /**
      * Set the main tab's pick, or clear it with `null`, without firing `onPick`. `"realistic"` names
-     * no scene: `meta.environment`, else studio. Resolves once the current tab's look has settled.
+     * no scene: `meta.environment`, else studio. Resolves once the current tab's look has settled, or
+     * at once while a pick is still loading on that tab (the pick decides its look).
      */
     setMain(id: ViewStyleId | "realistic" | null): Promise<void>;
     /**
@@ -1175,7 +1176,8 @@ export interface PartRuntime {
      */
     force(id: ViewStyleId | null): Promise<void>;
     /**
-     * Called once for each popover pick, after its look is on screen. Never for a tab switch, a mount,
+     * Called once for each popover pick, after its look is on screen; one left loading by a tab
+     * switch is reported when its tab is reopened and the look lands. Never for a tab switch, a mount,
      * a host call or a look that failed to load. `main` is true on the main tab.
      */
     onPick(cb: (e: { view: string; style: ViewStyleId; main: boolean }) => void): () => void;

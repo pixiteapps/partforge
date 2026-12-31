@@ -225,7 +225,7 @@ export function makeHandle({ ready, dispose, viewer, setParams, whenSettled, lis
       // A carried cutaway not yet restored (the preview holds it back) is still
       // what the user last had: echo it, or a remount in that window drops it.
       cutaway: pendingCutaway?.() ?? viewer.getCutawayState?.() ?? null,
-      // The person's View style picks, by view tab, one still loading included:
+      // The person's View style picks, by view tab, unconfirmed ones included:
       // what the next mount opens each tab in. Always present, so that mount
       // ignores the two fields below, which only say what is on screen. A look the
       // part, a host call or a forced style gave a tab is never in it.
@@ -895,9 +895,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
         // refreshView included, since it frames the camera to the posed bounds.
         fastPath.apply(viewSubParts(part, view(), params));
         refreshView();
-        // A pick still loading stays the outgoing tab's; then the incoming tab's own look.
-        looks.commitPick();
-        syncLook();
+        showTabLook();
         updateRelevance(); loop.kick(); animCtl?.autoplayKick();
         // The outgoing layout's hover, focus, cursor and claim go, and the incoming view's
         // handles are read (syncPoseVisible above re-read only if the shown SET changed).
@@ -918,27 +916,45 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       force: forceStyle,
     });
     const applyLook = (onFail) => viewer.setLook(looks.lookOf(view()), { onFail });
-    // Show the current tab's look; a scene that cannot load leaves CAD. A pick still
-    // loading on this tab IS its look: asking again would overtake the pick itself.
+    let viewStyle = null; // the View style popover, attached further down
+    // Show the current tab's look; a scene that cannot load leaves CAD. An unconfirmed
+    // pick on the open tab is already loading, and IS its look: asking again would
+    // overtake the pick itself.
     async function syncLook() {
-      if (!looks.isPicking()) await applyLook("cad");
+      if (looks.unconfirmedPick(view()) !== null) return;
+      viewStyle?.clearBusy();
+      await applyLook("cad");
+    }
+    // The tab bar was clicked. Reopening a tab whose pick never landed resumes that pick
+    // as a click would; a click on the open tab only tries a failed scene again.
+    let openTab = looks.tabOf(view());
+    function showTabLook() {
+      const tab = looks.tabOf(view());
+      const unfinished = tab !== openTab ? looks.unconfirmedPick(tab) : null;
+      openTab = tab;
+      if (unfinished !== null) viewStyle.choose(unfinished);
+      else syncLook();
     }
     // After a pick or a host switch failed and was taken back. "keep" kept what was
-    // lit, which is another tab's look if the switch overtook this tab's own.
+    // lit, which is another tab's look if the switch overtook this tab's own. In CAD and
+    // cel only the scene's id is left to put back, silently, so the error stands.
     async function restoreLook() {
-      const { mode, environment } = looks.lookOf(view());
-      const lit = viewer.getRenderMode() === mode && (mode !== "realistic" || viewer.getEnvironment() === environment);
-      if (!lit) await syncLook();
+      const look = looks.lookOf(view());
+      if (viewer.getRenderMode() !== look.mode) await syncLook();
+      else if (look.mode !== "realistic") viewer.recordEnvironment(look);
+      else if (viewer.getEnvironment() !== look.environment) await syncLook();
     }
     // runtime.renderMode.set and runtime.environment.set: the current tab, this mount.
     async function setHostLook(values) {
       const undo = looks.setHost(view(), values);
+      viewStyle?.clearBusy();
       if (await applyLook("keep") !== "failed") return;
       undo();
       await restoreLook();
     }
-    // A tile clicked in the View style popover: the one thing that is a person's pick,
-    // and only once its look is on screen.
+    // A tile clicked in the View style popover, or such a click resumed: the one thing
+    // that is a person's pick, and only once its look is on screen. Overtaken, it stays
+    // unconfirmed on its tab, or whatever overtook it has dropped it.
     const pickListeners = new Set();
     async function pickStyle(id) {
       const tab = looks.tabOf(view());
@@ -946,11 +962,10 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       const outcome = await applyLook("keep");
       if (cleanup.isDisposed()) return;
       if (outcome === "failed") {
-        looks.cancelPick();
+        looks.cancelPick(tab);
         await restoreLook();
       }
-      if (outcome !== "ok") return;
-      looks.commitPick();
+      if (outcome !== "ok" || !looks.commitPick(tab)) return;
       const main = tab === looks.mainView;
       if (main) {
         const scene = id !== "cad" && id !== "cel";
@@ -1342,7 +1357,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       onViewChange: (cb) => { viewChangeListeners.add(cb); return () => viewChangeListeners.delete(cb); },
       getState: (name) => viewer.getSubPartDisplayState(name),
     };
-    const viewStyle = attachViewStyleControls(viewer, {
+    viewStyle = attachViewStyleControls(viewer, {
       stage: els.viewer,
       toolbar: els.viewer.querySelector("#viewbar"),
       anchor: viewcube.element,

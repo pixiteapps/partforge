@@ -191,6 +191,7 @@ export function attachViewStyleControls(viewer, { stage, toolbar = null, anchor 
 
   // --- state -----------------------------------------------------------------
   let pendingStyle = null; // a tile clicked whose switch is still loading
+  let clicks = 0;          // the last click owns the busy mark: an overtaken one clears nothing
   function render() {
     const current = styleFor(viewer.getRenderMode(), viewer.getEnvironment());
     for (const [id, { tile }] of tiles) {
@@ -203,6 +204,7 @@ export function attachViewStyleControls(viewer, { stage, toolbar = null, anchor 
   // Without `pick`, what persists is what the viewer says took effect (the
   // realistic-controls rule this replaces): a failed load settles to CAD and CAD is saved.
   async function choose(id) {
+    const click = ++clicks;
     pendingStyle = id;
     render();
     try {
@@ -215,7 +217,12 @@ export function attachViewStyleControls(viewer, { stage, toolbar = null, anchor 
         saveRenderMode(await viewer.setRenderMode("realistic"));
       }
     } catch { /* the viewer reports failures through its mode event */ }
-    if (pendingStyle === id) pendingStyle = null;
+    if (click === clicks) pendingStyle = null;
+    render();
+  }
+  function clearBusy() {
+    clicks++;
+    pendingStyle = null;
     render();
   }
 
@@ -338,9 +345,6 @@ export function attachViewStyleControls(viewer, { stage, toolbar = null, anchor 
     // dropped, a label or material that follows a param), and the seam has no
     // assembly hook of its own — so the popover re-renders the list here.
     viewer.onAssemblyChange?.(() => partsList?.render()) ?? (() => {}),
-    // With `pick`, a style belongs to the tab it was clicked on: one still loading
-    // must not mark its tile busy on the next tab.
-    (pick && parts?.onViewChange?.(() => { pendingStyle = null; render(); })) || (() => {}),
   ];
   render();
   // The popover closes whenever the button's host is hidden: #viewbar hides
@@ -384,6 +388,10 @@ export function attachViewStyleControls(viewer, { stage, toolbar = null, anchor 
       if (divider) divider.hidden = !!flag;
     },
     sync: render,
+    // A tile's click, for a caller resuming a pick; and the end of a click's busy mark,
+    // for one whose own switch has overtaken it.
+    choose,
+    clearBusy,
     openCard: (name) => openCard(name),
     setSaveState(state) {
       saveState = state;

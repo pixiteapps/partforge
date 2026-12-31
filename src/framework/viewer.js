@@ -1790,10 +1790,16 @@ export function createViewer(container, part, {
   // Options and result are switchMode's.
   async function setLook({ mode, environment, named }, { onFail = "keep" } = {}) {
     if (disposed) return "superseded";
+    recordEnvironment({ environment, named });
+    return switchMode(mode, { onFail, restoreChosen: true });
+  }
+
+  // The scene a later realistic switch uses, with no switch now and no mode event: how
+  // a caller in CAD or cel takes back a scene that failed to load.
+  function recordEnvironment({ environment, named }) {
     const id = resolveEnvironmentId(environment).id;
     environmentChosen = named === true;
     if (id !== environmentId) announceEnvironment(id);
-    return switchMode(mode, { onFail, restoreChosen: true });
   }
 
   function announceEnvironment(id) {
@@ -4494,6 +4500,7 @@ export function createViewer(container, part, {
     onRenderModeChange: (cb) => { modeListeners.add(cb); return () => modeListeners.delete(cb); },
     setEnvironment,
     setLook,
+    recordEnvironment,
     getEnvironment: () => environmentId,
     // Whether the environment was named through setEnvironment or setLook (by the
     // user, a host or the part's view) rather than seeded from the part's

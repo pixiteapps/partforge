@@ -72,13 +72,26 @@ describe("view style popover: the `pick` option", () => {
     expect(localStorage.getItem("partforge:environment")).toBeNull();
     vs.detach();
   });
-  it("a tab change takes the busy mark with it", () => {
-    const heard = [];
-    const parts = { ...partsStub(ROWS()), onViewChange: (cb) => { heard.push(cb); return () => {}; } };
-    const vs = attachViewStyleControls(viewerStub(), { stage, toolbar, parts, pick: () => new Promise(() => {}) });
+  it("clicking the loading tile again keeps it busy until the LAST click settles", async () => {
+    const settles = [];
+    const pick = () => new Promise((r) => settles.push(r));
+    const vs = attachViewStyleControls(viewerStub(), { stage, toolbar, pick });
     tileOf(vs, "outdoor").click();
+    tileOf(vs, "outdoor").click();
+    settles[0]();
+    await new Promise((r) => setTimeout(r, 0));
     expect(tileOf(vs, "outdoor").dataset.busy).toBe("true");
-    for (const cb of heard) cb();
+    settles[1]();
+    await vi.waitFor(() => expect(tileOf(vs, "outdoor").dataset.busy).toBeUndefined());
+    vs.detach();
+  });
+  it("choose() is the click path, and clearBusy() takes the mark away", () => {
+    const pick = vi.fn(() => new Promise(() => {}));
+    const vs = attachViewStyleControls(viewerStub(), { stage, toolbar, pick });
+    vs.choose("outdoor");
+    expect(pick).toHaveBeenCalledWith("outdoor");
+    expect(tileOf(vs, "outdoor").dataset.busy).toBe("true");
+    vs.clearBusy();
     expect(tileOf(vs, "outdoor").dataset.busy).toBeUndefined();
     vs.detach();
   });
