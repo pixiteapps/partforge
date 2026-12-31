@@ -53,6 +53,37 @@ describe("view style popover: cel tile", () => {
   });
 });
 
+describe("view style popover: the `pick` option", () => {
+  const tileOf = (vs, id) => vs.popover.querySelector(`[data-style="${id}"]`);
+  it("a click calls it, never the viewer's setters or storage, and is busy until it resolves", async () => {
+    localStorage.clear();
+    let settle;
+    const pick = vi.fn(() => new Promise((r) => { settle = r; }));
+    const viewer = { ...viewerStub(), setRenderMode: vi.fn(), setEnvironment: vi.fn() };
+    const vs = attachViewStyleControls(viewer, { stage, toolbar, pick });
+    tileOf(vs, "outdoor").click();
+    expect(pick.mock.calls).toEqual([["outdoor"]]);
+    expect(tileOf(vs, "outdoor").dataset.busy).toBe("true");
+    settle();
+    await vi.waitFor(() => expect(tileOf(vs, "outdoor").dataset.busy).toBeUndefined());
+    expect(viewer.setRenderMode).not.toHaveBeenCalled();
+    expect(viewer.setEnvironment).not.toHaveBeenCalled();
+    expect(localStorage.getItem("partforge:renderMode")).toBeNull();
+    expect(localStorage.getItem("partforge:environment")).toBeNull();
+    vs.detach();
+  });
+  it("a tab change takes the busy mark with it", () => {
+    const heard = [];
+    const parts = { ...partsStub(ROWS()), onViewChange: (cb) => { heard.push(cb); return () => {}; } };
+    const vs = attachViewStyleControls(viewerStub(), { stage, toolbar, parts, pick: () => new Promise(() => {}) });
+    tileOf(vs, "outdoor").click();
+    expect(tileOf(vs, "outdoor").dataset.busy).toBe("true");
+    for (const cb of heard) cb();
+    expect(tileOf(vs, "outdoor").dataset.busy).toBeUndefined();
+    vs.detach();
+  });
+});
+
 describe("view style popover: parts section", () => {
   it("renders nothing new without a `parts` option (the cloud scaffold contract)", () => {
     const vs = attachViewStyleControls(viewerStub(), { stage, toolbar });

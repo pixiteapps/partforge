@@ -19,6 +19,7 @@ vi.mock("three", async (importOriginal) => {
       this.localClippingEnabled = false;
       this.toneMapping = 0;
       this.toneMappingExposure = 1;
+      this.shadowMap = { enabled: false, type: 0 };
       this.compileAsync = vi.fn(async () => {});
       state.renderer = this;
     }
@@ -51,7 +52,7 @@ vi.mock("../../src/framework/materials/environment.js", async () => {
     loadEnvironmentRig: async (_r, id) => {
       rigState.loads.push(id);
       if (rigState.gate) await rigState.gate;
-      if (rigState.fail) throw new Error("asset 404");
+      if (rigState.fail === true || rigState.fail === id) throw new Error("asset 404");
       const rig = {
         id, exposure: 1, envMap: new THREE.Texture(), background: new THREE.Color(0xffffff), backgroundBlurriness: 0,
         ground: new THREE.Mesh(), shadow: { group: new THREE.Group(), render: vi.fn(), setSize: vi.fn(), dispose: vi.fn() },
@@ -107,13 +108,13 @@ import { composePose, invertRigid } from "../../src/framework/geometry/pose.js";
 
 const OriginalResizeObserver = globalThis.ResizeObserver;
 
-const makePart = (display) => ({
-  meta: { title: "Realistic Fixture", backend: "manifold" },
+const makePart = (display, { views = { main: { label: "Main" } }, meta } = {}) => ({
+  meta: { title: "Realistic Fixture", backend: "manifold", ...meta },
   defaults: { h: 4 },
-  views: { main: { label: "Main" } },
+  views,
   parts: {
     body: {
-      label: "Body", views: ["main"],
+      label: "Body", views: Object.keys(views),
       ...(display ? { display } : {}),
       build: (k, p) => k.box({ min: [0, 0, 0], max: [p.h, p.h, p.h] }),
     },
@@ -146,7 +147,7 @@ function makeElements() {
   return els;
 }
 
-function mountFixture(display, { viewerState } = {}) {
+function mountFixture(display, { viewerState, views, meta, forceStyle } = {}) {
   const workers = {};
   const createWorker = (name) => {
     const w = { postMessage: vi.fn(), terminate: vi.fn(), onmessage: null };
@@ -154,11 +155,21 @@ function mountFixture(display, { viewerState } = {}) {
     return w;
   };
   const els = makeElements();
-  const runtime = mount(makePart(display), { createWorker, elements: els, viewerState });
+  const runtime = mount(makePart(display, { views, meta }), { createWorker, elements: els, viewerState, forceStyle });
   workers.manifold.onmessage({ data: { type: "ready" } });
   workers.manifold.onmessage({ data: { type: "meshes", meshes: [payload("body")], ms: 1 } });
   return { runtime, els };
 }
+
+// Switch tabs, and pick a style, as a person does.
+const showTab = (els, name) => els.tabs.querySelector(`button[data-part="${name}"]`).click();
+const tileOf = (els, id) => els.viewer.querySelector(`.pf-view-style-tile[data-style="${id}"]`);
+function pickTile(els, id) {
+  const button = els.viewer.querySelector("#view-style");
+  if (button.getAttribute("aria-expanded") !== "true") button.click();
+  tileOf(els, id).click();
+}
+const settle = () => new Promise((r) => setTimeout(r, 0));
 
 beforeEach(() => {
   localStorage.clear();
@@ -557,18 +568,24 @@ test("an environment nobody chose is not carried, so a later meta.environment ap
   second.dispose();
 });
 
-test("a chosen environment is carried and outranks meta.environment", async () => {
+test("a chosen environment carried without viewStyles outranks meta.environment", async () => {
   const first = mountPart(makePart({ material: "brass" }));
   await first.ready;
   await first.environment.set("workshop");
   const carried = first.getViewerState();
   first.dispose();
   expect(carried.environment).toBe("workshop");
+  // A host's scene is for its own mount: `viewStyles` is there and names no pick.
   const second = mountPart(withMetaEnv("outdoor"), { viewerState: carried });
-  expect(second.environment.get()).toBe("workshop");
-  // …and stays chosen, so it carries again on the next remount.
-  expect(second.getViewerState().environment).toBe("workshop");
+  expect(second.environment.get()).toBe("outdoor");
   second.dispose();
+  // A state from an older partforge has no `viewStyles`: its scene still counts…
+  const { viewStyles: _, ...older } = carried;
+  const third = mountPart(withMetaEnv("outdoor"), { viewerState: older });
+  expect(third.environment.get()).toBe("workshop");
+  // …and stays chosen.
+  expect(third.getViewerState().environment).toBe("workshop");
+  third.dispose();
 });
 
 test("a carried realistic mode survives a remount before the first build", () => {
@@ -1003,4 +1020,408 @@ test("a real change whose build fails lets the floor go rather than holding it f
   fail("boom");
   expect(viewer.isGroundHeld()).toBe(false);
   runtime.dispose();
+});
+
+// --- a look for every tab (view-looks.js) ---------------------------------------
+const TABS = { main: { default: true }, print: {}, showcase: { style: "workshop" } };
+const mountTabs = async (options) => {
+  const mounted = mountFixture(undefined, { views: TABS, ...options });
+  await mounted.runtime.ready;
+  const picks = [];
+  mounted.runtime.viewStyle.onPick((e) => picks.push(e));
+  return { ...mounted, picks };
+};
+const looksLike = (runtime, mode, environment) => vi.waitFor(() => {
+  expect(runtime.renderMode.get()).toBe(mode);
+  if (environment) expect(runtime.environment.get()).toBe(environment);
+});
+const storedStyle = () => [localStorage.getItem("partforge:renderMode"), localStorage.getItem("partforge:environment")];
+const quiet = () => vi.spyOn(console, "warn").mockImplementation(() => {});
+function gateLoads() {
+  let open;
+  rigState.gate = new Promise((r) => { open = r; });
+  return () => { rigState.gate = null; open(); };
+}
+
+test("each tab opens in its look, and none of it is a pick", async () => {
+  const { runtime, els, picks } = await mountTabs();
+  expect(rigState.loads).toEqual([]); // no preloading
+  showTab(els, "print");
+  await looksLike(runtime, "realistic", "print-bed");
+  expect(runtime.viewStyle.get()).toBe("print-bed");
+  showTab(els, "showcase");
+  await looksLike(runtime, "realistic", "workshop");
+  expect(tileOf(els, "workshop").getAttribute("aria-pressed")).toBe("true");
+  showTab(els, "main");
+  expect(runtime.renderMode.get()).toBe("cad");
+  expect(tileOf(els, "cad").getAttribute("aria-pressed")).toBe("true");
+  showTab(els, "print");
+  await looksLike(runtime, "realistic", "print-bed");
+  expect(rigState.loads).toEqual(["print-bed", "workshop"]);
+  expect(picks).toEqual([]);
+  expect(runtime.getViewerState()).toMatchObject({ viewStyles: {}, renderMode: "realistic", environment: "print-bed" });
+  expect(storedStyle()).toEqual([null, null]);
+  runtime.dispose();
+});
+
+test("a remount on a tab opens straight in that tab's look", async () => {
+  const first = await mountTabs();
+  showTab(first.els, "print");
+  await looksLike(first.runtime, "realistic", "print-bed");
+  const viewerState = first.runtime.getViewerState();
+  first.runtime.dispose();
+  rigState.loads = [];
+  // The edit gave the tab a style: it shows at once, whatever was on screen.
+  const second = await mountTabs({ viewerState, views: { ...TABS, print: { style: "outdoor" } } });
+  expect(second.runtime.getView()).toBe("print");
+  await looksLike(second.runtime, "realistic", "outdoor");
+  expect(rigState.loads).toEqual(["outdoor"]);
+  second.runtime.dispose();
+});
+
+test("a popover pick fires once, after it succeeds", async () => {
+  const { runtime, els, picks } = await mountTabs();
+  pickTile(els, "cel");
+  expect(picks).toEqual([]);
+  await vi.waitFor(() => expect(picks).toEqual([{ view: "main", style: "cel", main: true }]));
+  expect(runtime.renderMode.get()).toBe("cel");
+  expect(runtime.getViewerState().viewStyles).toEqual({ main: "cel" });
+  expect(storedStyle()).toEqual(["cel", null]);
+  pickTile(els, "outdoor");
+  await vi.waitFor(() => expect(picks).toHaveLength(2));
+  expect(storedStyle()).toEqual(["realistic", "outdoor"]);
+  runtime.dispose();
+});
+
+test("a pick on another tab is reported as such and never stored", async () => {
+  const { runtime, els, picks } = await mountTabs();
+  showTab(els, "showcase");
+  await looksLike(runtime, "realistic", "workshop");
+  pickTile(els, "outdoor");
+  await vi.waitFor(() => expect(picks).toEqual([{ view: "showcase", style: "outdoor", main: false }]));
+  expect(runtime.getViewerState().viewStyles).toEqual({ showcase: "outdoor" });
+  expect(storedStyle()).toEqual([null, null]);
+  runtime.dispose();
+});
+
+test("a part with no views reports its one look as the main tab", async () => {
+  const els = makeElements();
+  const part = makePart();
+  delete part.views;
+  part.parts.body.views = undefined;
+  els.tabs.innerHTML = '<button data-part="main" class="on">Main</button>';
+  const runtime = mount(part, { createWorker: () => ({ postMessage: vi.fn(), terminate: vi.fn(), onmessage: null }), elements: els });
+  const picks = [];
+  runtime.viewStyle.onPick((e) => picks.push(e));
+  pickTile(els, "cel");
+  await vi.waitFor(() => expect(picks).toEqual([{ view: "", style: "cel", main: true }]));
+  expect(runtime.getViewerState().viewStyles).toEqual({ "": "cel" });
+  runtime.dispose();
+});
+
+test("a failed pick changes nothing", async () => {
+  const { runtime, els, picks } = await mountTabs();
+  showTab(els, "showcase");
+  await looksLike(runtime, "realistic", "workshop");
+  quiet();
+  rigState.fail = "outdoor";
+  const errors = [];
+  runtime.renderMode.onChange((e) => { if (e.error) errors.push(e); });
+  pickTile(els, "outdoor");
+  await vi.waitFor(() => expect(errors).toHaveLength(1));
+  await settle();
+  expect(picks).toEqual([]);
+  expect(runtime.getViewerState().viewStyles).toEqual({});
+  expect(runtime.renderMode.get()).toBe("realistic");
+  expect(runtime.environment.get()).toBe("workshop");
+  expect(tileOf(els, "workshop").getAttribute("aria-pressed")).toBe("true");
+  expect(storedStyle()).toEqual([null, null]);
+  runtime.dispose();
+});
+
+test("a failed pick that overtook the tab's own scene gives the tab that scene, not the last tab's", async () => {
+  const { runtime, els, picks } = await mountTabs({ views: { ...TABS, main: { default: true, style: "studio" } } });
+  await looksLike(runtime, "realistic", "studio");
+  quiet();
+  const open = gateLoads();
+  showTab(els, "print");
+  rigState.fail = "outdoor";
+  pickTile(els, "outdoor");
+  open();
+  await looksLike(runtime, "realistic", "print-bed");
+  expect(picks).toEqual([]);
+  expect(runtime.getViewerState().viewStyles).toEqual({});
+  runtime.dispose();
+});
+
+test("a scene that fails on a tab switch shows CAD and is tried again", async () => {
+  const { runtime, els, picks } = await mountTabs();
+  showTab(els, "showcase");
+  await looksLike(runtime, "realistic", "workshop");
+  quiet();
+  rigState.fail = "print-bed";
+  showTab(els, "print");
+  await looksLike(runtime, "cad");
+  expect(picks).toEqual([]);
+  expect(runtime.getViewerState().viewStyles).toEqual({});
+  rigState.fail = false;
+  showTab(els, "main");
+  showTab(els, "print");
+  await looksLike(runtime, "realistic", "print-bed");
+  runtime.dispose();
+});
+
+test("while a scene loads, the look already showing stays", async () => {
+  const { runtime, els } = await mountTabs();
+  showTab(els, "showcase");
+  await looksLike(runtime, "realistic", "workshop");
+  const open = gateLoads();
+  const modes = [];
+  runtime.renderMode.onChange((e) => modes.push(e.mode));
+  showTab(els, "print");
+  await settle();
+  expect(runtime.renderMode.get()).toBe("realistic");
+  open();
+  await looksLike(runtime, "realistic", "print-bed");
+  await settle();
+  expect(new Set(modes)).toEqual(new Set(["realistic"])); // never a flash of CAD
+  runtime.dispose();
+});
+
+test("fast switching: the last tab wins", async () => {
+  const { runtime, els } = await mountTabs();
+  const open = gateLoads();
+  showTab(els, "print");
+  showTab(els, "showcase");
+  showTab(els, "main");
+  const modes = [];
+  runtime.renderMode.onChange((e) => modes.push(e.mode));
+  open();
+  await settle();
+  await settle();
+  expect(runtime.renderMode.get()).toBe("cad");
+  expect(modes).not.toContain("realistic");
+  runtime.dispose();
+});
+
+test("a pick still loading is carried", async () => {
+  const first = await mountTabs();
+  const open = gateLoads();
+  pickTile(first.els, "outdoor");
+  const viewerState = first.runtime.getViewerState();
+  expect(viewerState.viewStyles).toEqual({ main: "outdoor" });
+  first.runtime.dispose();
+  open();
+  await settle();
+  expect(first.picks).toEqual([]); // nothing fires after dispose
+  expect(storedStyle()).toEqual([null, null]);
+  const second = await mountTabs({ viewerState });
+  await looksLike(second.runtime, "realistic", "outdoor");
+  second.runtime.dispose();
+});
+
+test("a pick left behind by a tab switch stays that tab's, unreported", async () => {
+  const { runtime, els, picks } = await mountTabs();
+  const open = gateLoads();
+  pickTile(els, "outdoor");
+  showTab(els, "print");
+  expect(tileOf(els, "outdoor").dataset.busy).toBeUndefined();
+  open();
+  await looksLike(runtime, "realistic", "print-bed");
+  await settle();
+  expect(picks).toEqual([]);
+  expect(storedStyle()).toEqual([null, null]);
+  showTab(els, "main");
+  await looksLike(runtime, "realistic", "outdoor");
+  runtime.dispose();
+});
+
+test("setMain changes the main tab without an event", async () => {
+  const { runtime, els, picks } = await mountTabs();
+  showTab(els, "print");
+  await looksLike(runtime, "realistic", "print-bed");
+  await runtime.viewStyle.setMain("cel");
+  expect(runtime.environment.get()).toBe("print-bed");
+  expect(runtime.renderMode.get()).toBe("realistic");
+  showTab(els, "main");
+  await looksLike(runtime, "cel");
+  expect(runtime.getViewerState().viewStyles).toEqual({ main: "cel" });
+  await runtime.viewStyle.setMain(null);
+  expect(runtime.renderMode.get()).toBe("cad");
+  expect(runtime.getViewerState().viewStyles).toEqual({});
+  expect(picks).toEqual([]);
+  expect(storedStyle()).toEqual([null, null]);
+  runtime.dispose();
+});
+
+test("setMain from another tab leaves a pick loading there alone", async () => {
+  const { runtime, els, picks } = await mountTabs();
+  showTab(els, "showcase");
+  await looksLike(runtime, "realistic", "workshop");
+  const open = gateLoads();
+  pickTile(els, "outdoor");
+  await runtime.viewStyle.setMain("cel");
+  open();
+  await vi.waitFor(() => expect(picks).toEqual([{ view: "showcase", style: "outdoor", main: false }]));
+  expect(runtime.getViewerState().viewStyles).toEqual({ main: "cel", showcase: "outdoor" });
+  runtime.dispose();
+});
+
+test("force covers every tab and is never carried", async () => {
+  const { runtime, els, picks } = await mountTabs({ forceStyle: "cel" });
+  await looksLike(runtime, "cel");
+  showTab(els, "print");
+  await settle();
+  expect(runtime.renderMode.get()).toBe("cel");
+  expect(rigState.loads).toEqual([]);
+  expect(runtime.getViewerState().viewStyles).toEqual({});
+  await runtime.viewStyle.force("outdoor");
+  expect(runtime.viewStyle.get()).toBe("outdoor");
+  expect(runtime.environment.get()).toBe("outdoor");
+  await runtime.viewStyle.force(null);
+  expect(runtime.environment.get()).toBe("print-bed");
+  expect(picks).toEqual([]);
+  runtime.dispose();
+});
+
+test("under a forced look a popover click changes and reports nothing", async () => {
+  const { runtime, els, picks } = await mountTabs({ forceStyle: "cel" });
+  await looksLike(runtime, "cel");
+  pickTile(els, "cad");
+  await settle();
+  expect(runtime.renderMode.get()).toBe("cel");
+  expect(tileOf(els, "cel").getAttribute("aria-pressed")).toBe("true");
+  expect(tileOf(els, "cad").dataset.busy).toBeUndefined();
+  expect(picks).toEqual([]);
+  expect(runtime.getViewerState().viewStyles).toEqual({});
+  expect(storedStyle()).toEqual([null, null]);
+  runtime.dispose();
+});
+
+test("renderMode.set and environment.set act on the current tab, for this mount", async () => {
+  const { runtime, els, picks } = await mountTabs();
+  showTab(els, "showcase");
+  await looksLike(runtime, "realistic", "workshop");
+  expect(await runtime.environment.set("outdoor")).toBe("outdoor");
+  showTab(els, "main");
+  expect(runtime.renderMode.get()).toBe("cad");
+  showTab(els, "showcase");
+  await looksLike(runtime, "realistic", "outdoor");
+  expect(await runtime.renderMode.set("cel")).toBe("cel");
+  showTab(els, "print");
+  await looksLike(runtime, "realistic", "print-bed");
+  showTab(els, "showcase");
+  await looksLike(runtime, "cel");
+  expect(runtime.getViewerState().viewStyles).toEqual({});
+  expect(picks).toEqual([]);
+  expect(storedStyle()).toEqual([null, null]);
+  runtime.dispose();
+});
+
+test("an unnamed realistic switch ignores the last tab's scene", async () => {
+  for (const [meta, scene] of [[undefined, "studio"], [{ environment: "outdoor" }, "outdoor"]]) {
+    sessionStorage.clear();
+    const { runtime, els } = await mountTabs({ meta });
+    showTab(els, "print");
+    await looksLike(runtime, "realistic", "print-bed");
+    showTab(els, "main");
+    expect(await runtime.renderMode.set("realistic")).toBe("realistic");
+    expect(runtime.environment.get()).toBe(scene);
+    runtime.dispose();
+  }
+});
+
+test("realistic on a tab that is already realistic keeps its scene", async () => {
+  const { runtime, els } = await mountTabs();
+  showTab(els, "print");
+  await looksLike(runtime, "realistic", "print-bed");
+  expect(await runtime.renderMode.set("realistic")).toBe("realistic");
+  expect(runtime.environment.get()).toBe("print-bed");
+  runtime.dispose();
+});
+
+test("an environment id nobody knows still reads as studio", async () => {
+  const { runtime, els } = await mountTabs();
+  showTab(els, "print");
+  await looksLike(runtime, "realistic", "print-bed");
+  expect(await runtime.environment.set("nope")).toBe("studio");
+  runtime.dispose();
+});
+
+test("a host switch that fails puts the tab's host-set look back", async () => {
+  const { runtime, els } = await mountTabs();
+  quiet();
+  rigState.fail = "studio";
+  expect(await runtime.renderMode.set("realistic")).toBe("cad");
+  expect(runtime.viewStyle.get()).toBe("cad");
+  showTab(els, "showcase");
+  await looksLike(runtime, "realistic", "workshop");
+  expect(await runtime.environment.set("outdoor")).toBe("outdoor");
+  expect(await runtime.environment.set("studio")).toBe("outdoor");
+  showTab(els, "main");
+  expect(runtime.renderMode.get()).toBe("cad");
+  showTab(els, "showcase");
+  await looksLike(runtime, "realistic", "outdoor");
+  runtime.dispose();
+});
+
+test("an agent capture uses one scene whichever tab is open", async () => {
+  const { runtime, els } = await mountTabs();
+  const renderViews = vi.spyOn(viewers[0], "renderViews");
+  for (const tab of ["main", "print", "showcase"]) {
+    showTab(els, tab);
+    await runtime.renderViews(["iso"], { renderMode: "realistic" });
+  }
+  await runtime.viewStyle.setMain("workshop");
+  await runtime.renderViews(["iso"], { renderMode: "realistic" });
+  expect(renderViews.mock.calls.map(([, opts]) => opts)).toEqual(
+    ["studio", "studio", "studio", "workshop"].map((environment) => ({ renderMode: "realistic", environment })),
+  );
+  runtime.dispose();
+});
+
+test("a look change builds nothing", async () => {
+  // One piece per tab: a piece shared between tabs is rebuilt on a switch, look or no look.
+  const part = makePart(undefined, { views: TABS });
+  const { body } = part.parts;
+  part.parts = Object.fromEntries(Object.keys(TABS).map((tab) => [tab, { ...body, views: [tab] }]));
+  const worker = { terminate: vi.fn(), onmessage: null, postMessage: vi.fn((job) => {
+    if (job.type !== "generate") return;
+    queueMicrotask(() => worker.onmessage({ data: { type: "meshes", meshes: job.subparts.map(payload), ms: 1 } }));
+  }) };
+  const els = makeElements();
+  const runtime = mount(part, { createWorker: () => worker, elements: els });
+  worker.onmessage({ data: { type: "ready" } });
+  for (const tab of ["print", "showcase", "main"]) { showTab(els, tab); await runtime.whenSettled(); }
+  worker.postMessage.mockClear();
+  for (const [tab, mode] of [["print", "realistic"], ["showcase", "realistic"], ["main", "cad"]]) {
+    showTab(els, tab);
+    await looksLike(runtime, mode);
+  }
+  const picks = [];
+  runtime.viewStyle.onPick((e) => picks.push(e.style));
+  for (const id of ["cel", "outdoor", "cad"]) {
+    pickTile(els, id);
+    await vi.waitFor(() => expect(picks.at(-1)).toBe(id));
+  }
+  await runtime.viewStyle.setMain("workshop");
+  await settle();
+  expect(worker.postMessage).not.toHaveBeenCalled();
+  runtime.dispose();
+});
+
+test("a pick listener that throws costs only itself, and one that disposes ends it", async () => {
+  const { runtime, els } = await mountTabs();
+  const warn = quiet();
+  const heard = [];
+  const off = runtime.viewStyle.onPick(() => heard.push("gone"));
+  off();
+  runtime.viewStyle.onPick(() => { throw new Error("boom"); });
+  runtime.viewStyle.onPick(() => { heard.push("second"); runtime.dispose(); });
+  runtime.viewStyle.onPick(() => heard.push("after dispose"));
+  pickTile(els, "cel");
+  await vi.waitFor(() => expect(heard).toEqual(["second"]));
+  await settle();
+  expect(heard).toEqual(["second"]);
+  expect(warn).toHaveBeenCalledWith("partforge: view-style pick listener failed", expect.any(Error));
 });

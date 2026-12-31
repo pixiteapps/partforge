@@ -92,6 +92,32 @@ describe("picks in flight, force and captures", () => {
     looks.setForce(null);
     expect(looks.lookOf("print").style).toBe("print-bed");
   });
+  it("says whether a pick is still loading", () => {
+    const looks = createViewLooks(part(HOOK));
+    expect(looks.isPicking()).toBe(false);
+    expect(looks.beginPick("hook", "nope")).toBe(false);
+    expect(looks.beginPick("hook", "outdoor")).toBe(true);
+    expect(looks.isPicking()).toBe(true);
+    looks.commitPick();
+    expect(looks.isPicking()).toBe(false);
+  });
+  it("a forced look drops a pick still loading and refuses new ones", () => {
+    const looks = createViewLooks(part(HOOK));
+    looks.beginPick("hook", "outdoor");
+    looks.setForce("cel");
+    expect(looks.isPicking()).toBe(false);
+    expect(looks.beginPick("hook", "workshop")).toBe(false);
+    expect(looks.isPicking()).toBe(false);
+    looks.setForce(null);
+    expect(looks.lookOf("hook").style).toBe("cad");
+  });
+  it("an unknown view name with nothing pending reads as a plain tab", () => {
+    expect(createViewLooks(part(HOOK)).lookOf(undefined).style).toBe("cad");
+  });
+  it("tabOf names the tab a view's picks are kept under", () => {
+    expect(createViewLooks(part(HOOK)).tabOf("lid")).toBe("lid");
+    expect(createViewLooks({ meta: {}, parts: {} }).tabOf("body")).toBe("");
+  });
   it("captures use the main tab's picked scene, else meta.environment, else studio", () => {
     const looks = createViewLooks(part({ ...HOOK, hook: { default: true, style: "outdoor" } }));
     expect(looks.captureEnvironment()).toBe("studio");
@@ -192,6 +218,36 @@ describe("host-set looks", () => {
     const views = { ...HOOK, hook: { default: true, style: "workshop" } };
     const looks = createViewLooks(part(views), { stored: { mode: null, environment: "outdoor" } });
     expect(looks.lookOf("hook").style).toBe("workshop");
+  });
+  it("realistic keeps the scene of a tab already realistic, and uses the unnamed one elsewhere", () => {
+    const looks = createViewLooks(part(HOOK, { environment: "outdoor" }));
+    looks.setHost("showcase", { mode: "realistic" });
+    expect(looks.lookOf("showcase").style).toBe("workshop");
+    looks.setHost("hook", { mode: "realistic" });
+    expect(looks.lookOf("hook")).toEqual({ style: "outdoor", mode: "realistic", environment: "outdoor", named: false });
+    looks.setHost("hook", { mode: "realistic" }); // still nobody's choice of scene
+    expect(looks.lookOf("hook").named).toBe(false);
+  });
+  it("realistic under a forced look never takes the forced scene as the tab's own", () => {
+    const looks = createViewLooks(part(HOOK), { force: "outdoor" });
+    looks.setHost("hook", { mode: "realistic" });
+    looks.setForce(null);
+    expect(looks.lookOf("hook").style).toBe("studio");
+  });
+  it("setHost returns an undo: the values before it, or none", () => {
+    const looks = createViewLooks(part(HOOK));
+    looks.setHost("hook", { environment: "workshop" })();
+    expect(looks.lookOf("hook").named).toBe(false);
+    looks.setHost("hook", { mode: "realistic", environment: "outdoor" });
+    looks.setHost("hook", { environment: "workshop" })();
+    expect(looks.lookOf("hook").style).toBe("outdoor");
+  });
+  it("an undo that a later value has overtaken does nothing", () => {
+    const looks = createViewLooks(part(HOOK));
+    const undo = looks.setHost("hook", { mode: "cel" });
+    looks.setHost("hook", { mode: "realistic", environment: "outdoor" });
+    undo();
+    expect(looks.lookOf("hook").style).toBe("outdoor");
   });
   it("ignores unknown ids everywhere", () => {
     const looks = createViewLooks(part(HOOK), { force: "nope", viewerState: { renderMode: "nope", environment: "nope" } });

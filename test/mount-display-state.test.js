@@ -19,6 +19,19 @@ describe("mount handle display hops", () => {
     const held = makeHandle({ ready: Promise.resolve(), dispose: () => {}, viewer: viewerStub({ lid: { material: "oak" } }) });
     expect(held.getViewerState().display).toEqual({ lid: { material: "oak" } });
   });
+  it("getViewerState always carries `viewStyles`: empty for a handle with no looks of its own", () => {
+    const bare = makeHandle({ ready: Promise.resolve(), dispose: () => {}, viewer: viewerStub() });
+    expect(bare.getViewerState().viewStyles).toEqual({});
+    const picked = makeHandle({ ready: Promise.resolve(), dispose: () => {}, viewer: viewerStub(), viewStyles: () => ({ main: "cel" }) });
+    expect(picked.getViewerState().viewStyles).toEqual({ main: "cel" });
+  });
+  it("viewStyle defaults to a stand-in with the full shape", async () => {
+    const { viewStyle } = makeHandle({ ready: Promise.resolve(), dispose: () => {}, viewer: viewerStub() });
+    expect(viewStyle.get()).toBe("cad");
+    expect(await viewStyle.setMain("cel")).toBeUndefined();
+    expect(await viewStyle.force("cel")).toBeUndefined();
+    expect(viewStyle.onPick(() => {})()).toBeUndefined();
+  });
   it("delegates set/get/clear/onChange to the viewer", () => {
     const viewer = viewerStub();
     const h = makeHandle({ ready: Promise.resolve(), dispose: () => {}, viewer });

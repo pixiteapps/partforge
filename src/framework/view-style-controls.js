@@ -59,7 +59,10 @@ function el(tag, className, attrs = {}) {
   return e;
 }
 
-export function attachViewStyleControls(viewer, { stage, toolbar = null, anchor = null, parts = null } = {}, { tooltip } = {}) {
+// `pick(id)`, when given, is what a style tile does: the caller switches the look and
+// decides what to store (mount.js, whose looks belong to view tabs). Without it a tile
+// drives the viewer and stores the style itself (mount-preview.js).
+export function attachViewStyleControls(viewer, { stage, toolbar = null, anchor = null, parts = null, pick = null } = {}, { tooltip } = {}) {
   const button = el("button", "pf-view-style-button", {
     type: "button", id: "view-style", "aria-label": LABEL,
     "aria-haspopup": "dialog", "aria-expanded": "false", "aria-controls": "pf-view-style-popover",
@@ -197,13 +200,15 @@ export function attachViewStyleControls(viewer, { stage, toolbar = null, anchor 
     tooltipBinding?.sync();
   }
 
-  // What persists is what the viewer says took effect (the realistic-controls
-  // rule this replaces): a failed load settles to CAD and CAD is saved.
+  // Without `pick`, what persists is what the viewer says took effect (the
+  // realistic-controls rule this replaces): a failed load settles to CAD and CAD is saved.
   async function choose(id) {
     pendingStyle = id;
     render();
     try {
-      if (id === "cad" || id === "cel") {
+      if (pick) {
+        await pick(id);
+      } else if (id === "cad" || id === "cel") {
         saveRenderMode(await viewer.setRenderMode(id));
       } else {
         saveEnvironment(await viewer.setEnvironment(id));
@@ -333,6 +338,9 @@ export function attachViewStyleControls(viewer, { stage, toolbar = null, anchor 
     // dropped, a label or material that follows a param), and the seam has no
     // assembly hook of its own — so the popover re-renders the list here.
     viewer.onAssemblyChange?.(() => partsList?.render()) ?? (() => {}),
+    // With `pick`, a style belongs to the tab it was clicked on: one still loading
+    // must not mark its tile busy on the next tab.
+    (pick && parts?.onViewChange?.(() => { pendingStyle = null; render(); })) || (() => {}),
   ];
   render();
   // The popover closes whenever the button's host is hidden: #viewbar hides

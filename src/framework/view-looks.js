@@ -39,7 +39,7 @@ export function createViewLooks(part, { viewerState = null, stored = null, force
 
   // With no `part.views` every view is the main one.
   const tabOf = (view) => (mainView === "" ? "" : view);
-  const pendingOn = (tab) => pending?.view === tab;
+  const pendingOn = (tab) => pending !== null && pending.view === tab;
   const pickOn = (tab) => (pendingOn(tab) ? pending.id : settled.get(tab));
   // A pending pick hides the tab's host-set values; committing it deletes them, so a
   // cancelled one gives the tab back the look it had.
@@ -57,13 +57,12 @@ export function createViewLooks(part, { viewerState = null, stored = null, force
     return { style: styleFor(mode, environment), mode, environment, named: scene !== undefined };
   };
 
-  function lookOf(view) {
-    if (forced) return look(modeOf(forced), sceneOf(forced));
-    const tab = tabOf(view);
+  // A tab's look with no force over it.
+  function tabLook(tab) {
     const host = hostOn(tab);
     const own = ownStyle(tab);
     if (own === undefined && tab !== mainView) {
-      const main = lookOf(mainView);
+      const main = tabLook(mainView);
       const scene = host.mode ? hostOn(mainView).environment : main.named ? main.environment : undefined;
       return look(host.mode ?? main.mode, host.environment ?? scene);
     }
@@ -71,13 +70,26 @@ export function createViewLooks(part, { viewerState = null, stored = null, force
     return look(host.mode ?? modeOf(id), host.environment ?? (host.mode ? undefined : sceneOf(id)));
   }
 
+  const lookOf = (view) => (forced ? look(modeOf(forced), sceneOf(forced)) : tabLook(tabOf(view)));
+
+  // Returns an undo, for a switch that then fails: it puts the tab's values back
+  // unless something has replaced them since.
   function setHost(view, { mode, environment } = {}) {
     const tab = tabOf(view);
-    if (pendingOn(tab)) pending = null;
-    const next = { ...hostSet.get(tab) };
+    const now = tabLook(tab);
+    const before = hostSet.get(tab);
+    const next = { ...before };
     if (MODES.includes(mode)) next.mode = mode;
     if (isScene(environment)) next.environment = environment;
+    // Realistic on a tab already realistic keeps the scene it has.
+    else if (mode === "realistic" && now.mode === "realistic" && now.named) next.environment = now.environment;
+    if (pendingOn(tab)) pending = null;
     hostSet.set(tab, next);
+    return () => {
+      if (hostSet.get(tab) !== next) return;
+      if (before) hostSet.set(tab, before);
+      else hostSet.delete(tab);
+    };
   }
 
   function setMainPick(id) {
@@ -88,18 +100,24 @@ export function createViewLooks(part, { viewerState = null, stored = null, force
     else settled.set(mainView, id);
   }
 
-  const setForce = (id) => { forced = isStyle(id) ? id : null; };
+  // A forced look overtakes a pick still loading, and refuses new ones (beginPick).
+  function setForce(id) {
+    forced = isStyle(id) ? id : null;
+    if (forced) pending = null;
+  }
 
   // A mode and scene saved without per-tab picks are a pick on the main tab. A scene
-  // beside CAD, Cel or no mode at all is not on screen, so it is kept as the host's:
-  // the one an unnamed realistic switch uses. With no mode it is nobody's choice of
-  // look, so it must not replace a scene the main tab's `style` names.
+  // beside CAD or Cel is not on screen, so it is kept as the host's: the one an
+  // unnamed realistic switch uses. So is a scene with no mode beside it, except where
+  // the main tab's `style` names a scene: nobody chose to replace that one.
   function seedMain({ mode, environment }) {
-    if (mode === "realistic") setMainPick(sceneOf(environment) ?? UNNAMED_SCENE);
-    else {
-      if (mode === "cad" || mode === "cel") setMainPick(mode);
-      if (!isScene(ownStyle(mainView))) setHost(mainView, { environment });
+    if (mode === "realistic") {
+      setMainPick(sceneOf(environment) ?? UNNAMED_SCENE);
+      return;
     }
+    if (mode === "cad" || mode === "cel") setMainPick(mode);
+    else if (isScene(ownStyle(mainView))) return;
+    setHost(mainView, { environment });
   }
 
   if (isPlainObject(viewerState?.viewStyles)) {
@@ -116,14 +134,19 @@ export function createViewLooks(part, { viewerState = null, stored = null, force
 
   return {
     mainView,
+    tabOf, // the key a view's picks are kept under
     lookOf,
     // The scene for the agent's realistic captures, the same whichever tab is open. A
     // pending pick does not count: its scene may yet fail to load.
     captureEnvironment: () => sceneOf(settled.get(mainView)) ?? partScene,
     // What an edit's remount carries: picks only, a pending one included.
     picks: () => Object.fromEntries(pending ? [...settled, [pending.view, pending.id]] : settled),
+    isPicking: () => pending !== null,
+    // False, with nothing begun, for an unknown id or under a forced look.
     beginPick(view, id) {
-      if (isPick(id)) pending = { view: tabOf(view), id };
+      if (forced || !isPick(id)) return false;
+      pending = { view: tabOf(view), id };
+      return true;
     },
     commitPick() {
       if (!pending) return;
