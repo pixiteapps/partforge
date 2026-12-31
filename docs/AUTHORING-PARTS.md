@@ -108,7 +108,8 @@ export default {
       reference?: string,                  // name of another sub-part (e.g. one that imports a scan) — measure() computes a deviation fact against it (see below)
     },
   },
-  views: { <name>: { label, default?, animations? } },  // view tabs; a view may own animations (below)
+  views: { <name>: { label, default?, style?, animations? } },  // view tabs; `style` is the look the tab opens in, and a
+                                           // view may own animations (both below)
   display?: { <sub-part name>: { material?, color?, …overrides } },  // a look by sub-part name, over that sub-part's own
                                            // `display` — see "Materials and appearance"
   probes?,                                 // { name: (k, p, d) => Solid | Shape2D | plain JSON } — measurements reported by
@@ -135,7 +136,7 @@ export default {
 - A param that moves a piece (hinge angle, slide, explode distance) is read only in
   `views` entries; it then animates at frame rate with no rebuild.
 - List `assembly` first (or flag it `default: true`) among the top-level `views` (the default tab, and what
-  headless `verify` checks), piece tabs next, `print` last.
+  headless `verify` checks), piece tabs next, then `print`, `showcase` last.
 - A piece that is not printed (a filament pin, a bearing) is `exportable: false` and
   appears in `assembly` only.
 - Sheet pieces (`sheetPart`) keep their `pose`; their `views` entries are `true`, and they
@@ -196,6 +197,50 @@ lid: {
 - `data` declares the numeric data files a part's `k.data()` calls read, same preload
   timing as `fonts` above. A plain map only, never a function of the params. See "Numeric
   data" below.
+
+### Which look a tab opens in
+
+A view's optional `style` is the look its tab opens in, for everyone who opens the part:
+
+```js
+views: {
+  assembly: { label: "Hook", default: true },         // main tab: CAD
+  print:    { label: "Print" },                       // print bed, by the print rule
+  showcase: { label: "Showcase", style: "workshop" },
+},
+```
+
+`style` is one of six ids: `cad`, `cel`, `studio`, `workshop`, `print-bed`, `outdoor`.
+Any other value is ignored (lint `unknown-view-style`). The last four are the scenes under
+"Environments" in "Materials and appearance".
+
+The **main tab** is the default view: the first view flagged `default: true`, else the one
+placing the most sub-parts, else the first key. The first rule that applies to a tab wins:
+
+1. The look the person picked on that tab in the View style popover.
+2. The tab's `style`.
+3. A tab whose key is exactly `print`, and is not the main tab, opens in `print-bed`.
+4. The main tab opens in `cad`. Any other tab shows whatever the main tab is showing.
+
+A person's pick always outranks the part. A pick on the main tab is remembered in that
+browser and applies to the main tab of every part opened there; a pick on another tab
+lasts until the page reloads. So `style` sets what a tab opens in, not what every viewer
+sees.
+
+- **Main tab.** Flag it `default: true` when the part has more than one tab, so that a
+  tab placing more sub-parts cannot take its place. Leave `style` off for CAD, the usual
+  choice for working on dimensions. Set `cel` where it suits the part (characters, toys,
+  organic shapes), and any look the person asks for.
+- **Print tab.** Key it `print`. It needs no `style`.
+- **Showcase tab.** Normally the last tab: the finished, assembled part in the pose it
+  has in use. It shows the same sub-parts, never copies: add a `showcase` entry to each
+  one's `views` map, usually the same pose as its `assembly` entry. Leave the tab out for
+  a test piece, a calibration print or a loose set of unrelated pieces.
+- **Its scene.** `workshop` for tools, jigs, brackets and hardware; `outdoor` for garden,
+  bike, vehicle and camping parts; `studio` for everything else.
+
+A tab's look changes only how the part is drawn, never its geometry. If the scene fails to
+load, the tab shows CAD.
 
 ### Legacy: views arrays and place()
 
@@ -629,7 +674,9 @@ different colours that touch as built, without overlapping, are still exported a
 **Environments** (`meta.environment`, default `studio`; viewers can switch):
 `studio` (neutral soft boxes, paper sweep), `workshop` (warm interior, unfinished
 maple table), `print-bed` (a dim, hard-lit enclosure over a standard-size PEI build plate (180, 220, 256 or 350 mm) marked with its size), `outdoor` (overcast sky,
-concrete).
+concrete). `meta.environment` is only the scene used when realistic mode is turned on
+without naming one. It never opens a tab in a scene; a view's `style` does (see "Which look
+a tab opens in").
 
 **Cel shaded.** The View style popover's third look, after CAD and
 realistic: every sub-part is drawn in flat bands of its effective `color` (or
@@ -5672,7 +5719,8 @@ no `#viewbar` gets it over the view cube's bottom-right corner instead, where it
 hides whenever the cube does (Sketch mode, a crowded animation transport bar).
 Either way it replaces the old projection toggle. It opens a popover holding every control that
 changes *how* the part is drawn: the **style** — CAD or one of the realistic
-environments (see "Materials and appearance" above), each shown as a live
+environments (see "Materials and appearance" above), for the tab on screen (see "Which
+look a tab opens in"), each shown as a live
 thumbnail of the part, re-rendered on the next open after the part or theme
 changes. There is no projection control: the projection is **automatic** (see
 `runtime.projection` below). Feature
@@ -5683,8 +5731,8 @@ controls (`elements.chrome.realistic` / `.environment`) and the cube's own
 carries `#realistic` / `#environment` markup just shows dead elements, so
 delete them. A host can still drive `runtime.renderMode` /
 `runtime.environment` / `runtime.projection` from its own UI (see below). The
-style preferences persist across reloads the same way the theme does, and are
-carried in `viewerState` (below), which outranks what is stored.
+style picked on the main tab persists across reloads the same way the theme does; every
+tab's pick is carried in `viewerState` (below), which outranks what is stored.
 
 **`#reframe` is supported but no longer shipped.** The framework's own pages dropped
 the button on 2026-08-20: clicking a face, edge or corner on the view cube reframes
@@ -5980,7 +6028,10 @@ Deliberately unguarded, the same way it's always been free to call
 ### `runtime.renderMode`, `runtime.environment`, `runtime.renderViews`, `runtime.declaresMaterials`
 
 For an embedder driving realistic mode from its own UI instead of (or in
-addition to) the generated view style button above:
+addition to) the generated view style button above. Each view tab has its own look:
+`renderMode.set` and `environment.set` change the tab on screen, for this mount only, and
+are never saved or carried as the person's pick (`runtime.viewStyle`, in the README, sets
+and reports picks):
 
 - `runtime.renderMode` — `{ get(), set(mode), onChange(cb) }` where `mode` is
   `"cad"`, `"realistic"` or `"cel"`. `set()` resolves to the mode actually in effect —
@@ -6021,24 +6072,29 @@ addition to) the generated view style button above:
   sibling of `runtime.captureViews` (canonical angles, framed to the visible
   assembly, grid hidden): `{ renderMode: "cad" }` (the default) is exactly
   `captureViews` — CAD whatever the live view shows — and `{ renderMode: "realistic" }` borrows the realistic look
-  for the capture — waiting on the chosen environment's assets — **without**
+  for the capture — in the scene picked on the main tab, else `meta.environment`,
+  whichever tab is open, and waiting on that scene's assets — **without**
   switching the live view. Rejects if the realistic assets fail to load.
   `{ renderMode: "cel" }` borrows the cel look the same way and never rejects
   for assets. It takes `captureViews`' `cutaway` option with the same default
   (the whole part) and returns the same entries.
 
-Both preferences round-trip through `mount()`'s `viewerState`: a previous
-mount's `runtime.getViewerState()` carries `viewerState.renderMode` (`"cad"`,
-`"realistic"` or `"cel"`) and, only when the viewer's environment was actually CHOSEN
-rather than merely defaulted from `meta.environment`, `viewerState.environment`.
+The person's picks round-trip through `mount()`'s `viewerState`: a previous
+mount's `runtime.getViewerState()` carries them in `viewerState.viewStyles`, a map of
+view key to picked style, empty when nothing is picked. It also reports the look on
+screen: `viewerState.renderMode` (`"cad"`, `"realistic"` or `"cel"`) and, only when
+something named the scene rather than it defaulting from `meta.environment`,
+`viewerState.environment`. A state that has `viewStyles` is restored from it alone; one
+without it has those two read as a pick on the main tab.
 `renderMode` reports the mode the user is **headed for**, not only the one on
 screen: a realistic restore or switch that's still loading reports
 `"realistic"`, and a cel switch still compiling its programs reports `"cel"`,
 so a host that remounts on every edit (as an embedder applying edits by
 remounting typically does) doesn't drop the in-flight choice — a load that
-ultimately fails still settles back to the mode it left. Pass `viewerState`
-back into the next `mount()` call to resume both where the previous mount
-left them; omit it on a first mount and the viewer restores its own persisted
+ultimately fails still settles back to the mode it left (CAD, when the look was the
+tab's own rather than a pick or a `set()`). Pass `viewerState`
+back into the next `mount()` call to resume every tab's pick where the previous mount
+left it; omit it on a first mount and the viewer restores its own persisted
 choice instead, the same way it does for the camera.
 
 ### `runtime.setSubPartDisplay`, `runtime.listSubParts`, `runtime.openAppearance`
@@ -6627,7 +6683,8 @@ library does not know; the viewer draws it as if it named none — a PLA print
 in realistic mode, or for a laser or routed sheet part its stock's look, per "Sheet parts
 default to their stock"), `unknown-environment`
 (`meta.environment` not known; realistic mode uses `studio`),
-`unknown-view-style` (a view's `style` not in the list; the key is ignored),
+`unknown-view-style` (a view's `style` is not one of the six ids in "Which look a tab
+opens in"; the key is ignored),
 `material-key-unknown` (a `display` key that is not colour, opacity, material
 or one of the six overrides; ignored), `material-override-clamped` (an override
 outside its range, or not a number; clamped), `material-tint-textured` (a
