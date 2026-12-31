@@ -766,6 +766,10 @@ button.action:focus-visible, .adv-toggle:focus-visible, .sec-title:focus-visible
    compete with it. scripts/check-app.mjs asserts the computed display. */
 .pf-float-rail-toggle[hidden] { display: none; }
 .pf-float-rail-toggle:hover { color: var(--pf-text); background: rgb(255 255 255 / 14%); }
+/* Over a scene's photo (mount.js sets the attribute) the bare grey icon has no
+   contrast to count on, so there it gets the viewbar's surface. */
+[data-pf-scene] .pf-float-rail-toggle { background: var(--pf-surface); box-shadow: var(--pf-shadow-float); color: var(--pf-text); }
+[data-pf-scene] .pf-float-rail-toggle:hover { background: var(--pf-surface-2); }
 /* GREY IN BOTH STATES, deliberately. rail.js still toggles `.on` when the rail
    collapses, and inside #viewbar that class picked up the accent fill; there is
    no rule for it here on purpose, so collapsed and expanded look identical. The

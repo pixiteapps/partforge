@@ -1327,6 +1327,11 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
     for (const [name, override] of Object.entries(pruneOverrides(viewerState?.display, part))) {
       viewer.setSubPartDisplay(name, override);
     }
+    // Chrome drawn straight on the backdrop (the rail toggle) needs a surface of its
+    // own over a scene's photo: app.css keys that on this attribute.
+    const markScene = () => els.viewer.toggleAttribute("data-pf-scene", viewer.getRenderMode() === "realistic");
+    const offScene = viewer.onRenderModeChange(markScene);
+    cleanup.defer(() => { offScene(); els.viewer.removeAttribute("data-pf-scene"); });
     // The opening tab's look, requested HERE rather than on the first accepted
     // build: every mount has a fresh renderer, so the environment loads again, and
     // starting now runs that alongside the build instead of showing CAD until the
@@ -1363,6 +1368,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       anchor: viewcube.element,
       parts: partsSeam,
       pick: pickStyle,
+      loading: () => (viewer.isRealisticPending?.() || viewer.isCelPending?.() ? looks.lookOf(view()).style : null),
     }, { tooltip });
     cleanup.defer(() => viewStyle.detach());
     // The selection popover (spec 2026-10-14): opened by the picker below,

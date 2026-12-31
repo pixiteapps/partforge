@@ -13,6 +13,7 @@ import { ensureBoxUVs } from "./materials/uv.js";
 import { loadEnvironmentRig } from "./materials/environment.js";
 import { assetUrl } from "./materials/assets.js";
 import { cadAppearance, resolveEnvironmentId } from "./materials/resolve.js";
+import { ENVIRONMENTS } from "./materials/environments.js";
 import { boxPlyFrame, burnsFor, realisticDisplay } from "./materials/sheet-look.js";
 import { effectiveDisplay, mergeOverride, sanitizeDisplayPatch, subPartVisibility, APPEARANCE_OVERRIDE_KEYS, VIEWING_KEYS } from "./materials/overrides.js";
 import { neutralToneMapToSrgb8 } from "./materials/tonemap-readback.js";
@@ -891,21 +892,43 @@ export function createViewer(container, part, {
   // physical material) is "ready" long before its maps are: a capture taken
   // straight away draws the floor and the wood untextured. Each load therefore
   // records a settle promise (resolved on load AND on error — a missing map is
-  // drawn without it, never an error), and whenTexturesSettled() waits for them.
+  // drawn without it), and whenTexturesSettled() waits for them. The one place a
+  // missing map is an error is a scene's floor under setLook (missingFloorFiles).
   const pendingTextures = new Set();
+  const textureStates = new Map();   // asset file name -> "loading" | "loaded" | "failed"
+  function requestTexture(file, onImage) {
+    let settle;
+    const settled = new Promise((resolve) => { settle = resolve; });
+    pendingTextures.add(settled);
+    settled.then(() => pendingTextures.delete(settled));
+    textureStates.set(file, "loading");
+    const done = (state) => { textureStates.set(file, state); settle(); };
+    return textureLoader.load(assetUrl(file), (t) => { onImage?.(t); done("loaded"); requestRender(); }, undefined, () => done("failed"));
+  }
   const loadTexture = (file) => {
     let t = textureCache.get(file);
     if (!t) {
-      let settle;
-      const settled = new Promise((resolve) => { settle = resolve; });
-      pendingTextures.add(settled);
-      settled.then(() => pendingTextures.delete(settled));
-      t = textureLoader.load(assetUrl(file), () => { settle(); requestRender(); }, undefined, () => settle());
+      t = requestTexture(file);
       t.anisotropy = Math.min(8, renderer.capabilities?.getMaxAnisotropy?.() ?? 1);
       textureCache.set(file, t);
     }
     return t;
   };
+  // The floor images of a scene that were asked for and have no picture yet.
+  const missingFloorFiles = (id) => {
+    const { texture, roughnessTexture, normalTexture } = ENVIRONMENTS[id].ground;
+    return [texture, roughnessTexture, normalTexture].filter((file) => textureStates.has(file) && textureStates.get(file) !== "loaded");
+  };
+  // Ask again for the ones that failed. The picture goes into the Texture already
+  // cached, so whatever holds it (a rig a capture is borrowing, a material that
+  // shares the file) gets it too.
+  function retryFloor(id) {
+    for (const file of missingFloorFiles(id)) {
+      if (textureStates.get(file) !== "failed") continue;
+      const t = textureCache.get(file);
+      requestTexture(file, (fresh) => { t.image = fresh.image; t.needsUpdate = true; });
+    }
+  }
   // Every texture requested so far has loaded or failed. Loops, because waiting
   // can overlap more requests (a material built by a later compile). Bounded:
   // an image request that never answers must not hang a mode switch or a
@@ -1118,8 +1141,13 @@ export function createViewer(container, part, {
   //
   // An unheld placement with no rig (CAD) forgets the last ground: it described
   // geometry that has since changed, and a later hold must not bring it back.
+  // What the floor would be now goes in `groundInWaiting` instead, by the same
+  // rule: a tab's scene can land while its animation already plays, and must put
+  // the floor where it would be had the scene been there all along. Only setLook's
+  // landing uses it (switchMode), so a capture borrowing a look never does.
   const groundHolds = new Set();
   let lastGround = null;
+  let groundInWaiting = null;
   // Returns whether the ground is still held, by any reason, after the call.
   function holdGround(on, reason = "animation") {
     if (on) groundHolds.add(reason); else groundHolds.delete(reason);
@@ -1131,16 +1159,20 @@ export function createViewer(container, part, {
   // last one, only ever lowered; an unheld one is derived afresh. Realistic and
   // cel both place by it and both store the result in `lastGround`, so a mode
   // switch mid-hold lands its floor where the other mode's was.
-  function floorFromBounds(b) {
-    if (groundHolds.size > 0 && lastGround) return { ...lastGround, y: Math.min(lastGround.y, b.min.y) };
+  function floorFromBounds(b, last = lastGround) {
+    if (groundHolds.size > 0 && last) return { ...last, y: Math.min(last.y, b.min.y) };
     const center = b.getCenter(new THREE.Vector3());
     const size = b.getSize(new THREE.Vector3());
     return { y: b.min.y, centerX: center.x, centerZ: center.z, radius: size.length() / 2, footprintMm: Math.max(size.x, size.z) };
   }
   function placeGround({ force = false } = {}) {
     const groundHeld = groundHolds.size > 0;
-    if (!realisticRig) { if (!groundHeld) lastGround = null; return; }
     const b = getVisibleWorldBounds(); // shared Box3: read it out before anything else runs
+    if (!realisticRig) {
+      if (!groundHeld) lastGround = groundInWaiting = null;
+      if (!b.isEmpty()) groundInWaiting = floorFromBounds(b, groundInWaiting);
+      return;
+    }
     if (b.isEmpty()) return;
     lastGround = floorFromBounds(b);
     realisticRig.setGround(lastGround);
@@ -1696,9 +1728,11 @@ export function createViewer(container, part, {
   // cached, so there is nothing to undo).
   //
   // `onFail` is what a look that cannot load leaves on screen: "keep", the look
-  // that was there; "cad", CAD. `restoreChosen` also gives a kept scene back the
-  // environmentChosen it landed with, for a caller that recorded its own first.
-  async function switchMode(next, { onFail = "keep", restoreChosen = false } = {}) {
+  // that was there; "cad", CAD. `wholeLook` is setLook's: a kept scene gets back the
+  // environmentChosen it landed with (setLook recorded its own first), a scene whose
+  // floor images are missing has failed, and a scene landing during an animation
+  // puts its floor where the animation found the part.
+  async function switchMode(next, { onFail = "keep", wholeLook = false } = {}) {
     if (disposed) return "superseded";
     const want = next === "realistic" || next === "cel" ? next : "cad";
     const token = ++modeToken;
@@ -1712,9 +1746,10 @@ export function createViewer(container, part, {
     const settleFailure = () => {
       if (onFail === "cad") leaveForCad();
       if (renderMode !== "realistic") return;
-      if (restoreChosen) environmentChosen = litChosen;
+      if (wholeLook) environmentChosen = litChosen;
       if (realisticRig && realisticRig.id !== environmentId) announceEnvironment(realisticRig.id);
     };
+    const takeWaitingGround = () => { if (wholeLook && groundHolds.size > 0) lastGround ??= groundInWaiting; };
     if (want === "cad") {
       realisticPending = false;
       celPending = false;
@@ -1731,6 +1766,7 @@ export function createViewer(container, part, {
         await compileCel();
         if (isStale(token)) return "superseded";
         celPending = false;
+        takeWaitingGround();
         enterCel(); // rolls itself back to CAD if it throws
         publishMode();
         return "ok";
@@ -1752,17 +1788,27 @@ export function createViewer(container, part, {
       return "ok";
     }
     const wasRealistic = renderMode === "realistic";
+    let floorMissing = false;
     realisticPending = true;
     publishMode({ busy: true });
     try {
       const rig = await rigFor(envId);
       if (isStale(token)) return "superseded";
+      if (wholeLook) retryFloor(envId);
       await compileRealistic(rig);
       if (isStale(token)) return "superseded";
       // The ground's and materials' maps: without this the floor pops in a
       // frame or two after the switch, untextured first.
       await whenTexturesSettled();
       if (isStale(token)) return "superseded";
+      // One still unanswered at the cap counts as missing for this switch; its
+      // request stands, and reopening the scene uses the image once it is here.
+      const missing = wholeLook ? missingFloorFiles(envId) : [];
+      if (missing.length) {
+        floorMissing = true;
+        throw new Error(`floor images missing: ${missing.join(", ")}`);
+      }
+      takeWaitingGround();
       enterRealistic(rig);
       realisticPending = false;
       litChosen = environmentChosen;
@@ -1771,6 +1817,9 @@ export function createViewer(container, part, {
     } catch (e) {
       if (isStale(token)) return "superseded";
       realisticPending = false;
+      // Not kept for a scene nobody saw. Released, never disposed here: a capture
+      // may be borrowing the rig, and then it frees it.
+      if (floorMissing && rigCache.has(envId)) releaseRig(envId, borrowRig(envId));
       console.warn("partforge: the realistic view failed to load", e);
       settleFailure();
       publishMode({ error: wasRealistic && renderMode === "realistic" ? "couldn't load that environment" : "couldn't load realistic view" });
@@ -1791,7 +1840,7 @@ export function createViewer(container, part, {
   async function setLook({ mode, environment, named }, { onFail = "keep" } = {}) {
     if (disposed) return "superseded";
     recordEnvironment({ environment, named });
-    return switchMode(mode, { onFail, restoreChosen: true });
+    return switchMode(mode, { onFail, wholeLook: true });
   }
 
   // The scene a later realistic switch uses, with no switch now and no mode event: how
@@ -1903,6 +1952,7 @@ export function createViewer(container, part, {
     physicalMats.clear();
     for (const t of textureCache.values()) t.dispose();
     textureCache.clear();
+    textureStates.clear();
     pendingTextures.clear();
     pmrem?.dispose();
     pmrem = null;

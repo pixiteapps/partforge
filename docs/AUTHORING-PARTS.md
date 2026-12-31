@@ -135,10 +135,10 @@ export default {
   spread them on the bed (`p.w + 10`, not a measurement).
 - A param that moves a piece (hinge angle, slide, explode distance) is read only in
   `views` entries; it then animates at frame rate with no rebuild.
-- List `assembly` first (or flag it `default: true`) among the top-level `views` (the default tab, and what
-  headless `verify` checks), piece tabs next, then `print`, `showcase` last.
+- List `assembly` first (headless `verify` checks the first view) and, with more than one
+  view, flag it `default: true` (the main tab); piece tabs next, then `print`, `showcase` last.
 - A piece that is not printed (a filament pin, a bearing) is `exportable: false` and
-  appears in `assembly` only.
+  appears in `assembly` and `showcase`, never in `print`.
 - Sheet pieces (`sheetPart`) keep their `pose`; their `views` entries are `true`, and they
   stay out of `print` — they are cut, not printed, and export assembled.
 - Exports write the checked pieces as built. STL is one file per piece; a 3MF or STEP of
@@ -170,11 +170,12 @@ lid: {
 - **Which view the viewer opens on** is resolved in this order: the first view flagged
   `default: true`; else the view placing the most sub-parts at `defaults` (counting
   `enabled(defaults)`), which for a multi-view part is normally the assembly; else the
-  first key in `views`. So flag the assembly view `default: true` when you want it to
-  open but sit last in the tab bar. The chosen tab then persists per part for the rest
-  of the browser session. The headless tools are deliberately different: `measure`,
-  `verify` and `render` all default to the **first key** in `views`, ignoring
-  `default: true`, so a CI gate can't move because a sub-part was added to a view.
+  first key in `views`. So flag the assembly view `default: true` whenever there is more
+  than one view; it then opens wherever it sits in the tab bar. The chosen tab then
+  persists per part for the rest of the browser session. The headless tools are
+  deliberately different: `measure`, `verify` and `render` all default to the **first
+  key** in `views`, ignoring `default: true`, so a CI gate can't move because a sub-part
+  was added to a view.
 - `fonts` declares the outline fonts a part's `k.text2d()` calls need, as `{ name: source
   }` — a source is inline bytes, a URL string, or a thunk (e.g. a Vite `import('./x.ttf')`,
   which resolves to `{ default: url }`). The framework resolves and parses these into
@@ -224,8 +225,8 @@ placing the most sub-parts, else the first key. The first rule that applies to a
 
 A person's pick always outranks the part. A pick on the main tab is remembered in that
 browser and applies to the main tab of every part opened there; a pick on another tab
-lasts until the page reloads. So `style` sets what a tab opens in, not what every viewer
-sees.
+lasts while that part stays open, through edits, and is gone after a reload. So `style`
+sets what a tab opens in, not what every viewer sees.
 
 - **Main tab.** Flag it `default: true` when the part has more than one tab, so that a
   tab placing more sub-parts cannot take its place. Leave `style` off for CAD, the usual
@@ -6091,8 +6092,8 @@ screen: a realistic restore or switch that's still loading reports
 `"realistic"`, and a cel switch still compiling its programs reports `"cel"`,
 so a host that remounts on every edit (as an embedder applying edits by
 remounting typically does) doesn't drop the in-flight choice — a load that
-ultimately fails still settles back to the mode it left (CAD, when the look was the
-tab's own rather than a pick or a `set()`). Pass `viewerState`
+ultimately fails still settles back to the mode it left, or to CAD when the load
+came from opening a tab rather than from a new pick or a `set()`. Pass `viewerState`
 back into the next `mount()` call to resume every tab's pick where the previous mount
 left it; omit it on a first mount and the viewer restores its own persisted
 choice instead, the same way it does for the camera.

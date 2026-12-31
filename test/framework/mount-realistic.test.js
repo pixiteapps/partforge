@@ -1558,3 +1558,122 @@ test("a pick listener that throws costs only itself, and one that disposes ends 
   expect(heard).toEqual(["second"]);
   expect(warn).toHaveBeenCalledWith("partforge: view-style pick listener failed", expect.any(Error));
 });
+
+// --- a scene that is slow to arrive ---------------------------------------------
+const busyTiles = (els) => [...els.viewer.querySelectorAll(".pf-view-style-tile[data-busy]")].map((t) => t.dataset.style);
+const pressedTiles = (els) => [...els.viewer.querySelectorAll('.pf-view-style-tile[aria-pressed="true"]')].map((t) => t.dataset.style);
+
+test("while a tab's scene loads the popover presses that tab's tile, busy", async () => {
+  const { runtime, els } = await mountTabs();
+  const open = gateLoads();
+  showTab(els, "print");
+  expect(runtime.renderMode.get()).toBe("cad");
+  expect([pressedTiles(els), busyTiles(els)]).toEqual([["print-bed"], ["print-bed"]]);
+  els.viewer.querySelector("#view-style").click(); // opening the popover draws the same
+  expect([pressedTiles(els), busyTiles(els)]).toEqual([["print-bed"], ["print-bed"]]);
+  open();
+  await looksLike(runtime, "realistic", "print-bed");
+  expect([pressedTiles(els), busyTiles(els)]).toEqual([["print-bed"], []]);
+  runtime.dispose();
+});
+
+test("a tab's scene that fails leaves CAD pressed and nothing busy", async () => {
+  const { runtime, els } = await mountTabs();
+  quiet();
+  const open = gateLoads();
+  rigState.fail = "print-bed";
+  showTab(els, "print");
+  expect(busyTiles(els)).toEqual(["print-bed"]);
+  open();
+  await vi.waitFor(() => expect(busyTiles(els)).toEqual([]));
+  expect(pressedTiles(els)).toEqual(["cad"]);
+  expect(runtime.renderMode.get()).toBe("cad");
+  runtime.dispose();
+});
+
+test("the opening tab's scene, asked for before the popover exists, is pressed and busy", async () => {
+  const open = gateLoads();
+  const { runtime, els } = await mountTabs({ views: { main: { style: "outdoor" } } });
+  expect([pressedTiles(els), busyTiles(els)]).toEqual([["outdoor"], ["outdoor"]]);
+  open();
+  await looksLike(runtime, "realistic", "outdoor");
+  expect(busyTiles(els)).toEqual([]);
+  runtime.dispose();
+});
+
+test("a realistic look with no scene named presses the scene it is loading", async () => {
+  const open = gateLoads();
+  const { runtime, els } = await mountTabs({ meta: { environment: "workshop" }, viewerState: { viewStyles: { main: "realistic" } } });
+  expect([pressedTiles(els), busyTiles(els)]).toEqual([["workshop"], ["workshop"]]);
+  open();
+  await looksLike(runtime, "realistic", "workshop");
+  runtime.dispose();
+});
+
+test("the stage is marked while a scene is on screen, and only then", async () => {
+  const { runtime, els } = await mountTabs({ views: { ...TABS, main: { default: true, style: "studio" } } });
+  await looksLike(runtime, "realistic", "studio");
+  expect(els.viewer.hasAttribute("data-pf-scene")).toBe(true); // the opening look
+  await runtime.renderMode.set("cel");
+  expect(els.viewer.hasAttribute("data-pf-scene")).toBe(false);
+  const open = gateLoads();
+  showTab(els, "print");
+  expect(els.viewer.hasAttribute("data-pf-scene")).toBe(false); // still loading
+  open();
+  await looksLike(runtime, "realistic", "print-bed");
+  expect(els.viewer.hasAttribute("data-pf-scene")).toBe(true);
+  runtime.dispose();
+  expect(els.viewer.hasAttribute("data-pf-scene")).toBe(false);
+});
+
+test("empty viewStyles open the part's own looks, whatever this browser stored", async () => {
+  localStorage.setItem("partforge:renderMode", "realistic");
+  localStorage.setItem("partforge:environment", "outdoor");
+  const { runtime } = await mountTabs({ viewerState: { viewStyles: {} } });
+  await settle();
+  expect(runtime.renderMode.get()).toBe("cad");
+  expect(rigState.loads).toEqual([]);
+  runtime.dispose();
+});
+
+// A showcase tab whose autoplay lifts the part 40 mm. Returns the floor its scene ends with.
+async function autoplayFloor(slow) {
+  sessionStorage.clear();
+  const part = makePart(undefined, { views: {
+    main: { default: true },
+    showcase: { style: "workshop", animations: { rise: {
+      label: "Rise", duration: 1, easing: "linear", autoplay: true,
+      tracks: { lift: [[0, 0], [1, 40]] },
+    } } },
+  } });
+  part.defaults.lift = 0;
+  part.parts.body.place = (s, { p }) => s.translate([0, 0, p.lift]);
+  part.parameters[0].advanced.push({ key: "lift", label: "Lift", min: 0, max: 40, step: 1 });
+  const workers = {};
+  const els = makeElements();
+  const runtime = mount(part, { elements: els, createWorker: (name) => (workers[name] = { postMessage: vi.fn(), terminate: vi.fn(), onmessage: null }) });
+  workers.manifold.onmessage({ data: { type: "ready" } });
+  workers.manifold.onmessage({ data: { type: "meshes", meshes: [{ ...payload("body"), reads: ["h"], frame: "canonical" }], ms: 1 } });
+  await runtime.ready;
+  let now = 1000;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+  const frames = (n) => { for (let i = 0; i < n; i++) { now += 50; state.renderer.animationLoop(now); } };
+  const open = gateLoads();
+  showTab(els, "showcase");
+  if (!slow) { open(); await looksLike(runtime, "realistic", "workshop"); }
+  frames(12);
+  const lifted = viewers.at(-1).__subMesh("body").matrix.elements[14];
+  if (slow) { open(); await looksLike(runtime, "realistic", "workshop"); }
+  frames(30);
+  const { shadowRadius: _, ...floor } = rigState.rigs.at(-1).setGround.mock.calls.at(-1)[0];
+  runtime.dispose();
+  clock.mockRestore();
+  return { floor, lifted };
+}
+
+test("a scene landing during a tab's autoplay puts the floor where a fast one does", async () => {
+  const fast = await autoplayFloor(false);
+  const slow = await autoplayFloor(true);
+  expect(slow.lifted).toBeGreaterThan(5); // the part had left the floor when the scene landed
+  expect(slow.floor).toEqual(fast.floor);
+});

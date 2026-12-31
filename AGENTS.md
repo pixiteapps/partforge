@@ -349,7 +349,8 @@ the installed package, so let the publish finish before bumping the dep there.
   and `viewer.setLook(look, { onFail })` shows the answer in one switch, keeping the old
   look on screen until the new one is ready and resolving to `"ok"`, `"failed"` or
   `"superseded"` (the last call wins). `onFail` is `"cad"` for a tab's look (`syncLook`),
-  so a tab whose scene will not load ends in CAD, and `"keep"` for a popover pick
+  so a tab whose scene will not load (its floor images included, which `setRenderMode`
+  and captures forgive) ends in CAD, and `"keep"` for a popover pick
   (`pickStyle`) or a host switch (`setHostLook`), which leaves the scene already lit; then
   `restoreLook` puts the tab's own look back if that scene was another tab's. A pick is
   settled only once its look is on screen. One whose scene is still loading when its tab is

@@ -969,6 +969,10 @@ export interface PartRuntime {
    * wait indefinitely in two cases — a worker that dies without replying (until
    * `dispose()`, as `ready` does), and an import whose tessellation fails
    * without reporting back — so race it against a timeout.
+   *
+   * Geometry only: a tab's look may still be loading. While the last
+   * `renderMode.onChange` event had `busy: true`, wait for the next one with
+   * `busy: false` before capturing.
    */
   whenSettled(): Promise<boolean>;
   /** The active view (tab) name. Never null once mounted. */
