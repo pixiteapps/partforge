@@ -1,0 +1,183 @@
+import { describe, it, expect } from "vitest";
+import { createViewLooks, VIEW_STYLE_IDS } from "../src/framework/view-looks.js";
+
+const part = (views, meta = {}) => ({ meta, defaults: {}, views, parts: { a: { views: Object.keys(views ?? {}) } } });
+const HOOK = { hook: { default: true }, lid: {}, print: {}, showcase: { style: "workshop" } };
+const styles = (looks) => Object.fromEntries(["hook", "lid", "print", "showcase"].map((v) => [v, looks.lookOf(v).style]));
+
+describe("which look a tab opens in", () => {
+  it("lists the popover's ids", () => {
+    expect(VIEW_STYLE_IDS).toEqual(["cad", "cel", "studio", "workshop", "print-bed", "outdoor"]);
+  });
+  it("nothing picked: CAD, follow the main tab, print bed, the tab's style", () => {
+    expect(styles(createViewLooks(part(HOOK)))).toEqual({ hook: "cad", lid: "cad", print: "print-bed", showcase: "workshop" });
+  });
+  it("a main tab's style is honoured, and a plain tab follows it", () => {
+    const looks = createViewLooks(part({ ...HOOK, hook: { default: true, style: "cel" } }));
+    expect(styles(looks)).toEqual({ hook: "cel", lid: "cel", print: "print-bed", showcase: "workshop" });
+  });
+  it("a pick outranks the style, on its own tab only", () => {
+    const looks = createViewLooks(part(HOOK));
+    looks.beginPick("showcase", "outdoor"); looks.commitPick();
+    expect(styles(looks)).toEqual({ hook: "cad", lid: "cad", print: "print-bed", showcase: "outdoor" });
+    looks.beginPick("hook", "cel"); looks.commitPick();
+    expect(looks.lookOf("lid").style).toBe("cel");
+  });
+  it("the print rule needs the exact key and never applies to the main tab", () => {
+    expect(createViewLooks(part({ print: {} })).lookOf("print").style).toBe("cad");
+    expect(createViewLooks(part({ a: { default: true }, Print: {} })).lookOf("Print").style).toBe("cad");
+    expect(createViewLooks(part({ a: { default: true }, print: { style: "cad" } })).lookOf("print").style).toBe("cad");
+  });
+  it.each([null, {}, 7, "Print Bed", "realistic", "toString"])("ignores a malformed style: %j", (style) => {
+    expect(createViewLooks(part({ a: { default: true, style } })).lookOf("a").style).toBe("cad");
+  });
+  it("a part with no views has one main look", () => {
+    const looks = createViewLooks({ meta: {}, parts: {} });
+    expect(looks.mainView).toBe("");
+    looks.beginPick("body", "cel"); looks.commitPick();
+    expect(looks.lookOf("anything").style).toBe("cel");
+    expect(looks.picks()).toEqual({ "": "cel" });
+  });
+  it("meta.environment never opens a scene; it is the scene for an unnamed switch", () => {
+    const looks = createViewLooks(part({ a: {} }, { environment: "outdoor" }));
+    expect(looks.lookOf("a")).toEqual({ style: "cad", mode: "cad", environment: "outdoor", named: false });
+    looks.setHost("a", { mode: "realistic" });
+    expect(looks.lookOf("a")).toEqual({ style: "outdoor", mode: "realistic", environment: "outdoor", named: false });
+  });
+});
+
+describe("carried state", () => {
+  const from = (viewerState, views = HOOK, meta) => createViewLooks(part(views, meta), { viewerState });
+  it("viewStyles wins over renderMode and environment, even when empty", () => {
+    expect(from({ viewStyles: {}, renderMode: "realistic", environment: "outdoor" }).lookOf("hook").style).toBe("cad");
+    expect(from({ viewStyles: { print: "cad" }, renderMode: "cel" }).picks()).toEqual({ print: "cad" });
+  });
+  it("a state without viewStyles is a pick on the main tab", () => {
+    expect(from({ renderMode: "realistic", environment: "outdoor" }).picks()).toEqual({ hook: "outdoor" });
+    expect(from({ renderMode: "cad" }).picks()).toEqual({ hook: "cad" });
+    expect(from({ units: "in" }).picks()).toEqual({});
+  });
+  it("realistic with no scene stays unnamed, so an edit to meta.environment shows", () => {
+    const first = from({ renderMode: "realistic" }, HOOK, { environment: "outdoor" });
+    expect(first.lookOf("hook").style).toBe("outdoor");
+    expect(first.picks()).toEqual({ hook: "realistic" });
+    expect(from({ viewStyles: first.picks() }, HOOK, { environment: "workshop" }).lookOf("hook").style).toBe("workshop");
+  });
+  it("drops picks for removed views and unknown ids; a changed style shows at once", () => {
+    const looks = from({ viewStyles: { gone: "cel", lid: "nope" } }, { ...HOOK, showcase: { style: "outdoor" } });
+    expect(looks.picks()).toEqual({});
+    expect(looks.lookOf("showcase").style).toBe("outdoor");
+  });
+  it("partforge's own stored style is read only when the state names no look", () => {
+    const stored = { mode: "cel", environment: null };
+    expect(createViewLooks(part(HOOK), { stored }).lookOf("hook").style).toBe("cel");
+    expect(createViewLooks(part(HOOK), { stored, viewerState: { viewStyles: {} } }).lookOf("hook").style).toBe("cad");
+  });
+});
+
+describe("picks in flight, force and captures", () => {
+  it("a pending pick shows and is carried; a cancelled one restores the last settled pick", () => {
+    const looks = createViewLooks(part(HOOK));
+    looks.beginPick("hook", "cel"); looks.commitPick();
+    looks.beginPick("hook", "outdoor");
+    expect(looks.picks()).toEqual({ hook: "outdoor" });
+    looks.beginPick("hook", "workshop"); // replaces the unsettled one
+    looks.cancelPick();
+    expect(looks.picks()).toEqual({ hook: "cel" });
+  });
+  it("force covers every tab, is never a pick, and lifts", () => {
+    const looks = createViewLooks(part(HOOK), { force: "cel" });
+    expect(styles(looks)).toEqual({ hook: "cel", lid: "cel", print: "cel", showcase: "cel" });
+    expect(looks.picks()).toEqual({});
+    looks.setForce(null);
+    expect(looks.lookOf("print").style).toBe("print-bed");
+  });
+  it("captures use the main tab's picked scene, else meta.environment, else studio", () => {
+    const looks = createViewLooks(part({ ...HOOK, hook: { default: true, style: "outdoor" } }));
+    expect(looks.captureEnvironment()).toBe("studio");
+    looks.beginPick("showcase", "outdoor"); looks.commitPick();
+    expect(looks.captureEnvironment()).toBe("studio");
+    looks.setMainPick("workshop");
+    expect(looks.captureEnvironment()).toBe("workshop");
+    expect(createViewLooks(part(HOOK, { environment: "print-bed" })).captureEnvironment()).toBe("print-bed");
+  });
+});
+
+// The brief's rules that the cases above leave open.
+describe("host-set looks", () => {
+  const outdoorPick = () => {
+    const looks = createViewLooks(part(HOOK));
+    looks.beginPick("hook", "outdoor"); looks.commitPick();
+    return looks;
+  };
+  it("a host mode outranks a pick until the next pick there, and is never a pick", () => {
+    const looks = outdoorPick();
+    looks.setHost("hook", { mode: "cel" });
+    expect(looks.lookOf("hook").style).toBe("cel");
+    expect(looks.lookOf("lid").style).toBe("cel");
+    expect(looks.picks()).toEqual({ hook: "outdoor" });
+    looks.beginPick("hook", "workshop"); looks.commitPick();
+    expect(looks.lookOf("hook").style).toBe("workshop");
+  });
+  it("a host scene replaces the tab's scene, and waits behind CAD", () => {
+    const looks = createViewLooks(part(HOOK));
+    looks.setHost("print", { environment: "outdoor" });
+    looks.setHost("hook", { environment: "workshop" });
+    expect(looks.lookOf("print")).toEqual({ style: "outdoor", mode: "realistic", environment: "outdoor", named: true });
+    expect(looks.lookOf("hook")).toEqual({ style: "cad", mode: "cad", environment: "workshop", named: true });
+    looks.setHost("hook", { mode: "realistic" });
+    expect(looks.lookOf("lid").style).toBe("workshop");
+  });
+  it("a tab that follows the main one can be set alone", () => {
+    const looks = outdoorPick();
+    looks.setHost("lid", { environment: "workshop" });
+    expect(looks.lookOf("lid").style).toBe("workshop");
+    expect(looks.lookOf("hook").style).toBe("outdoor");
+  });
+  it("setHost drops a pending pick on its own tab only", () => {
+    const looks = createViewLooks(part(HOOK));
+    looks.beginPick("hook", "outdoor");
+    looks.setHost("lid", { mode: "cel" });
+    expect(looks.picks()).toEqual({ hook: "outdoor" });
+    looks.setHost("hook", { mode: "cel" });
+    looks.commitPick();
+    expect(looks.picks()).toEqual({});
+    expect(looks.lookOf("hook").style).toBe("cel");
+  });
+  it("a cancelled pick gives the tab back its host-set look", () => {
+    const looks = createViewLooks(part(HOOK));
+    looks.setHost("hook", { mode: "realistic", environment: "outdoor" });
+    looks.beginPick("hook", "workshop");
+    expect(looks.lookOf("hook").style).toBe("workshop");
+    looks.cancelPick();
+    expect(looks.lookOf("hook").style).toBe("outdoor");
+  });
+  it("setMainPick clears the main tab's host values and pending pick, and null unpicks", () => {
+    const looks = createViewLooks(part(HOOK));
+    looks.setHost("hook", { mode: "cel" });
+    looks.beginPick("hook", "outdoor");
+    looks.setMainPick("workshop");
+    looks.commitPick();
+    expect(looks.picks()).toEqual({ hook: "workshop" });
+    looks.setMainPick(null);
+    expect(looks.picks()).toEqual({});
+    expect(looks.lookOf("hook").style).toBe("cad");
+  });
+  it("a carried or stored scene beside CAD or Cel is a host scene, not a pick", () => {
+    const carried = createViewLooks(part(HOOK), { viewerState: { renderMode: "cel", environment: "outdoor" } });
+    const stored = createViewLooks(part(HOOK), { stored: { mode: "cel", environment: "outdoor" } });
+    for (const looks of [carried, stored]) {
+      expect(looks.lookOf("hook")).toEqual({ style: "cel", mode: "cel", environment: "outdoor", named: true });
+      expect(looks.picks()).toEqual({ hook: "cel" });
+      expect(looks.captureEnvironment()).toBe("studio");
+    }
+  });
+  it("ignores unknown ids everywhere", () => {
+    const looks = createViewLooks(part(HOOK), { force: "nope", viewerState: { renderMode: "nope", environment: "nope" } });
+    looks.beginPick("hook", "nope"); looks.commitPick();
+    looks.setMainPick("nope");
+    looks.setHost("hook", { mode: "nope", environment: "toString" });
+    expect(looks.lookOf("hook")).toEqual({ style: "cad", mode: "cad", environment: "studio", named: false });
+    expect(looks.picks()).toEqual({});
+  });
+});

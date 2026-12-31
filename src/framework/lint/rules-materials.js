@@ -10,6 +10,7 @@ import { suggest } from "../geometry/op-options.js";
 import { sheetStockLook } from "../materials/sheet-look.js";
 import { withNamedDisplay } from "../materials/named-display.js";
 import { APPEARANCE_OVERRIDE_KEYS } from "../materials/overrides.js";
+import { VIEW_STYLE_IDS } from "../view-looks.js";
 
 const listedPresets = () => Object.keys(PRESETS);
 const isObject = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
@@ -80,6 +81,16 @@ export const MATERIAL_RULES = [
         `Realistic mode uses "studio" instead. Known environments: ${Object.keys(ENVIRONMENTS).join(", ")}.`,
         "meta.environment")];
     },
+  },
+  {
+    // The look a view tab opens in (view-looks.js).
+    id: "unknown-view-style",
+    run: ({ part }) => Object.entries(isObject(part?.views) ? part.views : {})
+      .filter(([, view]) => view?.style !== undefined && !VIEW_STYLE_IDS.includes(view.style))
+      .map(([key, { style }]) => warn("unknown-view-style",
+        `view "${key}" has unknown style ${JSON.stringify(style)}`,
+        `The key is ignored. Known styles: ${VIEW_STYLE_IDS.join(", ")}.`,
+        `views.${key}.style`)),
   },
   {
     id: "material-key-unknown",

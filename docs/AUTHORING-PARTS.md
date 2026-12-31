@@ -6627,6 +6627,7 @@ library does not know; the viewer draws it as if it named none — a PLA print
 in realistic mode, or for a laser or routed sheet part its stock's look, per "Sheet parts
 default to their stock"), `unknown-environment`
 (`meta.environment` not known; realistic mode uses `studio`),
+`unknown-view-style` (a view's `style` not in the list; the key is ignored),
 `material-key-unknown` (a `display` key that is not colour, opacity, material
 or one of the six overrides; ignored), `material-override-clamped` (an override
 outside its range, or not a number; clamped), `material-tint-textured` (a
