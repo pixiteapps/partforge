@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { subdivide } from "../src/framework/geometry/subdiv/surface.js";
 import { FINER_ONLY } from "../src/framework/geometry/subdiv/smooth.js";
-import { selfIntersections, crossingTriangles, meshTolerance, nudger } from "../src/framework/geometry/subdiv/self-intersect.js";
+import { selfIntersections, crossingTriangles, meshTolerance, nudger, thinTriangles } from "../src/framework/geometry/subdiv/self-intersect.js";
 import { moveStrokes } from "../src/framework/geometry/subdiv/stroke-move.js";
 import { readStrokes, strokeAmounts } from "../src/framework/geometry/subdiv/stroke-read.js";
 import { easeStrokes } from "../src/framework/geometry/subdiv/stroke-ease.js";
@@ -57,6 +57,23 @@ describe("crossingTriangles", () => {
   });
 });
 
+describe("thinTriangles", () => {
+  // Two square plates facing apart, `gap` thick between them.
+  const plates = (gap) => {
+    const low = [0, 1].flatMap((y) => [0, 1].map((x) => [x, y, 0])), P = [...low, ...low.map(([x, y]) => [x, y, gap])].flat();
+    return { positions: Float64Array.from(P), indices: Uint32Array.from([0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6]) };
+  };
+
+  it("finds skin with less body under it than asked, among the marked triangles alone", () => {
+    const all = new Uint8Array(4).fill(1), found = (gap, marked = all, asked) => Array.from(thinTriangles(plates(gap), marked, 0.2, asked));
+    expect(found(0.19)).toEqual([0, 1, 2, 3]);
+    expect(found(0.21)).toEqual([]);
+    expect(found(-0.1)).toEqual([]);   // turned round: that is air between them, not body
+    expect(found(0.1, Uint8Array.of(1, 1, 0, 0))).toEqual([]);
+    expect(found(0.1, all, (t) => t > 1)).toEqual([2, 3]);
+  });
+});
+
 // A slab with a tight round rim, and two folds along the rim, 1 mm apart.
 const slab = box([60, 40, 6], [6, 4, 1]);
 const rimFold = (z, depth = 3) => ({ kind: "fold", path: [[-14, -20, z], [0, -20, z], [14, -20, z]], from: "-y", width: 1.6, depth });
@@ -106,6 +123,25 @@ describe("easing", () => {
     expect(out.moved).toEqual(gentle(null));
   });
 
+  it("leaves a thin ridge between folds that do not cross as it was drawn", () => {
+    const folds = [rimFold(-1, 1.2), rimFold(1, 1.2)], thin = place(slab, folds, { tier: "print", level: 3 });
+    const go = (ease) => ({ ...moveStrokes(thin.mesh.positions, thin.mesh.indices, thin.weights, strokeAmounts({ strokes: thin.strokes }), ease), indices: thin.mesh.indices });
+    expect(thinTriangles(go(null), allOf(thin.mesh), 1.2).length).toBeGreaterThan(20);
+    let moves = 0;
+    const out = easeStrokes((ease) => { moves++; return go(ease); }, thin.mesh, thin.weights, thin.strokes.map(strokeWidth));
+    expect(out.ease).toBe(null);
+    expect(moves).toBe(1);
+  });
+
+  it("does not ease a stroke further because the body itself is thin there", () => {
+    const sheet = box([40, 30, 0.15], [4, 3, 1]), fold = { kind: "fold", from: "+z", path: [[-8, 0, 0], [8, 0, 0]], width: 2, depth: 0.25 };
+    const { positions, indices, stroked, warnings } = meshStroked(sheet, "preview", readStrokes({ detail: [fold] }, sheet), { memo: new Map() });
+    expect(warnings).toEqual(["subdiv: strokes eased where the surface would pass through itself: detail[0]"]);
+    expect(thinTriangles({ positions, indices }, new Uint8Array(indices.length / 3).fill(1), 0.2).length).toBeGreaterThan(100);
+    // One pass, and once more by 0.7: a third step would leave less than 0.35.
+    expect(Math.min(...stroked.ease)).toBeCloseTo(0.35, 5);
+  });
+
   it("removes the strokes where 8 passes do not clear them, and gives back the smooth surface there", () => {
     const out = meshStroked(slab, "preview", { on: null, strokes: strokes.map((s) => ({ ...s, amount: 4000 })) }, { memo: new Map() });
     const { ease } = out.stroked;
@@ -122,19 +158,32 @@ describe("easing", () => {
 });
 
 describe("easing a bent hand", () => {
-  // A fold lowered in part of its width leaves its rim, or the skin between it and the next
-  // fold, standing as a flap a few hundredths of a mm to a few tenths thick.
-  it.each([["curled", CURLED], ["in a fist", FIST]])("leaves no thin flap where it eased, %s", (_name, params) => {
-    const snapshot = handPose(params), out = meshStroked(snapshot, "preview", readStrokes({ detail, on: straight }, snapshot)), { ease } = out.stroked;
-    expect(ease).not.toBeNull();
-    const area = thinArea(out, 0.2, (t) => [0, 1, 2].some((c) => ease[out.indices[3 * t + c]] < 1));
-    // The fist reads 0.093 today: four thin triangles. A change to the skin hand's look may trip
-    // this. Look at the flap before raising the bound, and never past 0.14: that would let an
-    // easing reach that is too short pass.
-    // This holds for the wobble these paths draw, not for every one: with other wobble seeds easing
-    // leaves up to 3.8 mm² of flap here. So a change to the seed fails this for a real reason.
-    expect(area).toBeLessThan(0.1);
-  });
+  // Where a joint closes, a fold's rim or the skin between two folds is pinched to a ridge a few
+  // hundredths of a mm to a few tenths thick. Easing lowers those it reaches. How many there are
+  // hangs on the wobble, whose seed is the path: so this looks at SEEDS of them, 1, 2, 3 and on,
+  // each with every path moved by that many ten-thousandths of a mm.
+  const SEEDS = 8, moved = (seed) => detail.map((s) => ({ ...s, path: s.path.map(([x, y, z]) => [x, y, z + seed * 1e-4]) }));
+  it("leaves next to no thin flap where it eased, whatever the wobble", () => {
+    const left = [], before = [];
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      const memo = new Map();
+      for (const params of [CURLED, FIST]) {
+        const snapshot = handPose(params), lowered = readStrokes({ detail: moved(seed), on: straight }, snapshot);
+        const out = meshStroked(snapshot, "preview", lowered, { memo }), { ease, weights } = out.stroked, { indices } = out;
+        expect(ease).not.toBeNull();
+        const eased = (t) => [0, 1, 2].some((c) => ease[indices[3 * t + c]] < 1);
+        left.push(thinArea(out, 0.2, eased));
+        before.push(thinArea({ ...moveStrokes(undrawn(snapshot, "preview", lowered, memo).positions, indices, weights, strokeAmounts(lowered)), indices }, 0.2, eased));
+      }
+    }
+    const mean = (list) => list.reduce((a, b) => a + b, 0) / list.length;
+    // With no easing it is 21 to 100 mm² a pose there. What is left, 0.15 at worst and 0.026 on
+    // average today, is on ridges that run on out of the eased skin: small flaps can remain. With
+    // no look for thin places it is up to 4.8. Too short an easing reach fails here too.
+    expect(Math.min(...before)).toBeGreaterThan(20);
+    expect(Math.max(...left)).toBeLessThan(0.17);
+    expect(mean(left)).toBeLessThan(0.05);
+  }, 120_000);
 });
 
 // The mesh as it is with its strokes placed and not drawn, and every pair of triangles that

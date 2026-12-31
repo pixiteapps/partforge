@@ -2,7 +2,7 @@
 // (docs/superpowers/specs/2026-12-30-surface-strokes-design.md, "Easing"). Where the
 // smooth surface under them is sound, weak enough strokes are too. Pure: no kernel, no DOM.
 import { hypot3 } from "../js-math.js";
-import { crossingTriangles, meshTolerance, nudger, pairCrosses } from "./self-intersect.js";
+import { crossingTriangles, meshTolerance, nudger, pairCrosses, thinTriangles } from "./self-intersect.js";
 import { vertexNormals } from "./stroke-move.js";
 
 const MOST_PASSES = 8;
@@ -14,6 +14,16 @@ const WIDEST = 8;
 // Where a crossing has only just gone, a flap of skin is left, or two folds almost touch. So
 // once nothing crosses, every place that crossed is lowered by this once more.
 const LAST = 0.7;
+// In a joint that closes, a fold's raised rim or the skin between two folds is pinched to a
+// ridge, and lowering it a little leaves it standing. So where strokes were eased, skin with less
+// than THIN (mm) of body under it is eased further, unless the smooth body is as thin there. The
+// share a vertex has left is taken to its fourth power, and again, in at most MOST_THIN looks:
+// a milder step leaves the same places thin in the end, and takes more looks to get there.
+//
+// Such a ridge can run on past the skin that was eased. Following it would thin strokes that
+// cross nothing, and stopping dead would leave a step. So the share still falls evenly from 1 at
+// the edge of the eased skin, by at most STEEPEST in one reach: a thin place this holds up stays.
+const THIN = 0.2, MOST_THIN = 8, STEEPEST = 1.98;
 // A stroke that loses less than this share of its strength at every vertex is not called eased.
 const NOTICED = 0.01;
 
@@ -52,19 +62,41 @@ export function easeStrokes(move, mesh, weights, widths) {
   let moved = move(null), crossing = crossingIn(moved, movedTriangles(indices, smooth, moved.positions));
   let ease = null, passes = 0, removals = 0, spread = null;
   const met = new Set();   // every triangle that has crossed
+  // The thin places among some marked triangles that can still be lowered to `floor`. Both sides of
+  // a ridge are eased skin, or crossed: a stroke can come through a far side that no stroke is on.
+  // `made` holds those already known not to be the smooth body's.
+  const thinAmong = (marked, floor, made) => {
+    const can = (v) => ease[v] > floor[v] + NOTICED, canLower = (t) => can(indices[3 * t]) || can(indices[3 * t + 1]) || can(indices[3 * t + 2]);
+    const found = thinTriangles(moved, marked, THIN, canLower), fresh = new Set(found.filter((t) => !made.has(t)));
+    const bodys = fresh.size > 0 ? new Set(thinTriangles(mesh, marked, THIN, (t) => fresh.has(t))) : fresh;
+    for (const t of fresh) if (!bodys.has(t)) made.add(t);
+    return found.filter((t) => made.has(t));
+  };
   let done = crossing.length === 0;
   while (!done) {
-    const clear = crossing.length === 0;
+    const clear = crossing.length === 0, before = moved.positions;
     for (const t of crossing) met.add(t);
     spread ??= spreader(mesh, reaches(weights, widths, smooth.length / 3));
     ease = ease ? ease.slice() : new Float32Array(smooth.length / 3).fill(1);
     // A removal that leaves a crossing is followed by a wider one, so there is an end: at
     // the latest every stroke is gone.
-    if (clear) lower(ease, spread(met, 0), LAST);
-    else if (passes < MOST_PASSES) { lower(ease, spread(crossing, 0), 0.5); passes++; }
-    else lower(ease, spread(crossing, 2 ** removals++ - 1), 0);
-    const before = moved.positions;
-    moved = move(ease);
+    if (clear) {
+      const core = spread(met, 0), floor = floorOf(core, ease.length), made = new Set();
+      let thin = thinAmong(trianglesOn(mesh, core, met), floor, made);   // as it is before LAST, which saves a move
+      lower(ease, core, LAST);
+      for (let look = 1; thin.length > 0; look++) {
+        const away = spread(thin, 0);
+        deepen(ease, away, floor);
+        spread.even(ease, core);
+        moved = move(ease);
+        thin = look < MOST_THIN ? thinAmong(trianglesOn(mesh, away, met), floor, made) : [];   // only what was lowered since
+      }
+      if (moved.positions === before) moved = move(ease);
+    } else {
+      if (passes < MOST_PASSES) { lower(ease, spread(crossing, 0), 0.5); passes++; }
+      else lower(ease, spread(crossing, 2 ** removals++ - 1), 0);
+      moved = move(ease);
+    }
     // Only the triangles this pass moved, and those that crossed before it, are looked at
     // again. No other pair can cross: neither of its triangles has moved since it was last
     // looked at, and it did not cross then, or it is the body's own. So a pass that finds
@@ -108,7 +140,7 @@ function spreader({ positions: P, indices: I }, reach) {
   for (let v = 0; v < V; v++) first[v + 1] += first[v];
   const fill = first.slice();
   for (let i = 0; i < I.length; i++) next[fill[I[i]]++] = I[i % 3 === 2 ? i - 2 : i + 1];
-  return (triangles, whole) => {
+  const spread = (triangles, whole) => {
     const from = new Map(), away = new Map(), queue = [];
     for (const t of triangles) for (let c = 0; c < 3; c++) {
       const v = I[3 * t + c];
@@ -125,11 +157,50 @@ function spreader({ positions: P, indices: I }, reach) {
     away.forEach((d, v) => away.set(v, Math.max(0, d - whole)));
     return away;
   };
+  // Lowers `ease` among `within` until it changes evenly enough along every edge. Where
+  // no stroke reaches it does nothing, but is lowered all the same, as by the narrowest.
+  const least = reach.reduce((x, r) => (r > 0 && r < x ? r : x), Infinity);
+  spread.even = (ease, within) => {
+    const queue = [...within.keys()];
+    for (let at = 0; at < queue.length; at++) {
+      const v = queue[at];
+      for (let k = first[v]; k < first[v + 1]; k++) {
+        const w = next[k];
+        if (ease[w] <= ease[v] || !within.has(w)) continue;
+        const d = hypot3(P[3 * w] - P[3 * v], P[3 * w + 1] - P[3 * v + 1], P[3 * w + 2] - P[3 * v + 2]);
+        const top = ease[v] + (STEEPEST * d) / (Math.max(reach[v], reach[w]) || least);
+        if (ease[w] > top + 1e-6) { ease[w] = top; queue.push(w); }
+      }
+    }
+  };
+  return spread;
 }
 
 // Multiplies `ease` by `to` where `away` is 0, and by less and less of a change up to 1.
 function lower(ease, away, to) {
   away.forEach((u, v) => { ease[v] *= to + (1 - to) * u * u * (3 - 2 * u); });
+}
+
+// The least share each vertex is left, from how far it is from what crossed: what the edge of the
+// eased skin holds up. Past that edge nothing is lowered.
+function floorOf(core, V) {
+  const floor = new Float32Array(V).fill(1);
+  core.forEach((u, v) => { floor[v] = Math.max(0, 1 - STEEPEST * (1 - u)); });
+  return floor;
+}
+
+// Takes `ease` to its fourth power where `away` is 0, and less and less of that up to 1, but not to below its floor.
+function deepen(ease, away, floor) {
+  away.forEach((u, v) => { ease[v] = Math.min(ease[v], Math.max(floor[v], ease[v] * (1 - (1 - ease[v] ** 3) * (1 - u * u * (3 - 2 * u))))); });
+}
+
+// The triangles with a corner in `away`, and those of `also`, as marks.
+function trianglesOn({ positions: P, indices: I }, away, also) {
+  const marks = new Uint8Array(I.length / 3), on = new Uint8Array(P.length / 3);
+  for (const v of away.keys()) on[v] = 1;
+  for (let i = 0; i < I.length; i += 3) if (on[I[i]] | on[I[i + 1]] | on[I[i + 2]]) marks[i / 3] = 1;
+  for (const t of also) marks[t] = 1;
+  return marks;
 }
 
 function weakened({ count, start, vertex, w, rim }, ease) {

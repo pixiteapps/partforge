@@ -111,6 +111,67 @@ export function crossingTriangles({ positions: P, indices: I }, marked, { eps = 
   return Uint32Array.from(crossing.keys()).filter((t) => crossing[t]);
 }
 
+/**
+ * The marked triangles with less than `least` (mm) of body under their middle: straight in, that
+ * near, is another marked triangle, which shares no vertex with them.
+ * @param {{ positions: Float64Array, indices: Uint32Array }} mesh
+ * @param {Uint8Array} marked  one a triangle, not 0 for a marked one
+ * @param {number} least
+ * @param {(t: number) => boolean} [asked]  only these are looked at; the others can still be what is near them
+ * @returns {Uint32Array} triangle numbers, ascending
+ */
+export function thinTriangles({ positions: P, indices: I }, marked, least, asked = () => true) {
+  const list = [];
+  for (let t = 0; t < marked.length; t++) if (marked[t]) list.push(t);
+  const M = list.length;
+  if (M === 0) return new Uint32Array(0);
+  const own = new Uint32Array(3 * M), w = workArrays(M);
+  for (let i = 0; i < M; i++) for (let c = 0; c < 3; c++) own[3 * i + c] = I[3 * list[i] + c];
+  boxTriangles(P, own, w);
+  const nodes = buildTree(w, M), { bounds, left, start, count, perm, box } = w, stack = new Int32Array(nodes), ray = new Float64Array(6);
+  return Uint32Array.from(list.filter((number, s) => {
+    if (!asked(number)) return false;
+    const a = own[3 * s], b = own[3 * s + 1], c = own[3 * s + 2];
+    const ux = P[3 * b] - P[3 * a], uy = P[3 * b + 1] - P[3 * a + 1], uz = P[3 * b + 2] - P[3 * a + 2];
+    const vx = P[3 * c] - P[3 * a], vy = P[3 * c + 1] - P[3 * a + 1], vz = P[3 * c + 2] - P[3 * a + 2];
+    const nx = uz * vy - uy * vz, ny = ux * vz - uz * vx, nz = uy * vx - ux * vy, l = Math.sqrt(nx * nx + ny * ny + nz * nz);   // inwards
+    if (!(l > 0)) return false;
+    const x = (P[3 * a] + P[3 * b] + P[3 * c]) / 3, y = (P[3 * a + 1] + P[3 * b + 1] + P[3 * c + 1]) / 3, z = (P[3 * a + 2] + P[3 * b + 2] + P[3 * c + 2]) / 3;
+    const dx = (least * nx) / l, dy = (least * ny) / l, dz = (least * nz) / l;
+    ray[0] = Math.min(x, x + dx); ray[1] = Math.min(y, y + dy); ray[2] = Math.min(z, z + dz);
+    ray[3] = Math.max(x, x + dx); ray[4] = Math.max(y, y + dy); ray[5] = Math.max(z, z + dz);
+    let sp = 0;
+    stack[sp++] = 0;
+    while (sp > 0) {
+      const n = stack[--sp];
+      if (!overlaps(bounds, 6 * n, ray, 0)) continue;
+      if (count[n] === 0) { stack[sp++] = left[n]; stack[sp++] = left[n] + 1; continue; }
+      for (let q = start[n], e = q + count[n]; q < e; q++) {
+        const t = perm[q];
+        if (!overlaps(box, 6 * t, ray, 0)) continue;
+        const i = own[3 * t], j = own[3 * t + 1], k = own[3 * t + 2];
+        if (i === a || i === b || i === c || j === a || j === b || j === c || k === a || k === b || k === c) continue;
+        if (stepMeets(P, x, y, z, dx, dy, dz, i, j, k)) return true;
+      }
+    }
+    return false;
+  }));
+}
+
+// Does the step (dx, dy, dz) from (x, y, z) go through the triangle ijk, or end or start on it?
+function stepMeets(P, x, y, z, dx, dy, dz, i, j, k) {
+  const ix = P[3 * i], iy = P[3 * i + 1], iz = P[3 * i + 2];
+  const ex = P[3 * j] - ix, ey = P[3 * j + 1] - iy, ez = P[3 * j + 2] - iz, fx = P[3 * k] - ix, fy = P[3 * k + 1] - iy, fz = P[3 * k + 2] - iz;
+  const hx = dy * fz - dz * fy, hy = dz * fx - dx * fz, hz = dx * fy - dy * fx, det = ex * hx + ey * hy + ez * hz;
+  if (det === 0) return false;
+  const sx = x - ix, sy = y - iy, sz = z - iz, u = (sx * hx + sy * hy + sz * hz) / det;
+  if (!(u >= 0 && u <= 1)) return false;
+  const qx = sy * ez - sz * ey, qy = sz * ex - sx * ez, qz = sx * ey - sy * ex, v = (dx * qx + dy * qy + dz * qz) / det;
+  if (!(v >= 0 && u + v <= 1)) return false;
+  const far = (fx * qx + fy * qy + fz * qz) / det;
+  return far >= 0 && far <= 1;
+}
+
 /** Do triangles s and t of a mesh cross, by the same test? They must share no vertex. */
 export function pairCrosses({ positions: P, indices: I }, s, t, eps) {
   return trianglesCross(P, I[3 * s], I[3 * s + 1], I[3 * s + 2], I[3 * t], I[3 * t + 1], I[3 * t + 2], eps);

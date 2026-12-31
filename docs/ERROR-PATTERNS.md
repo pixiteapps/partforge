@@ -1295,8 +1295,8 @@ Some `k.implicit` results carry a few folded triangles on rims and tapers, for e
 ## subdiv-stroke-left-out
 
 - **Symptom:** `subdiv: stroke "` starts a build warning that ends `was left out: point 0 misses the body by 0.84 mm`, `its path crosses a gap in the surface`, `its path comes to a single point on the surface`, `its outline crosses itself`, `its path encloses none of the surface` or `it is too small for the mesh to show`. The body builds without that stroke.
-- **Cause:** The stroke has no place on the surface. Most often a path point lies just off the outline of the body as seen from `from`: the smooth surface is smaller than the cage. One that is too small lies between the mesh's vertices and moves none of them, which only a very narrow and short stroke does.
-- **Fix:** Move the named point (they count from 0) inside the outline, or look from another side with `from`. Make one that is too small wider or longer, or split the cage into more faces there. For a gap, split the stroke in two, one on each side. For a panel, order the points round its border so that no two sides cross.
+- **Cause:** The stroke has no place on the surface. Most often a path point lies just off the outline of the body as seen from `from`: the smooth surface is smaller than the cage. One that is too small lies between the mesh's vertices: a very short line that fades towards its ends, or a tiny panel.
+- **Fix:** Move the named point (they count from 0) inside the outline, or look from another side with `from`. Make a line that is too small longer, or give it `fade: 0`. Wider does not help: the mesh is coarser under a wide stroke. For a gap, split the stroke in two, one on each side. For a panel, order the points round its border so that no two sides cross.
 
 ## subdiv-strokes-eased
 

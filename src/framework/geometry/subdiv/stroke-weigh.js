@@ -22,7 +22,12 @@ const DETOUR = [1.6, 4];
 const LEAST_WEIGHT = 1e-4;
 /** Why a panel is skipped whose outline has no inside. */
 export const HOLDS_NOTHING = "its path encloses none of the surface";
-/** Why a stroke is left out that reaches no vertex. */
+// A line shorter than it is wide is too small for the mesh when no vertex takes this share of its
+// height: one that fades towards its ends is strong only near its middle, which may lie between
+// vertices. One a quarter as long as it is wide, or with no fade, keeps more than this wherever it
+// lies. A longer line a coarse mesh draws only here and there is still drawn.
+const LEAST_PEAK = 0.25;
+/** Why a stroke is left out that no vertex shows. */
 export const MOVES_NOTHING = "it is too small for the mesh to show";
 const BLOCK = 8;                      // segments of a line checked as one ball
 
@@ -48,8 +53,22 @@ const softAt = (x) => { const u = 1 - x * x; return u * u; };
 // width sideways. Its bumps are about WAVE widths long.
 const WOBBLE = { depth: 0.3, width: 0.2, sideways: 0.35 }, WAVE = 1.3;
 
+// A path as seen along `from`, where the coordinate that way says nothing. Along an axis that
+// is exact. Along a slanted `from` two points that are one place to the eye come out a rounding
+// error apart, so they are put on a grid: only a coordinate within such an error of the middle
+// between two of the grid's lines can still go to one or the other.
+const GRID = 1e-6;   // mm
+function seenAlong(path, [dx, dy, dz]) {
+  const onAxis = Math.abs(dx) + Math.abs(dy) + Math.abs(dz) === 1;
+  return path.map(([x, y, z]) => {
+    if (onAxis) return [dx ? 0 : x, dy ? 0 : y, dz ? 0 : z];
+    const d = x * dx + y * dy + z * dz;
+    return [x - d * dx, y - d * dy, z - d * dz].map((c) => Math.round(c / GRID) + 0);   // + 0 turns -0 into 0
+  });
+}
 // FNV-1a over the bits of the path's numbers, then an avalanche so near seeds differ.
-function pathSeed(path) {
+function pathSeed({ path, from }) {
+  if (from) path = seenAlong(path, from);
   let seed = 0x811c9dc5;
   for (const bits of new Uint32Array(Float64Array.from(path.flat()).buffer)) seed = Math.imul(seed ^ bits, 0x01000193);
   return seed;
@@ -65,7 +84,7 @@ function noise(seed, at) {
   const i = Math.floor(at), a = hashed(seed, i), b = hashed(seed, i + 1);
   return 2 * (a + (b - a) * smoothstep(at - i)) - 1;
 }
-const wobbleSeed = (stroke, which) => Math.imul(pathSeed(stroke.path) + which, 0x9e3779b1);
+const wobbleSeed = (stroke, which) => Math.imul(pathSeed(stroke) + which, 0x9e3779b1);
 
 /** How far (mm) wobble moves a stroke's line sideways, as a function of the length along it; null for none. */
 export function sidewaysOf(stroke) {
@@ -402,6 +421,12 @@ function runsOf(line, half) {
   return runs;
 }
 
+const lengthOf = (line) => {
+  let sum = 0;
+  for (let i = 3; i < line.length; i += 3) sum += hypot3(line[i] - line[i - 3], line[i + 1] - line[i - 2], line[i + 2] - line[i - 1]);
+  return sum;
+};
+
 /**
  * Which vertices each stroke reaches, and how strongly.
  * @param {{ positions: Float64Array, indices: Uint32Array }} mesh  the refined, unmoved mesh
@@ -409,7 +434,7 @@ function runsOf(line, half) {
  * @param {object[]} strokes  readStrokes' strokes
  * @returns {object} the Weights stroke-move.js takes; `skipped`, the panels whose sides are
  *   one skin on this mesh, as layPaths names them; `idle`, the numbers of the other strokes
- *   that have a line and reach no vertex; and `near`, for turnDiagonals: how far each
+ *   that have a line and are too small for the mesh, which reach nothing; and `near`, for turnDiagonals: how far each
  *   vertex is from the line of the stroke that shapes it most, in half widths (Infinity past
  *   1), and which way that line runs there. A stroke with no line reaches nothing.
  */
@@ -436,8 +461,13 @@ export function strokeWeights(mesh, lines, strokes) {
     const { points, tris } = lines[s] ? ontoMesh(lines[s], grid, mesh.indices, stroke.kind === "panel") : { points: [] };
     const left = skipped.length;
     if (points.length >= 6) (stroke.kind === "panel" ? weighPanel : weighLine)(stroke, points, tris);
+    // Its own weights, whatever covers it: a stroke under a panel is not too small.
+    const least = stroke.kind !== "panel" && lengthOf(points) < strokeWidth(stroke) ? LEAST_PEAK : 0;
+    if (lines[s] && skipped.length === left && !w.slice(start[s]).some((x) => x >= least)) {
+      idle.push(s);
+      vertex.length = w.length = rim.length = start[s];
+    }
     start[s + 1] = vertex.length;
-    if (lines[s] && start[s + 1] === start[s] && skipped.length === left) idle.push(s);
   });
 
   // A line that comes back to itself is weighed in runs that do not, and each vertex takes

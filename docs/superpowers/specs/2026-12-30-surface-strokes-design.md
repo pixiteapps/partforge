@@ -103,15 +103,17 @@ Shared fields:
   depth both taper. Not for panels.
 - **`wobble`**: 0 to 1, default 0. Irregular width, depth and line, so repeated folds do not
   look stamped. The pattern comes from a hash of the path, so the same input always gives the
-  same mesh. A line that wobble would carry off its own skin, onto the far side of a slot, stays
-  where it was drawn.
+  same mesh. With `from` it is the path as seen from there: the coordinate along `from` changes
+  nothing. Where wobble would carry a line over a gap wider than its step, the line stays
+  where it was drawn. Across a shallow slot the floor joins the two sides, and it may go over.
 - **`name`**: optional, used in messages. Without it a message says `detail[12]`.
 
 `width` is the full visible width. `depth` and `height` are positive outward for `height`,
 and into the body for `depth`. A depth of 0 is allowed and does nothing, so a slider can fade
 a fold out. Unknown keys, missing fields and non-finite numbers are errors that name the
 stroke. A path point that misses the body is not: a slider can cause that at some values only.
-That stroke is left out and a build warning names it, as is one too small to move a vertex,
+That stroke is left out and a build warning names it, as is one that
+reaches no vertex, or a line shorter than its width with no vertex at a quarter of its height,
 unless its depth or height is 0. At most 500 strokes a body; a
 life-size hand with full skin takes about 220.
 
@@ -187,6 +189,13 @@ side by such edges alone. So easing looks at close triangles a second time with 
 nudged by a few tolerances, inwards and then outwards. A pass-through is there both ways; skins
 that only touch come apart one way or the other. The smooth body's own check is unchanged, and can
 miss a pass-through of that kind.
+
+Lowering a stroke a little can leave thin skin. In a joint that closes, a fold's raised rim or the
+skin between two folds is pinched to a standing ridge. So where strokes were eased, skin with less
+than 0.2 mm of body under it is eased further, unless the smooth body is as thin there. Easing
+still falls evenly at its edge and reaches no farther, so strokes that cross nothing are left as
+they were drawn, thin ridges and all. Where such a ridge runs on out of the eased skin, a small
+flap can remain.
 
 ## Dragging
 

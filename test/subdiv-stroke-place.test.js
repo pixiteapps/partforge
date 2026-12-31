@@ -486,6 +486,21 @@ describe("wobble", () => {
     }
   });
 
+  it("does not depend on the coordinate along `from`, which says nothing", () => {
+    const slanted = unit([0.3, -0.2, 1]), path = [[-6, 1, 0], [1, 2, 0], [6, -1, 0]];
+    for (const [from, along] of [["+z", [0, 0, 1]], ["-z", [0, 0, 1]], [[0.3, -0.2, 1], slanted]]) {
+      const run = (by) => place(ball, [{ ...fold, from, wobble: 1, path: path.map((p, i) => p.map((x, k) => x + by[i] * along[k])) }]);
+      const plain = run([0, 0, 0]);
+      for (const by of [[5, 5, 5], [0.1, -7.3, 1 / 3], [1e4, 3, -12.7]]) {
+        const other = run(by);
+        expect(other.lines[0].length).toBe(plain.lines[0].length);
+        expect(Math.max(...other.lines[0].map((x, i) => Math.abs(x - plain.lines[0][i])))).toBeLessThan(1e-6);
+        expect(other.weights.vertex).toEqual(plain.weights.vertex);
+        expect(Math.max(...other.weights.w.map((x, i) => Math.abs(x - plain.weights.w[i])))).toBeLessThan(1e-4);
+      }
+    }
+  });
+
   it("differs between two paths", () => {
     const sideways = (y) => pointsOf(wob(across.map(([x, , z]) => [x, y, z]), 1).lines[0]).map((p) => p[1] - y);
     const [a, b] = [sideways(0), sideways(0.5)];
@@ -509,14 +524,43 @@ it("gives finite numbers for any stroke the reader accepts", () => {
   expect(weights.w.every((w) => w >= 0 && w <= 1)).toBe(true);
 });
 
-it("a line shorter than a step between its points is drawn, at full strength in its middle", () => {
+describe("a line shorter than a step between its points", () => {
   const plate = box([40, 40, 20], [4, 4, 2]);
-  for (const kind of ["fold", "soft"]) for (const fade of [0, 0.4, 0.5]) for (const half of [0.01, 0.1, 0.2, 0.3, 0.7, 1.2]) for (const middle of [[], [[-0.9 * half, 0, 0]]]) {
-    const { of, mesh, skipped } = place(plate, [{ kind, from: "+z", path: [[-half, 0, 0], ...middle, [half, 0, 0]], width: 4, [kind === "fold" ? "depth" : "height"]: 0.5, fade }]);
-    expect(skipped).toEqual([]);
-    const reached = [...of(0)].filter(([v]) => len(at(mesh.positions, v).slice(0, 2)) < 0.2).map(([, { w }]) => w);
-    expect(Math.max(...reached), `${kind} ${fade} ${half}`).toBeGreaterThan(0.95);
-  }
+  // 2 × `half` long, with its middle at `[x, y]`. There is a mesh vertex at [0, 0].
+  const short = (kind, width, half, fade, [x, y] = [0, 0], middle = []) => place(plate, [{ kind, from: "+z", path: [[x - half, y, 0], ...middle, [x + half, y, 0]], width, [kind === "fold" ? "depth" : "height"]: 0.5, fade }]);
+  const peak = ({ weights }) => Math.max(0, ...weights.w);
+  const shifts = [[0.13, 0.31], [1.7, -0.45], [-2.21, 3.3], [4.4, 1.09], [-0.77, -2.6], [3.05, 0.52], [-4.9, -1.36], [0.6, 4.18]];
+
+  it("is at full strength in its middle", () => {
+    for (const kind of ["fold", "soft"]) for (const fade of [0, 0.4, 0.5]) for (const half of [0.01, 0.1, 0.2, 0.3, 0.7, 1.2]) for (const middle of [[], [[-0.9 * half, 0, 0]]]) {
+      const { of, mesh, weights } = short(kind, 4, half, fade, [0, 0], middle);
+      expect(weights.idle).toEqual([]);
+      const reached = [...of(0)].filter(([v]) => len(at(mesh.positions, v).slice(0, 2)) < 0.2).map(([, { w }]) => w);
+      expect(Math.max(...reached), `${kind} ${fade} ${half}`).toBeGreaterThan(0.95);
+    }
+  });
+
+  it("shows wherever it lies when it does not fade, or is a quarter as long as it is wide", () => {
+    for (const kind of ["fold", "soft"]) for (const width of [1, 4, 8]) for (const shift of shifts) {
+      for (const half of [0.01, 0.1, 0.5]) expect(peak(short(kind, width, half, 0, shift)), `${kind} ${width} ${half} ${shift}`).toBeGreaterThan(0.9);
+      for (const fade of [0.4, 0.5]) expect(peak(short(kind, width, width / 8, fade, shift)), `${kind} ${width} ${fade} ${shift}`).toBeGreaterThan(0.3);
+    }
+  });
+
+  it("is left out whole and told of when it fades and lies between vertices, never drawn faintly", () => {
+    let left = 0;
+    for (const kind of ["fold", "soft"]) for (const shift of shifts) {
+      const { weights } = short(kind, 8, 0.1, 0.5, shift);
+      if (weights.idle.length > 0) { left++; expect(weights.vertex).toHaveLength(0); } else expect(peak({ weights })).toBeGreaterThanOrEqual(0.25);
+    }
+    expect(left).toBeGreaterThan(4);
+  });
+
+  it("is not too small because a panel or a deeper fold covers it", () => {
+    const line = { kind: "fold", from: "+z", path: [[-3, 0.3, 0], [3, 0.3, 0]], width: 3, depth: 0.2 };
+    const panel = { kind: "panel", from: "+z", path: [[-8, -8, 0], [8, -8, 0], [8, 8, 0], [-8, 8, 0]], height: 1, edge: 1 };
+    expect(place(plate, [line, panel, { ...line, depth: 2, width: 6 }]).weights.idle).toEqual([]);
+  });
 });
 
 it("a stroke that was skipped keeps its place in the weights, empty", () => {
