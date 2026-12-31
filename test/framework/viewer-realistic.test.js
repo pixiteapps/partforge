@@ -1777,3 +1777,222 @@ test("a whole-part capture that throws still gives the cutaway and the shadow ba
   expect(render.mock.calls.at(-1)[2].clippingPlanes).toHaveLength(1);
   v.dispose();
 });
+
+// ---- setLook: a tab's whole look (mode plus scene) in one step ----
+
+const sceneLook = (environment, named = true) => ({ mode: "realistic", environment, named });
+const cadLook = { mode: "cad", environment: "studio", named: false };
+const celLook = { mode: "cel", environment: "studio", named: false };
+const modeEvents = (v) => { const events = []; v.onRenderModeChange((e) => events.push(e)); return events; };
+const quiet = () => vi.spyOn(console, "warn").mockImplementation(() => {});
+// The fake renderer has no shadow maps, which cel's programs are keyed on.
+const allowCel = () => { state.renderer.shadowMap = { enabled: false, type: THREE.PCFShadowMap, autoUpdate: true }; };
+function closeGate() {
+  let open;
+  rigState.gate = new Promise((resolve) => { open = resolve; });
+  return () => { rigState.gate = null; open(); };
+}
+
+test("setLook applies mode and scene in one load", async () => {
+  const v = shown();
+  expect(await v.setLook(sceneLook("print-bed"))).toBe("ok");
+  expect(rigState.loads).toBe(1);
+  expect(await v.setLook(sceneLook("outdoor"))).toBe("ok");
+  expect(rigState.loads).toBe(2);
+  expect(lastRig().id).toBe("outdoor");
+  expect(sceneOf(v).environment).toBe(lastRig().envMap);
+  expect(v.isEnvironmentChosen()).toBe(true);
+  v.dispose();
+});
+
+test("leaving a scene for CAD loads nothing", async () => {
+  const v = shown();
+  await v.setLook(sceneLook("print-bed"));
+  const envs = [];
+  v.onEnvironmentChange((id) => envs.push(id));
+  expect(await v.setLook(cadLook)).toBe("ok");
+  expect(rigState.loads).toBe(1);
+  expect(v.getRenderMode()).toBe("cad");
+  expect(v.getEnvironment()).toBe("studio");
+  expect(envs).toEqual(["studio"]);
+  expect(v.isEnvironmentChosen()).toBe(false);
+  v.dispose();
+});
+
+test("the last look wins", async () => {
+  const v = shown();
+  const events = modeEvents(v);
+  const open = closeGate();
+  const first = v.setLook(sceneLook("workshop"), { onFail: "cad" });
+  expect(await v.setLook(cadLook)).toBe("ok");
+  open();
+  expect(await first).toBe("superseded");
+  expect(v.getRenderMode()).toBe("cad");
+  expect(events.some((e) => e.mode === "realistic")).toBe(false);
+  v.dispose();
+});
+
+test("going back to the scene still on screen supersedes the one loading", async () => {
+  quiet();
+  const v = shown();
+  await v.setLook(sceneLook("outdoor"));
+  const outdoor = lastRig();
+  const open = closeGate();
+  rigState.failIds.add("workshop"); // a late failure must not reach the screen either
+  const late = v.setLook(sceneLook("workshop"), { onFail: "cad" });
+  expect(sceneOf(v).environment).toBe(outdoor.envMap); // the old look stays while it loads
+  expect(await v.setLook(sceneLook("outdoor"))).toBe("ok");
+  const events = modeEvents(v);
+  open();
+  expect(await late).toBe("superseded");
+  expect(v.getRenderMode()).toBe("realistic");
+  expect(v.getEnvironment()).toBe("outdoor");
+  expect(sceneOf(v).environment).toBe(outdoor.envMap);
+  expect(events).toEqual([]);
+  v.dispose();
+});
+
+test("going back to the scene on screen while cel compiles leaves nothing pending", async () => {
+  const v = shown();
+  allowCel();
+  await v.setLook(sceneLook("outdoor"));
+  const cel = v.setLook(celLook);
+  expect(v.isCelPending()).toBe(true);
+  expect(await v.setLook(sceneLook("outdoor"))).toBe("ok");
+  expect(v.isCelPending()).toBe(false);
+  expect(await cel).toBe("superseded");
+  expect(v.getRenderMode()).toBe("realistic");
+  v.dispose();
+});
+
+test("onFail \"cad\" leaves the scene", async () => {
+  quiet();
+  const v = shown();
+  await v.setLook(sceneLook("outdoor"));
+  const events = modeEvents(v);
+  rigState.failIds.add("print-bed");
+  expect(await v.setLook(sceneLook("print-bed"), { onFail: "cad" })).toBe("failed");
+  expect(v.getRenderMode()).toBe("cad");
+  expect(v.isRealisticPending()).toBe(false);
+  expect(sceneOf(v).environment).toBe(null);
+  expect(events).toEqual([
+    { mode: "realistic", busy: true, error: null },
+    { mode: "cad", busy: false, error: expect.any(String) },
+  ]);
+  v.dispose();
+});
+
+test("onFail \"keep\" keeps the scene", async () => {
+  quiet();
+  const v = shown();
+  await v.setLook(sceneLook("outdoor"));
+  const outdoor = lastRig();
+  rigState.failIds.add("print-bed");
+  expect(await v.setLook(sceneLook("print-bed"))).toBe("failed");
+  expect(v.getRenderMode()).toBe("realistic");
+  expect(v.getEnvironment()).toBe("outdoor");
+  expect(sceneOf(v).environment).toBe(outdoor.envMap);
+  v.dispose();
+});
+
+test("a failed cel compile honours the policy", async () => {
+  quiet();
+  const v = shown();
+  allowCel();
+  await v.setLook(sceneLook("outdoor"));
+  const outdoor = lastRig();
+  const events = modeEvents(v);
+  state.renderer.compileAsync.mockRejectedValue(new Error("no program"));
+
+  // Kept: the scene, its id and its having been chosen are all still in effect.
+  expect(await v.setLook(celLook)).toBe("failed");
+  expect(v.getRenderMode()).toBe("realistic");
+  expect(v.getEnvironment()).toBe("outdoor");
+  expect(v.isEnvironmentChosen()).toBe(true);
+  expect(sceneOf(v).environment).toBe(outdoor.envMap);
+  expect(console.warn).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ message: "no program" }));
+  expect(events.at(-1)).toEqual({ mode: "realistic", busy: false, error: expect.any(String) });
+
+  events.length = 0;
+  expect(await v.setLook(celLook, { onFail: "cad" })).toBe("failed");
+  expect(v.getRenderMode()).toBe("cad");
+  expect(v.isCelPending()).toBe(false);
+  expect(events).toEqual([
+    { mode: "realistic", busy: true, error: null },
+    { mode: "cad", busy: false, error: expect.any(String) },
+  ]);
+  v.dispose();
+});
+
+test("a failed scene is tried again", async () => {
+  quiet();
+  const v = shown();
+  rigState.failIds.add("print-bed");
+  expect(await v.setLook(sceneLook("print-bed"), { onFail: "cad" })).toBe("failed");
+  rigState.failIds.clear();
+  expect(await v.setLook(sceneLook("print-bed"), { onFail: "cad" })).toBe("ok");
+  expect(rigState.loads).toBe(2);
+  expect(v.getRenderMode()).toBe("realistic");
+  v.dispose();
+});
+
+test("returning to a shown scene does not load it again", async () => {
+  stubCanvas();
+  const v = shown();
+  await v.setLook(sceneLook("print-bed"));
+  await v.setLook(cadLook);
+  await v.renderStyleThumbnail("print-bed");
+  await v.setLook(sceneLook("print-bed"));
+  const beds = rigState.rigs.filter((r) => r.id === "print-bed");
+  expect(beds).toHaveLength(1);
+  expect(beds[0].dispose).not.toHaveBeenCalled();
+  await v.setLook(cadLook);
+  v.dispose();
+  await vi.waitFor(() => expect(beds[0].dispose).toHaveBeenCalledTimes(1));
+});
+
+test("a scene loaded only for a thumbnail is still freed", async () => {
+  stubCanvas();
+  const v = shown();
+  await v.setLook(cadLook);
+  await v.renderStyleThumbnail("outdoor");
+  await vi.waitFor(() => expect(lastRig().dispose).toHaveBeenCalledTimes(1));
+  v.dispose();
+});
+
+test("a viewer disposed while a look loads frees the scene and reports it superseded", async () => {
+  const v = shown();
+  const open = closeGate();
+  const loading = v.setLook(sceneLook("workshop"), { onFail: "cad" });
+  v.dispose();
+  open();
+  expect(await loading).toBe("superseded");
+  await vi.waitFor(() => expect(lastRig().dispose).toHaveBeenCalledTimes(1));
+  expect(await v.setLook(cadLook)).toBe("superseded");
+});
+
+test("renderViews uses the scene it is given", async () => {
+  stubCanvas();
+  const v = shown();
+  await v.setLook(sceneLook("outdoor"));
+  const outdoor = lastRig();
+  const drawnUnder = [];
+  const render = state.renderer.render;
+  state.renderer.render = function (...args) { drawnUnder.push(sceneOf(v).environment); return render.apply(this, args); };
+
+  const shots = await v.renderViews(["iso"], { renderMode: "realistic", environment: "studio" });
+
+  expect(shots).toHaveLength(1);
+  const studio = lastRig();
+  expect(studio.id).toBe("studio");
+  expect(drawnUnder.length).toBeGreaterThan(0);
+  expect(drawnUnder.every((env) => env === studio.envMap)).toBe(true);
+  // The live view is exactly where it was, and the borrowed scene is freed.
+  expect(v.getEnvironment()).toBe("outdoor");
+  expect(v.getRenderMode()).toBe("realistic");
+  expect(sceneOf(v).environment).toBe(outdoor.envMap);
+  expect(studio.ground.parent).toBe(null);
+  await vi.waitFor(() => expect(studio.dispose).toHaveBeenCalledTimes(1));
+  expect(outdoor.dispose).not.toHaveBeenCalled();
+  v.dispose();
+});
