@@ -52,6 +52,19 @@ function curveThrough(through, closed, step) {
   return out;
 }
 
+// An open line of few points with one more, halfway along: where it is at full strength,
+// whatever its fade. A line of more has one near enough.
+const FEW_POINTS = 8;
+function withMiddle(points) {
+  if (points.length > FEW_POINTS) return points;
+  const lengths = points.slice(1).map((p, i) => gap(points[i], p));
+  let left = lengths.reduce((a, b) => a + b, 0) / 2, i = 0;
+  while (i < lengths.length - 1 && left > lengths[i]) left -= lengths[i++];
+  const a = points[i], b = points[i + 1], t = left / lengths[i];
+  if (Math.min(left, lengths[i] - left) < SAME_POINT) return points;
+  return [...points.slice(0, i + 1), { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y), z: a.z + t * (b.z - a.z) }, ...points.slice(i + 1)];
+}
+
 const withoutRepeats = (points, closed) => {
   const kept = [];
   for (const p of points) if (kept.length === 0 || !(gap(kept[kept.length - 1], p) < SAME_POINT)) kept.push(p);
@@ -95,13 +108,17 @@ export function layPaths(mesh, strokes) {
     const length = through.reduce((sum, p, i) => sum + (i > 0 ? gap(through[i - 1], p) : 0), 0);
     const step = Math.max(Math.min(strokeWidth(stroke) / STEPS_PER_WIDTH, MAX_STEP), length / STEPS_PER_PATH, grid.size / STEPS_PER_BODY);
 
-    const dropped = curveThrough(through, closed, step).map(snap);
+    const curve = curveThrough(through, closed, step), dropped = (closed ? curve : withMiddle(curve)).map(snap);
     if (dropped.includes(null)) return CROSSES_GAP;
     const straight = joins.joined(dropped, step);
     if (!straight) return CROSSES_GAP;
     const sideways = sidewaysOf(stroke);
-    // A wobble that would leave the skin the path is on is not worth losing the stroke for.
-    const laid = (sideways && joins.joined(shifted(straight, sideways), step)) || straight;
+    // A wobble that would leave the skin the path is on is not worth losing the stroke for. It
+    // may do so in one place, or as a whole line, onto the far side of a slot: so each point
+    // must be joined to the one before it, and to where it came from.
+    const moved = sideways && shifted(straight, sideways);
+    const stays = moved && straight.every((p, i) => joins.joined([p, moved[i]], step));
+    const laid = (stays && joins.joined(moved, step)) || straight;
     const kept = withoutRepeats(laid, false), simple = closed ? withoutLoops(kept, grid, strokeWidth(stroke)) : kept;
     if (!simple) return CROSSES_ITSELF;
     const line = Float64Array.from(simple.flatMap(({ x, y, z }) => [x, y, z]));

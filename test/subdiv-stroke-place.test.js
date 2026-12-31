@@ -473,6 +473,19 @@ describe("wobble", () => {
     expect(Math.min(...floor(wobbled))).toBeGreaterThan(0.65);
   });
 
+  it("never carries a line over a slot, onto the skin on its far side", () => {
+    // Two creased caps, 1 mm apart, and a fold beside the slot that wobbles by more than that.
+    const c = createCage({ box: { size: [21, 12, 4], segs: [[10, 1, 10], 3, 1] } });
+    for (const i of [0, 2]) c.crease(c.extrude([0, 1, 2].map((j) => `+z:${i},${j}`), { by: 12 }));
+    for (const side of [-1, 1]) for (const wobble of [0.3, 1]) {
+      const { mesh, lines, of, skipped } = place(c.snapshot(), [{ kind: "fold", from: "+z", path: [[1.2 * side, -2, 0], [1.2 * side, 2, 0]], width: 8, depth: 0.5, wobble }]);
+      expect(skipped).toEqual([]);
+      const marked = [...of(0).keys()].map((v) => at(mesh.positions, v));
+      expect(marked.length).toBeGreaterThan(50);
+      for (const p of [...marked, ...pointsOf(lines[0])]) expect(p[0] * side).toBeGreaterThan(0.4);
+    }
+  });
+
   it("differs between two paths", () => {
     const sideways = (y) => pointsOf(wob(across.map(([x, , z]) => [x, y, z]), 1).lines[0]).map((p) => p[1] - y);
     const [a, b] = [sideways(0), sideways(0.5)];
@@ -494,6 +507,16 @@ it("gives finite numbers for any stroke the reader accepts", () => {
   expect(skipped.length).toBeLessThan(detail.length / 2);
   for (const list of [...lines.filter(Boolean), weights.w, weights.rim, mesh.positions]) expect(list.every(Number.isFinite)).toBe(true);
   expect(weights.w.every((w) => w >= 0 && w <= 1)).toBe(true);
+});
+
+it("a line shorter than a step between its points is drawn, at full strength in its middle", () => {
+  const plate = box([40, 40, 20], [4, 4, 2]);
+  for (const kind of ["fold", "soft"]) for (const fade of [0, 0.4, 0.5]) for (const half of [0.01, 0.1, 0.2, 0.3, 0.7, 1.2]) for (const middle of [[], [[-0.9 * half, 0, 0]]]) {
+    const { of, mesh, skipped } = place(plate, [{ kind, from: "+z", path: [[-half, 0, 0], ...middle, [half, 0, 0]], width: 4, [kind === "fold" ? "depth" : "height"]: 0.5, fade }]);
+    expect(skipped).toEqual([]);
+    const reached = [...of(0)].filter(([v]) => len(at(mesh.positions, v).slice(0, 2)) < 0.2).map(([, { w }]) => w);
+    expect(Math.max(...reached), `${kind} ${fade} ${half}`).toBeGreaterThan(0.95);
+  }
 });
 
 it("a stroke that was skipped keeps its place in the weights, empty", () => {

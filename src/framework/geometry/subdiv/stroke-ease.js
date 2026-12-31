@@ -2,7 +2,8 @@
 // (docs/superpowers/specs/2026-12-30-surface-strokes-design.md, "Easing"). Where the
 // smooth surface under them is sound, weak enough strokes are too. Pure: no kernel, no DOM.
 import { hypot3 } from "../js-math.js";
-import { crossingTriangles, meshTolerance, pairCrosses } from "./self-intersect.js";
+import { crossingTriangles, meshTolerance, nudger, pairCrosses } from "./self-intersect.js";
+import { vertexNormals } from "./stroke-move.js";
 
 const MOST_PASSES = 8;
 // Around a crossing the strokes are lowered less and less, out to the full width of the
@@ -23,7 +24,7 @@ const NOTICED = 0.01;
  * the body's own: no stroke is weakened for it. That smooth surface is this mesh's, with its
  * diagonals turned to follow the strokes: turned ones can themselves make two facets cross
  * where the body is all but touching, and such a pair counts as the body's own too.
- * @param {(ease: Float32Array | null) => { positions: Float64Array, indices: Uint32Array }} move
+ * @param {(ease: Float32Array | null) => { positions: Float64Array, normals: Float64Array, indices: Uint32Array }} move
  *   the stroked mesh, given each vertex's share of its move
  * @param {{ positions: Float64Array, indices: Uint32Array }} mesh  the smooth mesh it is moved from
  * @param {object} weights  the strokes' weights (stroke-move.js)
@@ -35,9 +36,18 @@ const NOTICED = 0.01;
  */
 export function easeStrokes(move, mesh, weights, widths) {
   const { positions: smooth, indices } = mesh, eps = meshTolerance(smooth, indices);
-  let own = false;
-  const bodysOwn = (s, t) => pairCrosses(mesh, s, t, eps) && (own = true);
-  const crossingIn = (moved, marked) => crossingTriangles(moved, marked, { eps, except: bodysOwn });
+  // On a body made of round numbers a stroke can pass exactly through edges and corners, so
+  // nudged triangles are looked at too. A pair that crosses only so is the body's own when the
+  // smooth surface crosses there in the same way.
+  const nudge = nudger(indices, eps);
+  let own = false, still = null;
+  const bodysOwn = (s, t, exact) => {
+    if (pairCrosses(mesh, s, t, eps)) return own = true;
+    if (exact) return false;
+    still ??= nudge(smooth, vertexNormals(smooth, indices, new Float64Array(smooth.length)));
+    return still.near(1, s, t) && still.near(-1, s, t) && (own = true);
+  };
+  const crossingIn = (moved, marked) => crossingTriangles(moved, marked, { eps, except: bodysOwn, nudged: nudge(moved.positions, moved.normals) });
   // Every pair with a triangle the strokes moved. The others are the smooth surface's own.
   let moved = move(null), crossing = crossingIn(moved, movedTriangles(indices, smooth, moved.positions));
   let ease = null, passes = 0, removals = 0, spread = null;
@@ -58,7 +68,8 @@ export function easeStrokes(move, mesh, weights, widths) {
     // Only the triangles this pass moved, and those that crossed before it, are looked at
     // again. No other pair can cross: neither of its triangles has moved since it was last
     // looked at, and it did not cross then, or it is the body's own. So a pass that finds
-    // nothing is the end, and a last look at the whole surface would find nothing either.
+    // nothing is the end, and a last look at the whole surface would find nothing either. (A
+    // nudge does follow the normals of skin beside what moved, but by no more than its few tolerances.)
     const again = movedTriangles(indices, before, moved.positions), offSmooth = movedTriangles(indices, smooth, moved.positions, crossing);
     for (const t of crossing) again[t] |= offSmooth[t];
     crossing = crossingIn(moved, again);

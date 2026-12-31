@@ -22,6 +22,8 @@ const DETOUR = [1.6, 4];
 const LEAST_WEIGHT = 1e-4;
 /** Why a panel is skipped whose outline has no inside. */
 export const HOLDS_NOTHING = "its path encloses none of the surface";
+/** Why a stroke is left out that reaches no vertex. */
+export const MOVES_NOTHING = "it is too small for the mesh to show";
 const BLOCK = 8;                      // segments of a line checked as one ball
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -406,13 +408,14 @@ function runsOf(line, half) {
  * @param {(Float64Array | null)[]} lines  layPaths' lines, one a stroke
  * @param {object[]} strokes  readStrokes' strokes
  * @returns {object} the Weights stroke-move.js takes; `skipped`, the panels whose sides are
- *   one skin on this mesh, as layPaths names them; and `near`, for turnDiagonals: how far each
+ *   one skin on this mesh, as layPaths names them; `idle`, the numbers of the other strokes
+ *   that have a line and reach no vertex; and `near`, for turnDiagonals: how far each
  *   vertex is from the line of the stroke that shapes it most, in half widths (Infinity past
  *   1), and which way that line runs there. A stroke with no line reaches nothing.
  */
 export function strokeWeights(mesh, lines, strokes) {
   const grid = meshGrid(mesh), walker = meshWalker(mesh), { found, segment, along, away } = walker;
-  const vertex = [], w = [], rim = [], start = new Uint32Array(strokes.length + 1), skipped = [];
+  const vertex = [], w = [], rim = [], start = new Uint32Array(strokes.length + 1), skipped = [], idle = [];
   const near = { off: new Float32Array(mesh.positions.length / 3).fill(Infinity), way: new Float32Array(mesh.positions.length) };
   const add = (v, weight, raised) => {
     if (weight > LEAST_WEIGHT || raised > LEAST_WEIGHT) { vertex.push(v); w.push(weight); rim.push(raised); }
@@ -431,8 +434,10 @@ export function strokeWeights(mesh, lines, strokes) {
   strokes.forEach((stroke, s) => {
     own = stroke.kind === "soft" ? 0 : Math.fround(strokeWidth(stroke));
     const { points, tris } = lines[s] ? ontoMesh(lines[s], grid, mesh.indices, stroke.kind === "panel") : { points: [] };
+    const left = skipped.length;
     if (points.length >= 6) (stroke.kind === "panel" ? weighPanel : weighLine)(stroke, points, tris);
     start[s + 1] = vertex.length;
+    if (lines[s] && start[s + 1] === start[s] && skipped.length === left) idle.push(s);
   });
 
   // A line that comes back to itself is weighed in runs that do not, and each vertex takes
@@ -472,5 +477,5 @@ export function strokeWeights(mesh, lines, strokes) {
   }
 
   return { count: strokes.length, start, kind: Uint8Array.from(strokes, ({ kind }) => KIND[kind]),
-    vertex: Uint32Array.from(vertex), w: Float32Array.from(w), rim: Float32Array.from(rim), skipped, near };
+    vertex: Uint32Array.from(vertex), w: Float32Array.from(w), rim: Float32Array.from(rim), skipped, idle, near };
 }

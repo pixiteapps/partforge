@@ -93,6 +93,19 @@ describe("strokes that cannot be drawn", () => {
     expect(out.warnings).toEqual(['subdiv: stroke "band" was left out: its path encloses none of the surface']);
   });
 
+  it("are named when they are too small to move a vertex, and not when they are turned off", () => {
+    // The mesh may not get finer here, and a line this narrow and short passes between vertices.
+    const dot = (more) => fold({ name: "dot", path: [[1.3, 1.1, 0], [1.32, 1.1, 0]], width: 0.01, ...more }), cage = boxCage([400, 300, 200], [1, 1, 1]);
+    const said = (stroke) => build(cage, { detail: [stroke] }).warnings.filter((w) => w.includes("stroke"));
+    const told = ['subdiv: stroke "dot" was left out: it is too small for the mesh to show'];
+    expect(said(dot())).toEqual(told);
+    expect(said(dot({ depth: 0 }))).toEqual([]);
+    // One placement serves both.
+    const memo = new Map();
+    for (const depth of [0, 0.5, 0]) expect(build(cage, { detail: [dot({ depth })] }, "preview", { memo }).warnings.filter((w) => w.includes("left out"))).toEqual(depth ? told : []);
+    expect(memo.size).toBe(1);
+  });
+
   it("never stop a sound body, whatever their size", () => {
     for (const height of [-1000, 1000, 1e6, -1e6, 1e39, -1e39, 1e200, -1e200, 1e308, -1e308]) {
       const all = [[-8, 0, 0], [8, 0, 0]], out = build(boxCage(), { detail: [soft({ path: all, width: 200, height }), soft({ path: all, width: 200, height }), fold({ depth: Math.abs(height) })] });

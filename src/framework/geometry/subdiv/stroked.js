@@ -13,7 +13,7 @@ import { meshSubdiv, throughMessage, signedVolume, FINER_ONLY, PASSES_THROUGH } 
 import { strokeShapeKey, strokeAmounts } from "./stroke-read.js";
 import { layPaths, wantEdgeFor, strokeWeights } from "./stroke-place.js";
 import { moveStrokes } from "./stroke-move.js";
-import { strokeWidth } from "./stroke-weigh.js";
+import { strokeWidth, MOVES_NOTHING } from "./stroke-weigh.js";
 import { turnDiagonals } from "./stroke-diagonals.js";
 import { easeStrokes, movedTriangles } from "./stroke-ease.js";
 
@@ -39,10 +39,10 @@ const fits = (x) => Number.isFinite(Math.fround(x));
  */
 export function meshStroked(snapshot, tier, lowered, { memo = new Map(), maxTriangles = SUBDIV_MAX_TRIANGLES[tier] } = {}) {
   const smooth = meshSubdiv(snapshot, tier, { maxTriangles }), sound = !smooth.warnings.some((w) => w.startsWith(PASSES_THROUGH));
-  const { plan, refined, weights, skipped } = placementFor(snapshot, tier, smooth.level, lowered, memo, maxTriangles);
+  const { plan, refined, weights, skipped, idle } = placementFor(snapshot, tier, smooth.level, lowered, memo, maxTriangles);
   const { strokes } = lowered, { indices } = refined, amounts = strokeAmounts(lowered), scratch = {};
   const mesh = { positions: applyRefined(plan, refined, snapshot.points), indices };
-  const move = (ease) => ({ positions: moveStrokes(mesh.positions, indices, weights, amounts, ease, scratch).positions, indices });
+  const move = (ease) => ({ ...moveStrokes(mesh.positions, indices, weights, amounts, ease, scratch), indices });
   let { ease, strokes: eased, own: bodys, moved } = easeStrokes(move, mesh, weights, strokes.map(strokeWidth));
   // Two that cross nothing: a body turned inside out, and one too large for the kernel.
   if (!(signedVolume(moved.positions, indices) > 0) || !moved.positions.every(fits)) {
@@ -52,7 +52,9 @@ export function meshStroked(snapshot, tier, lowered, { memo = new Map(), maxTria
   }
   const own = labelsOf(snapshot, lowered.on, smooth, refined.triFace);
 
-  const warnings = [...smooth.warnings, ...skipped.map(({ name, reason }) => `subdiv: stroke "${name}" was left out: ${reason}`)];
+  // A stroke turned off by its amount moves nothing either, and that is no fault.
+  const missing = [...skipped, ...idle.filter((s) => amounts[s] !== 0).map((s) => ({ name: strokes[s].name, reason: MOVES_NOTHING }))];
+  const warnings = [...smooth.warnings, ...missing.map(({ name, reason }) => `subdiv: stroke "${name}" was left out: ${reason}`)];
   if (tier === "print") warnings.push(...coarseWarning(refined, maxTriangles));
   const names = new Set(eased.filter((s) => amounts[s] !== 0).map((s) => strokes[s].name));
   if (names.size > 0) warnings.push(`subdiv: strokes eased where the surface would pass through itself: ${[...names].join(", ")}`);
@@ -68,7 +70,7 @@ export function meshStroked(snapshot, tier, lowered, { memo = new Map(), maxTria
   return { level: plan.level, positions: moved.positions, indices, ...own, warnings, stroked: { refined, weights, ease } };
 }
 
-// The strokes placed: { tier, plan, refined, weights, skipped }, from the memo when it has them.
+// The strokes placed: { tier, plan, refined, weights, skipped, idle }, from the memo when it has them.
 function placementFor(built, tier, builtLevel, lowered, memo, maxTriangles) {
   const on = lowered.on ?? built, { strokes } = lowered;
   const level = lowered.on ? Math.max(builtLevel, levelFor(on, SUBDIV_TOLERANCE[tier], { maxTriangles }).level) : builtLevel;
@@ -83,9 +85,9 @@ function placementFor(built, tier, builtLevel, lowered, memo, maxTriangles) {
     const plan = subdivPlan(on, level), { lines, skipped } = layPaths(applySubdivPlan(plan, on.points), strokes);
     const { quads, ...refined } = refinePlan(plan, on.points, wantEdgeFor(lines, strokes, tier), { maxTriangles });
     const mesh = { positions: applyRefined(plan, refined, on.points), indices: refined.indices };
-    const { near, skipped: more, ...weights } = strokeWeights(mesh, lines, strokes);
+    const { near, skipped: more, idle, ...weights } = strokeWeights(mesh, lines, strokes);
     refined.indices = turnDiagonals(mesh, quads, near);
-    placed = { tier, plan, refined, weights, skipped: [...skipped, ...more] };
+    placed = { tier, plan, refined, weights, skipped: [...skipped, ...more], idle };
   }
   memo.set(key, placed);
   return placed;

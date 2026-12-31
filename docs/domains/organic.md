@@ -2363,7 +2363,8 @@ subdiv: strokes eased where the surface would pass through itself: groove
 ```
 
 - **Left out**: a point (they count from 0) lies just off the body as seen from `from`. Move
-  it inward by the distance given and a little more.
+  it inward by the distance given and a little more. `it is too small for the mesh to show`
+  asks for a wider or longer stroke.
 - **Eased**: the strokes named are too deep or high for the room there, so they were made
   shallower. Do that yourself, or move them apart. A drag keeps the easing of the
   last exact build, and it settles on release.

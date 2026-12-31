@@ -103,14 +103,16 @@ Shared fields:
   depth both taper. Not for panels.
 - **`wobble`**: 0 to 1, default 0. Irregular width, depth and line, so repeated folds do not
   look stamped. The pattern comes from a hash of the path, so the same input always gives the
-  same mesh.
+  same mesh. A line that wobble would carry off its own skin, onto the far side of a slot, stays
+  where it was drawn.
 - **`name`**: optional, used in messages. Without it a message says `detail[12]`.
 
 `width` is the full visible width. `depth` and `height` are positive outward for `height`,
 and into the body for `depth`. A depth of 0 is allowed and does nothing, so a slider can fade
 a fold out. Unknown keys, missing fields and non-finite numbers are errors that name the
 stroke. A path point that misses the body is not: a slider can cause that at some values only.
-That stroke is left out and a build warning names it. At most 500 strokes a body; a
+That stroke is left out and a build warning names it, as is one too small to move a vertex,
+unless its depth or height is 0. At most 500 strokes a body; a
 life-size hand with full skin takes about 220.
 
 **`on`** is a cage with the same faces as the one being built, at the shape the strokes were
@@ -178,6 +180,13 @@ Easing runs at preview and at print, so both show the same shape. Checking the w
 pass would be too slow: one check of a 189,000-triangle hand takes about 130 ms, and of a
 758,000-triangle one about 550 ms. A new crossing must involve a triangle a stroke moved, so
 only those are checked, and later passes look only around what was just eased.
+
+The smooth body's check is strict: an edge that goes exactly through another's edge or corner is
+no crossing. On a body made of round numbers, the commonest kind, a stroke can go through the far
+side by such edges alone. So easing looks at close triangles a second time with every vertex
+nudged by a few tolerances, inwards and then outwards. A pass-through is there both ways; skins
+that only touch come apart one way or the other. The smooth body's own check is unchanged, and can
+miss a pass-through of that kind.
 
 ## Dragging
 

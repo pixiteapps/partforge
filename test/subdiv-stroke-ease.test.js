@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { subdivide } from "../src/framework/geometry/subdiv/surface.js";
 import { FINER_ONLY } from "../src/framework/geometry/subdiv/smooth.js";
-import { selfIntersections, crossingTriangles } from "../src/framework/geometry/subdiv/self-intersect.js";
+import { selfIntersections, crossingTriangles, meshTolerance, nudger } from "../src/framework/geometry/subdiv/self-intersect.js";
 import { moveStrokes } from "../src/framework/geometry/subdiv/stroke-move.js";
 import { readStrokes, strokeAmounts } from "../src/framework/geometry/subdiv/stroke-read.js";
 import { easeStrokes } from "../src/framework/geometry/subdiv/stroke-ease.js";
@@ -81,7 +81,8 @@ describe("easing", () => {
   it("goes about a stroke's width from the crossing and no farther, and evenly", () => {
     const { indices: I, positions: P } = mesh, width = strokeWidth(strokes[0]), { ease } = eased;
     // The first look finds every crossing here: easing makes no new one.
-    const met = [...new Set(Array.from(crossingTriangles(move(null), allOf(mesh)), (t) => [I[3 * t], I[3 * t + 1], I[3 * t + 2]]).flat())];
+    const first = move(null), eps = meshTolerance(P, I), nudged = nudger(I, eps)(first.positions, first.normals);
+    const met = [...new Set(Array.from(crossingTriangles(first, allOf(mesh), { eps, nudged }), (t) => [I[3 * t], I[3 * t + 1], I[3 * t + 2]]).flat())];
     const away = Float64Array.from(ease, (_, v) => Math.min(...met.map((m) => dist(at(P, v), at(P, m)))));
     let touched = 0, far = 0;
     ease.forEach((x, v) => {
@@ -130,6 +131,8 @@ describe("easing a bent hand", () => {
     // The fist reads 0.093 today: four thin triangles. A change to the skin hand's look may trip
     // this. Look at the flap before raising the bound, and never past 0.14: that would let an
     // easing reach that is too short pass.
+    // This holds for the wobble these paths draw, not for every one: with other wobble seeds easing
+    // leaves up to 3.8 mm² of flap here. So a change to the seed fails this for a real reason.
     expect(area).toBeLessThan(0.1);
   });
 });
