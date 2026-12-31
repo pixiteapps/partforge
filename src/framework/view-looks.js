@@ -91,12 +91,14 @@ export function createViewLooks(part, { viewerState = null, stored = null, force
   const setForce = (id) => { forced = isStyle(id) ? id : null; };
 
   // A mode and scene saved without per-tab picks are a pick on the main tab. A scene
-  // beside CAD or Cel is not on screen, so it is kept as the host's.
+  // beside CAD, Cel or no mode at all is not on screen, so it is kept as the host's:
+  // the one an unnamed realistic switch uses. With no mode it is nobody's choice of
+  // look, so it must not replace a scene the main tab's `style` names.
   function seedMain({ mode, environment }) {
     if (mode === "realistic") setMainPick(sceneOf(environment) ?? UNNAMED_SCENE);
-    else if (mode === "cad" || mode === "cel") {
-      setMainPick(mode);
-      setHost(mainView, { environment });
+    else {
+      if (mode === "cad" || mode === "cel") setMainPick(mode);
+      if (!isScene(ownStyle(mainView))) setHost(mainView, { environment });
     }
   }
 
@@ -107,8 +109,8 @@ export function createViewLooks(part, { viewerState = null, stored = null, force
     }
   } else if (viewerState?.renderMode != null) {
     seedMain({ mode: viewerState.renderMode, environment: viewerState.environment });
-  } else if (stored) {
-    seedMain(stored);
+  } else {
+    seedMain({ mode: stored?.mode, environment: viewerState?.environment ?? stored?.environment });
   }
   setForce(force);
 

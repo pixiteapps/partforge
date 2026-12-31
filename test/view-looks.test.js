@@ -172,6 +172,27 @@ describe("host-set looks", () => {
       expect(looks.captureEnvironment()).toBe("studio");
     }
   });
+  it("a scene with no mode beside it is kept as a host scene: still CAD, no pick", () => {
+    const stateOnly = createViewLooks(part(HOOK), { viewerState: { environment: "outdoor" } });
+    const storeOnly = createViewLooks(part(HOOK), { stored: { mode: null, environment: "outdoor" } });
+    for (const looks of [stateOnly, storeOnly]) {
+      expect(looks.lookOf("hook")).toEqual({ style: "cad", mode: "cad", environment: "outdoor", named: true });
+      expect(looks.picks()).toEqual({});
+      looks.setHost("hook", { mode: "realistic" });
+      expect(looks.lookOf("hook").style).toBe("outdoor");
+    }
+  });
+  it("a state's scene outranks the stored one, and takes the stored mode", () => {
+    const from = (mode) => createViewLooks(part(HOOK), { viewerState: { environment: "outdoor" }, stored: { mode, environment: "workshop" } });
+    expect(from("realistic").picks()).toEqual({ hook: "outdoor" });
+    expect(from("cel").lookOf("hook")).toEqual({ style: "cel", mode: "cel", environment: "outdoor", named: true });
+    expect(from(null).lookOf("hook").environment).toBe("outdoor");
+  });
+  it("a scene with no mode never replaces the scene the main tab's style names", () => {
+    const views = { ...HOOK, hook: { default: true, style: "workshop" } };
+    const looks = createViewLooks(part(views), { stored: { mode: null, environment: "outdoor" } });
+    expect(looks.lookOf("hook").style).toBe("workshop");
+  });
   it("ignores unknown ids everywhere", () => {
     const looks = createViewLooks(part(HOOK), { force: "nope", viewerState: { renderMode: "nope", environment: "nope" } });
     looks.beginPick("hook", "nope"); looks.commitPick();
