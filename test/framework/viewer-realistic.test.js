@@ -1980,6 +1980,8 @@ test("renderViews uses the scene it is given", async () => {
   const render = state.renderer.render;
   state.renderer.render = function (...args) { drawnUnder.push(sceneOf(v).environment); return render.apply(this, args); };
 
+  // The fake rigs share an exposure and look alike; tell the live one apart.
+  outdoor.exposure = state.renderer.toneMappingExposure = 0.6;
   const shots = await v.renderViews(["iso"], { renderMode: "realistic", environment: "studio" });
 
   expect(shots).toHaveLength(1);
@@ -1991,8 +1993,73 @@ test("renderViews uses the scene it is given", async () => {
   expect(v.getEnvironment()).toBe("outdoor");
   expect(v.getRenderMode()).toBe("realistic");
   expect(sceneOf(v).environment).toBe(outdoor.envMap);
+  expect(sceneOf(v).background).toBe(outdoor.background);
+  expect(state.renderer.toneMappingExposure).toBe(0.6);
+  expect(outdoor.ground.parent).toBe(sceneOf(v));
+  expect(outdoor.shadow.group.parent).toBe(sceneOf(v));
   expect(studio.ground.parent).toBe(null);
+  expect(studio.shadow.group.parent).toBe(null);
   await vi.waitFor(() => expect(studio.dispose).toHaveBeenCalledTimes(1));
   expect(outdoor.dispose).not.toHaveBeenCalled();
+  v.dispose();
+});
+
+test.each(["realistic", "cad", "cel"])("a capture in another scene leaves the ground's record alone (live: %s)", async (mode) => {
+  stubCanvas();
+  const v = shown();
+  allowCel();
+  await v.setLook(sceneLook("outdoor"));
+  const outdoor = lastRig();
+  const placed = floorOf(outdoor.setGround.mock.calls.at(-1)[0]);
+  if (mode !== "realistic") await v.setLook(mode === "cad" ? cadLook : celLook);
+  expect(v.getRenderMode()).toBe(mode);
+
+  // The part moves with the floor held, then the hold is released.
+  v.holdGround(true);
+  for (const n of Object.keys(part.parts)) v.setSubPose(n, new THREE.Matrix4().makeTranslation(20, 0, 0).toArray());
+  v.holdGround(false);
+  await v.renderViews(["iso"], { renderMode: "realistic", environment: "studio" });
+
+  v.holdGround(true);
+  await v.setLook(sceneLook("outdoor"));
+  v.showAssembly(Object.keys(part.parts));
+  expect(floorOf(outdoor.setGround.mock.calls.at(-1)[0])).toEqual(placed);
+  v.dispose();
+});
+
+test("a kept scene keeps its own chosen flag past a superseded look", async () => {
+  quiet();
+  const v = shown();
+  await v.setLook(sceneLook("outdoor", true));
+  const superseded = v.setLook(sceneLook("print-bed", false));
+  rigState.failIds.add("workshop");
+  expect(await v.setLook(sceneLook("workshop", false))).toBe("failed");
+  expect(await superseded).toBe("superseded");
+  expect(v.getEnvironment()).toBe("outdoor");
+  expect(v.isEnvironmentChosen()).toBe(true);
+
+  // Going back to the scene on screen without naming it counts as landing too.
+  await v.setLook(sceneLook("outdoor", false));
+  expect(await v.setLook(sceneLook("workshop", true))).toBe("failed");
+  expect(v.isEnvironmentChosen()).toBe(false);
+  v.dispose();
+});
+
+test("a whole-part capture in another scene never re-renders the live scene's shadow", async () => {
+  stubCanvas();
+  const v = shown();
+  hideEverything(v);
+  await v.setLook(sceneLook("outdoor"));
+  const outdoor = lastRig();
+  const before = cutawayLook(v);
+  outdoor.shadow.render.mockClear();
+
+  await v.renderViews(["iso"], { renderMode: "realistic", environment: "studio" });
+
+  expect(outdoor.shadow.render).not.toHaveBeenCalled();
+  const planes = lastRig().shadow.render.mock.calls.map((c) => c[2].clippingPlanes);
+  expect(planes.length).toBeGreaterThan(0);
+  expect(planes.every((p) => p === null)).toBe(true); // the borrowed scene's: whole
+  expect(cutawayLook(v)).toEqual(before);
   v.dispose();
 });

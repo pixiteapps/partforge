@@ -847,6 +847,7 @@ export function createViewer(container, part, {
   let realisticPending = false;      // a realistic request is in flight (setEnvironment joins it)
   let celPending = false;            // a cel request is compiling its programs (getViewerState reports it as the mode headed for)
   let environmentChosen = false;     // set by setEnvironment and setLook; false while seeded from meta/default
+  let litChosen = false;             // environmentChosen as it was when the lit scene landed
 
   // Feature lines are CAD-only: applySubOpacity reads the render mode
   // directly, so this just re-applies it to every sub-part after a mode
@@ -1695,9 +1696,9 @@ export function createViewer(container, part, {
   // cached, so there is nothing to undo).
   //
   // `onFail` is what a look that cannot load leaves on screen: "keep", the look
-  // that was there; "cad", CAD. `chosenIfKept` is environmentChosen as it was
-  // before the request, for a caller that has already recorded its own.
-  async function switchMode(next, { onFail = "keep", chosenIfKept = environmentChosen } = {}) {
+  // that was there; "cad", CAD. `restoreChosen` also gives a kept scene back the
+  // environmentChosen it landed with, for a caller that recorded its own first.
+  async function switchMode(next, { onFail = "keep", restoreChosen = false } = {}) {
     if (disposed) return "superseded";
     const want = next === "realistic" || next === "cel" ? next : "cad";
     const token = ++modeToken;
@@ -1711,7 +1712,7 @@ export function createViewer(container, part, {
     const settleFailure = () => {
       if (onFail === "cad") leaveForCad();
       if (renderMode !== "realistic") return;
-      environmentChosen = chosenIfKept;
+      if (restoreChosen) environmentChosen = litChosen;
       if (realisticRig && realisticRig.id !== environmentId) announceEnvironment(realisticRig.id);
     };
     if (want === "cad") {
@@ -1746,6 +1747,7 @@ export function createViewer(container, part, {
     celPending = false;
     if (renderMode === "realistic" && realisticRig?.id === envId) {
       realisticPending = false;
+      litChosen = environmentChosen;
       publishMode();
       return "ok";
     }
@@ -1763,6 +1765,7 @@ export function createViewer(container, part, {
       if (isStale(token)) return "superseded";
       enterRealistic(rig);
       realisticPending = false;
+      litChosen = environmentChosen;
       publishMode();
       return "ok";
     } catch (e) {
@@ -1787,11 +1790,10 @@ export function createViewer(container, part, {
   // Options and result are switchMode's.
   async function setLook({ mode, environment, named }, { onFail = "keep" } = {}) {
     if (disposed) return "superseded";
-    const chosenIfKept = environmentChosen;
     const id = resolveEnvironmentId(environment).id;
     environmentChosen = named === true;
     if (id !== environmentId) announceEnvironment(id);
-    return switchMode(mode, { onFail, chosenIfKept });
+    return switchMode(mode, { onFail, restoreChosen: true });
   }
 
   function announceEnvironment(id) {
@@ -3441,14 +3443,16 @@ export function createViewer(container, part, {
   // Run one synchronous capture with the user's cutaway kept (`keep`) or lifted:
   // lifted, the whole part is drawn with no clipping, caps or outlines, and the
   // live view gets its cutaway back exactly — even if `fn` throws (cutaway.lift).
-  // `look` is the look the capture draws in. The realistic contact shadow is a
+  // `look` is the look the capture draws in, and `rig` the scene when that is
+  // realistic (the live one unless given). The realistic contact shadow is a
   // baked texture the cut clips, so when the capture draws the LIVE realistic
   // scene it is rendered whole for the pass and clipped again after; a borrowed
-  // realistic look renders its own on entry (placeGround), and cel's ground
-  // shadow re-renders for every capture anyway (prepareCelGround).
-  function withCutaway(keep, look, fn) {
+  // scene — from another mode, or another scene than the one on screen — renders
+  // its own on entry (placeGround), and cel's ground shadow re-renders for every
+  // capture anyway (prepareCelGround).
+  function withCutaway(keep, look, fn, rig = realisticRig) {
     if (keep || !cutaway.isEnabled || !cutaway.lift) return fn();
-    const liveRealistic = look === "realistic" && renderMode === "realistic" && !!realisticRig;
+    const liveRealistic = look === "realistic" && renderMode === "realistic" && !!realisticRig && rig === realisticRig;
     const movedAt = shadowMovedAt;
     const restore = cutaway.lift();
     try {
@@ -3632,7 +3636,7 @@ export function createViewer(container, part, {
       if (want === "realistic" && !active) renderShadow(undefined, { force: true });
       return capture();
     }
-    const liveMode = renderMode, liveRig = realisticRig, movedAt = shadowMovedAt;
+    const liveMode = renderMode, liveRig = realisticRig, movedAt = shadowMovedAt, ground = lastGround;
     // Each enter rolls itself back to CAD if it throws, so a failed borrow
     // leaves a CAD scene for the restore below to put the live look back on.
     try {
@@ -3641,6 +3645,9 @@ export function createViewer(container, part, {
       else enterCad({ live: false });
       return capture();
     } finally {
+      // The borrowed scene's floor was placed from the bounds of the moment. Before
+      // the live look goes back on: cel re-fits its plane to this record.
+      lastGround = ground;
       if (liveMode === "cad") {
         enterCad({ live: false });
       } else {
@@ -3796,7 +3803,7 @@ export function createViewer(container, part, {
       if (disposed) return [];
       await whenTexturesSettled();
       if (disposed) return [];
-      return withCutaway(keep, "realistic", () => captureIn("realistic", rig, () => canonicalViewsInCurrentLook(viewNames, keep)));
+      return withCutaway(keep, "realistic", () => captureIn("realistic", rig, () => canonicalViewsInCurrentLook(viewNames, keep)), rig);
     } finally {
       releaseRig(id, p);
     }
