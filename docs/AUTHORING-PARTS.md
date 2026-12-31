@@ -1557,6 +1557,11 @@ export default {
   `part.js` stays readable (`custom-control-widget-not-function`).
 - `label`, `description`, `hidden`, `when` and `whenFalse` behave as on any control.
 
+**A widget may be display-only**: a measuring diagram, a fitting guide. It still needs a
+`key` in `defaults`; give it a placeholder no `build()` reads (`guideNote: 0`) and never
+call `set`. The panel never dims a custom control or hides its section for being
+irrelevant to the view, so it stays on screen in every view.
+
 **The widget function.** It runs once per mount and draws into `host.el` with plain
 DOM and SVG. It may return `{ update, dispose }`.
 
@@ -1974,6 +1979,9 @@ parameters change. You don't wire this up; it's automatic. To get the most from 
 - Scope a parameter to the **views/sub-parts that read it** — a control read by no
   on-screen part shows dimmed, which is a useful signal that it's vestigial or
   misplaced.
+
+A `type: "custom"` control is the exception: it may be there only to show something, so
+it is never dimmed this way, and a section holding one is never hidden this way.
 
 This is a separate mechanism from `when`, and stays visually distinct from it on
 purpose — see "Conditions: `when` and `whenFalse`" above for the split.

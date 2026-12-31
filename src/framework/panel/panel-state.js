@@ -33,6 +33,10 @@ const presetKeys = (group) => group.children.flatMap((n) =>
 export function computeState(tree, { params, relevant }) {
   const state = new Map();
   const showAll = !(relevant instanceof Set);
+  // A custom control may exist only to SHOW something (a measuring diagram), so
+  // "no build reads its key" says nothing about whether it belongs on screen: it
+  // is never irrelevant, and it keeps its section. `when` still hides it.
+  const matters = (c) => showAll || c.type === "custom" || relevant.has(c.key);
   const autoOpen = tree.length <= AUTO_OPEN_MAX_SECTIONS;
 
   const walk = (nodes, parentVisible, isTop, parentDisabled) => {
@@ -50,8 +54,8 @@ export function computeState(tree, { params, relevant }) {
         // .section-hidden behavior, generalized from sections to any group.
         // A preset counts by the keys its bundles write, so a section holding
         // only a picker shows while what it sets is relevant.
-        const keys = [...controlNodes([node]).map((c) => c.key), ...presetKeys(node)];
-        const dimmed = !showAll && !keys.some((k) => relevant.has(k));
+        const dimmed = !showAll && !controlNodes([node]).some(matters)
+          && !presetKeys(node).some((k) => relevant.has(k));
         // Only a TOP-LEVEL group gets `.section-hidden` (display:none). An inner
         // group merely dims, because collapsing an inner group out of the layout
         // on a relevance change makes the panel jump under the user's cursor.
@@ -64,7 +68,7 @@ export function computeState(tree, { params, relevant }) {
           // Relevance is computed over parameter keys, so only a control can be
           // irrelevant. A preset node has no key; the legacy renderer never
           // dims the picker, and neither do we.
-          dimmed: node.kind === "control" && !showAll && !relevant.has(node.key),
+          dimmed: node.kind === "control" && !matters(node),
         });
       }
     }
