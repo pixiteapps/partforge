@@ -1148,6 +1148,9 @@ export function createViewer(container, part, {
   const groundHolds = new Set();
   let lastGround = null;
   let groundInWaiting = null;
+  // The next placement derives the floor afresh, held or not: the records describe
+  // something other than the view now wanted.
+  function forgetGround() { lastGround = groundInWaiting = null; }
   // Returns whether the ground is still held, by any reason, after the call.
   function holdGround(on, reason = "animation") {
     if (on) groundHolds.add(reason); else groundHolds.delete(reason);
@@ -1169,7 +1172,7 @@ export function createViewer(container, part, {
     const groundHeld = groundHolds.size > 0;
     const b = getVisibleWorldBounds(); // shared Box3: read it out before anything else runs
     if (!realisticRig) {
-      if (!groundHeld) lastGround = groundInWaiting = null;
+      if (!groundHeld) forgetGround();
       if (!b.isEmpty()) groundInWaiting = floorFromBounds(b, groundInWaiting);
       return;
     }
@@ -3133,6 +3136,11 @@ export function createViewer(container, part, {
     for (const m of Object.values(subMesh)) m.visible = false;
     for (const l of Object.values(subLines)) l.visible = false;
     cutaway.setVisible([]);
+    // A view switch to pieces not built yet comes through here with every hold
+    // released, and the new view's autoplay takes one before they arrive: without
+    // this they would stand on the last view's floor. Under a hold the wait is the
+    // same view's (its animation switched on an unbuilt piece), and its floor stays.
+    if (groundHolds.size === 0) forgetGround();
   }
 
   // --- resize ---------------------------------------------------------------
@@ -4449,6 +4457,7 @@ export function createViewer(container, part, {
     requestRender,
     showAssembly,
     hideAssembly,
+    forgetGround,
     setSubGeometry,
     setSubVertices,
     setSubPose,

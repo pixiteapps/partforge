@@ -1960,6 +1960,9 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       // unless the user moved the camera meanwhile or a restored camera stands.
       if (partialView === view()) {
         partialView = null;
+        // Its floor was placed under the first batch; an animation that already holds
+        // it must not keep that one under the whole view.
+        viewer.forgetGround?.();
         if (frame && partialCameraKept) { frame = false; framedView = view(); cameraRestored = true; }
       }
       // The first show and every view switch draw the view's lines (a param change draws

@@ -28,6 +28,10 @@ vi.mock("three", async (importOriginal) => {
     getPixelRatio() { return 1; }
     setSize() {}
     getSize(target) { return target.set(400, 300); }
+    getDrawingBufferSize(target) { return target.set(400, 300); }
+    getClearColor(target) { return target; }
+    setClearColor() {}
+    clear() {}
     setAnimationLoop(callback) { this.animationLoop = callback; }
     render() {}
     get capabilities() { return { maxTextureSize: 8192, textureTypeReadable: () => true }; }
@@ -1676,4 +1680,121 @@ test("a scene landing during a tab's autoplay puts the floor where a fast one do
   const slow = await autoplayFloor(true);
   expect(slow.lifted).toBeGreaterThan(5); // the part had left the floor when the scene landed
   expect(slow.floor).toEqual(fast.floor);
+});
+
+// --- the floor of a tab whose piece is not built yet ------------------------------
+const cube = (name, size) => {
+  const p = payload(name);
+  return { ...p, positions: p.positions.map((v) => v * size), reads: ["h"], frame: "canonical" };
+};
+const RISE = { label: "Rise", duration: 1, easing: "linear", autoplay: true, tracks: { lift: [[0, 0], [1, 40]] } };
+// A main tab with its own piece, and a workshop tab whose pieces lift 40 mm on opening and
+// are not built until `deliver` sends them.
+async function mountUnbuiltTab({ mainStyle = "cad", mainSize, pieces = ["own"], rise = RISE, capAt = null }) {
+  sessionStorage.clear();
+  const part = makePart(undefined, { views: {
+    main: { default: true, style: mainStyle },
+    showcase: { style: "workshop", animations: { rise } },
+  } });
+  part.defaults.lift = 0;
+  part.parameters[0].advanced.push({ key: "lift", label: "Lift", min: 0, max: 40, step: 1 });
+  part.parts.body.views = ["main"];
+  const own = (extra) => ({
+    label: "Own", views: ["showcase"], place: (s, { p }) => s.translate([0, 0, p.lift]),
+    build: (k, p) => k.box({ min: [0, 0, 0], max: [p.h, p.h, p.h] }), ...extra,
+  });
+  for (const name of pieces) part.parts[name] = own();
+  if (capAt != null) part.parts.cap = own({ enabled: (p) => p.lift > capAt });
+  const workers = {};
+  const els = makeElements();
+  const runtime = mount(part, { elements: els, createWorker: (name) => (workers[name] = { postMessage: vi.fn(), terminate: vi.fn(), onmessage: null }) });
+  const deliver = (sizes, type = "meshes") => workers.manifold.onmessage({ data: { type, meshes: Object.entries(sizes).map(([n, s]) => cube(n, s)), ms: 1 } });
+  workers.manifold.onmessage({ data: { type: "ready" } });
+  deliver({ body: mainSize });
+  await runtime.ready;
+  if (mainStyle !== "cad") await looksLike(runtime, mainStyle === "cel" ? "cel" : "realistic", mainStyle === "cel" ? undefined : mainStyle);
+  let now = 1000;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+  const frames = (n, ms = 50) => { for (let i = 0; i < n; i++) { now += ms; state.renderer.animationLoop(now); } };
+  const viewer = viewers.at(-1);
+  return {
+    runtime, els, deliver, frames, viewer,
+    // From another scene the mode and environment already read as the new ones.
+    landed: async () => {
+      await looksLike(runtime, "realistic", "workshop");
+      await vi.waitFor(() => expect(viewer.isRealisticPending()).toBe(false));
+    },
+    floor: () => rigState.rigs.at(-1).setGround.mock.calls.at(-1)?.[0],
+    end: () => { runtime.dispose(); clock.mockRestore(); },
+  };
+}
+// Where a cube of this size stands before it lifts (each view is centred on the origin).
+function expectFloorOf(floor, size) {
+  expect(floor.footprintMm).toBeCloseTo(size);
+  expect(floor.radius).toBeCloseTo((size * Math.sqrt(3)) / 2);
+  expect(floor.y).toBeCloseTo(-size / 2);
+  expect(floor.centerX).toBeCloseTo(0);
+  expect(floor.centerZ).toBeCloseTo(0);
+}
+
+for (const mainStyle of ["cad", "cel", "print-bed"]) {
+  for (const [mainSize, size] of [[100, 1], [1, 100]]) {
+    for (const landing of ["before", "after"]) {
+      test(`from a ${mainStyle} tab, ${mainSize} mm to ${size} mm: a scene landing ${landing} the new tab's piece takes that piece's floor`, async () => {
+        const m = await mountUnbuiltTab({ mainStyle, mainSize });
+        const open = gateLoads();
+        const land = async () => { open(); await m.landed(); };
+        showTab(m.els, "showcase");
+        m.frames(1, 0); // the animation takes its hold with nothing on screen yet
+        expect(m.viewer.isGroundHeld()).toBe(true);
+        if (landing === "before") await land();
+        m.deliver({ own: size });
+        expect(m.viewer.__subMesh("own").visible).toBe(true);
+        if (landing === "after") { m.frames(12); await land(); }
+        m.frames(30);
+        m.deliver({ own: size }); // playback outdated the first build: this is the one that stays
+        expect(m.viewer.__subMesh("own").matrix.elements[14]).toBeCloseTo(40);
+        expectFloorOf(m.floor(), size);
+        m.end();
+      });
+    }
+  }
+}
+
+// Fades, so no param changes and the build stays current: its batches are shown.
+const FADE = { label: "Fade", duration: 1, autoplay: true, opacity: { own: [[0, 0.5], [1, 1]] } };
+for (const landing of ["before", "after"]) {
+  test(`a tab built in batches takes the floor of all of it, with the scene landing ${landing}`, async () => {
+    const m = await mountUnbuiltTab({ mainSize: 10, pieces: ["own", "big"], rise: FADE });
+    const open = gateLoads();
+    const land = async () => { open(); await m.landed(); };
+    showTab(m.els, "showcase");
+    m.frames(1);
+    if (landing === "before") await land();
+    m.deliver({ own: 1 }, "meshes-partial");
+    expect(m.viewer.__subMesh("own").visible).toBe(true);
+    m.frames(2);
+    m.deliver({ own: 1, big: 100 });
+    if (landing === "after") await land();
+    expect(m.viewer.isGroundHeld()).toBe(true);
+    expectFloorOf(m.floor(), 100);
+    m.end();
+  });
+}
+
+test("a piece an animation switches on in its own tab does not move the floor", async () => {
+  const m = await mountUnbuiltTab({ mainSize: 10, capAt: 20 });
+  showTab(m.els, "showcase");
+  await looksLike(m.runtime, "realistic", "workshop");
+  m.deliver({ own: 10 });
+  m.frames(5);
+  const { shadowRadius: _a, ...placed } = m.floor();
+  expectFloorOf(placed, 10);
+  m.frames(12); // past the lift that enables the cap: not built, so the view waits for it
+  expect(m.viewer.__subMesh("own").visible).toBe(false);
+  m.deliver({ cap: 100 });
+  expect(m.viewer.__subMesh("cap").visible).toBe(true);
+  const { shadowRadius: _b, ...after } = m.floor();
+  expect(after).toEqual(placed);
+  m.end();
 });
