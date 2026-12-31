@@ -25,13 +25,15 @@ import { SHEET_RULES } from "./rules-sheet.js";
 import { HANDLE_RULES } from "./rules-handles.js";
 import { COLLISION_RULES } from "./rules-collisions.js";
 import { LINE_RULES } from "./rules-lines.js";
+import { FIT_RULES } from "./rules-fit.js";
+import { PHOTO_RULES } from "./rules-photos.js";
 import { DOMAINS } from "../domains/registry.js";
 
 // Core rules first, then every registered domain's rules in registry order
 // (src/framework/domains/registry.js). A domain's rules may import lint/finding.js
 // and nothing else from lint: verify-metrics.js reads the registry at module top
 // level, so a rule reaching rules-verify.js would hit the registry before it exists.
-export const RULES = [...SHAPE_RULES, ...SCHEMA_RULES, ...BUILD_RULES, ...VERIFY_RULES, ...ANIMATION_RULES, ...PLACE_RULES, ...IMPORT_RULES, ...FONT_RULES, ...IMAGE_RULES, ...SOURCE_RULES, ...VECTOR_RULES, ...MATERIAL_RULES, ...SHEET_RULES, ...HANDLE_RULES, ...COLLISION_RULES, ...LINE_RULES,
+export const RULES = [...SHAPE_RULES, ...SCHEMA_RULES, ...BUILD_RULES, ...VERIFY_RULES, ...ANIMATION_RULES, ...PLACE_RULES, ...IMPORT_RULES, ...FONT_RULES, ...IMAGE_RULES, ...SOURCE_RULES, ...VECTOR_RULES, ...MATERIAL_RULES, ...SHEET_RULES, ...HANDLE_RULES, ...COLLISION_RULES, ...LINE_RULES, ...FIT_RULES, ...PHOTO_RULES,
   ...DOMAINS.flatMap((d) => d.lintRules)];
 
 // A usable sources input, or null. Deliberately forgiving: lintPart's callers

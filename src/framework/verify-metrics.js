@@ -85,7 +85,7 @@ export function sidesSpecError(metric, reg, spec) {
 // means and what fixes it.
 export const FLEX_ROOT_HINT = "a part that flexes (a snap arm, buckle prong, clip or cantilever tab) meets the rest of the part through too small a root fillet, or none — bending concentrates the stress at that corner and the member snaps off at its root. Round the root to at least the process's share of the member's thickness (half, on every built-in profile): `s.fillet({ r, edges: { near: [x, y, z] } })` on the joined solid, or a filleted corner drawn into a 2-D profile, split so the member is its own labelled solid (one extrude carries one label, and a member labelled with its body has no root to read), and keep that fillet clear of whatever the member slides into. A grip rib or barb on the member is part of it: list its label with the member's, `flex: [[\"Arm\", \"Arm rib\"]]`";
 export const FLEX_STRAIN_HINT = "at its declared deflection this member's root strain (1.5 × thickness × deflection / length², a straight cantilever) is over what the material takes for a one-time snap — it yields or cracks at the root. Lengthen the member, thin it, or reduce its travel (a shallower undercut, a lead-in that spreads the snap over more of the stroke); a member tapered to half its thickness at the tip bends ~60% further at the same root strain. If the mesh misreads its bending thickness, declare it: `flex: [{ feature, deflection, thickness }]`";
-export const FLEX_TILT_HINT = "this member's long axis stands up off the bed in the print pose, so its layers stack across its root — and a layer bond is a fraction of the in-plane strength, so it snaps along a layer line. Lay the member flat: pose the piece in `place(..., { purpose: \"export\" })` so the arm lies along the bed (its root corner then sits in one layer), or split the part so the arm prints flat; a standing arm the user keeps is a cost (`accept: [\"standing\"]`) — use PETG or anneal, and round the root generously";
+export const FLEX_TILT_HINT = "this member runs up off the bed from its root in the print pose, so its layers stack across its root — and a layer bond is a fraction of the in-plane strength, so it snaps along a layer line. Lay the member flat: pose the piece in `place(..., { purpose: \"export\" })` so the arm lies along the bed (its root corner then sits in one layer), or split the part so the arm prints flat; a standing arm the user keeps is a cost (`accept: [\"standing\"]`) — use PETG or anneal, and round the root generously";
 // The flexing member a sub-part's row answers for: the one whose root is worst (least
 // radius over what it needs — `required`, stamped by verify from the profile's share of
 // its thickness), among those that meet the rest of the sub-part and have a corner to
@@ -241,8 +241,9 @@ export const SUBPART_METRICS = withDomainMetrics({
       const rows = (s.flexRoots ?? []).filter((r) => r.strain != null);
       return rows.length ? rows.map((r) => `"${r.feature}": ${(Math.round(r.strain * 100) / 100).toFixed(2)}% at ${r.deflection} mm (${mm(r.length)} mm long, ${mm(r.thicknessUsed ?? r.thickness)} mm thick)`).join("; ") : null;
     } },
-  // How far a declared flexing member's long axis rises off the bed in the print pose,
-  // in degrees (0 lying flat, 90 standing) — the worst member per sub-part. A COST
+  // How far the way a declared flexing member runs from its root (never its width —
+  // flex-root.js) rises off the bed in the print pose, in degrees (0 lying flat, 90
+  // standing) — the worst member per sub-part. A COST
   // (`standing`), armed by an FDM profile's `flexTilt`: an arm the user prints standing is
   // a choice with a price, not a defect, and resin (isotropic) never asks.
   flexTilt: { kind: "cost", costId: "standing", extract: (s) => { const w = worstFlexTilt(s); return w ? Math.round(w.tilt * 10) / 10 : null; },

@@ -86,6 +86,11 @@ runWorker(part);
 Test your parts headlessly with `partforge/testing`
 (`bootManifoldKernel`, `bootOcctKernel`, `assemblyOverlaps`, `measure`, `verify`, `meshVolume`, `bboxSize`).
 
+A part with a `fit` block can have its sliders set from photos: `partforge measure <part> --fit
+photos.json`, or `fitPhotos` from `partforge/oracle`, finds the values that put the part's named
+points nearest to where they are on the photos. The authoring guide's "Fitting sliders to points
+on a photo" has the format.
+
 **Smoke-test that an app actually boots** (real Chromium, real worker/WASM): `npm run check`
 (or `node scripts/check-app.mjs <entry>.html`) — it loads the app and verifies the kernel
 boots with no errors. Needs Playwright: `npm i -D playwright && npx playwright install chromium`.
@@ -138,6 +143,9 @@ runtime.onUnitsChange((u) => {});  // every display unit change; returns an unsu
 // The mm | in switch is drawn into `[data-pf-units-slot]` in the rail when the host has one
 // (ship it `hidden`; a row of its own in the rail foot, above the download actions, is the intended place), else at the top of the controls.
 const carried = runtime.getViewerState();  // camera + projection + cutaway, as plain JSON
+runtime.getMorphTarget();      // the model on screen and its camera, for partforge/morph's
+                               // become() (see "Play something while a model is made"); null
+                               // while a cached preview shows, anything is unbuilt, or disposed
 runtime.dispose();     // stops loops, workers, observers, listeners; frees GPU resources
 mount(nextPart, { createWorker, elements, viewerState: carried });  // resumes the view
 ```
@@ -148,6 +156,21 @@ cutaway on; pass `{ cutaway: true }` to keep the section. Each entry is
 `{ view, dataUrl, cutaway, cutawayHidesPart }`. `runtime.captureCurrent(opts)` is
 the user's view, so it keeps the cutaway unless given `{ cutaway: false }`.
 `runtime.getViewerState().cutaway?.enabled` says whether one is on.
+
+**Draw the part from a photo's camera (0.244.0+).** `runtime.photoView(request)` gives a
+picture of the part as a photo's camera saw it, on a clear background, to lay over the photo.
+partforge never sees the photo. Ask in one of two ways:
+
+- `{ pairs, width, height, view?, fov?, maxEdge? }` finds the camera from 6 to 24 pairs of
+  matching spots, each `{ photo: [u, v], point: [x, y, z] }` or `{ photo: [u, v], view, at: [u, v] }`
+  (a spot on one of the part's square canonical renders). Spots are fractions from the top left.
+- `{ name, maxWidth, maxHeight }` draws a photo saved in the part's `photos` block.
+
+It resolves to `{ ok: true, view, camera, image, ... }`, with `image` a PNG data URL, or to
+`{ ok: false, error }`; it never rejects. The part is drawn at its default parameters, whatever
+the user has set, and `liveDiffers: true` on the answer says that the two are not the same. The
+user's view does not change. It runs in the geometry worker, so a build the user starts meanwhile
+waits for it. `photoView` from `partforge/oracle` is the same function for Node.
 
 **Carry the view across a remount.** A host that applies edits by mounting a
 new part — rather than by `setParams` — starts each mount from the part's
@@ -250,6 +273,68 @@ await card.drawn;                                        // the first frame is o
 // With autostart: false the card waits at that frame: fade it in, then
 // card.motion.start(); a "replay" button calls card.motion.restart().
 ```
+
+**Play something while a model is made (0.242.0+).** `partforge/morph` draws a
+ball of goo that grows into one model after another, and at the end into the
+person's own. It draws on a transparent canvas of its own, over your page or over
+a mounted viewer, and never touches the viewer. The models are preview files from
+`partforge/gltf`. They are prepared in a worker, which is a file of yours with one
+line in it:
+
+```js
+// morph-worker.js
+import "partforge/morph/worker";
+```
+
+```js
+import { mountMorph } from "partforge/morph";
+
+const player = mountMorph(layer, {         // layer: a positioned element over the viewer
+  createWorker: () => new Worker(new URL("./morph-worker.js", import.meta.url), { type: "module" }),
+  nextShape: async () => ({ name, glb }),  // one at a time; null when there are no more
+  onShape: (name) => {},                   // the model being shown, null for the ball
+  onFade: () => {},                        // it starts to fade out: uncover the viewer
+});
+player.setArea({ left, top, width, height }); // where to play in the layer; all of it by default
+player.setActive(false);                   // stop while hidden; true goes on
+player.settle();                           // back to the ball, and no more models until resume()
+
+const target = runtime.getMorphTarget();   // once the person's model is built
+if (target) {
+  const from = layer.getBoundingClientRect();
+  const at = viewerCanvas.getBoundingClientRect();
+  const rect = { left: at.left - from.left, top: at.top - from.top, width: at.width, height: at.height };
+  await player.become({ ...target, rect }); // "became", or "faded" when it only faded out
+} else await player.finish();              // fade out
+```
+
+`become()` and `finish()` dispose of the player when they are done; `dispose()`
+does it at once. `become()` ends with the goo in the viewer's exact place, then
+fades it off the viewer in 0.2 s. A background of your own on the layer has to
+stay until that fade starts: `onFade` tells you when, once. `finish()` calls it too,
+`dispose()` does not. Make that background the CAD viewer's own, `#15181d` in the dark
+theme and `#fbfcfe` in the light one (`mountPreview`'s light one is `#e9edf2`), or its color jumps when it goes. In a hidden tab
+`become()` and `finish()` can stay pending, because the browser stops frames there: use
+your own time limit, then `dispose()`.
+
+`getMorphTarget()` carries the sub-parts shown now, in the colors and finish the CAD
+viewer gives them, a person's own choices included. It carries the light they are drawn in, too. It does not carry the rest of
+the look: a translucent sub-part is solid until the fade, and the realistic and cel
+looks, a cutaway, edge lines and declared lines only come in with the fade. Reading
+it changes nothing in the viewer. Take it right before `become()`, since it holds
+the camera of that moment.
+
+The person can turn, move and zoom the shapes with the main viewer's gestures. The
+player's canvas takes those presses itself, so give the layer `pointer-events: none`.
+Once `become()` or `finish()` is called the canvas lets them through to what is below,
+and `become()` carries the view from where the person left it to the viewer's camera. A
+gesture still going on then would move the viewer's camera: hold its events back until it
+stops.
+
+Under `prefers-reduced-motion` the player shows a still ball and `become()` fades.
+On a device too slow for the goo only the ball goes on. `npm run dev` and
+`/morph.html` in this repository show all of it, also with preview files you drop
+on the page.
 
 Every `elements` entry defaults to the legacy global ID (`#app`, `#controls`,
 `#panel` for `rail`, `#status`/`#busy`/`#phase`, `#part`,

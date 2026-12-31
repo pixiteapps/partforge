@@ -123,6 +123,7 @@ npx vitest run -t "assembly has no interpenetrating"   # a single test by name
 npm run check      # headless smoke test: boots an app in real Chromium (needs Playwright)
 node scripts/check-app.mjs demo.html         # smoke-test a specific app entry
 npm run bench:pose                           # posing frame times in real Chromium (robot-arm.html, hand.html, and in dev preview-pose.html and cable-arm.html; --preview for a production build)
+npm run check:morph                          # the morph player's cycle and ending in real Chromium (morph.html)
 node scripts/time-sheet-inspect.mjs [--browser]    # inspect timing for the sheet-part stress cases (docs/research/sheet-inspect-timing.md)
 node scripts/capture-contact-sheet.mjs --out <dir> # realistic captures of materials.html in every environment + the laser-burn diffs
 npm run bench:implicit [-- --core on|off|both]     # CPU ms per k.implicit engine stage on the hand and vase fixtures
@@ -136,6 +137,7 @@ npx partforge lint    src/parts/<part>.js          # static checks, no kernel bo
 npx partforge measure src/parts/<part>.js [view]   # bbox/volume/holes/watertight + verify gate; exits non-zero on failure
 npx partforge measure src/parts/<part>.js [view] --drag <handle> (--to x,y,z | --turn deg)  # play a handle drag (derive only, no kernel)
 npx partforge measure src/parts/<part>.js [view] --ranges [--ends n] [--random n] [--seed n]  # the slider poses that do not build
+npx partforge measure src/parts/<part>.js --fit <photos.json>  # the slider values nearest to named points on photos (builds nothing)
 npx partforge render  src/parts/<part>.js [view]   # canonical-angle PNGs -> render/
 npx partforge pick-serve                           # request-a-pick: agent asks user to click geometry
 npx partforge ingest   <file> --out <output-file>  # SVG -> partforge-vector JSON, PNG pass-through, font validation - no browser
@@ -516,9 +518,9 @@ the installed package, so let the publish finish before bumping the dep there.
   the guard stops the handle; the release leaves the last pose drawn. A part whose
   `collisions` keep pieces solid in Pose mode gets no re-posed cage body
   (`collisionsCoverCages`): the collision index holds the file's meshes. The cage-base
-  entry rule is one export, `cagePosableEntry` (skin/cage-deform.js), for the editor and
-  the preview. `measure()` learns
-  the keys by meshing each cagePosable canonical build with `ties: true`
+  entry rule here is `oneCagePosableEntry` (skin/cage-deform.js): the editor's
+  `cagePosableEntry` held to one cage, since the file stores no ties for a body of
+  several. `measure()` learns the keys by meshing each one-cage cagePosable canonical build with `ties: true`
   (`previewTieKeys`), so its answer is for a file this version writes. While a baked animation plays, `getParams()` follows the
   player (the live params under its values); a press pauses it and writes them.
   Since 0.194.0 the file may bake ANY animation of its view, not only the autoplay
@@ -534,6 +536,22 @@ the installed package, so let the publish finish before bumping the dep there.
   crops the live framing to cover (`coverRenderFrame`, capture-frame.js — the same
   viewOffset mechanism as the recentred crop) and whose `type` picks the data
   URL's format. `runtime.exportPreview()` still bakes only the autoplay animation.
+- **`src/framework/morph/`** (`partforge/morph`, `partforge/morph/worker`; spec
+  `docs/superpowers/specs/2026-12-26-forging-animation-design.md`) - the waiting
+  animation: a ball of goo that grows into preview GLBs and at the end into the live
+  model. It has a canvas and a renderer of its own and never touches the viewer; the one
+  thing they share is `runtime.getMorphTarget()`, a read-only snapshot (the visible
+  posed meshes, CAD colours and finish, camera matrices) that `become()` takes. Call it `morph` in
+  names, never `goo`: `goo` is an organic helper (`partforge/organic`). `controller.js`
+  (no three.js, no DOM) decides what is drawn and when, `timeline.js` the phases,
+  `scene.js` draws, `camera.js` holds the poses, `look.js` the person's own view (drag, pinch, wheel, until an
+  ending begins), and `prepare.js` with `grid.js` and
+  `field.js` runs in the worker (no three.js there either). `nets.js` turns a field into
+  the goo's triangles on every frame. The sizes, times and limits are in `constants.js`; a
+  number that only one step uses is at the top of that step's file. `morph.html` is the
+  dev-only demo (its previews are in `test/fixtures/morph/`); `npm run check:morph`
+  holds the last goo frame to the viewer's silhouette within 1 px in real Chromium, and
+  `node scripts/bench-morph.mjs <glb…>` times it.
 - **`src/framework/sheet/`** + **`src/framework/process/`** - sheet parts
   (laser-cut flat stock). `sheet/constants.js` (the vocabulary, importing
   nothing) and `sheet/pose.js` (SheetPose frames: `poseSteps`, `sheetToWorld`,
@@ -762,7 +780,7 @@ the installed package, so let the publish finish before bumping the dep there.
   little off the member's face into the air, against the profile's `rootFillet` share of
   its thickness), `flexStrain` (an advisory from a declared `deflection` — 1.5·t·y/L², a
   straight cantilever, against the profile's `strain`) and `flexTilt` (the `standing`
-  cost, armed by an FDM profile's `flexTilt` alone — the member's long axis off the bed
+  cost, armed by an FDM profile's `flexTilt` alone — the way the member runs from its root, never its width, off the bed
   in the print pose). measure() reads geometry only (`flexRoots` per printed sub-part,
   stamped `measuredFlex` by label group, in the memo key); verify stamps each member's
   `required`, `deflection` and `strain` before `check()`, and the registry's worst-member
@@ -835,6 +853,45 @@ the installed package, so let the publish finish before bumping the dep there.
   but it lists a pose that needs the other kernel or an unprimed import. The job is not in
   docs/AUTHORING-PARTS.md, which says only what a part author sees. Tests:
   `test/oracle-ranges.test.js`, `test/jobs-ranges.test.js`.
+- **The photo fit** (`part.fit`; the CLI's `measure --fit`): the slider values, and a camera
+  for each photo, that put a part's named points nearest to where they are on photos. Four
+  modules. `src/framework/solve/lm.js` (`solveLM`) is a bounded, robust least-squares solver
+  for many residuals and few unknowns, the opposite shape to `solve/dls.js`; pure, it imports
+  nothing. `src/framework/fit/declaration.js` (`readFit`) is the ONE reader of the `fit`
+  block, shared by lint's `fit-bad-declaration` and the fit, so both refuse the same block in
+  the same words; it imports the panel's schema walk alone and must stay a leaf, since lint is
+  in the worker's eager closure. `src/framework/solve/camera-pose.js` holds a photo's camera
+  as numbers: `firstCamera` (the closed-form first guess), the projection and its derivatives
+  (the fit's problem is built from them, so reordering their arithmetic moves its answers) and
+  `cameraProblem` (the camera alone, for `solveLM`, at any focal length `f`); it imports only `solve/eigen3.js`, which `oracle/flex-root.js` shares.
+  `src/framework/oracle/fit.js` (`fitPhotos`, on
+  `partforge/oracle`) builds nothing, changes nothing and never throws: it answers
+  `{ error }`, or lists a photo with `skipped`. All four are DOM-free, three-free and
+  `node:`-free. A host reaches it through the `fit` worker job:
+  `{ type: "fit", jobId, photos, params?, budgetMs? }` is answered with
+  `{ type: "fit-report", jobId, values, photos, rmsPx, iterations, stopped? }` or
+  `{ type: "fit-report", jobId, error }`, also for a message with no `photos` list. `jobs.js`
+  loads it lazily, so neither it nor the solver is in worker boot
+  (`test/worker-layering.test.js`). `fitPhotos` refuses more than
+  `FIT_MAX_PHOTOS` (16) photos with `{ error }` and obeys a `deadline` with no cap; the JOB
+  holds the budget to 0 to `FIT_BUDGET_MAX_MS` (60 s, default `FIT_BUDGET_MS`, 20 s) from the
+  job's start, file loading included. `points` reads files through `kernel.data`, which the
+  job's prologue has filled. The code knows no subject: which points, and who finds them on a
+  photo, belong to the part and the host. Tests: `test/solve-lm.test.js`,
+  `test/fit-golden.test.js`, `test/fit-declaration.test.js`, `test/oracle-fit.test.js`, `test/lint-fit.test.js`,
+  `test/jobs-fit.test.js`, `test/fit-cli.test.js`, `test/fit-docs.test.js`.
+- **A photo's camera** (`part.photos`; `runtime.photoView`): the part drawn from where a photo
+  was taken, for a host to lay over the photo, which partforge never sees.
+  `geometry/photo-camera.js` is the camera as plain numbers (`validCamera`, `projectPoint`,
+  `photoRay`), import-free; `photos.js` is the ONE reader of the `photos` block, shared by lint's
+  `photo-bad-declaration` and the renderer. `oracle/solve-camera.js` (`solveCamera`) finds the
+  camera from pairs of spots and refuses rather than guess between two that fit;
+  `oracle/photo-view.js` (`photoView`) builds the view at the part's DEFAULTS, solves or reads the
+  camera, and draws with the CPU renderer. It throws only what the job loop acts on
+  (`job-errors.js`). The `photo-view` worker job is that function, loaded lazily;
+  `photo-view-request.js` is the main thread's side, off the regen loop, on ids
+  `photo-<b>-<n>`. Tests: `test/photo-*.test.js`, `test/solve-camera.test.js`,
+  `test/lint-photos.test.js`, `test/jobs-photo-view.test.js`.
 - **`src/framework/export/`** - the cut & print kit's writers, process-agnostic.
   `formats.js` is IMPORT-FREE: `EXPORT_FORMATS`, the kit's option contract
   (`validateKitOptions`, `resolveStock`, `KIT_DEFAULTS`, `KIT_LIMITS`) and
@@ -921,7 +978,7 @@ the installed package, so let the publish finish before bumping the dep there.
   (`domains/mechanisms/`, `partforge/mechanisms`: gear trains, belts, racks and
   crank-sliders as derive-time point sources that also place sub-parts; `capstan`, a rope
   drive, also returns its rope's path as `lineInfo()` and a `report()`) tag no kernel
-  op. Wiring (`domains/wiring/`, `partforge/wiring`, 0.238.0) tags none either: `harness()` routes
+  op. Wiring (`domains/wiring/`, `partforge/wiring`, 0.246.0) tags none either: `harness()` routes
   electrical cables from port to port in `derive` and is a line source (`lineInfo()`), a point source
   (`handleInfo()`) and a `report()`. `harness.js` checks the declaration and walks each run,
   `fixed.js` is the stretch on one piece (straight legs, an arc a corner), `crossing.js` the one
@@ -1022,7 +1079,7 @@ the installed package, so let the publish finish before bumping the dep there.
   3.5% of the rope's radius too small and never too large. Known limits: the pose reading keeps the nearest
   piece only, a tube wholly inside a piece reads a positive gap, nothing is read between
   samples, a drag does not stop at a line and the viewer draws no contact tint. Still to
-  come: phase 5 (out-of-plane slack, bundles, the cut list in the kit). Phase 4 (0.238.0) is `slack.js`
+  come: phase 5 (out-of-plane slack, bundles, the cut list in the kit). Phase 4 (0.246.0) is `slack.js`
   and the wiring domain. `solveSlack` finds the least-energy shape of a fixed length between two
   clamped ends in a plane (`SLACK_SEGMENTS` 48; Newton on a tridiagonal system, accepted only on
   the right inertia, a second lopsided seed for the bow that stops being a minimum); `slackDistance`
@@ -1292,18 +1349,39 @@ the installed package, so let the publish finish before bumping the dep there.
   `_takeProvisionalPieces`; mount never caches it and drops the stage during a drag or
   playback (`provisional: false`). While deformed, edge lines are hidden. `npm run
   bench:pose-drag` times it.
-  A `k.subdiv(cage)` body is the second kind of base (spec
-  `docs/superpowers/specs/2026-11-22-cage-pose-drag-design.md`): `skin/cage-deform.js`
+  A body of one to `MAX_TIED_CAGES` (8) `k.subdiv(cage)` results is the second kind of base
+  (specs `docs/superpowers/specs/2026-11-22-cage-pose-drag-design.md` and
+  `2026-12-27-multi-cage-drag-design.md`): `skin/cage-deform.js`
   re-poses the last exact mesh from the moved cage points through its `ties`
   (`geometry/subdiv/ties.js`, delivered by the canonical preview `generate` job only
-  when every vertex is tied, so a piece unioned onto the body has none). The probe entry
-  must be trusted and `cagePosable` (one cage, no creases, the subdiv result itself or a
+  when every vertex is tied, so a plain piece unioned onto the body has none). One cage's
+  ties are `{ key, level, tri, w }`; several cages' are `{ cages: [{ key, level }], cage, tri,
+  w }`, `cage` a per-vertex index, in Manifold's run order, not the probe's: `makeCageBase`
+  matches them by topology key, and by where the vertices lie when two share a key (a match
+  it cannot decide makes no base; a cage with no vertices goes last). The probe entry
+  must be trusted and `cagePosable` (no creases, the subdiv results themselves or their
   union/cut with plain solids, unposed) with an equal `shapeHash` (the build less the
-  cage's points) and the same cage topology; anything else rebuilds. Before a pose is
-  drawn `cagePoseValidity` (the coarse through-itself check) runs on it: a refused pose
+  cages' points) and the same topology per cage; anything else rebuilds. Before a pose is
+  drawn `cagePoseValidity` (the coarse through-itself check, each cage against itself only)
+  runs on it. A handle drag checks every move. A slider drag rations the checks, once per move
+  for the whole drag: when the smaller of the last two checked moves' costs (summed over the
+  bodies moved) is over `VALIDITY_BUDGET_MS` (8), one move in every ceil(cost / budget), at most
+  `MAX_VALIDITY_SKIP` (8), is checked. A drag's first move, and every move while a body is held,
+  is checked, and `checkSettled()` checks the pose at a release, before a pause build and before
+  a capture. A cage whose BASE pose already fails that check is not checked on that base
+  (`cagePoseValidity`'s `excuseRest`; asked once per base, on the first refusal). `.label()`
+  keeps cage space in the probe, since the backend's ties survive it. A build that reads
+  `k.data` is probed with the part's data, which mount resolves on the main thread
+  (`probe-data.js`): lazily, on the first probe refused it, once per mount and never again
+  after a failure, through the page's own `fetch` (a host whose worker alone answers an
+  asset scheme must answer it on the page too); deliveries recorded before it lands are
+  re-probed then (`dataArrived()` on the fast path and the skin), but not during a handle
+  drag. The fast path and the skin share one live build probe per change (`createProbeData`'s
+  memo). Until then, or without it, every move of such a body rebuilds. A refused pose
   is held, a handle stops there (`validityGuard`), a slider's value goes back to
   `lastValidParams()`, and if the exact build after the drag still reports the body
-  passing through itself the drag's keys go back to where it began. The drag's commit
+  passing through itself the drag's keys go back to where it began, unless it was already bad
+  there (`cageDragCrossed`, or that build's own warning). The drag's commit
   is held until that build answers. `npm run bench:cage-drag` times it in Node; in
   Chromium (Metal) on the cage hand a later move costs about 24 ms of JS, and the first
   move, which builds the drag state, about 95 ms.
@@ -1322,6 +1400,20 @@ the installed package, so let the publish finish before bumping the dep there.
   (`createManifoldKernel`, `measure`, `verify`, `assemblyOverlaps`,
   `bootOcctKernel`, `renderViews`, ...); downstream sees one surface and not the
   split.
+- **The workbench floor** (`src/framework/cutting-mat.js`, `createViewer(…, { floor: "mat" })`,
+  0.245.0): what `mount()` draws in CAD mode in place of the grid. `mountPreview` and a bare
+  `createViewer` keep the grid. A ruled mat in set sizes (`matSpec`, pure; every 50 mm to 300 mm, then every 100; a ladder in inches,
+  following the mm/in switch through `viewer.setFloorUnits`), a contact shadow that follows the
+  part, and in the LIGHT theme `renderStyles.js`'s `BENCH_LOOK` (backdrop, light intensities, the
+  finish of sub-parts that name no material, tagged `userData.pfDraft`). `BENCH_LOOK` is apart from
+  the `cad` style on purpose: `withCaptureLook` puts the shared style back for every agent-facing
+  capture (the canonical views, `captureCurrent` with `renderMode: "cad"` or `includeHidden`) and
+  for `renderMeshPayloads`, so those images do not move when the bench is retuned. A capture of the
+  user's own view keeps the bench's light and shadow, without the mat. The mat hides what is under
+  it, so `followBench` lowers and widens it in the same frame the part reaches past it; it rises
+  only after `BENCH_SETTLE_MS` still, and shrinks only on a reframe. The shadow's CPU mask runs on a
+  budget (`BENCH_SHADOW_BUDGET`). `getMorphTarget` carries the bench's `lights` so the goo lands in
+  the same light. A host's cover over the viewer must use the bench's backdrop colour.
 - **Capture styles** (`src/framework/renderStyles.js`): the two offscreen looks as
   data — `cad` (agent renders; in the browser its background/edge colour still
   follow the live theme) and `thumbnail` (the product shot: light background,

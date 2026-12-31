@@ -46,11 +46,14 @@ import { implicitFrames } from "./implicit/frame-report.js";
 import { createCage, isCage } from "./subdiv/index.js";
 import { subdivSolid, solidProblem } from "./occt-subdiv.js";
 import { loftSolid } from "./occt-loft.js";
+import { labelIsSmooth } from "./shading-policy.js";
 // One literal on one line: test/organic-docs.test.js holds the guide's copy to it.
 const IMPLICIT_ON_OCCT = "implicit: OCCT cannot build k.implicit (it is mesh-native) — this part reached OCCT because meta.backend pins it there, because a fillet or chamfer in the part needs OCCT (a function selector, or an edge the mesh backend cannot blend — the CLI, STL and 3MF build the whole part on one backend), or because the geometry-free probe did not see the k.implicit call (one made only after reading a geometry query); set `meta.backend: \"manifold\"`, give that fillet or chamfer an object selector or a shape the mesh backend can blend, and make the k.implicit call unconditional";
 // k.subdiv is mesh-native for the same reasons, and reaches OCCT the same ways: the same
 // sentence, naming k.subdiv.
 const SUBDIV_ON_OCCT = IMPLICIT_ON_OCCT.replace(/^implicit:/, "subdiv:").replaceAll("k.implicit", "k.subdiv");
+// And k.mesh, which is a triangle mesh by definition.
+const MESH_ON_OCCT = IMPLICIT_ON_OCCT.replace(/^implicit:/, "mesh:").replaceAll("k.implicit", "k.mesh");
 const MESH = { preview: { tolerance: 0.1, angularTolerance: 0.25 }, print: { tolerance: 0.01, angularTolerance: 0.1 } };
 
 // Heightfield sew-time warning threshold, in triangles. Measured by the plan's
@@ -335,7 +338,8 @@ export function createOcctKernel(replicad) {
       _baseHash: baseHash,
       _pose: pose,
       _mat: () => mat(),
-      label: (name) => {
+      label: (name, opts) => {
+        labelIsSmooth(opts); // validated only: B-rep faces keep their own shading
         const a = mat();
         return wrap(a._s, [...cloneLabels(a._labels), { label: name, snapshot: a._s.clone() }], h("label", hash, name));
       },
@@ -718,8 +722,9 @@ export function createOcctKernel(replicad) {
   const loftAligned = (rings) => {
     const key = h("loftAligned", rings);
     return cached(key, () => wrap(new replicad.Solid(loftSolid(replicad.getOC(), rings,
-      (contour, z) => {
-        const sketch = contourDrawing(contour).sketchOnPlane("XY", z);
+      (contour, z, frame) => {
+        const drawn = contourDrawing(contour);
+        const sketch = frame ? drawn.sketchOnPlane(new Plane(frame.o, frame.x, frame.n)) : drawn.sketchOnPlane("XY", z);
         try { return sketch.face(); } finally { sketch.delete(); }
       })), [], key));
   };
@@ -896,6 +901,7 @@ export function createOcctKernel(replicad) {
     roundedBox,
     prism, extrude, revolve, loft: loftOp, sweep, helixSweptTube, heightfield, implicit, implicitFrames: frameReport,
     cage: (opts) => createCage(opts), subdiv,
+    mesh: () => { throw new Error(MESH_ON_OCCT); },
     sphere: (r) => cached(h("sphere", r), () => wrap(makeSphere(r), [], h("sphere", r))),
     union: (solids) => {
       const key = h("union", solids.map((s) => s._hash));

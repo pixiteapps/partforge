@@ -108,6 +108,8 @@ Variant literals under this entry: `extrude: unknown bevel option`, `extrude: be
 - **Cause:** Offsetting the rim by the bevel distance would pinch a narrow feature (a tooth land, a thin bar, a thin web beside a hole) shut, so the bevel deterministically backs off to the largest offset the outline can take — the same geometric limit OCCT's chamfer hits, resolved in pure JS instead of kernel re-runs.
 - **Fix:** Usually nothing — the reduced bevel is the correct maximum for the geometry. To silence it, clamp the bevel parameter below the printed value or widen the narrow feature. Since partforge 0.69 this warning also rides the build result's `warnings` (see [feature-skipped-warning](#feature-skipped-warning)), so a host or agent is told the rim was left square rather than having to read the console.
 
+A notch in the outline sharper than 60° leaves the rim square at every distance: its offset needs an extra point there, and the bevel joins the two outlines point for point. Widen the notch, or cut it from the bevelled solid instead of from the profile. Before partforge 0.242.2 such a notch could, when the same offset also closed a short edge exactly, pass unnoticed and give a folded rim with no warning.
+
 ## roundedbox-rim-clamped
 
 - **Symptom:** `roundedBox: round.top <n> clamped to round.side <m> (side must be 0 or ≥ rim radii; use side: 0 for a rim-only round-over)` in the console — and, since partforge 0.69, on the build result's `warnings` (see [feature-skipped-warning](#feature-skipped-warning)) — with the built rim round-over smaller than the `round.top`/`round.bottom` you passed.
@@ -249,7 +251,7 @@ Variant literals under this entry: `extrude: unknown bevel option`, `extrude: be
 ## flex-member-standing
 
 - **Symptom:** A `flexTilt` cost from `verify` under an FDM profile, e.g. `"Arm": 90° off the bed` against `<=45`; or, in use, a snap arm that breaks cleanly along a layer line at its root.
-- **Cause:** In the print pose the member's long axis stands up off the bed, so its layers are stacked across its root; a layer bond is a fraction of the in-plane strength, and bending loads exactly that bond.
+- **Cause:** In the print pose the member runs up off the bed from its root (its width does not count, however tall: a C-shaped clip extruded from a flat profile bends within its layers and reads 0°), so its layers are stacked across its root; a layer bond is a fraction of the in-plane strength, and bending loads exactly that bond.
 - **Fix:** Pose the piece in `place(..., { purpose: "export" })` so the arm lies along the bed (its root corner then sits within one layer), or split the part so the arm prints flat and joins afterwards. A standing arm the user keeps is a cost they accept (`accept: ["standing"]`): use PETG or anneal, and round the root generously. Resin is isotropic and never reports this. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Printed parts".
 
 ## expect-static-across-presets
@@ -696,6 +698,12 @@ Variant literal for a curve-adjacent corner: `filletProfile: corner <i> at (<x>,
 - **Cause:** a guide is a curve the surface runs along, so it has to meet the outline of every control section at that section's `z`. The outline is the one after the section's own `rotate` and `scale`, and an untagged corner of a point section is rounded by the spline.
 - **Fix:** move the guide's point at that `z` to the nearest outline point the message names, or add a guide point there if it has none. To change the width between sections, move the guide's other points; to change it at a section, change the section. See "Smooth organic lofts" in [AUTHORING-PARTS.md](AUTHORING-PARTS.md).
 
+## loftsmooth-path-too-tight
+
+- **Symptom:** `loftSmooth: the path bends too tightly for the section near [12.0, 0.0, -3.0]: its radius there is 8.0 mm and the section reaches 12.0 mm toward the inside; widen the bend or shrink the section`
+- **Cause:** with a `path`, each section stands square to it. Where the bend's radius is smaller than the section's reach toward the inside of the bend, neighbouring sections cross and the surface folds through itself. Two path points very close together, or one off the line of its neighbours, make such a bend by accident.
+- **Fix:** widen the bend, shrink the section there, or draw the outline further to the outside of the bend. If the path should be gentle there, remove or move the stray point the message is nearest to. See "Smooth organic lofts" in [AUTHORING-PARTS.md](AUTHORING-PARTS.md).
+
 ## loftsmooth-wall-undercut
 
 - **Symptom:** build warning `loftSmooth: startTangent "wall" spreads outward onto section 0, but section 1 reaches past it, so the surface undercuts there; …` (or the same for `endTangent`), often with a pinched or lipped base in the render.
@@ -942,14 +950,14 @@ The causes, by the words after `data file: `:
 ## data-step-faceted
 
 - **Symptom:** The STEP export of a part that reads `k.data` holds a mesh body (`TESSELLATED_SOLID`) where exact surfaces were expected, with no error or note, even for a shape with no organic op.
-- **Cause:** The geometry-free dry run has no data files, so the export cannot tell whether a build that reads `k.data` goes on to `k.subdiv` or `k.implicit`, which OCCT cannot build as ordinary geometry. It meshes every such sub-part on Manifold.
+- **Cause:** The geometry-free dry run has no data files, so the export cannot tell whether a build that reads `k.data` goes on to `k.subdiv`, `k.mesh` or `k.implicit`, which OCCT cannot build as ordinary geometry. It meshes every such sub-part on Manifold.
 - **Fix:** If the part calls neither op, set `meta.backend: "occt"`: the export then builds it exactly. Otherwise the mesh is the result; keep the CAD features that must be exact in sub-parts that read no data. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Numeric data".
 
 ## data-step-needs-occt
 
 - **Symptom:** `needs OCCT backend` from the STEP export of a part that reads `k.data`, while the preview shows the part correctly.
 - **Cause:** Without a pin, the export meshes a sub-part that reads `k.data` on Manifold ([data-step-faceted](#data-step-faceted)), and this one calls an op Manifold cannot do: a `shell`, or a fillet or chamfer on an edge the mesh backend cannot blend. The preview moves such a sub-part to OCCT; the export does not.
-- **Fix:** Set `meta.backend: "occt"`; the STEP is then exact. OCCT cannot build `k.subdiv` or `k.implicit`, so in a part that calls either, replace the `shell` with a boolean and make the fillet or chamfer mesh-buildable instead ([implicit-with-occt-fallback](#implicit-with-occt-fallback)). See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Numeric data".
+- **Fix:** Set `meta.backend: "occt"`; the STEP is then exact. OCCT cannot build `k.subdiv`, `k.mesh` or `k.implicit`, so in a part that calls any of them, replace the `shell` with a boolean and make the fillet or chamfer mesh-buildable instead ([implicit-with-occt-fallback](#implicit-with-occt-fallback)). See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Numeric data".
 
 ## svg-stroke-collapsed
 
@@ -1006,6 +1014,12 @@ The causes, by the words after `data file: `:
 - **Symptom:** The preview shows stale geometry after a parameter edit, or a part behaves differently across rebuilds with identical params — often intermittent.
 - **Cause:** The source contains `Math.random`, `Date.now`, `performance.now`, or an argless `new Date()`. A build must be a pure function of `(k, p, d)`; the memoizing kernel hashes inputs, so an impure value silently serves stale geometry (see impure-build-stale-preview, above). The behavioral lint probe catches impurity only when it changes the recorded call sequence between two probe runs; a value stable within one pass escapes it, which is why the source scan warns on the token itself.
 - **Fix:** Replace the impure value with a parameter or a `derive()` output. `new Date(0)` and other argument-carrying forms are deterministic and not flagged; only `.js`/`.mjs` files are scanned, so the same words in a `README.md` are prose. One finding is emitted per (file, token) pair, carrying the occurrence count and the first occurrence's line. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Caching & determinism".
+
+## mesh-not-closed
+
+- **Symptom:** `mesh: the surface is open: the edge from point … to point … has a face on one side only`, `mesh: the two faces at the edge from point … face opposite ways`, or `mesh: the edge from point … is shared by … faces, not two`, from a build calling `k.mesh`.
+- **Cause:** The faces do not make one closed surface. Usual reasons: rings that go round but never join the last point back to the first, a missing cap or base, the same point listed twice under two indices (at a pole or a seam), or one row of faces listed clockwise.
+- **Fix:** Look at the place the message gives. Wrap the last point of each ring to the first by index (`j % around`), give a pole one point instead of a ring of equal ones, close the ends, and list every face counter-clockwise seen from outside. See docs/domains/organic.md, "A surface you compute: `k.mesh`".
 
 ## heightfield-unknown-image
 
@@ -1110,8 +1124,8 @@ Some `k.implicit` results carry a few folded triangles on rims and tapers, for e
 ## implicit-step-export
 
 - **Symptom:** A STEP export of a part with a `k.implicit` sub-part fails with `implicit: OCCT cannot build k.implicit (it is mesh-native) — this part reached OCCT because …`, or with `sub-part "<name>" calls k.implicit and shell, which no backend can build together`.
-- **Cause:** A STEP export finds the organic sub-parts (those calling `k.implicit` or `k.subdiv`, the mesh-native ops) with the geometry-free probe, meshes them on Manifold and writes them as tessellated solids (a sub-part that calls `k.subdiv` and not `k.implicit` is first tried as an exact solid on OCCT, and its mesh is the fallback); every other sub-part is built on OCCT. The first message means a sub-part's `k.implicit` call was not seen — it is made only after reading a geometry query (`boundingBox()`, `contains()`, …), which the probe answers with a placeholder — or `meta.backend: "occt"` pins the part. The second means one sub-part needs both backends. A `k.subdiv` sub-part fails the same two ways, with `subdiv: OCCT cannot build k.subdiv (it is mesh-native)` and `calls k.subdiv and shell`.
-- **Fix:** Make the `k.implicit` or `k.subdiv` call unconditional (decide from params, not from a measured solid), and pin `meta.backend: "manifold"` rather than `"occt"`. For a hollow organic body, use an `onion` node inside the `k.implicit` spec instead of `shell`; a cage has no `onion`, so hollow a `k.subdiv` body with an ordinary boolean (subtract a smaller body). Keep a `shell`ed CAD body in its own sub-part.
+- **Cause:** A STEP export finds the organic sub-parts (those calling `k.implicit`, `k.subdiv` or `k.mesh`, the mesh-native ops) with the geometry-free probe, meshes them on Manifold and writes them as tessellated solids (a sub-part that calls `k.subdiv` and not `k.implicit` is first tried as an exact solid on OCCT, and its mesh is the fallback); every other sub-part is built on OCCT. The first message means a sub-part's `k.implicit` call was not seen — it is made only after reading a geometry query (`boundingBox()`, `contains()`, …), which the probe answers with a placeholder — or `meta.backend: "occt"` pins the part. The second means one sub-part needs both backends. A `k.subdiv` sub-part fails the same two ways, with `subdiv: OCCT cannot build k.subdiv (it is mesh-native)` and `calls k.subdiv and shell`.
+- **Fix:** Make the `k.implicit`, `k.subdiv` or `k.mesh` call unconditional (decide from params, not from a measured solid), and pin `meta.backend: "manifold"` rather than `"occt"`. For a hollow organic body, use an `onion` node inside the `k.implicit` spec instead of `shell`; a cage has no `onion`, so hollow a `k.subdiv` body with an ordinary boolean (subtract a smaller body). Keep a `shell`ed CAD body in its own sub-part.
 
 ## implicit-thin-feature
 
@@ -1235,6 +1249,18 @@ Some `k.implicit` results carry a few folded triangles on rims and tapers, for e
 - **Symptom:** Lint warns `run "bus" is read by no lines entry, so its cable is not drawn and nothing checks its bend, its twist or what it touches`. The part loads, builds and measures as before.
 - **Cause:** A `harness` in `derive` routes a cable, but a run is drawn, swept and gated only when an entry of the part's `lines` block reads it (an entry with no `line` reads the run of its own name). Without one a cable bent past its limits passes verify. A warning, never an error.
 - **Fix:** Add `lines: { bus: { on: "wiring" } }`, where `on` is the key of `derive`'s output that holds the harness, or `{ on: "wiring", line: "bus" }` under another name. Gate it with `verify.expect._view: { lineLimits: 0, lineContacts: 0 }` and sweep each joint it crosses.
+
+## fit-bad-declaration
+
+- **Symptom:** Lint errors `fit.shared[1]: "nope" is not a control of the part`, or the same form on `fit.perPhoto[i]`, `fit.rest.<key>` or `fit.points` (`fit.perPhoto[1]: "a" is already in fit.shared[0]; list each key once`, `fit.points, run at the values the fit starts from, gave no finite [x, y, z] for "tip"`). A fit to photos refuses the same block with an `error`.
+- **Cause:** The part's `fit` block cannot be used. Every key in `shared` and `perPhoto` must be a visible slider or number control with a `min` below its `max` and a finite `max - min`, listed once and not named `__proto__`, and it must have a default inside that range or a value in `rest`. `rest` may name only listed keys, with values inside their ranges. `points(p, data)` must return an object of named `[x, y, z]` points, all finite. Lint runs it once at the values the fit starts from (`rest` over the defaults), but only for a part that declares no `data`, because lint has no files; with `data`, or at other slider values, only the fit finds a bad point.
+- **Fix:** Correct the key, the control's range, or the `rest` value the error names. For `fit.points`, return three finite numbers for every name; a `NaN` usually comes from a parameter name that is not in `defaults`. If `points` reads a file, declare it in the part's `data` block. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Fitting sliders to points on a photo".
+
+## photo-bad-declaration
+
+- **Symptom:** Lint errors `photos.front.camera cannot be used: the camera's fov must be more than 0 and less than 180 degrees`, or the same form on `photos`, `photos.<name>`, or its `ref`, `view` or `lines.<line>` (`photos.front.view names "nope", which is not a view of the part`, `photos.front.lines.edge must be a list of at least 2 points, each [u, v]`, `photos.front.lines.edge has a point 1 that is outside the photo: give fractions 0 to 1 from its top left, not pixels`, `photos.front.lnes is not a key of a photo, which holds ref, view, camera and lines`). Drawing the part from that photo's camera refuses the entry with the same words.
+- **Cause:** An entry of the part's `photos` block cannot be used. Its name must be 1 to 32 of `a-z`, `0-9`, `_` and `-`; `ref` a non-empty string; `view`, when given, a key of `views`; `camera` an object `{ from, at, up, fov, aspect }` of finite numbers, with `from` and `at` apart and `up` not along the line between them; and each line in `lines` at least 2 points of two numbers from 0 to 1. An entry holds no other key, so a misspelled `lines` is refused rather than lost.
+- **Fix:** Correct the field the path names. Copy the camera again from the alignment that solved it rather than repair its numbers by hand, and give the photo's own width / height as `aspect`. For a line traced in pixels, divide each `u` by the photo's width and each `v` by its height. See [AUTHORING-PARTS.md](AUTHORING-PARTS.md) § "Photos".
 
 ## handle-source-unread
 

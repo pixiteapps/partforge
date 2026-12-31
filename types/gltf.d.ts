@@ -41,8 +41,12 @@ export interface PreviewMesh {
    * identity when absent) maps the cage's frame onto `positions`. Stored in the file's own vertex
    * order as `_PARTFORGE_TIE_TRI` / `_PARTFORGE_TIE_W` and the node extra `partforgeTies`; the
    * cage's points are not stored (a reader runs the part's cage code at `partforgeParams`).
+   * The second form is a body made of several cages (`cage` indexes `cages`, per vertex): the
+   * file stores no ties for it.
    */
-  ties?: { key: string; level: number; tri: Uint32Array; w: Float32Array; pose?: ArrayLike<number> | null } | null;
+  ties?: { key: string; level: number; tri: Uint32Array; w: Float32Array; pose?: ArrayLike<number> | null }
+    | { key?: undefined; cages: { key: string; level: number }[]; cage: Uint8Array; tri: Uint32Array; w: Float32Array }
+    | null;
   /**
    * A declared line's tube rather than a sub-part (encoder version 8): the line's name in the
    * part's `lines` block, with `name` then `line:<that name>`. Written as a node whose extras carry

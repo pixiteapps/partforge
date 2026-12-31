@@ -48,7 +48,7 @@ description, read that guide first.
 |---|---|---|---|
 | Kinematics | jointed limbs, fingers, arms, robot hands; posing links about joints; reach and grip | `import { … } from "partforge/kinematics"` | [`docs/domains/kinematics.md`](domains/kinematics.md) |
 | Mechanisms | gears, gear trains, pulleys and belts, capstan rope drives, racks, cranks and sliders; parts that move together | `import { … } from "partforge/mechanisms"` | [`docs/domains/mechanisms.md`](domains/mechanisms.md) |
-| Organic | smooth organic bodies: hands, paws, creatures, blobby or sculpted forms; blended signed-distance shapes with surface detail; one smooth skin box-modelled from a subdivision cage (k.cage, k.subdiv) | `import { … } from "partforge/organic"` | [`docs/domains/organic.md`](domains/organic.md) |
+| Organic | smooth organic bodies: hands, paws, creatures, blobby or sculpted forms; blended signed-distance shapes with surface detail; one smooth skin box-modelled from a subdivision cage (k.cage, k.subdiv); a closed surface the build computes itself (k.mesh) | `import { … } from "partforge/organic"` | [`docs/domains/organic.md`](domains/organic.md) |
 | Wiring | electrical cables and wires routed through a part: clips, connectors, service loops across hinges, cables through a rotating joint; bend radius and twist over a motion | `import { … } from "partforge/wiring"` | [`docs/domains/wiring.md`](domains/wiring.md) |
 <!-- end generated -->
 
@@ -94,6 +94,8 @@ export default {
   imports?,                                // { name: source } — STEP/STL/3MF files a part's k.import() needs; same preload timing as fonts (see below)
   vectors?,                                // { name: source } — declared vector files k.vector2d() places: authored partforge-vector JSON or ingested SVG; same source grammar and preload timing as fonts
   data?,                                   // { name: source } — numeric data files k.data() reads as typed arrays (see "Numeric data" below)
+  fit?,                                    // { points, shared, perPhoto, rest? } — sliders a fit to photos may change (see "Fitting sliders to points on a photo")
+  photos?,                                 // { name: { ref, view?, camera, lines? } } — where each photo was taken from, and lines traced on it (see "Photos")
   derive?,                                 // (p) => d, or { group: (p, d) => {…}, … } — dependent values computed once per build
   parts: {                                 // named sub-parts; each builds ONE solid
     <name>: {
@@ -691,7 +693,7 @@ and the detection rule.
 | `k.revolve({ profile, degrees? })` | revolve a lathe profile in `[r, z]` (r ≥ 0) around the Z axis (full or partial): a point list, a `{start, segments}` path contour (its arcs stay exact), an `{outer, holes}` region, or a `Shape2D`. A partial sweep spends the circle count in proportion to its angle |
 | `k.helixSweptTube({ pathR, profileR, pitch, turns, z0, lefthand })` | circle swept along a helix (e.g. a rope groove). **Not for threads** — the profile is always circular and rides a frenet frame that rolls with the helix, tilting a tooth off-axis. For threads use `k.screwSweep` |
 | `k.screwSweep({ profile, pitch, turns, lefthand? })` | screw-motion sweep of an **axial** lathe profile `[[r, z], …]` (same convention as `k.revolve`) — threads, worms, helical ridges. `h = pitch · turns`. The profile's axial extent must not exceed `pitch`; a profile spanning exactly `pitch` must be **periodic** (first radius == last radius) and yields a complete threaded body with no boolean (both backends) |
-| `k.loftSmooth({ sections, startTangent?, endTangent?, guides?, stations?, samples?, shading?, closed? })` | smooth organic loft: ≥2 sparse control sections — point rings, `sides`+`radius`, curve contours, or `Shape2D`, vertex/corner counts may differ per section — interpolated with splines on both backends — the "here are 5 airfoil sections, make it smooth" op. The surface passes through every section exactly. A point section may tag `sharp: [indices]` to keep those vertices true corners instead of letting the spline round them off; a curve/`Shape2D` section gets its corners implicitly from its own non-smooth joints. All sections need the same corner count. `closed: true` closes the loft into a loop (Manifold-only, like `k.loft`). See the propeller reference part (`sharpTE` toggle) |
+| `k.loftSmooth({ sections, path?, startTangent?, endTangent?, guides?, stations?, samples?, shading?, closed? })` | smooth organic loft: ≥2 sparse control sections — point rings, `sides`+`radius`, curve contours, or `Shape2D`, vertex/corner counts may differ per section — interpolated with splines on both backends — the "here are 5 airfoil sections, make it smooth" op. The surface passes through every section exactly. A point section may tag `sharp: [indices]` to keep those vertices true corners instead of letting the spline round them off; a curve/`Shape2D` section gets its corners implicitly from its own non-smooth joints. All sections need the same corner count. `closed: true` closes the loft into a loop (Manifold-only, like `k.loft`). See the propeller reference part (`sharpTE` toggle) |
 | `k.union(solids[])` | boolean union |
 | `k.data(name)` | not a solid: the arrays of a declared data file, `{ [arrayName]: { data, shape, dtype } }`, fresh copies on every call (see "Numeric data") |
 
@@ -781,6 +783,41 @@ return plate.union(arm);                          // the plate's face is at z = 
 
 Either end also takes a direction `[dx, dy, dz]`, pointing the way the loft runs:
 `[0, 0, 1]` leaves square to the section, `[1, 0, 1]` leans out at 45°.
+
+**A body that follows a curve.** `path` is a 3-D curve, `[[x, y, z], …]`, that the sections
+ride along: a duct over a helmet, a bent handle, a horn, a spout. It is smooth through every
+point you give, and each section turns to stand square to it. Never build a bent body from a
+row of straight slices; every joint between them leaves a step.
+
+```js
+const R = 60;                                        // a quarter turn about [0, 0, -R]
+const path = Array.from({ length: 7 }, (_, i) => {
+  const a = (i / 6) * (Math.PI / 2);
+  return [R * Math.sin(a), 0, R * Math.cos(a) - R];
+});
+const outer = k.loftSmooth({ path, sections: [
+  { sides: 48, radius: 14, at: 0 },
+  { sides: 48, radius: 9, at: 0.4 },
+  { sides: 48, radius: 11, at: 1 },
+] });
+```
+
+A section has no `z` here: `at` is its share of the path's length, 0 at the start and 1 at
+the end. Leave every `at` out to space the sections evenly. Outlines are drawn about the
+path, which passes through their `[0, 0]`, and are placed as `k.sweep` places its profile:
+on a path that starts out level, a section's x is up and its y is to the right of travel; on
+one that starts out vertical, its x is world x. From there it is carried along without
+rolling; `rotate` rolls a section about the path. For a hollow duct, cut a second loft
+along the same path with smaller sections. Its ends lie flush with the outer's, so extend
+that path a little past both ends to open them. That cut is quick in the preview, STL and 3MF,
+but a STEP export of it can take minutes; a lower `samples` (16 on a round tube) shortens it.
+
+A circle or an arc needs a point about every 15° to 30°; a straight run needs one at each
+end. A bend tighter than the section reaches on its inside is refused, naming the place. So is a
+path that ends where it starts; and nothing checks a path that runs back into its own body.
+`path` takes `startTangent`/`endTangent: "wall"` but no direction (the path sets it), and does
+not combine with `guides` or `closed`. Use `path` for where a body goes, `guides` for how a
+straight one bulges.
 
 **A silhouette you can draw.** `guides` are 3-D curves, each `[[x, y, z], …]`, that the
 surface runs along between sections. Each one starts on the first section's outline,
@@ -1077,6 +1114,11 @@ if (p.drain > 0) s = s.cut(k.cylinder({ r: d.drainR, h: p.floor + 4 }).at([0, 0,
   new surface inherits the policy of the surface it replaces (a face with no
   policy shades smooth), so a faceted face keeps its lines and a smooth one
   does not gain any.
+- **`label(name, { shading: "smooth" })`** shades the whole solid as one soft skin with
+  no feature lines: for carved hair, cloth, bark or rock joined from several pieces, where
+  the seams and grooves are surface detail. Only the look changes, never the mesh or the
+  print. Bends sharper than 80° still shade hard. Put it on the finished organic piece,
+  before joining it to a mechanical one, whose edges should stay crisp.
 - **Same label merges; distinct siblings need distinct names.** The same label on
   several solids merges into one feature — label a ring of four bolt holes
   `"Mounting holes"` and they hover/highlight as one. Conversely, when two similar
@@ -2525,10 +2567,13 @@ sub-part carrying a member:
   and the body, a face that only continues flush into the body is not a corner, and a
   45° chamfer is still a corner.
 - `flexStrain` — the root strain in percent at the declared deflection, against the
-  process's `strain` (1.5 on PLA, 3 on PETG, 2 on resin). An advisory, since the
+  process's `strain` (1.5 on PLA, 3 on PETG, 2 on resin). The length is the member's
+  reach from its root, not its width. An advisory, since the
   cantilever formula is a first approximation; a member with no `deflection` is not read.
-- `flexTilt` — the degrees the member's long axis rises off the bed in the print pose,
-  against the FDM profiles' `flexTilt` (45°). A cost, `standing`, that the user may
+- `flexTilt` — the degrees the member rises off the bed as it runs from its root, in the
+  print pose, against the FDM profiles' `flexTilt` (45°). Its width does not count: a
+  clip or tab bending within its layers reads 0 however tall it is extruded. One that
+  bends round (a C, a ring) reads the steepest way it runs. A cost, `standing`, that the user may
   accept (`accept: ["standing"]`); resin is isotropic and never asks.
 
 Only what you declare is checked: the oracle cannot tell an arm that bends from a wall,
@@ -3363,7 +3408,8 @@ Every call returns fresh copies, so a build may write into them, as above. Call 
 build and keep the result. A name the `data` field lacks throws
 ([ERROR-PATTERNS.md#data-unknown-name](ERROR-PATTERNS.md#data-unknown-name)). Call it in
 `build` or in a declared probe; `derive`, `views` poses, `handles` and `verify` have no
-kernel, so they cannot read data.
+kernel, so they cannot read data. (A `fit`'s `points` is handed a reader of its
+own: see "Fitting sliders to points on a photo".)
 
 **The file.** [safetensors](https://github.com/huggingface/safetensors), a small format for
 named arrays. From Python:
@@ -3397,19 +3443,19 @@ a script, call `parseDataFile(bytes)` from `partforge/geometry`: it returns the 
 
 ### What a part that reads data gives up
 
-partforge runs each `build` without geometry first, to learn what it will do. That dry run
-has no data files, so `k.data` refuses there (code `DATA_IN_DRY_RUN`, "data is read only in
+partforge runs each `build` without geometry first, to learn what it will do. Outside the
+viewer that dry run has no data files, so `k.data` refuses there (code `DATA_IN_DRY_RUN`, "data is read only in
 a real build"). This is expected: lint does not report it, and the real build is not
-affected. Do not catch it. But partforge then cannot predict that sub-part, which costs it
-the following. Sub-parts that read no data keep their own behaviour except where a line
+affected. Do not catch it. In the viewer the dry run gets the files soon after the part
+opens, so sliders and drags behave there as they do for any other sub-part: a transform at
+the end of `build` moves the piece with no rebuild, and a drag on a `k.subdiv` or
+`k.implicit` body follows the pointer by the usual rules. Until the files are there, each
+change its build reads is a full rebuild.
+
+Everywhere else partforge cannot predict that sub-part, which costs it the following.
+Sub-parts that read no data keep their own behaviour except where a line
 says the whole view.
 
-- **Every change its build reads is a full rebuild.** That includes a transform at the end
-  of `build`, and a drag on a `k.subdiv` or `k.implicit` body, which does not follow the
-  pointer in place. A parameter read only in a `views` pose still moves the piece with no
-  rebuild, so put motion there. With a one-function `derive`, a build that reads any `d`
-  value counts every parameter `derive` reads as its own, so such a pose parameter can
-  still rebuild the piece. Split `derive` into named groups to keep them apart.
 - **The cached preview offers no handles** in a view that shows the piece, and it stands
   still when its animation drives a parameter the piece's build reads, directly or through
   `derive`. An animation that only moves pieces in `views` poses still plays.
@@ -3440,6 +3486,196 @@ part fails with `needs OCCT backend`
 ([ERROR-PATTERNS.md#data-step-needs-occt](ERROR-PATTERNS.md#data-step-needs-occt)). With it,
 the STEP is exact. The pin covers the whole part: a pinned part cannot call `k.subdiv` or
 `k.implicit`, which OCCT does not build.
+
+---
+
+## Fitting sliders to points on a photo
+
+A part can ask which slider values make it look like something in a photo. You give it named
+points on the part, and where those same points were found on one or more photos. The fit
+finds the slider values, and a camera for each photo, that put the part's points nearest to
+the photos'. It builds no geometry, and it does not find the points on a photo: they come from
+a person who marks them, or from a script.
+
+```js
+export default {
+  meta: { title: "Grip", units: "mm" },
+  // base: where each mark sits; stretch, bulge, bend: how far one unit of a slider moves it.
+  // Each is a [40, 3] F32 array, in mm.
+  data: { marks: new URL("./assets/marks.safetensors", import.meta.url) },
+  parameters: [{ id: "shape", title: "Shape", controls: [
+    { key: "stretch", type: "slider", label: "Stretch", min: -1, max: 1, step: 0.05 },
+    { key: "bulge", type: "slider", label: "Bulge", min: -1, max: 1, step: 0.05 },
+    { key: "bend", type: "slider", label: "Bend", min: 0, max: 1, step: 0.05 },
+  ] }],
+  defaults: { stretch: 0, bulge: 0, bend: 0.2 },
+  fit: {
+    shared: ["stretch", "bulge"],   // one value for all the photos
+    perPhoto: ["bend"],             // a value for each photo
+    rest: { bend: 0 },              // where a slider starts, when that is not its default
+    points(p, data) {
+      const { base, stretch, bulge, bend } = data("marks");
+      const out = {};
+      for (let i = 0; i < base.shape[0]; i++) {
+        out[`mark${i}`] = [0, 1, 2].map((j) => {
+          const n = 3 * i + j;
+          return base.data[n] + p.stretch * stretch.data[n] + p.bulge * bulge.data[n] + p.bend * bend.data[n];
+        });
+      }
+      return out;                   // { mark0: [x, y, z], mark1: [x, y, z], … } in mm
+    },
+  },
+  parts: {
+    grip: {
+      views: { grip: true },
+      build: (k, p) => k.box({ size: [80 + 8 * p.stretch, 40 + 6 * p.bulge, 20 + 10 * p.bend] }),
+    },
+  },
+  views: { grip: { label: "Grip" } },
+};
+```
+
+**What `fit` declares.**
+
+- `points(p, data)`: the part's named points at the values `p`, as `{ name: [x, y, z] }` in
+  mm. `data(name)` gives what `k.data(name)` gives ("Numeric data").
+- `shared`: the sliders with one value for all the photos, such as the object's shape.
+- `perPhoto`: the sliders with a value of their own in each photo, such as how far a hinge
+  was open when the photo was taken.
+- `rest` (optional): the value a slider starts from, by key. Without it, the start is the
+  part's default.
+
+**The keys.** Every key in `shared` and `perPhoto` is a visible slider or number control with a
+`min` below its `max` (and `max - min` a finite number); the fit stays inside that range. List a key once, in one of the two
+lists. Its default, or its `rest` value, must be inside the range. `rest` names only listed
+keys. Lint reports a mistake as
+[fit-bad-declaration](ERROR-PATTERNS.md#fit-bad-declaration), and the fit refuses the same
+block with an `error`. A parameter that is not listed keeps its default.
+
+**Writing `points`.**
+
+- **Pure.** The same `p` always gives the same points. Every call gets the same arrays from
+  `data()`, so never write into them: copy first (`base.data.slice()`). The fit refuses a
+  `points` that changes them. `k.data` in a `build` is different: it gives fresh copies.
+- **Cheap.** A fit calls it hundreds or thousands of times. Give the named points alone,
+  not every point of the body.
+- **No rounding.** The fit learns what a slider does by moving it a very small amount
+  (0.0001 of its range). If `points` rounds a slider, or uses it only in a comparison, the
+  points do not move, so that slider never leaves its start value.
+- **Always finite.** One point that is `NaN` or missing at any value the fit tries ends it
+  with an `error`.
+- **The same shape as the body.** Compute the points from the same numbers as `build`, or the
+  values will fit the points and not the part.
+
+**The photos.** A JSON file, `{ "photos": [...] }` or the list itself, with at most 16 photos:
+
+```json
+{ "photos": [
+  { "id": "front", "width": 1200, "height": 1600,
+    "points": { "mark0": [412.5, 633, 2], "mark1": [440, 640.5, 2] } }
+] }
+```
+
+`width` and `height` are the photo's size in pixels. Each point is `[x, y, sigma]`: pixels
+from the top left corner, y down, and how far off the point may be, in pixels. Use a small
+sigma for a point that is easy to place and a large one for a point that is not. Each of a
+point's two coordinates, x and y, stops pulling harder once it is more than 2 sigmas from the
+part's. The two are separate: a point can be past that in x and not in y. So a few wrong points
+do little harm. A point is left out when the part has no such name, when a number is not finite, or
+when sigma is 0 or less. Each photo needs at least 12 points that match; one with fewer is
+skipped, and the others are still fitted. More than 16 photos are refused with an `error`,
+and nothing is fitted. Do not crop the photos: the fit takes the middle of
+the photo as the middle of the lens, and the longer side as the focal length.
+
+**Running it.**
+
+```bash
+npx partforge measure src/parts/<part>.js --fit photos.json                 # prints the values
+npx partforge measure src/parts/<part>.js --fit photos.json --json --out fit.json
+```
+
+```
+shared  stretch=0.7 bulge=0.3
+front   bend=0.6  40 points, error 1.84 px
+side    skipped: it has 9 usable points; a fit needs 12
+error   1.84 px over 1 of 2 photos
+```
+
+It exits 1 on an `error` or a file it cannot read, and 0 otherwise. `--json` and `--out` give
+the result as JSON:
+
+- `values`: the `shared` sliders, inside their ranges and snapped to their steps. The top of a
+  range is given as it is, even when it is off the step.
+- `photos`: one entry for each photo, in order: `{ id, values, pointsUsed, rmsPx }`, where
+  `values` holds its `perPhoto` sliders, or `{ id, skipped }` with the reason.
+- `rmsPx`: the typical distance between the part's points and the photos', in pixels, before
+  the values were snapped to their steps. `null` when no photo was used.
+- `iterations`: how many steps the fit took.
+- `stopped`: only when the fit did not run to its end. `"timeout"`: its 20 seconds were used,
+  and these are the best values so far. It stops at the first check after that time, and a call
+  of `points` is never interrupted, so a slow `points` makes it end later. `"iterations"`: it did
+  not settle. `"no-photos"`: every photo was skipped, so the values are the ones it starts from,
+  kept in range and snapped to their steps like any result.
+- `{ error }` alone, when the `fit` block or `points` cannot be used, there are too many photos,
+  or the fit did not give finite numbers.
+
+In code, `fitPhotos(part, { photos, params, data })` from `partforge/oracle` or
+`partforge/testing` returns the same object. `params` gives values for parameters the fit does
+not solve.
+
+**Reading the result.** The values are an estimate, not a measurement.
+
+- Each slider is pulled gently toward its rest value, so one the photos say little about stays
+  near it, and none runs to an end of its range for a small gain. A real extreme can come out
+  a step or two short.
+- A photo does not tell size from distance. A slider that only makes the whole part larger
+  stays at its rest value.
+- Points that lie almost in one plane can settle on a wrong tilt, because two tilts look nearly
+  the same. A high error in pixels is the sign. Add points at other depths, or another photo
+  from a different side.
+- Nothing is written to the part. To keep the values, put them in `defaults` or in a preset
+  with an ordinary edit, then look at the part.
+
+## Photos
+
+`photos` records where each photo of the real thing was taken from, and any lines traced on
+it. The block changes nothing that is built, but the part's code may read its numbers.
+
+```js
+import { photoRay } from "partforge/geometry";
+
+const TOP = 6; // the tile's top face, mm
+const photos = {
+  tile: {                 // the photo's name: 1 to 32 of a-z, 0-9, _ and -
+    ref: "a3f2c1d9",      // which photo: the handle you were given for it
+    view: "tile",         // the view it was aligned in (default: the part's default view)
+    camera: { from: [80, -130, 140], at: [30, 20, 3], up: [0, 0, 1], fov: 24, aspect: 1.5 },
+    lines: { leaf: [[0.387, 0.438], [0.419, 0.519], [0.505, 0.556], [0.617, 0.512], [0.551, 0.416], [0.465, 0.396]] },
+  },
+};
+
+// Where the ray through a spot on the photo meets the top face, as [x, y].
+const onTop = (spot) => {
+  const { origin, dir } = photoRay(photos.tile.camera, spot);
+  const t = (TOP - origin[2]) / dir[2];
+  return [origin[0] + t * dir[0], origin[1] + t * dir[1]];
+};
+
+export default {
+  meta: { title: "Leaf tile" }, parameters: [], defaults: {}, photos, views: { tile: { label: "Tile" } },
+  parts: { tile: { views: { tile: true }, build: (k) => k.box({ min: [0, 0, 0], max: [60, 40, TOP] })
+    // 3 mm high from 1 mm below the top: it stands 2 mm proud, sunk 1 mm so that the union joins.
+    .union(k.prism({ points: photos.tile.lines.leaf.map(onTop), h: 3 }).translate([0, 0, TOP - 1])) } },
+};
+```
+
+Copy a solved `camera`; do not write it by hand (`fov` is vertical, in degrees; `aspect` is width /
+height). It is in mm, in the frame of its view as assembled at the default sliders. So if the view
+moves a sub-part (`place`, or a `views` entry), undo that move before its `build` uses a point.
+Spots are `[u, v]`, fractions of the photo from its top left. `photoRay` returns `origin`, the camera,
+and `dir`, length 1, pointing from it into the scene: `origin + t * dir` is `t` mm from the camera.
+The photo does not say what `t`, the depth, is: meet the ray with a surface you know, as above. **Near
+the outline of the thing on the photo, depth is a guess**: check such shapes from other angles.
 
 ---
 
@@ -4279,8 +4515,8 @@ without a kernel. A handle shows there when it would show in the editor AND ever
 it writes only moves pieces by their placement — the sub-parts it touches keep the same
 geometry over the parameter's range. A handle that reshapes anything (the drawer box's
 corner handle, which writes `width` and `depth`) is hidden in the preview, never shown
-half-working. One exception: a `k.subdiv` body whose drag follows the pointer in the editor
-(see the organic guide, "The surface: `k.subdiv`") can be re-posed on a preview file
+half-working. One exception: a `k.subdiv` body of one cage whose drag follows the pointer in
+the editor (see the organic guide, "The surface: `k.subdiv`") can be re-posed on a preview file
 written by partforge 0.202.0 or later, so a handle that moves only its cage's points shows
 there too. An older file keeps it hidden, and so does a part whose `collisions` keep pieces
 solid in Pose mode. `partforge measure` prints a `preview handles:` line naming which show
@@ -6111,6 +6347,8 @@ CI/agent gate. Add `--json` to also dump the report as JSON on stdout, or
 measuring: see "Testing a drag" under Handles. `--ranges` (with `--ends <n>`,
 `--random <n>` and `--seed <n>`) builds the view at a list of poses instead, and lists the
 ones that throw or pass through themselves: see "Which poses do not build" under Handles.
+`--fit <photos.json>` builds nothing: it finds the slider values that put the part's named
+points nearest to where they are on photos: see "Fitting sliders to points on a photo".
 (`watertight` judges
 the EXPORTED mesh, not just the solid, on both backends: the file joins vertices that sit
 at the same position, so two pieces that touch along only an edge or a point, or faces a
@@ -6469,7 +6707,7 @@ empty-string and raw-bytes exemptions from `image-source.js`) (warning).
 every `k.implicit` / `k.implicitFrames` spec the probe records, at the lint params:
 `implicit-spec-invalid` (the engine's compiler rejects the spec — the same error the
 build throws; image names are checked only against a static `images` object)
-(error); `implicit-needs-manifold` (a `k.implicit` or `k.subdiv` call in a part that
+(error); `implicit-needs-manifold` (a `k.implicit`, `k.subdiv` or `k.mesh` call in a part that
 builds on OCCT — `meta.backend: "occt"`, a `shell` that routes it there, or a
 `fillet`/`chamfer` with a function selector in any sub-part; the message names the op)
 (error);
@@ -6542,6 +6780,22 @@ fire on every correct millimetre file or guess at shape names. All three call
 rules judge the argument values the probe resolves under the part's default params, the
 same basis `import-unknown-name` uses; a call that only goes wrong for
 non-default params still fails correctly at build time.
+
+**Fits to photos** — `fit-bad-declaration` (error): the `fit` block cannot be used. A key in
+`shared` or `perPhoto` is not a visible slider or number control with a `min` below its `max`,
+or is listed twice; a listed key has no `rest` value and its default is missing or outside the
+control's range; a `rest` value is outside its control's range or names a key the fit does not
+solve; or `points` is not a function. When the part declares no `data`, lint also runs `points`
+once where the fit starts (each listed key at its `rest` value, everything else at its default),
+and reports a throw, an empty result, or a point that is not three finite numbers. See
+"Fitting sliders to points on a photo" and [fit-bad-declaration](ERROR-PATTERNS.md#fit-bad-declaration).
+
+**Photos** — `photo-bad-declaration` (error): an entry of the `photos` block cannot be used. Its
+name is outside the allowed characters, its `ref` is missing or empty, its `view` is not a view
+of the part, its `camera` cannot be real, it holds a key other than those and `lines`, or a line in
+`lines` has fewer than 2 points or a point that is not two fractions from 0 to 1 (pixels, for
+example). The path names the field. See "Photos" and
+[photo-bad-declaration](ERROR-PATTERNS.md#photo-bad-declaration).
 
 **Sheet parts** — `sheet-invalid`, `sheet-thickness-invalid`, `sheet-pose-invalid`
 (errors); `sheet-thickness-literal`, `sheet-kerf-control`, `sheet-custom-build`,
@@ -6845,8 +7099,8 @@ member's thickness (`feature` names the member, `location` is the longest sharp 
 `note` lists every member the sub-part carries with its radius and need); `flexStrain`
 is the worst member's root strain in percent at its declared deflection, 1.5 × thickness ×
 deflection / length² for a straight cantilever, against `<=` the profile's `strain`;
-`flexTilt` is the degrees the worst member's long axis rises off the bed in the print
-pose, against `<=` the profile's `flexTilt`, a cost (`standing`). The root and strain
+`flexTilt` is the degrees the worst member rises off the bed as it runs from its root (its
+width never counts) in the print pose, against `<=` the profile's `flexTilt`, a cost (`standing`). The root and strain
 readings are independent of the process and of the print pose; the tilt is read in the
 print pose, like bed contact, and withheld when that pose cannot be read. Three
 declaration problems are reported per member rather than per sub-part: a member no

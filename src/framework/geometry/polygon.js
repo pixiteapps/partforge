@@ -821,6 +821,10 @@ export { parseDataFile } from "./data-format.js";
 // applying steps to a Solid. Plain JS (the Solid's `rotate` is the only op they call).
 export { deg, rad, euler, toEuler, applyRotation } from "./rotations.js";
 
+// The ray through a spot on a photo, from the camera that took it: how a part's build turns
+// lines traced on a photo into directions in mm.
+export { photoRay } from "./photo-camera.js";
+
 // A k.implicit node's field as a point function (x, y, z) => mm — what the kinematics
 // domain's grip closes on for a shape beyond its plain closed forms. Pure JS over the
 // implicit engine's evaluator (no mesher, no native core). This is deliberate, not a

@@ -11,6 +11,9 @@ The domain has a second way to build a smooth body: box-model a coarse cage of q
 with `k.cage` and smooth it into a solid with `k.subdiv`. See "A controlled surface:
 the subdivision cage" near the end of this guide for that, and for when to use which.
 
+When the build works out every point of the surface itself, `k.mesh` takes the finished
+surface. See "A surface you compute: `k.mesh`".
+
 ```js
 import { validateImplicit, ImplicitSpecError, ImplicitSizeError, IMPLICIT_NODE_KINDS, IMPLICIT_DETAIL_KINDS, cage, gooRandom, gooStrand, gooSheet, gooDrip, goo, onSurface, gooPuddle, gooWeb, gooSection } from "partforge/organic";
 ```
@@ -64,7 +67,7 @@ To round, grow, shrink or texture a solid you already have, put it in a tree as 
 
 ## Backend: Manifold only
 
-`k.implicit` and `k.subdiv` are mesh-native. They build on the Manifold backend only.
+`k.implicit`, `k.subdiv` and `k.mesh` are mesh-native. They build on the Manifold backend only.
 For `k.implicit`, the OCCT backend throws:
 
 ```text
@@ -702,13 +705,13 @@ Relevant entries in `docs/ERROR-PATTERNS.md`: `implicit-limbs-miss-target`, `imp
 The domain adds lint rules and no verify metrics. Lint runs every `k.implicit` and
 `k.implicitFrames` spec that the build makes at the lint params, so it judges the
 **default pose**. A pose a slider reaches but the defaults do not is not checked. Of
-these rules, only `implicit-needs-manifold` applies to `k.subdiv`. Lint does not mesh a
+these rules, only `implicit-needs-manifold` applies to `k.subdiv` and `k.mesh`. Lint does not mesh a
 cage, so the build finds a cage that passes through itself (see "Validity").
 
 | Rule | Severity | Reports |
 |---|---|---|
 | `implicit-spec-invalid` | error | The engine's compiler rejects the spec: a bad node or field, a frame cycle, a formula error, a contact below the root, an attach naming a missing label, an undeclared image. The message is the build's own error. Image names are checked only against a static `images` object. |
-| `implicit-needs-manifold` | error | `k.implicit` or `k.subdiv` (the message names which) in a part that builds on OCCT: `meta.backend: "occt"`, a `shell` that routes the part there, or a `fillet`/`chamfer` with a function selector in any sub-part (whatever the pin). |
+| `implicit-needs-manifold` | error | `k.implicit`, `k.subdiv` or `k.mesh` (the message names which) in a part that builds on OCCT: `meta.backend: "occt"`, a `shell` that routes the part there, or a `fillet`/`chamfer` with a function selector in any sub-part (whatever the pin). |
 | `implicit-thin-feature` | warning | The thinnest feature is under 2 cells of the preview grid (the spec's `preview`, or the automatic choice) or the print grid. |
 | `implicit-blend-eats-child` | warning | A blend's `k`, or a contact `attach` entry's `k`, is wider than a child it joins: the child melts into a blob. Lint has no geometry for a `solid` leaf, so the rule does not check a solid leaf. It still checks the other children of that blend. A `damped` blend with two children warns like a plain one. A `damped` blend with three or more children warns only when a child is thinner than `k / 4`, and only for a child that two other children come within `k` of (by bounding box): a heuristic for many pieces melting together, not a bound (the true bound is `c · (1 − 1/√n)`, `c = 0.854 · k`). A thin child that meets only one other piece is a two-way joint and warns at `k`. |
 | `implicit-lipschitz-low` | warning | An `expr` formula, sampled on 512 points of its `box`, changes faster per mm than its `lipschitz`. A spot check, not a proof. Formulas that read a texture are skipped. |
@@ -1511,6 +1514,57 @@ Drips (0 to 6), Puddle size (0.5 to 1.6), Contact thickness (2 to 6) and Clearan
 of their own. Give each control a `description` (its help text) and `unit: "mm"` where it
 is a length, as `src/parts/slime-stand.js` does.
 
+## A surface you compute: `k.mesh`
+
+`k.mesh({ points, faces })` makes a solid from a finished closed surface. The points stay
+where you put them. Use it for a dense surface the build works out point by point, for
+example a head of hair: a smooth base shape with a height carved into it at every point.
+
+- `points` is a list of `[x, y, z]` in mm, or one flat array `x, y, z, x, y, z, …`.
+- `faces` is a list of faces, each three or four indices into `points`, counter-clockwise
+  seen from outside, or one flat array of triangles `a, b, c, a, b, c, …`. A four-point
+  face is cut along its shorter diagonal.
+- For more than a few thousand points, use flat typed arrays (`Float64Array`,
+  `Uint32Array`). They are faster to fill and to read.
+
+```js
+/** A ball of radius r with a ripple of height a, as rings of points from pole to pole. */
+function rippled(r, a, rings = 60, around = 120) {
+  const points = [], faces = [];
+  const at = (i, j) => (i === 0 ? 0 : i === rings ? 1 + (rings - 1) * around : 1 + (i - 1) * around + (j % around));
+  for (let i = 0; i <= rings; i++) for (let j = 0; j < (i % rings ? around : 1); j++) {
+    const down = (i / rings) * Math.PI, turn = (j / around) * 2 * Math.PI;
+    const d = r + a * Math.sin(down) ** 2 * Math.cos(8 * turn);
+    points.push([d * Math.sin(down) * Math.cos(turn), d * Math.sin(down) * Math.sin(turn), d * Math.cos(down)]);
+  }
+  for (let i = 0; i < rings; i++) for (let j = 0; j < around; j++) {
+    const face = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+    faces.push(face.filter((p, n) => p !== face[(n + 1) % 4]));
+  }
+  return { points, faces };
+}
+const ripples = k.mesh(rippled(20, 1));
+ripples.genus();   // 0
+ripples.cut(k.box({ size: [60, 60, 10], center: [0, 0, -18] })).volume() < ripples.volume();   // true
+```
+
+- **The surface must be closed.** Every edge belongs to exactly two faces. A surface that
+  is not gets a `mesh: …` error that names the edge and where it is. A surface that is
+  inside out as a whole is turned round.
+- **It must not pass through itself.** The build does not check this. When you move points
+  out from a base shape, keep each move smaller than the curve of the base at that point,
+  and average the directions of neighbouring points so that they do not cross in a groove.
+- **Spread the points evenly.** Shading follows the triangles, so long thin triangles and
+  sudden changes of size show as streaks. Space the points along the surface itself, not
+  by angle. A groove needs at least four points across it.
+- **It shades smooth and draws no lines**, and takes every ordinary `Solid` op afterwards.
+- **Preview and print are the same mesh.** The build picks the number of points. About
+  0.5 mm between points is as fine as an ordinary printer can show, and 200,000 triangles
+  build in a fraction of a second.
+- It is Manifold only, like the rest of this guide. A STEP file holds it as triangles.
+- For a shape with few points that the engine should smooth for you, use `k.subdiv`. For a
+  height map on a flat plate, use `k.heightfield`.
+
 ## A controlled surface: the subdivision cage
 
 A second way to build a smooth body. Start from a box, or from a spine of stations along
@@ -2127,29 +2181,47 @@ no solid already built, so you can build, change and build again.
   extrude length), the viewer re-poses the last exact mesh from the moved points, with
   no build. The exact build replaces it after a 150 ms pause or on release, and the
   drag's commit is reported once, after that build. This needs a build that smooths
-  exactly one cage with no creases and asks no geometry question of a solid (reading the
-  cage is fine), and a `place()`, if any, that only moves the body. A `cut` is fine
-  while its numbers stay the same during the drag. A cut placed from a cage value that
-  moves with the pose changes the build's shape, so every move rebuilds. During the drag
+  cages with no creases and asks no geometry question of a solid (reading the cage is
+  fine), and a `place()`, if any, that only moves the body. A `cut` with a plain solid is
+  fine while its numbers stay the same during the drag. A cut placed from a cage value
+  that moves with the pose changes the build's shape, so every move rebuilds. During the drag
   a cut face is not recut (its rim rides the skin), and shading at a sharply bent joint
   can differ slightly, until the exact build lands. This is not the approximate bend of a
   `k.implicit` drag ("Dragging a pose"): the re-posed skin lies on the smooth surface of
   the moved cage.
+  The cage's points may come from a data file (`k.data`), and `label` on the body or on a
+  piece of it changes nothing here.
+- **A body made of several cages follows the pointer too.** Smooth each cage, join them
+  with `k.union`, then cut the result with plain solids if you need to: a head and its
+  two rows of teeth, for example. The rules above hold for every cage, and these too:
+  - At most 8 cages in one sub-part.
+  - Do not move a body after `k.subdiv` (`translate`, `rotate`). Move the cage's points
+    before it.
+  - Join only smoothed cages. A plain solid joined on (a box, a sphere) makes every move
+    rebuild.
+  - Smooth the cages in the same order at every slider value. If a value swaps two cages
+    with the same faces, the drag can show them swapped until the exact build lands.
+
+  During the drag each cage moves alone, so the seam where two cages meet can open or
+  overlap a little. It is exact again when the drag pauses. A cage that starts wholly
+  inside another is not drawn during a drag, even when the drag moves it out through the
+  skin; the exact build shows it.
 - **The same drag works on a cached preview** (`mountPreview({ glb, part })`, a public
   forge page). A preview file written by partforge 0.202.0 or later stores, for a body
-  that takes this fast path, where each vertex sits on the smooth surface. A Pose-mode
-  handle that moves only the cage's points then shows on the preview and re-poses the
-  body there, with no kernel and the same limits: it stops at the last pose in which the
-  body does not pass through itself. A preview has no exact build, so the last pose drawn
-  stays on screen after release. The re-posed body is drawn without its edge lines until
-  it returns to the pose the file was built at. The handles stay hidden on a preview file
-  from an older version, and on a part with a `collisions` block that keeps pieces solid
-  in Pose mode (the preview checks collisions against the file's mesh only).
-  `partforge measure` answers for a file this version writes. So it lists such handles
-  under `preview handles:` as shown, unless the part's collisions hide them.
+  of one cage that takes this fast path, where each vertex sits on the smooth surface. A
+  Pose-mode handle that moves only the cage's points then shows on the preview and
+  re-poses the body there, with no kernel and the same limits: it stops at the last pose
+  in which the body does not pass through itself. A preview has no exact build, so the
+  last pose drawn stays on screen after release. The re-posed body is drawn without its
+  edge lines until it returns to the pose the file was built at. The handles stay hidden
+  on a preview file from an older version, on a body made of several cages, on a body
+  whose build reads a data file (`k.data`), and on a part with a `collisions` block that keeps pieces solid in Pose mode (the preview
+  checks collisions against the file's mesh only). `partforge measure` answers for a
+  file this version writes. So it lists such handles under `preview handles:` as shown,
+  unless the part's collisions hide them.
 - **Anything else rebuilds the whole body on each move**: a piece unioned onto the body
-  (eyes, nails), a fillet or chamfer on it, a creased cage, two cages in one sub-part, a
-  change to the cage's faces (an extrude count, `steps`), `setParams`, an animation and
+  that is not a smoothed cage (eyes, nails), a fillet or chamfer on it, a creased cage,
+  a change to a cage's faces (an extrude count, `steps`), `setParams`, an animation and
   the print tier. The rebuild is fast for a small cage: the whale below rebuilds in well
   under a second at print quality. A large cage, such as the hand below, takes longer.
 
@@ -2160,10 +2232,15 @@ To keep a drag fast:
 2. Bend and reshape with moves of points (`rotate`, `move`, `scale`) that the slider
    drives. A parameter that changes the number of faces (an extrude count, `steps`)
    rebuilds on each move.
-3. Keep the body one cage with no pieces unioned onto it. Make eyes, nails or other
-   added pieces their own sub-part: each sub-part is checked alone, so the body still
+3. Union only smoothed cages into the body. Make eyes, nails or other added pieces cages
+   too, or give them their own sub-part: each sub-part is checked alone, so the body still
    follows the pointer (the added piece rebuilds when the drag changes it). Or accept a
    rebuild on each move.
+4. Give slow work a sub-part of its own: a sculpted surface computed point by point (hair,
+   fur, bark). The viewer dry-runs a build to see whether it can follow a drag, and stops
+   doing so for a sub-part whose own code takes about a second. That sub-part then rebuilds
+   off the page, and the others still follow. Read only the parameters the piece needs, one
+   by one: a spread of `p` reads them all, so every slider rebuilds it.
 
 ```js
 const smoothBox = (segs) => k.subdiv(k.cage({ box: { size: [20, 20, 20], segs } })).boundingBox();
@@ -2177,11 +2254,20 @@ smoothBox([2, 2, 2]).max[0];   // 10
   limbs crossing) is an error at print quality and a build warning at preview. Both
   name the cage faces that cross, so you can find them. A face whose own surface
   crosses is named once, as `-y:1,0 folds through itself`.
-- **A drag never draws a pose that passes through itself.** A handle stops at the last
-  valid pose. A panel slider's thumb can move past it, but the body holds, and the value
-  returns to the last valid one. The drag's check is coarser than the build's, so the
-  exact build after the drag is the final word: if it refuses the pose, the params the
-  drag changed go back to where the drag began.
+- **A drag does not settle on a pose that passes through itself.** A handle stops at the
+  last valid pose. A panel slider's thumb can move past it, but the body holds, and the
+  value returns to the last valid one. On a body with many cage faces a slider drag checks
+  only some of its moves, so a bad pose can show for a moment. The pose the drag pauses or
+  is released on is always checked. A preset or a typed value works the same way: when it
+  makes the body pass through itself, the controls go back to the last good value.
+- **A body that already passes through itself can still be changed.** When a drag starts
+  from such a pose, the cage at fault is not checked, so you can drag or type your way out
+  of it, and the build's warning stays until you do. The other cages are still checked.
+- **Each cage is checked against itself only.** Two cages of one body may overlap, as teeth
+  buried in a jaw do, and no check reports it when a drag pushes one through the other.
+- **The build has the final word.** The drag's check is coarser than the build's. If
+  the exact build after the drag refuses the pose, the params the drag changed go back to
+  where the drag began, unless the body already passed through itself there.
 - **A body with no volume throws** at both qualities, and so does one turned inside out.
   When it also passes through itself, the error names the crossing instead.
 - **Two faces lying exactly flat on each other are not detected.** Keep separate parts

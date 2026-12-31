@@ -258,9 +258,10 @@ export interface Solid {
   /**
    * Name this solid's surface for hover/pick feature attribution. Survives
    * transforms and booleans; the same name on several solids merges into one
-   * feature.
+   * feature. `shading: "smooth"` also shades the whole solid as one soft skin
+   * with no feature lines (Manifold; OCCT ignores it).
    */
-  label(name: string): Solid;
+  label(name: string, options?: { shading?: "smooth" }): Solid;
   /** Axis-aligned bounds (a query, not a transform). */
   boundingBox(): BoundingBox3;
   /** Volume in mm³. */
@@ -458,8 +459,12 @@ export interface LoftSmoothSection {
   polygon?: Contour | Shape2D;
   sides?: number;
   radius?: number;
-  z: number;
-  /** Degrees about Z. */
+  /** Height of the section; required unless the loft has a `path`. */
+  z?: number;
+  /** With a `path`: where the section sits, 0 (start) to 1 (end) of the path's length.
+   *  Give it on every section or none; none spreads them evenly. */
+  at?: number;
+  /** Degrees about Z, or about the path. */
   rotate?: number;
   scale?: number | Point2;
   /** Corner indices into a point-array polygon. */
@@ -470,6 +475,9 @@ export interface LoftSmoothSection {
 export interface LoftSmoothOptions {
   /** Sparse control sections; vertex counts may differ between sections. */
   sections: LoftSmoothSection[];
+  /** A 3-D curve `[[x,y,z],…]` the sections ride along, each standing square to it.
+   *  Combines with a `"wall"` tangent, not with a direction, `guides` or `closed`. */
+  path?: Point3[];
   /** How the surface leaves the first section: `"wall"` spreads it flat into the plane of
    *  that section, like a fillet; `[dx, dy, dz]` is a direction, pointing the way the loft runs. */
   startTangent?: "wall" | Point3;
@@ -710,6 +718,14 @@ export interface ImplicitFrameSet {
   report(): ImplicitFramesReport;
 }
 
+/** k.mesh — a closed surface the build worked out itself. */
+export interface SurfaceMeshOptions {
+  /** Points in mm: a list of [x, y, z], or one flat array x, y, z, x, y, z, … */
+  points: readonly (readonly number[])[] | ArrayLike<number>;
+  /** Faces, counter-clockwise from outside: a list of three or four point indices each, or one flat array of triangles. */
+  faces: readonly (readonly number[])[] | ArrayLike<number>;
+}
+
 /** k.heightfield — a depth map as a relief solid. */
 export interface HeightfieldOptions {
   w: number;
@@ -809,6 +825,8 @@ export interface GeometryKernel {
   cage(o: CageOptions): Cage;
   /** The cage's smooth (Catmull-Clark) limit surface as a Solid, read at the call. Mesh-native: OCCT throws. */
   subdiv(cage: Cage): Solid;
+  /** A finished closed surface as a smooth-shaded Solid, its points kept as given. Mesh-native: OCCT throws. */
+  mesh(o: SurfaceMeshOptions): Solid;
 
   // Backend-optional: the sub-part cache brackets and WASM lifetime hooks. Every
   // framework caller reaches these through `?.`, so a third-party backend may

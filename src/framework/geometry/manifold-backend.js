@@ -15,8 +15,9 @@ import { implicitFrames } from "./implicit/frame-report.js";
 import { bindVertices, MAX_BIND_FRAMES } from "./implicit/bindings.js";
 import { implicitShapeHash } from "./implicit/call-id.js";
 import { createCage, isCage, meshSubdiv } from "./subdiv/index.js";
+import { readSurfaceMesh, meshKey } from "./surface-mesh.js";
 import { topologyKey } from "./subdiv/surface.js";
-import { tiesFor, tiesHold } from "./subdiv/ties.js";
+import { tiesFor, tiesForCages, tiesHold, tiesHoldFor, MAX_TIED_CAGES } from "./subdiv/ties.js";
 import { encodeBindingProps, decodeBindings, BIND_PROPS } from "./mesh-bindings.js";
 import { createSolidCache } from "./solid-cache.js";
 import { filterDebris } from "./mesh-debris.js";
@@ -29,7 +30,7 @@ import { makeProfileWarner } from "./profile-warnings.js";
 import { meshToStl } from "./mesh-stl.js";
 import { creasedNormals } from "./creased-normals.js";
 import { applyFieldNormals, fieldNormalRecord } from "./field-normals.js";
-import { loftShadingPolicy, BLEND, ORGANIC, CREASED_SKIN } from "./shading-policy.js";
+import { loftShadingPolicy, labelIsSmooth, BLEND, ORGANIC, CREASED_SKIN } from "./shading-policy.js";
 import { meshFillet, meshChamfer, UnsupportedEdgeError, BLEND_SAG_BY_TIER, blendSegs, rimProfile, TOL as RIM_TOL } from "./mesh-fillet.js";
 import { bandStretches, rimRequest, spineSegmentGrid, stitchRimRound } from "./rim-round.js";
 import { affineAt, IDENTITY, invertAffine, mapSurface } from "./blend-surfaces.js";
@@ -623,35 +624,45 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
     return r;
   }
 
-  // The delivered (non-indexed, triVerts-order) mesh's ties to one k.subdiv body's limit
-  // mesh: { key, level, tri, w } (subdiv/ties.js), or null. Null unless every skin run in
-  // the mesh is the SAME preview, crease-free k.subdiv body with no transform on it (a
-  // moved body would be placed in the wrong frame), and every vertex is tied — a unioned
-  // piece's own vertices are not, so it sends none. Last, every vertex placed from its tie
-  // on the rest limit mesh must land where it was delivered, inside its triangle (every
-  // weight in [0, 1], or outside by float32 rounding at most: tiesHold): a wrong tie is
-  // never sent.
+  // The delivered (non-indexed, triVerts-order) mesh's ties to the limit meshes of the
+  // k.subdiv bodies it is made of (subdiv/ties.js), or null: { key, level, tri, w } for one
+  // body, { cages: [{ key, level }, …], cage, tri, w } for two or more, `cages` in the order
+  // the bodies first appear in the mesh's runs. Null unless every skin run is a preview,
+  // crease-free k.subdiv body with no transform on it (a moved body would be placed in the
+  // wrong frame), there are at most MAX_TIED_CAGES of them, and every vertex is tied — a
+  // unioned plain piece's own vertices are not, so it sends none. Last, every vertex placed
+  // from its tie on its body's rest limit mesh must land where it was delivered, inside its
+  // triangle (every weight in [0, 1], or outside by float32 rounding at most: tiesHold): a
+  // wrong tie is never sent.
   function skinTies(g, positions) {
     if (subdivSkins.size === 0) return null;
     const roid = g.runOriginalID, ri = g.runIndex, rt = g.runTransform, fid = g.faceID;
     const nTri = (g.triVerts.length / 3) | 0;
-    let skin = null;
+    const skins = [];
     for (let r = 0; r < roid.length; r++) {
       const rec = subdivSkins.get(roid[r]);
       if (!rec) continue;
-      if ((skin && skin !== rec) || !isIdentityAt(rt, r, roid.length)) return null;
-      skin = rec;
+      if (!isIdentityAt(rt, r, roid.length)) return null;
+      if (skins.includes(rec)) continue;
+      if (skins.length === MAX_TIED_CAGES) return null;
+      skins.push(rec);
     }
-    if (!skin || !fid || fid.length !== nTri || positions.length !== nTri * 9) return null;
-    const faceTri = new Int32Array(nTri).fill(-1);
+    if (!skins.length || !fid || fid.length !== nTri || positions.length !== nTri * 9) return null;
+    const faceTri = new Int32Array(nTri).fill(-1), faceCage = new Uint8Array(nTri);
     for (let r = 0; r < roid.length; r++) {
-      if (subdivSkins.get(roid[r]) !== skin) continue;
-      for (let t = ri[r] / 3; t < ri[r + 1] / 3; t++) faceTri[t] = fid[t];
+      const j = skins.indexOf(subdivSkins.get(roid[r]));
+      if (j < 0) continue;
+      for (let t = ri[r] / 3; t < ri[r + 1] / 3; t++) { faceTri[t] = fid[t]; faceCage[t] = j; }
     }
-    const t = tiesFor({ positions, faceTri, limitPositions: skin.positions, limitIndices: skin.indices });
-    if (t.untied !== 0) return null;
-    if (!tiesHold(t, positions, skin.positions, skin.indices)) return null;
-    return { key: skin.key, level: skin.level, tri: t.tri, w: t.w };
+    if (skins.length === 1) {
+      const [skin] = skins;
+      const t = tiesFor({ positions, faceTri, limitPositions: skin.positions, limitIndices: skin.indices });
+      if (t.untied !== 0 || !tiesHold(t, positions, skin.positions, skin.indices)) return null;
+      return { key: skin.key, level: skin.level, tri: t.tri, w: t.w };
+    }
+    const t = tiesForCages({ positions, faceTri, faceCage, cages: skins });
+    if (t.untied !== 0 || !tiesHoldFor(t, positions, skins)) return null;
+    return { cages: skins.map(({ key, level }) => ({ key, level })), cage: t.cage, tri: t.tri, w: t.w };
   }
   // Fails closed: a missing or short transform is not identity. The one exception is a
   // mesh of ONE run with no transform array at all: Manifold gives a fresh original (an
@@ -1264,7 +1275,10 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
     // originalIDs survive transforms and booleans, so every surviving triangle of
     // this surface can be traced back to the label. The registry entries live exactly as long as the cache pins the solid — eviction
     // disposes both, so the registry can't grow unboundedly across regenerates.
-    label: (name) => {
+    // `shading: "smooth"` also makes the whole labelled solid one skin (CREASED_SKIN with
+    // no hard parts): soft shading across its own seams, and no lines on it.
+    label: (name, opts) => {
+      const smooth = labelIsSmooth(opts);
       S();
       // Labeling only re-stamps surface ids, so it commutes with the trailing
       // transform. This is load-bearing rather than an optimization: the common
@@ -1274,12 +1288,12 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
         // The replayed result is a fresh wrapper over a transformed Manifold: hand
         // it the base label's id map, or provenance would see runs with new ids and
         // no way back to the records made under the old ones.
-        const base = wrap(canon.m, canon.hash).label(name);
+        const base = wrap(canon.m, canon.hash).label(name, opts);
         const out = replay(base, canon.chain);
         if (base._idMap && out !== base) { idMaps.set(out._m, base._idMap); out._idMap = base._idMap; }
         return out;
       }
-      const lh = h("label", hash, name);
+      const lh = smooth ? h("label", hash, name, "smooth") : h("label", hash, name);
       return cache.lookup(lh, () => {
         // Re-stamp every distinct originalID 1:1 onto fresh reserved ids. Folding
         // them into one id (asOriginal(), or one base id beside the blend ids) would
@@ -1307,10 +1321,11 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
         } finally {
           g0.delete?.();
         }
-        const fieldRecs = new Set();
+        const fieldRecs = new Set(), skinId = [...idMap.values()][0], noHardParts = new Set();
         for (const [oldId, newId] of idMap) {
           featureLabels.set(newId, name);
-          const pol = oidPolicies.get(oldId);
+          const pol = smooth ? Object.freeze({ ...CREASED_SKIN, skin: skinId, part: newId - skinId, hard: noHardParts })
+            : oidPolicies.get(oldId);
           if (pol !== undefined) oidPolicies.set(newId, pol);
           const surf = blendSurfaces.get(oldId);
           if (surf) blendSurfaces.set(newId, surf);
@@ -1360,7 +1375,7 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
       return wrap(T(b.translate(center)), h("scale", hash, factor, center), undefined,
         { runs: runsThrough(m, scaleAffine(factor, center)), idMap: idMaps.get(m) });
     },
-    // `ties: true` adds a k.subdiv body's ties (skinTies) when it has them.
+    // `ties: true` adds the ties of a body made of k.subdiv cages (skinTies) when it has them.
     toMesh: (opts) => { S(); return meshOut(readable(m), false, opts); },
     toSTL: () => { S(); return Promise.resolve(meshOut(readable(m), true)); },
     toIndexedMesh: () => { S(); return indexedMeshOut(readable(m)); },
@@ -1750,6 +1765,18 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
       for (const w of subdivWarnings.get(solid) ?? []) recordWarning(w);
       return solid;
     },
+    // A finished closed surface as a solid, its points kept as given (surface-mesh.js reads and
+    // checks it). One welded run shading ORGANIC, like a crease-free subdiv: whoever hands
+    // over a mesh sampled a smooth surface, so it draws no lines of its own. The same at both
+    // tiers. Cached on the numbers' bits, so a repeat build skips the checks and the import.
+    mesh: (o) => cache.lookup(h("mesh", meshKey(o)), () => {
+      const { positions, indices } = readSurfaceMesh(o);
+      const id = wasm.Manifold.reserveIDs(1);
+      const m = T(manifoldFromWeldedMesh(wasm, positions, indices, id));
+      if (m.status() !== "NoError") throw new Error(`mesh: the surface does not make a solid (${m.status()})`);
+      oidPolicies.set(id, ORGANIC);
+      return { value: wrap(m, h("mesh", meshKey(o))), pin: m, dispose: () => { oidPolicies.delete(id); m.delete?.(); } };
+    }),
     // Sweep a fixed 2-D profile along a 3-D polyline: hand-meshed from the shared station
     // list (sweep.js), so it agrees with OCCT's ruled loft of the same stations by
     // construction. Cached atomically; the hash folds profile pts, path pts, and opts

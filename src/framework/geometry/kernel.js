@@ -41,6 +41,9 @@ export const KERNEL_OPS = [
   // plain data, so both backends run it.
   "subdiv",
   "cage",
+  // Additive (same precedent). A finished closed surface, points and faces → solid
+  // (surface-mesh.js). Mesh-native like `subdiv`.
+  "mesh",
   // Additive (same precedent): a declared numeric data file, read as typed arrays.
   // Plain data, one shared store (data-store.js), so both backends answer alike.
   "data",
@@ -109,10 +112,10 @@ export const ROUTED_CAD_OPS = ["shell"];
 // them alike: a STEP export meshes their sub-parts on Manifold (backend-select.js
 // organicExportParts), lint's implicit-needs-manifold reports a part that would build
 // them on OCCT, and the CLI recognises OCCT's refusal of one (meshNativeRefusal).
-export const MESH_NATIVE_OPS = new Set(["implicit", "subdiv"]);
+export const MESH_NATIVE_OPS = new Set(["implicit", "subdiv", "mesh"]);
 
 /**
- * The mesh-native op an error message says OCCT refused (`"implicit"`, `"subdiv"`), else
+ * The mesh-native op an error message says OCCT refused (`"implicit"`, `"subdiv"`, `"mesh"`), else
  * null. OCCT's refusal opens `<op>: OCCT cannot build k.<op> (it is mesh-native)`
  * (occt-backend.js; test/subdiv-occt.test.js holds both thrown messages to this).
  */
@@ -140,7 +143,7 @@ export function meshNativeOpsText(ops, ...more) {
  * @property {(other: Solid) => Solid} intersect     boolean intersection (both backends)
  * @property {(other: Solid) => Solid} union         boolean union with one other solid (n-ary: k.union([...]))
  * @property {() => Solid} clone   independent copy (replicad consumes solids on transform)
- * @property {(name: string) => Solid} label   name this solid's surface for hover/pick feature attribution (survives transforms + booleans; same name on several solids merges into one feature)
+ * @property {(name: string, opts?: {shading?: "smooth"}) => Solid} label   name this solid's surface for hover/pick feature attribution (survives transforms + booleans; same name on several solids merges into one feature); shading "smooth" shades the whole solid as one soft skin with no feature lines
  * @property {() => {min:number[],max:number[],center:number[],size:number[]}} boundingBox   axis-aligned bounds (query)
  * @property {(v: number[]) => Solid} translate
  * @property {(deg: number, center: number[], axis: number[]) => Solid} rotate   internal primitive — prefer rotateX/Y/Z / rotateAbout
@@ -207,9 +210,10 @@ export function meshNativeOpsText(ops, ...more) {
  * @property {(o:{pathR:number,profileR:number,pitch:number,turns:number,z0:number,lefthand:boolean}) => Solid} helixSweptTube
  * @property {(o:{profile:number[][],pitch:number,turns:number,lefthand?:boolean}) => Solid} screwSweep   screw-motion sweep of an axial [[r,z]] profile — threads; options-only
  * @property {(o:{d:number,pitch:number,turns:number,depth?:number,crest?:number,lefthand?:boolean,rootSink?:number,overshoot?:number}) => Solid} tappedBore   compound: a tapped hole as ONE cut tool — bore plus thread, root sunk inside the bore so the two never share a face
- * @property {(o:{sections:object[],startTangent?:"wall"|number[],endTangent?:"wall"|number[],guides?:number[][][],stations?:number,samples?:number,shading?:string,closed?:boolean}) => Solid} loftSmooth   Catmull-Rom-densified loft of sparse control sections; options-only
+ * @property {(o:{sections:object[],path?:number[][],startTangent?:"wall"|number[],endTangent?:"wall"|number[],guides?:number[][][],stations?:number,samples?:number,shading?:string,closed?:boolean}) => Solid} loftSmooth   Catmull-Rom-densified loft of sparse control sections; options-only
  * @property {(nameOrGrid: string|{width:number,height:number,data:Uint16Array}, opts: {w:number,d:number,base?:number,maxZ?:number,pitch?:number,invert?:boolean,range?:number[],origin?:"center"|"corner"}) => Solid} heightfield   depth-map relief solid; nameOrGrid is a name declared in the part's `images` field or an inline grid
  * @property {(name: string) => Record<string,{data:Float32Array|Float64Array|Int8Array|Uint8Array|Int16Array|Uint16Array|Int32Array|Uint32Array,shape:number[],dtype:string}>} data   numeric arrays from a file declared in the part's `data` field, copied fresh on every call
+ * @property {(o:{points:number[][]|ArrayLike<number>,faces:number[][]|ArrayLike<number>}) => Solid} mesh   a finished closed surface as a smooth-shaded solid (Manifold only; OCCT throws)
  * @property {(solids:Solid[]) => Solid} union
  * @property {(profile: number[][]|{outer:number[][],holes?:number[][][]}|{start:number[],segments:object[]}|Shape2D) => Shape2D} shape2d   2-D boolean value; one shared contour-storage implementation on both backends
  * @property {(inputs: (Shape2D|number[][]|{start:number[],segments:object[]})[]) => Shape2D} hull   convex hull of all inputs → a convex Shape2D (faceted; pure-JS monotone chain)

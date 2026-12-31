@@ -91,7 +91,8 @@
 //    with its exact position and normal (any of them lies on the same point of
 //    the surface); an appended edge endpoint, which no triangle draws, takes
 //    triangle 0 with weights 0. The attributes are added after quantize(), like
-//    the lines, so quantize() leaves them as written. A mesh without `ties`
+//    the lines, so quantize() leaves them as written. A mesh without `ties`,
+//    or with the ties of several cages (a `cages` list; storedTies),
 //    writes exactly what version 6 wrote.
 //  - a mesh with `line` (a declared line's tube, lines/meshes.js's lineMeshes;
 //    version 8) is a node like a sub-part's, named by the mesh's own name
@@ -351,7 +352,7 @@ function checkMesh(m, seen) {
     if (typeof m.line !== "string" || !m.line) throw new TypeError(`encodePreviewGlb: "${m.name}" line must be a non-empty string`);
     if ((m.edges?.length ?? 0) > 0 || m.ties != null) throw new Error(`encodePreviewGlb: line "${m.name}" may carry no edges or ties`);
   }
-  if (m.ties != null) checkTies(m);
+  if (storedTies(m) != null) checkTies(m);
   if (indexed) {
     const vertexCount = m.positions.length / 3;
     for (let i = 0; i < m.indices.length; i++) {
@@ -365,6 +366,12 @@ function checkMesh(m, seen) {
 // ── Ties (version 7) ─────────────────────────────────────────────────────────
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+
+// The ties the file stores: one cage's. The ties of a body made of several cages (a `cages`
+// list, subdiv/ties.js) count as none, so the file is the one a mesh without ties writes and
+// its readers rebuild that body exactly. Anything else that is not one cage's is an error
+// (checkTies).
+const storedTies = (m) => (m.ties == null || Array.isArray(m.ties.cages) ? null : m.ties);
 
 function checkTies(m) {
   const { ties } = m;
@@ -613,10 +620,11 @@ export async function encodePreviewGlb({ meshes, part = null, view = null, param
     const extras = displayExtras(display);
     const rest = tracks?.get(m.name)?.rest;
     let tieExtras = null;
-    if (m.ties) {
+    const ties = storedTies(m);
+    if (ties) {
       tied.push({ input: m, surface: prim });
-      const pose = m.ties.pose ? Array.from(m.ties.pose) : IDENTITY;
-      tieExtras = { key: m.ties.key, level: m.ties.level, pose: rest ? mulMat4(rest.matrix, pose) : pose };
+      const pose = ties.pose ? Array.from(ties.pose) : IDENTITY;
+      tieExtras = { key: ties.key, level: ties.level, pose: rest ? mulMat4(rest.matrix, pose) : pose };
     }
     const node = doc.createNode(m.name)
       .setMesh(mesh)

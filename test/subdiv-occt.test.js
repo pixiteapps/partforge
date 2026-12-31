@@ -39,6 +39,7 @@ test("the CLI's reroute knows both OCCT refusals by the shared predicate", () =>
   const thrown = (fn) => { try { fn(); } catch (e) { return e.message; } return null; };
   expect(meshNativeRefusal(thrown(() => k.subdiv(k.cage({ box: { size: [10, 10, 10] } }))))).toBe("subdiv");
   expect(meshNativeRefusal(thrown(() => k.implicit({ root: { kind: "sphere", r: 1 } })))).toBe("implicit");
+  expect(meshNativeRefusal(thrown(() => k.mesh({ points: [], faces: [] })))).toBe("mesh");
   expect(meshNativeRefusal("fillet: function selectors need the OCCT backend")).toBeNull();
 });
 

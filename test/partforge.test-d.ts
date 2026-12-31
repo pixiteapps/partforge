@@ -57,6 +57,7 @@ import {
   RELEVANT_ALL,
   verify,
 } from "partforge/testing";
+import type { AlignedPhoto, SavedPhoto } from "partforge/oracle";
 import type { SilhouetteMask, SheetFacts, RoutedFacts, VerifyCheck, ProfileSheet } from "partforge/testing";
 
 // A tiny assertion helper: `expectType<T>(value)` fails to compile unless
@@ -300,6 +301,8 @@ expectType<string | null>(runtime.captureCurrent({ cutaway: false }));
 expectType<string | null>(runtime.captureCurrent({ size: 2048, hideGrid: false, quality: 0.9 }));
 expectType<string | null>(runtime.captureCurrent());
 expectType<string | null>(runtime.captureCurrent({ renderMode: "cad" }));
+expectType<Promise<(SavedPhoto & { liveDiffers?: true }) | { ok: false; error: string }>>(runtime.photoView({ name: "front", maxWidth: 800, maxHeight: 600 }));
+expectType<Promise<(AlignedPhoto & { liveDiffers?: true }) | { ok: false; error: string }>>(runtime.photoView({ pairs: [], width: 4000, height: 3000 }));
 expectType<void>(runtime.setActive(false));
 expectType<() => void>(runtime.onContextLost(() => {}));
 // Display units.

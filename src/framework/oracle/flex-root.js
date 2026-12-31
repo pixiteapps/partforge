@@ -39,6 +39,26 @@
 // sharp root exists at all. The rays are few — one per boundary edge, a handful per
 // member — and are tested against the triangles their segments' box reaches, no index.
 //
+// THE RUN. Layers weaken a member that runs up through them, so `tilt` needs the way it
+// runs from its root, which is not its longest dimension: a C-shaped clip extruded taller
+// than it is across, or a tab wider than it is long, is longest across its WIDTH, the one
+// direction bending leaves alone (feedback #319: a clip bending within every layer read
+// 90° once it was tall enough). What tells them apart is the root: it runs along the
+// width from side to side and covers almost none of the run. So the width is the
+// direction the root's edges cover (`cover`, at least WIDTH_COVER of the member), and the
+// run is the longest direction across it. Two cases have no such answer:
+//   - a member that bends round (a C, a ring: much of its surface faces along the run)
+//     runs in every direction of that plane, so it reads the steepest of them: 0 printed
+//     as a flat profile, 90 stood on edge;
+//   - a member whose root covers no direction (joined at a small patch, or a body under
+//     half the member's width) keeps its longest axis.
+// The root's own centroid is no substitute: from there to the member's points level for
+// a C stood on edge and joined at its back, whose two arms climb straight up.
+// On an OCCT mesh a face flush with the body's is fused into it and may lose the member's
+// label, which leans the reading of a stub (16° on a tab twice as long as it is thick).
+// `length` is taken along the run too, since the strain formula wants the cantilever's
+// reach: a tab 20 wide and 10 long read a quarter of its strain.
+//
 // One pass over the triangles to weld edges, pure, no BVH. Works on both mesh forms the
 // oracle sees (Manifold's soup, OCCT's indexed vertices) — but only on a mesh carrying
 // `featureIds`/`features` (the feature labels), which both backends attach.
@@ -54,6 +74,8 @@
 // must never read alike). And a feature touching the member (a grip rib on the arm)
 // counts as "the rest of the part", so its corners read as roots unless it is listed
 // with the member: `flex: [["Arm", "Arm rib"]]` treats the group as one member.
+
+import { eigen3 } from "../solve/eigen3.js";
 
 // A concave edge turning more than this (degrees) is a sharp corner. A tessellated
 // fillet turns a few degrees per facet (3.1° per step at the preview's 116 segments;
@@ -105,77 +127,125 @@ function rayTri(P, o, d, a, b, c) {
   return t > HIT_EPS ? t : null;
 }
 
-// The eigenvectors of a symmetric 3×3 (cyclic Jacobi), columns of `v`, with the
-// eigenvalues in `w` — a handful of sweeps on a 3×3 converges to machine precision.
-function eigen3(m) {
-  const a = m.map((r) => r.slice());
-  const v = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-  for (let sweep = 0; sweep < 32; sweep++) {
-    let off = 0;
-    for (let p = 0; p < 3; p++) for (let q = p + 1; q < 3; q++) off += a[p][q] * a[p][q];
-    if (off < 1e-24) break;
-    for (let p = 0; p < 3; p++) for (let q = p + 1; q < 3; q++) {
-      if (Math.abs(a[p][q]) < 1e-300) continue;
-      const theta = (a[q][q] - a[p][p]) / (2 * a[p][q]);
-      const t = Math.sign(theta || 1) / (Math.abs(theta) + Math.sqrt(theta * theta + 1));
-      const c = 1 / Math.sqrt(t * t + 1), s = t * c;
-      for (let k = 0; k < 3; k++) {
-        const akp = a[k][p], akq = a[k][q];
-        a[k][p] = c * akp - s * akq; a[k][q] = s * akp + c * akq;
-      }
-      for (let k = 0; k < 3; k++) {
-        const apk = a[p][k], aqk = a[q][k];
-        a[p][k] = c * apk - s * aqk; a[q][k] = s * apk + c * aqk;
-      }
-      for (let k = 0; k < 3; k++) {
-        const vkp = v[k][p], vkq = v[k][q];
-        v[k][p] = c * vkp - s * vkq; v[k][q] = s * vkp + c * vkq;
-      }
-    }
-  }
-  return { w: [a[0][0], a[1][1], a[2][2]], v };
-}
+// A direction is the member's width only if the root covers this share of the member
+// along it (THE RUN, above).
+const WIDTH_COVER = 1 / 2;
+// The share of a member's surface that may face along its run. A straight arm has only its
+// tip there, or its tip and a barb (a third, on an arm twice as long as it is thick with a
+// barb as deep as itself); a ring or a C has half or more.
+const ROUND_SHARE = 0.42;
 
-// The member's size along its own axes: the principal axes of its SURFACE, and the
-// extent of its vertices along each — `length` the largest, `thickness` the smallest
-// (the direction a cantilever bends in), `axis` the unit direction of the largest. The
-// axes are weighted by area, not by vertex: a boolean crowds vertices around a root and
-// leaves a long face with a handful, and an arm's axes taken from those tilt by a degree
-// or two, which over its length reads as a third more thickness (feedback #223).
-function extents(P, verts, tris) {
-  const n = verts.length;
-  if (n < 3) return { length: 0, thickness: 0, axis: null };
-  // Each triangle by its three edge midpoints, which integrate a quadratic exactly.
-  const c = [0, 0, 0], samples = [];
+const dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+// The principal directions of a symmetric 3×3, largest first: [{ ax, w }].
+const principal = (m) => {
+  const { w, v } = eigen3(m);
+  return [0, 1, 2].sort((i, j) => w[j] - w[i]).map((c) => ({ ax: [v[0][c], v[1][c], v[2][c]], w: w[c] }));
+};
+// The covariance of weighted points [[x, y, z], weight], or null when they weigh nothing.
+function covariance(samples) {
+  const c = [0, 0, 0];
   let total = 0;
-  for (const [a, b, d, area] of tris) {
-    for (const [i, j] of [[a, b], [b, d], [d, a]]) {
-      const m = [(P[i * 3] + P[j * 3]) / 2, (P[i * 3 + 1] + P[j * 3 + 1]) / 2, (P[i * 3 + 2] + P[j * 3 + 2]) / 2];
-      samples.push([m, area]);
-      for (let k = 0; k < 3; k++) c[k] += m[k] * area;
-      total += area;
-    }
-  }
-  if (!(total > 0)) return { length: 0, thickness: 0, axis: null };
+  for (const [m, weight] of samples) { total += weight; for (let k = 0; k < 3; k++) c[k] += m[k] * weight; }
+  if (!(total > 0)) return null;
   for (let k = 0; k < 3; k++) c[k] /= total;
   const cov = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
-  for (const [m, area] of samples) {
+  for (const [m, weight] of samples) {
     const d = [m[0] - c[0], m[1] - c[1], m[2] - c[2]];
-    for (let r = 0; r < 3; r++) for (let q = 0; q < 3; q++) cov[r][q] += area * d[r] * d[q];
+    for (let r = 0; r < 3; r++) for (let q = 0; q < 3; q++) cov[r][q] += weight * d[r] * d[q];
   }
-  const { w, v } = eigen3(cov);
-  const order = [0, 1, 2].sort((i, j) => w[j] - w[i]);
-  const ext = order.map((col) => {
-    const ax = [v[0][col], v[1][col], v[2][col]];
-    let lo = Infinity, hi = -Infinity;
-    for (const i of verts) {
-      const s = ax[0] * P[i * 3] + ax[1] * P[i * 3 + 1] + ax[2] * P[i * 3 + 2];
-      if (s < lo) lo = s;
-      if (s > hi) hi = s;
-    }
-    return { ax, size: hi - lo };
-  });
-  return { length: ext[0].size, thickness: ext[2].size, axis: ext[0].ax };
+  return cov;
+}
+// A covariance seen along the unit direction `w`: its spread along w taken out.
+function across(m, w) {
+  const mw = m.map((r) => dot(r, w)), wmw = dot(mw, w);
+  return m.map((r, i) => r.map((x, j) => x - w[i] * mw[j] - mw[i] * w[j] + wmw * w[i] * w[j]));
+}
+// The vertices' range along `ax`.
+function range(P, verts, ax) {
+  let lo = Infinity, hi = -Infinity;
+  for (const i of verts) {
+    const s = ax[0] * P[i * 3] + ax[1] * P[i * 3 + 1] + ax[2] * P[i * 3 + 2];
+    if (s < lo) lo = s;
+    if (s > hi) hi = s;
+  }
+  return [lo, hi];
+}
+// The share of the member's range along `ax` that its root edges cover, end to end: 1
+// across a root as wide as the member, and near 0 along a bridge held at both ends,
+// whose two roots are far apart but cover nothing between them.
+function cover(P, verts, root, ax) {
+  const [lo, hi] = range(P, verts, ax);
+  const spans = root.map(([a, b]) => {
+    const s = dot(a, ax), t = dot(b, ax);
+    return s < t ? [s, t] : [t, s];
+  }).sort((p, q) => p[0] - q[0]);
+  let sum = 0, end = lo;
+  for (const [s, t] of spans) {
+    const from = Math.max(s, end), to = Math.min(t, hi);
+    if (to > from) { sum += to - from; end = to; }
+  }
+  return hi > lo ? sum / (hi - lo) : 0;
+}
+
+// The member's width direction (THE RUN, above), or null when its root covers none.
+// The candidates are the member's own axes and its root's: a member as wide as it is
+// long has no axes of its own to speak of, and there the root's are the sharp ones.
+// The best has the most cover and the least of the member's surface facing along it
+// (`facing` is the area-weighted normal matrix), so a C joined by most of its back
+// still reads its extrusion direction, not the C's breadth.
+function widthOf(P, verts, root, axes, facing) {
+  // Each root edge by its two Gauss points, which integrate a quadratic exactly.
+  const g = 0.5 / Math.sqrt(3);
+  const rootCov = covariance(root.flatMap(([a, b]) => {
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    return [0.5 - g, 0.5 + g].map((t) => [[0, 1, 2].map((k) => a[k] + t * (b[k] - a[k])), len]);
+  }));
+  if (!rootCov) return null;
+  const area = facing[0][0] + facing[1][1] + facing[2][2];
+  let best = null, least = Infinity;
+  for (const { ax } of [...axes, ...principal(rootCov)]) {
+    const covered = cover(P, verts, root, ax);
+    if (covered < WIDTH_COVER) continue;
+    const cost = 1 - covered + dot(facing.map((r) => dot(r, ax)), ax) / area;
+    if (cost < least - 1e-9) { least = cost; best = ax; }
+  }
+  return best;
+}
+
+// The member's size and the way it runs. `thickness` is its smallest extent along the
+// principal axes of its SURFACE (the direction a cantilever bends in), `axis` the unit
+// direction it runs from its root (THE RUN, above) and `length` its extent that way.
+// The axes are weighted by area, not by vertex: a boolean crowds vertices around a root
+// and leaves a long face with a handful, and an arm's axes taken from those tilt by a
+// degree or two, which over its length reads as a third more thickness (feedback #223).
+// `tris` are [a, b, c, area, normal], `root` the boundary edges' endpoints, `up` the
+// print bed's normal in the mesh's own coordinates.
+function extents(P, verts, tris, root, up) {
+  const none = { length: 0, thickness: 0, axis: null };
+  if (verts.length < 3) return none;
+  // Each triangle by its three edge midpoints, which integrate a quadratic exactly.
+  const samples = [];
+  const facing = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (const [a, b, d, area, n] of tris) {
+    for (const [i, j] of [[a, b], [b, d], [d, a]]) samples.push([[0, 1, 2].map((k) => (P[i * 3 + k] + P[j * 3 + k]) / 2), area]);
+    for (let r = 0; r < 3; r++) for (let q = 0; q < 3; q++) facing[r][q] += area * n[r] * n[q];
+  }
+  const cov = covariance(samples);
+  if (!cov) return none;
+  const size = (ax) => { const [lo, hi] = range(P, verts, ax); return hi - lo; };
+  const axes = principal(cov);
+  const thickness = size(axes[2].ax);
+  const width = widthOf(P, verts, root, axes, facing);
+  if (!width) return { length: size(axes[0].ax), thickness, axis: axes[0].ax };
+  const run = principal(across(cov, width))[0].ax;
+  const faces = across(facing, width);
+  let axis = run;
+  if (dot(faces.map((q) => dot(q, run)), run) > ROUND_SHARE * (faces[0][0] + faces[1][1] + faces[2][2])) {
+    const rise = dot(up, width), steep = [0, 1, 2].map((k) => up[k] - rise * width[k]);
+    const len = Math.hypot(...steep);
+    if (len > 1e-6) axis = steep.map((x) => x / len);
+  }
+  return { length: size(run), thickness, axis };
 }
 
 /**
@@ -193,9 +263,11 @@ function extents(P, verts, tris) {
  *   longest one (both null when the root is clean);
  *   `rootRadius` the root's fillet radius in mm — 0 when any of it is sharp, null when
  *   the member meets the body flush everywhere (no inside corner at all);
- *   `thickness`, `length`, `axis` the member's own extents and long direction;
- *   `tilt` the degrees that direction rises off the print bed (0 lying flat, 90
- *   standing), in the print pose.
+ *   `axis` the unit direction the member runs from its root (never its width, however
+ *   wide it is; the steepest one when it bends round), `length` its extent along the
+ *   run and `thickness` its smallest extent;
+ *   `tilt` the degrees `axis` rises off the print bed (0 lying flat, 90 standing), in
+ *   the print pose.
  */
 export function flexRoot(mesh, group, { printMatrix = null } = {}) {
   const { positions: P, indices: I, featureIds, features } = mesh;
@@ -254,11 +326,14 @@ export function flexRoot(mesh, group, { printMatrix = null } = {}) {
   }
 
   let sharpLength = 0, maxTurn = null, longest = 0, at = null, attached = false;
+  const root = [];                                                // every boundary edge's endpoints
+  const point = (i) => [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]];
   const starts = [];                                              // rounded boundary edges: a root ray each
   for (const e of edges.values()) {
     const held = e.tris.reduce((n, t) => n + (inMember(t) ? 1 : 0), 0);
     if (held === 0 || held === e.tris.length) continue;           // inside the member, or not on it
     attached = true;                                              // a boundary, at any turn
+    root.push([point(e.a), point(e.b)]);
     if (e.tris.length !== 2) continue;                            // a real non-manifold edge: no turn to read
     const [t1, t2] = e.tris;
     if (needle[t1] || needle[t2]) continue;                       // a needle's normal says nothing
@@ -288,14 +363,10 @@ export function flexRoot(mesh, group, { printMatrix = null } = {}) {
     if (len > longest) { longest = len; at = [mx, my, mz]; }
   }
   const memberTris = [];
-  for (let t = 0; t < nTri; t++) if (inMember(t) && !needle[t] && !pinched(keys[t])) memberTris.push([...tri(t), area2[t]]);
-  const size = extents(P, [...memberVerts.values()], memberTris);
-  let tilt = null;
-  if (size.axis) {
-    const [x, y, z] = size.axis, m = printMatrix;
-    const pz = m ? m[2] * x + m[6] * y + m[10] * z : z;
-    tilt = (Math.asin(Math.min(1, Math.abs(pz))) * 180) / Math.PI;
-  }
+  for (let t = 0; t < nTri; t++) if (inMember(t) && !needle[t] && !pinched(keys[t])) memberTris.push([...tri(t), area2[t], [normal[t * 3], normal[t * 3 + 1], normal[t * 3 + 2]]]);
+  const m = printMatrix, up = m ? [m[2], m[6], m[10]] : [0, 0, 1];
+  const size = extents(P, [...memberVerts.values()], memberTris, root, up);
+  const tilt = size.axis ? (Math.asin(Math.min(1, Math.abs(dot(size.axis, up)))) * 180) / Math.PI : null;
   const base = { found: true, attached, thickness: size.thickness, length: size.length, axis: size.axis, tilt };
   if (!attached) return { ...base, sharpLength: 0, maxTurn: null, at: null, rootRadius: null };
   if (sharpLength >= ROOT_FLOOR) return { ...base, sharpLength, maxTurn, at, rootRadius: 0 };

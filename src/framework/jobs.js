@@ -23,15 +23,16 @@ import { controlNodes } from "./panel/model.js";
 import { desugar } from "./panel/legacy.js";
 import { probeSubPartPose } from "./pose-probe-core.js";
 import { concatMeshPayloads } from "./geometry/mesh-concat.js";
-import { NEEDS_FULL_CORE, setFullCoreRequired } from "./core/core-status.js";
+import { setFullCoreRequired } from "./core/core-status.js";
 import { NEEDS_MESH_FIELD } from "./geometry/implicit/mesh-field-slot.js";
+import { isJobLoopError, LOADERS } from "./job-errors.js";
 import { withNamedDisplay } from "./materials/named-display.js";
 
 export const FONT_SOURCE_CACHE_MAX = 4;
 
 // The oracle loads LAZILY, per job family, never at worker boot. It is the largest
 // JS payload in the worker's graph (measure/verify/build and silhouette/match), and
-// only the `inspect` and `ranges` jobs run any of it — the generate/export hot path touches none.
+// only the `inspect`, `ranges`, `fit` and `photo-view` jobs run any of it — the generate/export hot path touches none.
 // Each family below is a literal dynamic import(), which Vite splits into its own
 // chunk under `worker.format: "es"` (this repo's config and partforge-cloud's both),
 // so a user who never runs an oracle job never downloads or parses one. The module
@@ -62,8 +63,16 @@ const RANGES_BUDGET_MIN_MS = 1000;
 const rangesBudget = (ms) => (Number.isFinite(ms)
   ? Math.min(RANGES_BUDGET_MAX_MS, Math.max(RANGES_BUDGET_MIN_MS, ms))
   : RANGES_BUDGET_MS);
-// The codes runJob's catch answers with `needs-occt` / `needs-import-mesh`.
-const REROUTE_CODES = new Set(["NEEDS_OCCT", "NEEDS_IMPORT_MESH"]);
+
+// The photo fit loads the same way, on the first `fit` job. Its default time is the fit's own.
+const loadFit = () => import("./oracle/fit.js");
+
+/** The most time a `fit` job may ask for, in ms. */
+export const FIT_BUDGET_MAX_MS = 60000;
+
+// The photo view loads the same way, on the first `photo-view` job, and the CPU renderer with it.
+const loadPhotoView = () => import("./oracle/photo-view.js");
+
 const countOr = (n, fallback) => (Number.isInteger(n) && n >= 0 ? n : fallback);
 
 // `profileDrawings: true` on an inspect: measure() captured the profile probes as sheets
@@ -126,6 +135,11 @@ const loadKit = () => import("./export/kit/build.js");
 //   { type:"ranges", view?, random?, seed?, ends?, budgetMs? }
 //                                               → { type:"ranges-report", view, poses, built, failed, faces, strata, stopped? }
 //                                                 (the poses that do not build; `partforge measure --ranges`)
+//   { type:"fit", photos, params?, budgetMs? }  → { type:"fit-report", values, photos, rmsPx, iterations, stopped? }
+//                                                 or { type:"fit-report", error }
+//                                                 (the `part.fit` sliders nearest to points on photos; builds nothing)
+//   { type:"photo-view", request }              → { type:"photo-view-report", ok, ... }
+//                                                 (partforge/oracle's photoView: the part from a photo's camera)
 // A generate also accepts `opts.isStale` — a caller-supplied predicate checked at each
 // sub-part boundary — and answers { type:"superseded" } instead of `meshes` when it
 // stops early (a build that ended without meshes, not an error; see KERNEL-CONTRACT.md).
@@ -224,7 +238,7 @@ async function scoreMatchTargets(built, targets, onProgress) {
 const PROGRESSIVE_BATCH_MS = 300;
 const transferOf = (meshes) => meshes.flatMap((m) =>
   [m.positions.buffer, m.normals?.buffer, m.indices?.buffer, m.edges?.buffer, m.featureIds?.buffer, m.originIds?.buffer,
-    m.bindings?.frameA.buffer, m.bindings?.frameB.buffer, m.bindings?.weight.buffer, m.ties?.tri.buffer, m.ties?.w.buffer].filter(Boolean));
+    m.bindings?.frameA.buffer, m.bindings?.frameB.buffer, m.bindings?.weight.buffer, m.ties?.cage?.buffer, m.ties?.tri.buffer, m.ties?.w.buffer].filter(Boolean));
 
 // The nudged derive attribution for one generate job (ranks piece keys; never
 // gates). Run once per job, lazily, and shared by its sub-parts; null when the
@@ -252,17 +266,12 @@ function nudgedFor(part, p) {
 // engine answers; the builder has no fallback, so a builder that cannot load fails the
 // job, and a second NEEDS_MESH_FIELD is reported as the job's error. loadFullCore never
 // rejects; a core module that cannot be imported rejects out of handle() to worker.js's
-// error boundary, as it did before the builder.
-const LOADERS = {
-  [NEEDS_FULL_CORE]: async () => { await (await import("./core/core.js")).loadFullCore(); },
-  [NEEDS_MESH_FIELD]: async () => { await (await import("./geometry/implicit/mesh-field-loader.js")).loadMeshFieldBuilder(); },
-};
-
+// error boundary, as it did before the builder. The loaders are job-errors.js's LOADERS.
 export async function handle(kernel, part, msg, post, opts = {}) {
   part = withNamedDisplay(part); // export colours and the kit's material column read the merged look
   const was = setFullCoreRequired(true);
   const retryable = new Set(Object.keys(LOADERS));
-  const startedAt = Date.now(); // a ranges job's budget runs from here, across its reruns
+  const startedAt = Date.now(); // a ranges or fit job's budget runs from here, across its reruns
   try {
     let code = await runJob(kernel, part, msg, post, opts, retryable, startedAt);
     while (code !== undefined) {
@@ -365,12 +374,12 @@ async function runJob(kernel, part, msg, post, opts, retryable, startedAt) {
         params[key] = part.defaults?.[key];
       }
     };
-    // A ranges job sweeps from the part's defaults, so its assets are the defaults' too,
-    // whatever `params` the message carries. A derive that throws at the defaults is the
-    // sweep's first finding, not the job's error: the assets are then declared from the
-    // defaults alone.
+    // A ranges job sweeps from the part's defaults and a photo view is drawn at them, so
+    // their assets are the defaults' too, whatever `params` the message carries. A derive
+    // that throws at the defaults is the sweep's first finding, or the photo view's answer,
+    // not the job's error: the assets are then declared from the defaults alone.
     const resolved = () => {
-      if (msg.type !== "ranges") return resolveParamsAttributed(part, msg.params, sanitize);
+      if (msg.type !== "ranges" && msg.type !== "photo-view") return resolveParamsAttributed(part, msg.params, sanitize);
       try { return resolveParamsAttributed(part, undefined, sanitize); }
       catch { return { p: { ...part.defaults }, d: {}, attribution: undefined }; }
     };
@@ -897,9 +906,25 @@ async function runJob(kernel, part, msg, post, opts, retryable, startedAt) {
         // leaves the kernel corrupt, so every later pose would fail falsely. The catch below
         // answers each as it does for every job: a rerun, a reroute reply or an `error`
         // (a loader's code a second time is the job's error, never a failed pose).
-        rethrow: (e) => Object.hasOwn(LOADERS, e?.code) || REROUTE_CODES.has(e?.code) || e instanceof WebAssembly.RuntimeError,
+        rethrow: isJobLoopError,
       });
       post({ type: "ranges-report", jobId: msg.jobId, ...result });
+    } else if (msg.type === "fit") {
+      // `partforge measure --fit`, on the data files the prologue above put on this kernel.
+      // Nothing is built, so no reroute or core load can come of it. fitPhotos never throws:
+      // a part with no `fit`, or a file `points` reads and the part does not declare, is the
+      // report's own `error`.
+      const { fitPhotos, FIT_BUDGET_MS } = await loadFit();
+      const budget = Number.isFinite(msg.budgetMs) ? Math.min(FIT_BUDGET_MAX_MS, Math.max(0, msg.budgetMs)) : FIT_BUDGET_MS;
+      const result = Array.isArray(msg.photos)
+        ? fitPhotos(part, { photos: msg.photos, params: p, data: (name) => kernel.data(name), deadline: startedAt + budget })
+        : { error: "the message holds no `photos` list" };
+      post({ type: "fit-report", jobId: msg.jobId, ...result });
+    } else if (msg.type === "photo-view") {
+      // photoView answers what it cannot do as `{ ok: false, error }`; the few errors it
+      // throws are the ones the catch below reruns, reroutes or reports.
+      const { photoView } = await loadPhotoView();
+      post({ type: "photo-view-report", jobId: msg.jobId, ...await photoView(kernel, part, msg.request) });
     } else if (opts.jobs && Object.hasOwn(opts.jobs, msg.type)) {
       await opts.jobs[msg.type](kernel, part, msg, post, { isStale: opts.isStale });
     }

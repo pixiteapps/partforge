@@ -177,13 +177,18 @@ export function finishKernel(k) {
   // loft's own curve-ring shading policy decides (corners crease, curves stay
   // smooth) rather than this composition forcing "smooth".
   const brepLoft = typeof k.toSTEP === "function";
-  k.loftSmooth ??= ({ sections, stations, samples, shading, closed = false, startTangent, endTangent, guides }) => {
-    const steer = { startTangent, endTangent, guides, warn: k._recordWarning };
+  const loftRings = k.loft; // before the wrapping below: a framed loft is not an author's k.loft call
+  k.loftSmooth ??= ({ sections, stations, samples, shading, closed = false, startTangent, endTangent, guides, path }) => {
+    const steer = { startTangent, endTangent, guides, path, warn: k._recordWarning };
     if (brepLoft && closed) throw new Error("loftSmooth: closed:true loops are only supported on the Manifold backend");
     // A steered loft has its own exact surface through the shared stations (occt-loft.js);
     // an unsteered one keeps the native skin over the bare control sections.
-    if (brepLoft && (startTangent != null || endTangent != null || guides != null))
+    if (brepLoft && (startTangent != null || endTangent != null || guides != null || path != null))
       return k._loftAligned(smoothLoftRings(sections, { stations, samples, closed, sparse: true, ...steer }));
+    if (path != null) {
+      const rings = smoothLoftRings(sections, { stations, samples, closed, ...steer });
+      return loftRings(rings.map(({ polygon, z }) => ({ polygon, z })), { frames: rings.map((r) => r.frame), ...(shading ? { shading } : {}) });
+    }
     return brepLoft
       ? k.loft({ rings: smoothLoftRings(sections, { stations: "controls", samples }), ruled: false })
       : k.loft({ rings: smoothLoftRings(sections, { stations, samples, closed, ...steer }), ...(shading ? { shading } : {}), closed });

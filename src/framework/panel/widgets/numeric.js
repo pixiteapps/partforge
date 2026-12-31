@@ -134,12 +134,21 @@ export function makeNumeric(node, params, { onChange, onCommit, info, units }) {
   // detached input on WebKit, and the value is already in params either way.
   let dirty = false;
   let slider = null;
+  // How much of the track sits behind the thumb, for the CSS that fills it
+  // (WebKit has no ::-moz-range-progress).
+  const paintFill = () => {
+    const lo = +slider.min, hi = +slider.max;
+    const at = hi > lo ? Math.max(0, Math.min(1, (+slider.value - lo) / (hi - lo))) : 0;
+    slider.style.setProperty("--fill", `${Math.round(at * 1e4) / 100}%`);
+  };
+  const setThumb = (v) => { if (slider) { slider.value = thumbFor(v); paintFill(); } };
   if (!numeric) {
     slider = document.createElement("input");
     slider.type = "range";
     slider.min = log ? 0 : node.min; slider.max = log ? LOG_STEPS : node.max; slider.step = log ? 1 : node.step;
-    slider.value = log ? toPosSafe(params[node.key]) : thumbFor(params[node.key]);
+    setThumb(params[node.key]);
     slider.addEventListener("input", () => {
+      paintFill();
       const v = wrapped ? roundToStep(sameTurn(params[node.key], +slider.value, node.min, node.max), node.step)
         : log ? toValue(+slider.value) : snapTo(+slider.value);
       params[node.key] = v;
@@ -197,7 +206,7 @@ export function makeNumeric(node, params, { onChange, onCommit, info, units }) {
     const v = readBox();
     if (v == null) return;
     params[node.key] = v;
-    if (slider) slider.value = thumbFor(v);
+    setThumb(v);
     paintWarn();
     dirty = true;
     onChange?.();
@@ -208,7 +217,7 @@ export function makeNumeric(node, params, { onChange, onCommit, info, units }) {
       // the way back to the same text, put the shown value back and finish.
       if (!dirty) return;
       params[node.key] = shownValue;
-      if (slider) slider.value = thumbFor(shownValue);
+      setThumb(shownValue);
       paintWarn();
       dirty = false;
       onChange?.();
@@ -225,7 +234,7 @@ export function makeNumeric(node, params, { onChange, onCommit, info, units }) {
     }
     params[node.key] = v;
     show(v);
-    if (slider) slider.value = thumbFor(v);
+    setThumb(v);
     paintWarn();
     dirty = false;
     onChange?.();
@@ -235,7 +244,7 @@ export function makeNumeric(node, params, { onChange, onCommit, info, units }) {
   const sync = () => {
     applyUnit();
     show(params[node.key]);
-    if (slider) slider.value = thumbFor(params[node.key]);
+    setThumb(params[node.key]);
     paintWarn();
   };
   paintWarn();

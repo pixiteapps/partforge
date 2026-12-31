@@ -18,7 +18,7 @@
 //   - "N pair(s) not measured" at the top left when the sheet lists unmeasured pairs, and
 //     "N shape(s) not drawn" (under it, when both) when it lists dropped shapes.
 import { tessellateContour } from "../../geometry/profile.js";
-import { encodePng } from "./png.js";
+import { pngDataUrl } from "./png.js";
 import { createRaster, rgb, fillRings, strokePolyline, fillDisc, fillRect, drawText, textSize } from "./raster.js";
 
 const SHAPE_COLOURS = ["#2563eb", "#d97706", "#059669", "#7c3aed", "#db2777", "#475569"].map(rgb);
@@ -228,13 +228,7 @@ function drawSheet(sheet, size) {
   return r;
 }
 
-function base64(bytes) {
-  let s = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-  return btoa(s);
-}
-
-const dataUrl = async (sheet, size) => `data:image/png;base64,${base64(await encodePng(drawSheet(sheet, size).data, size, size))}`;
+const dataUrl = (sheet, size) => pngDataUrl(drawSheet(sheet, size).data, size, size);
 
 /**
  * Draw each profile sheet as a `size` x `size` PNG (default 1024), returned in sheet order

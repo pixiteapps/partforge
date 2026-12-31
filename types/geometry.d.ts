@@ -540,6 +540,26 @@ export function toEuler(steps: RotateStep[], opts: { order: EulerOrder; frame: "
 /** Apply frame-style steps to anything with `rotate(deg, center, axis)` (a Solid), about `center` (default the origin). */
 export function applyRotation<T extends { rotate(deg: number, center?: Point3, axis?: Point3): T }>(x: T, steps: RotateStep[], center?: Point3): T;
 
+// --- Photos ----------------------------------------------------------------------------
+
+/** The camera that took a photo, in the part's own frame (mm). The optical centre is the middle of the photo. */
+export interface PhotoCamera {
+  from: Point3;
+  /** The point in the middle of the photo. */
+  at: Point3;
+  up: Point3;
+  /** Vertical angle of view, degrees. */
+  fov: number;
+  /** The photo's width / height. */
+  aspect: number;
+}
+
+/**
+ * The ray from `camera` through a spot on its photo, `[u, v]` as fractions from the top left.
+ * `dir` has length 1. Throws on a camera or a spot that cannot be real.
+ */
+export function photoRay(camera: PhotoCamera, spot: [number, number]): { origin: Point3; dir: Point3 };
+
 // --- Implicit fields -------------------------------------------------------------------
 
 /**

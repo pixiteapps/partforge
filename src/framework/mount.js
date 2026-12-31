@@ -38,6 +38,7 @@ import { createDebugOverlay } from "./debug-overlay.js";
 import { createRegenLoop } from "./regen-loop.js";
 import { createPoseFastPath } from "./pose-fast-path.js";
 import { createSkinDrag, SKIN_PAUSE_MS } from "./skin/skin-drag.js";
+import { createProbeData } from "./probe-data.js";
 import { createStatusUi } from "./status-ui.js";
 import { createViewTabs } from "./view-tabs.js";
 import { attachPickToggle, attachHoverLabels, attachPicker, formatSelection } from "./selection/index.js";
@@ -46,6 +47,7 @@ import { exportableRows, exportFormatList } from "./export-rows.js";
 import { describeKitRows } from "./export/kit/describe.js";
 import { createExportController } from "./export-controller.js";
 import { createCaptureBuild } from "./capture-build.js";
+import { createPhotoViewRequest, paramsDiffer } from "./photo-view-request.js";
 import { attachAnimationControls } from "./animation-controls.js";
 import { resolveDefaultView } from "./default-view.js";
 import { createMeasureMode } from "./measure/measure-mode.js";
@@ -106,7 +108,7 @@ const IMPORT_MESH_BROKEN_MESSAGE = "STEP import tessellation failed to satisfy t
 // carries the worker's own error text. See the correlated "error" case below.
 const importTessellateFailedMessage = (workerMessage) => `STEP import tessellation failed — ${workerMessage}`;
 
-export function makeHandle({ ready, dispose, viewer, setParams, whenSettled, listExportableParts, listExportFormats, exportParts, describeKit, exportKit, warmExportKernel, setHostPane, setRailLayout, animation, getView, setView, captureView, attachTooltips, measure, picking, annotate, pose, poseState, projection, pickMarker, getPanelState, getPanelErrors, controlsFor, renderMode, environment, declaresMaterials, renderViews, isPreviewActive, exportPreview, pendingCutaway, listSubParts, openAppearance, setDisplaySaveState, selection, selectionState, beforeCapture, units }) {
+export function makeHandle({ ready, dispose, viewer, setParams, whenSettled, listExportableParts, listExportFormats, exportParts, describeKit, exportKit, warmExportKernel, setHostPane, setRailLayout, animation, getView, setView, captureView, photoView, attachTooltips, measure, picking, annotate, pose, poseState, projection, pickMarker, getPanelState, getPanelErrors, controlsFor, renderMode, environment, declaresMaterials, renderViews, isPreviewActive, exportPreview, getMorphTarget, pendingCutaway, listSubParts, openAppearance, setDisplaySaveState, selection, selectionState, beforeCapture, units }) {
   // Run before every capture of the live scene: mount puts a pose drag's deformed
   // meshes back to their exact bases (skin/skin-drag.js), so no capture reads them.
   // beforeCapture may return a release function: the hold it took lasts until the
@@ -139,6 +141,9 @@ export function makeHandle({ ready, dispose, viewer, setParams, whenSettled, lis
     get previewActive() { return isPreviewActive?.() ?? false; },
     // The view on screen as a preview GLB (partforge/gltf), poses baked in.
     exportPreview: exportPreview ?? (() => Promise.reject(new Error("exportPreview: this mount cannot encode a preview"))),
+    // What partforge/morph's become() grows into, less the `rect` the host adds. Null
+    // unless the live view is fully built.
+    getMorphTarget: getMorphTarget ?? (() => null),
     // Part-declared animation playback (spec 2026-08-02): animations are
     // VIEW-owned, so this is null only when NO view declares any.
     // { play(name?), pause(), seek(t), stop(), state() } — play(name) resolves
@@ -150,6 +155,9 @@ export function makeHandle({ ready, dispose, viewer, setParams, whenSettled, lis
     setView,
     // Offscreen render of a named view (default when omitted, or on an unknown name).
     captureView,
+    // The part at its defaults from the camera a photo was taken with (partforge/oracle's
+    // photoView, in the worker). Always resolves: `{ ok: false, error }` when it cannot.
+    photoView,
     // Always CAD, whatever the live render mode: these are the agent's renders.
     // `{ cutaway: true }` keeps the user's cutaway; the default draws the whole part.
     captureViews: (viewNames, opts) => prepared(() => viewer.captureCanonicalViews(viewNames, opts)),
@@ -430,6 +438,11 @@ function createCleanupStack() {
 //                                 // a name for a specific view, falling back to the default for
 //                                 // an unknown one), never disturbing the active tab or the live
 //                                 // scene; null on failure (never throws)
+//   await runtime.photoView(request);     // partforge/oracle's photoView, run in the worker: the
+//                                 // part at its DEFAULT params from a photo's camera, solved from
+//                                 // pairs or saved in the part's `photos` → its result, plus
+//                                 // liveDiffers: true on a picture the live params differ from;
+//                                 // { ok: false, error } on failure (never rejects)
 //   runtime.captureCurrent({ size: 2048 });  // one offscreen render of the user's current
 //                                         // framing (live camera pose + viewport aspect) at the
 //                                         // given long-edge resolution → JPEG data URL, or null
@@ -572,6 +585,10 @@ function createCleanupStack() {
 //                          // previewActive, before the view is fully built (a pending
 //                          // rebuild counts), for a view other than the one on screen,
 //                          // and after dispose
+//   runtime.getMorphTarget();  // the visible sub-parts, posed and in their CAD look, and the
+//                          // camera as they are now: partforge/morph's MorphTarget
+//                          // without its `rect`. Null while previewActive, before the
+//                          // view is fully built and after dispose. Changes nothing
 // onBuild fires per completed build, so it does NOT fire for a pose-only edit —
 // those are repaired in the viewer and produce no build at all.
 // onViewChange fires once synchronously during mount with the initial resolved
@@ -716,7 +733,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
 
   const cleanup = createCleanupStack();
   try {
-    const viewer = createViewer(els.viewer, part);
+    const viewer = createViewer(els.viewer, part, { floor: "mat" });
     cleanup.defer(() => viewer.dispose());
     const tooltip = createTooltipPresenter({ id: null });
     cleanup.defer(() => tooltip.dispose());
@@ -976,7 +993,8 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
     // rebases the cage. The build sent while one is recorded carries `cageCycle` (its start
     // is a handle drag's hold start when there is one). When that build's reply warns that the body passes through itself it is not
     // shown: the keys the drag changed go back to their start values, and one build runs
-    // there if their mesh is no longer on screen (revertDragKeys). A drag that began from a pose already warned is not reverted:
+    // there if their mesh is no longer on screen (revertDragKeys). A drag that began from a pose already
+    // bad (its build warned, or the drag check fails at its base pose) is not reverted:
     // the drag did not cause it. The revert's own dispatch is never a cage-drag cycle (it
     // sends at revertVersion, the version the revert wrote), so one release reverts at most
     // once. The drag's commit waits for that answer (pendingCommit, commitParams), so the
@@ -1082,6 +1100,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
           onParamChange({ interactive: skinned || cageDrag !== null });
           if (skinned) skin.endDrag();
           loop.kick();
+          takeProbeData();
         }),
         visibleHandles: () => poseVisible ?? handleIds,
         // a handle's `showOn`: the sub-part the hover tooltip's pick found under the mouse
@@ -1288,8 +1307,10 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
     }
     // A unit change: remember it, redraw a live drag readout in the new unit, and
     // hide the values chip (its numbers were typed in the old one).
+    viewer.setFloorUnits?.(units.get());
     cleanup.defer(units.onChange((u) => {
       saveUnits(u);
+      viewer.setFloorUnits?.(u);
       poseMode?.refreshReadout?.();
       poseChipHide?.();
     }));
@@ -1701,10 +1722,21 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
     }
     cleanup.defer(() => { for (const resolve of settleWaiters.splice(0)) resolve(false); });
 
+    // The fast path's and the skin's build probes: they share the live one, and read the part's
+    // `data` once it has been resolved here (probe-data.js). Taken up between handle drags, never during one: a
+    // handle's guard is chosen when it is pressed, so a base made mid-drag would have none.
+    const probeData = createProbeData(part, { params, getParamsVersion: () => loop.version(), onReady: () => takeProbeData() });
+    cleanup.defer(() => probeData.dispose());
+    function takeProbeData() {
+      if (poseHold || !probeData.take()) return;
+      fastPath.dataArrived();
+      skin.dataArrived();
+    }
+
     // Pose fast path (Layer 0): a param edit that only re-poses a sub-part is
     // repaired synchronously in the viewer — no debounce, no worker job.
     const fastPath = createPoseFastPath(part, viewer, cache, {
-      params, getView: view, getParamsVersion: () => loop.version(),
+      params, getView: view, getParamsVersion: () => loop.version(), probe: probeData.probe,
     });
     if (poseMode) {
       const pc = createPoseCollide({
@@ -1724,7 +1756,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
     // release or after SKIN_PAUSE_MS without input. Every setSubGeometry below either
     // records the delivery as a skin base or forgets the old one.
     const skin = createSkinDrag(part, viewer, {
-      params, getView: view, getParamsVersion: () => loop.version(),
+      params, getView: view, getParamsVersion: () => loop.version(), probe: probeData.probe,
     });
     let lastSkinInputAt = 0; // Date.now() of the last slider input that skinned
     // The params as the last change left them: where a cage drag that begins with the next
@@ -2159,6 +2191,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       // Like exportCtl, it also claims a disposed mount's late capture reply on
       // a worker the host kept, so a stale "error" never reads as a failed build.
       if (captureBuild.handleMessage(data)) return;
+      if (photoViews.handleMessage(data)) return; // photoView's channel, for the same reasons
       switch (data.type) {
         case "ready":
           loop.ready(); // auto-build the default view (keeps the busy spinner up)
@@ -2465,6 +2498,14 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
     const captureBuild = createCaptureBuild({ send: (msg, backend) => service.send(msg, backend) });
     cleanup.defer(() => captureBuild.dispose());
 
+    // Routed at the defaults, which a photo view is drawn at, not at the live params.
+    const photoViews = createPhotoViewRequest({
+      send: (msg, backend) => service.send(msg, backend),
+      backendFor: () => backendPolicy.backendFor({ ...part.defaults }),
+      liveDiffers: () => paramsDiffer(part.defaults, params),
+    });
+    cleanup.defer(() => photoViews.dispose());
+
     const exportCtl = createExportController({
       send: (msg, backend) => service.send(msg, backend),
       currentView: () => view(),
@@ -2546,7 +2587,8 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
         if (skinned.length) { lastSkinInputAt = Date.now(); loop.delayKick(SKIN_PAUSE_MS); }
         // The first deform of a cage drag records where it began (see cageDrag).
         if (!cageDrag && skin.cageDragActive()) {
-          cageDrag = { start: skin.cageDragStart(), startWarned: skin.cageDragNames().some((n) => throughWarned.has(n)) };
+          const warned = skin.cageDragNames().some((n) => throughWarned.has(n)), crossed = skin.cageDragCrossed();
+          cageDrag = { start: skin.cageDragStart(), startedBad: () => warned || crossed() };
         }
       } else {
         if (skin.anyDeformed()) skin.restoreAll();
@@ -2574,8 +2616,10 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
 
     // A slider drag the skin holds at a refused cage pose (skin-drag.js): the params go back
     // to the last pose it drew and the panel shows them. No-op otherwise, and for every part
-    // with no cage base.
+    // with no cage base. A pose the drag drew unchecked is checked here first, so neither a
+    // release nor a pause build settles on one.
     function revertHeldCagePose() {
+      skin.checkSettled();
       if (!skin.holdsInvalid()) return;
       const valid = skin.lastValidParams();
       if (valid) writeHeldValues(valid);
@@ -2587,10 +2631,10 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
 
     // The full build after a cage drag refused the pose: the keys the drag changed go back to
     // their values where it began, and the drag's held commit goes out with them. False,
-    // changing nothing, when the drag began from a pose that already passed through itself,
-    // or changed nothing.
-    function revertDragKeys({ start, startWarned }) {
-      if (startWarned) return false;
+    // changing nothing, when the drag began from a pose that already passed through itself (its
+    // build warned, or the drag check fails there), or changed nothing.
+    function revertDragKeys({ start, startedBad }) {
+      if (startedBad()) return false;
       const keys = writeHeldValues(Object.fromEntries(Object.keys(start).filter((k) => !Object.is(params[k], start[k])).map((k) => [k, start[k]])));
       if (!keys.length) return false;
       revertVersion = loop.version();
@@ -2916,6 +2960,16 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       });
     }
 
+    // The sub-parts of the view on screen, or null unless every one is built at the
+    // live params.
+    function builtSubParts() {
+      const needed = viewSubParts(part, view(), params);
+      return needed.length > 0 && missingParts().length === 0 ? needed : null;
+    }
+
+    // runtime.getMorphTarget: what the morph player grows into (viewer.js).
+    const getMorphTarget = () => (disposed || previewGate.isActive() || !builtSubParts() ? null : viewer.getMorphTarget());
+
     // runtime.exportPreview: the view on screen as a preview GLB — every sub-part's
     // drawn mesh with its fast-path pose baked in, the posed meshes a headless
     // buildView returns. Only the view on screen (no other view's meshes are held),
@@ -2928,12 +2982,13 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
     // animation's tracked meshes decode at its first frame; a still file, the live ones.
     // A cage body's ties ride along (encoder version 7) when the mesh on screen is its
     // last exact canonical delivery, not deformed by a drag, with one tie per vertex;
-    // with them goes the fast-path pose that maps their frame onto the positions.
+    // with them goes the fast-path pose that maps their frame onto the positions. The file
+    // stores one cage's ties only: those of several cages (no top-level key) stay behind.
     // The encoder loads on first use: a host that never exports never pays for it.
     function withTies(payload) {
       const exact = lastExact.get(payload.name);
       const ties = exact?.ties;
-      if (!ties || exact.frame !== "canonical" || provisional.has(payload.name) || skin.isDeformed(payload.name)
+      if (ties?.key == null || exact.frame !== "canonical" || provisional.has(payload.name) || skin.isDeformed(payload.name)
         || ties.tri?.length * 3 !== payload.positions.length) return payload;
       return { ...payload, ties: { key: ties.key, level: ties.level, tri: ties.tri, w: ties.w, pose: payload.pose ?? null } };
     }
@@ -2944,10 +2999,8 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       if (wanted != null && wanted !== current) {
         throw new Error(`exportPreview: "${wanted}" is not the view on screen ("${current}")`);
       }
-      const needed = viewSubParts(part, current, params);
-      if (needed.length === 0 || missingParts().length > 0) {
-        throw new Error("exportPreview: the view on screen is not fully built");
-      }
+      const needed = builtSubParts();
+      if (!needed) throw new Error("exportPreview: the view on screen is not fully built");
       const meshes = needed.map((name) => viewer.getSubMeshPayload(name)).filter(Boolean).map(withTies);
       // The view's autoplay animation, sampled at the params the meshes above were
       // built at. Build reads come from the cache's stamps; null (no stamp, or an
@@ -2972,6 +3025,8 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       beforeCapture: () => {
         const inView = viewSubParts(part, view(), params);
         if (inView.some((n) => provisional.has(n))) throw new Error("captureViews: the view on screen is not fully built");
+        // The restore below forgets that a drag drew its pose unchecked: check it first.
+        skin.checkSettled();
         const release = skin.hold();
         skin.restoreAll();
         return release;
@@ -2979,6 +3034,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       isPreviewActive: () => previewGate.isActive(),
       pendingCutaway: () => (!cutawayRestored ? viewerState?.cutaway ?? null : null),
       exportPreview,
+      getMorphTarget,
       attachTooltips: attachHostTooltips,
       setHostPane: paneTabs.setHostPane,
       setRailLayout: paneTabs.setRailLayout,
@@ -3002,6 +3058,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       },
       setView: (name) => tabsCtl.select(name),
       captureView,
+      photoView: photoViews.request,
       getPanelState: () => panelRef?.getState() ?? {},
       getPanelErrors: () => panelRef?.errors() ?? [],
       // The param keys relevant to a pick — today the clicked sub-part's recorded

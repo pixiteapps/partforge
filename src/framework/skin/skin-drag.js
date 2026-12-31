@@ -18,20 +18,21 @@
 // nothing that reads geometry as exact (exports, inspect, the geometry cache) reads the
 // viewer. No DOM, no three.js: the viewer is injected.
 //
-// A second kind of base, for a k.subdiv(cage) body (docs/superpowers/specs/2026-11-22-
-// cage-pose-drag-design.md): a CAGE BASE is a canonical delivery carrying `ties` whose
-// probe entry is trusted and cagePosable and whose ties carry that entry's cage topology
-// key. A slider change may deform it when, against the live probe: both sides are trusted
-// and cagePosable, the shapeHash (the build less the cage's point positions) is equal, and
-// deformCage accepts the live cage's topology. A sub-part's base is one kind or the other,
+// A second kind of base, for a body of one k.subdiv(cage) or several joined together
+// (docs/superpowers/specs/2026-11-22-cage-pose-drag-design.md and 2026-12-27-multi-cage-
+// drag-design.md): a CAGE BASE is a canonical delivery carrying `ties` whose probe entry is
+// trusted and cagePosable and whose ties carry that entry's cage topology keys. A slider
+// change may deform it when, against the live probe: both sides are trusted and
+// cagePosable, the shapeHash (the build less the cages' point positions) is equal, and
+// deformCage accepts every live cage's topology. A sub-part's base is one kind or the other,
 // never both; restore, hold and the drag flag are shared.
 //
 // A cage base is cheap until a drag needs it: at delivery it keeps references to the
-// delivered arrays, the ties and its probe entry's snapshot, and nothing else (a phone's
-// memory budget does not count what the skin holds). Its DRAG STATE (the subdiv plan built
-// from that snapshot, cage-deform.js; the copies of positions and normals; the scratch) is
+// delivered arrays, the ties and its probe entry's snapshots, and nothing else (a phone's
+// memory budget does not count what the skin holds). Its DRAG STATE (the subdiv plans built
+// from those snapshots, cage-deform.js; the copies of positions and normals; the scratch) is
 // made the first time a drag needs it (prepareCage), copying the delivered arrays before
-// anything writes into them, and only after tiesAgree has proved the plan and the ties
+// anything writes into them, and only after tiesAgree has proved the plans and the ties
 // agree; a base that fails is forgotten, and the change takes the exact build. The drag
 // state is dropped once nothing is deformed or held and the drag is over (endDrag,
 // restoreAll, deform() finding the drag over), and with the base (forget, a new delivery):
@@ -50,18 +51,50 @@
 // build goes out, and a handle drag asks first through validityGuard. An implicit base
 // never runs any of it.
 //
+// A cage that already fails the check at its BASE pose is not checked during drags on that
+// base (cagePoseValidity's excuseRest): the person has to be able to work their way out, and
+// the other cages of the body are not at fault. Its pose is drawn and the exact build
+// decides; mount.js asks cageDragCrossed, so that build is not undone either.
+//
+// On a large cage that check can cost more than a move can spare, so a SLIDER drag rations
+// it. The ration is the whole drag's, decided once per move: a move's cost is the checks of
+// every cage base it moved, and when the smaller of the last two checked moves' costs is over
+// VALIDITY_BUDGET_MS, one move in every ceil(cost / budget), at most MAX_VALIDITY_SKIP, is
+// checked and the moves between are drawn unchecked. (The smaller of two, because a drag's
+// first check runs cold and any one can stall. One decision for all, because lastValidParams()
+// needs a move on which every base passed.) A drag's first move is always checked, and while
+// a sub-part is held every move is, so the body follows again at the first pose that passes.
+// An unchecked pose is never a valid one: lastValidParams() stays at the last pose that
+// passed, and when the next check refuses, the body goes back to that pose before it is held.
+// Only moves BETWEEN are skipped: the pose a drag settles on is always checked, by
+// checkSettled(), which mount.js asks for at a release, before a pause build and before a
+// capture puts the exact bases back; a refusal there is held like any other. A HANDLE drag is
+// never rationed: its guard promises a frame settles only on a checked pose, and an unchecked
+// frame would become the "last clear" pose it stops at.
+//
 // Where a cage drag began (cageDragStart, and lastValidParams before any pose is drawn) is
 // the LIVE params just before its first deform: deform({ before }) is handed them, never
 // a base's dispatch record, whose values for keys the cage does not read can be older than
 // the live ones (another sub-part's edit), and putting those back would undo that edit.
+// A build that reads the part's data (k.data) can be probed only once the main thread has that
+// data too (probe-data.js). A delivery that lands before it has no trusted entry, so no base;
+// it is kept (a reference to what the viewer shows) and recorded when dataArrived() says so.
 import { viewSubParts } from "../part-model.js";
 import { probePoses } from "../pose-probe.js";
 import { framesOnlyChange } from "./frames-only.js";
 import { frameMotions, skinVertices } from "./deform.js";
-import { makeCageBase, tiesFitCage, tiesAgree, deformCage, cagePoseValidity, cagePosableEntry } from "./cage-deform.js";
+import { makeCageBase, tiesFitCages, tiesAgree, deformCage, cagePoseValidity, cagePosableEntry, restCrosses } from "./cage-deform.js";
 
 /** The pause with no slider input after which a drag's exact build is dispatched. */
 export const SKIN_PAUSE_MS = 150;
+
+/** What the cage validity checks may cost a slider move before the drag rations them. */
+export const VALIDITY_BUDGET_MS = 8;
+/** However long a check takes, at least one move in this many is checked. */
+export const MAX_VALIDITY_SKIP = 8;
+
+// cageVerdict's answer for a move the ration leaves unchecked.
+const UNCHECKED = Symbol("unchecked");
 
 const skinnableEntry = (e) => !!(e && e.trusted && e.skinnable && Array.isArray(e.implicitSpecs) && e.implicitSpecs.length > 0);
 
@@ -71,19 +104,22 @@ const skinnableBetween = (from, to) =>
   && from.shapeHash !== undefined && from.shapeHash === to.shapeHash
   && framesOnlyChange(from.implicitSpecs, to.implicitSpecs);
 
-// A cage base's entry: cage-deform.js's cagePosableEntry (one cage, trusted, cage-posable,
-// a defined shapeHash).
+// A cage base's entry: cage-deform.js's cagePosableEntry (trusted, cage-posable, one cage to
+// MAX_TIED_CAGES, a defined shapeHash).
 
 // Can a cage body built at `from` be re-posed to `to`? (deformCage checks the topology.)
 const cagePosableBetween = (from, to) =>
   cagePosableEntry(from) && cagePosableEntry(to) && from.shapeHash === to.shapeHash;
 
-export function createSkinDrag(part, viewer, { params, getView, getParamsVersion, probe = probePoses }) {
+export function createSkinDrag(part, viewer, { params, getView, getParamsVersion, probe = probePoses, now = () => performance.now() }) {
   // name -> { kind: "implicit", positions, normals, bindings, specs, shapeHash, baseHash, scratch }
-  //       | { kind: "cage", delivered: { positions, normals }, ties, snapshot, shapeHash, baseHash,
-  //           drag: null | { cage, positions, normals, scratch } }
+  //       | { kind: "cage", delivered: { positions, normals }, ties, snapshots, shapeHash, baseHash,
+  //           drag: null | { cage, positions, normals, scratch, valid, unchecked } }
+  //         valid: the cages of the last pose drawn that passed (null: the base itself);
+  //         unchecked: the pose drawn now was not checked
   const bases = new Map();
   const deformed = new Set();
+  const awaitingData = new Map(); // name -> { mesh, at }: a delivery whose probe was refused the part's data
   let dragging = false;
   // Cage bases held at an invalid live pose by the last deform(), and the params of the
   // last pose a cage base drew (where the drag began, before it drew one).
@@ -114,7 +150,7 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
     }
     return liveMap;
   };
-  const cageEntryOf = (base) => ({ trusted: true, cagePosable: true, cages: [base.snapshot], shapeHash: base.shapeHash });
+  const cageEntryOf = (base) => ({ trusted: true, cagePosable: true, cages: base.snapshots, shapeHash: base.shapeHash });
   // A cage base's verdict on a probe entry: undefined (not a cage drag: no cage base, or a
   // live cage it cannot re-pose), null (valid) or { message }. An entry whose build threw
   // fails only while a cage drag is live (`dragLive`): the cage code threw at this pose.
@@ -123,8 +159,10 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
   // follow, and the exact build takes it. The base's own build is valid without a check (it
   // is what the base shows). A trusted entry's verdict is memoized per probe map (one check
   // per params version).
+  // With `ration` (a move the budget leaves out), a check not made yet answers UNCHECKED.
   const verdictMemo = new WeakMap();
-  function cageVerdict(name, map, dragLive) {
+  let guarding = false;   // a handle drag's validityGuard is out
+  function cageVerdict(name, map, dragLive, ration = false) {
     const base = bases.get(name);
     if (base?.kind !== "cage") return undefined;
     const e = map.get(name);
@@ -132,15 +170,41 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
     if (e.baseHash !== undefined && e.baseHash === base.baseHash) return null;
     let memo = verdictMemo.get(map);
     if (!memo) verdictMemo.set(map, (memo = new Map()));
-    if (!memo.has(name)) {
+    if (!memo.has(name) || (memo.get(name) === UNCHECKED && !ration)) {
       const drag = cagePosableBetween(cageEntryOf(base), e) ? prepareCage(name) : null;
-      memo.set(name, drag ? cagePoseValidity(drag.cage, e.cages[0]) : undefined);
+      memo.set(name, !drag ? undefined : ration ? UNCHECKED : timedValidity(drag, e.cages));
     }
     return memo.get(name);
   }
+  // The drag's ration (see the header). skip: the moves still to draw unchecked; last: what
+  // the last checked move's checks cost (null: none yet in this drag); key, rationed: the
+  // params version last decided, so a second deform() at the same params is the same move.
+  let pace, checkMs = null;   // checkMs: this move's checks so far (null: none ran)
+  const resetPace = () => { pace = { skip: 0, last: null, key: null, rationed: false }; };
+  resetPace();
+  function timedValidity(drag, cages) {
+    const from = now();
+    const verdict = cagePoseValidity(drag.cage, cages, { excuseRest: true });
+    checkMs = (checkMs ?? 0) + now() - from;
+    return verdict;
+  }
+  // Is this move drawn unchecked? Never a drag's first, one with a sub-part held, or a handle's.
+  function rationMove(mayRation) {
+    const key = `${getParamsVersion()}|${getView()}`;
+    if (key !== pace.key) { pace.key = key; pace.rationed = pace.skip > 0; if (pace.skip > 0) pace.skip--; }
+    checkMs = null;
+    return mayRation && pace.rationed;
+  }
+  // A move's checks cost checkMs: set how many moves after it go unchecked.
+  function setPace() {
+    if (checkMs === null) return;
+    const ms = Math.min(checkMs, pace.last ?? 0);
+    pace.last = checkMs;
+    pace.skip = ms > VALIDITY_BUDGET_MS ? Math.min(Math.ceil(ms / VALIDITY_BUDGET_MS), MAX_VALIDITY_SKIP) - 1 : 0;
+  }
   // The probe at a dispatch record's params. One record is shared by every sub-part of
   // its dispatch, so it is memoized by identity.
-  const atMemo = new WeakMap();
+  let atMemo = new WeakMap();
   const probeAt = (at) => {
     let m = atMemo.get(at);
     if (!m) { m = probe(part, at.view ?? getView(), at.params, { scope: "build" }); atMemo.set(at, m); }
@@ -148,6 +212,7 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
   };
 
   function forget(name) {
+    awaitingData.delete(name);
     bases.delete(name);
     deformed.delete(name);
     invalid.delete(name);
@@ -155,6 +220,22 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
   }
 
   function recordDelivered(name, mesh, at) {
+    awaitingData.delete(name);
+    record(name, mesh, at);
+    if (!bases.has(name) && (mesh?.ties || mesh?.bindings) && mesh.frame === "canonical" && at?.params
+      && probeAt(at).get(name)?.dataRefused) awaitingData.set(name, { mesh, at });
+  }
+
+  // The probe can now read the part's data: forget what it answered without it, and record
+  // the deliveries that were waiting.
+  function dataArrived() {
+    liveKey = null;
+    checked = null;
+    atMemo = new WeakMap();
+    for (const [name, { mesh, at }] of [...awaitingData]) recordDelivered(name, mesh, at);
+  }
+
+  function record(name, mesh, at) {
     if (mesh?.ties && recordCage(name, mesh, at)) return;
     const b = mesh?.bindings;
     if (!b || mesh.frame !== "canonical" || !at?.params || !mesh.positions || !mesh.normals
@@ -181,7 +262,7 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
   }
 
   // A delivery with ties becomes a cage base when its probe entry is cage-posable and
-  // the ties carry that entry's cage topology. False records nothing (recordDelivered goes
+  // the ties carry that entry's cage topologies. False records nothing (record goes
   // on to the implicit rule, which forgets a delivery without bindings). Nothing is built
   // or copied here (see the header): prepareCage does that when a drag needs it.
   function recordCage(name, mesh, at) {
@@ -189,13 +270,13 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
     if (mesh.frame !== "canonical" || !at?.params || !mesh.positions || !mesh.normals
       || !ties.tri || ties.tri.length * 3 !== mesh.positions.length || mesh.normals.length !== mesh.positions.length) return false;
     const e = probeAt(at).get(name);
-    // The plan will come from the base delivery's own snapshot: the ties index its triangles.
-    if (!cagePosableEntry(e) || !tiesFitCage(e.cages[0], ties)) return false;
+    // The plans will come from the base delivery's own snapshots: the ties index their triangles.
+    if (!cagePosableEntry(e) || !tiesFitCages(e.cages, ties)) return false;
     bases.set(name, {
       kind: "cage",
       delivered: { positions: mesh.positions, normals: mesh.normals },
       ties,
-      snapshot: e.cages[0],
+      snapshots: e.cages,
       shapeHash: e.shapeHash,
       baseHash: e.baseHash,
       drag: null,
@@ -206,17 +287,17 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
     return true;
   }
 
-  // A cage base's drag state, made on first need: the plan, checked against the ties
+  // A cage base's drag state, made on first need: the plans, checked against the ties
   // (tiesAgree), then copies of the delivered arrays (nothing has written into them: the
   // state is dropped only while the sub-part is not deformed, and a restore writes the
-  // copies back first) and the scratch. Null, forgetting the base, when the plan and the
+  // copies back first) and the scratch. Null, forgetting the base, when the plans and the
   // ties do not agree: no fast drag, the exact build takes every change.
   function prepareCage(name) {
     const base = bases.get(name);
     if (base?.kind !== "cage") return null;
     if (base.drag) return base.drag;
     const { positions, normals } = base.delivered;
-    const cage = makeCageBase(base.snapshot, base.ties);
+    const cage = makeCageBase(base.snapshots, base.ties, positions);
     if (!cage || !tiesAgree(cage, positions)) { forget(name); return null; }
     const n = positions.length;
     base.drag = {
@@ -224,8 +305,38 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
       positions: positions.slice(),
       normals: normals.slice(),
       scratch: { positions: new Float32Array(n), normals: new Float32Array(n) },
+      valid: null, unchecked: false,
     };
     return base.drag;
+  }
+
+  // A check refused the live pose while an unchecked one is on screen: draw the last pose
+  // that passed (or the base), which is what the sub-part then holds.
+  function backToValid(name) {
+    const drag = bases.get(name)?.drag;
+    if (!drag?.unchecked) return;
+    if (!drag.valid || !deformCage(drag.cage, drag.valid, drag.scratch.positions, drag.scratch.normals)) { restore(name); return; }
+    drag.unchecked = false;
+    try { viewer.setSubVertices(name, drag.scratch, { deformed: true }); } catch { forget(name); }
+  }
+
+  // The drag is settling (a release, a pause build about to go out, a capture): check the live pose of
+  // every cage base drawn unchecked. No-op with none, which is every drag inside the budget.
+  function checkSettled() {
+    const names = [...deformed].filter((n) => bases.get(n)?.drag?.unchecked);
+    if (names.length === 0) return;
+    const map = liveProbe();
+    let passed = 0;
+    for (const name of names) {
+      const verdict = cageVerdict(name, map, true);
+      if (verdict) { backToValid(name); invalid.add(name); }
+      if (verdict !== null) continue;   // undefined: not a pose of this base (it left the view)
+      const { drag } = bases.get(name);
+      drag.valid = map.get(name).cages;
+      drag.unchecked = false;
+      passed++;
+    }
+    if (passed === names.length && invalid.size === 0) lastValid = { ...params };
   }
 
   // Drop the drag state of every cage base that is neither deformed nor held: the
@@ -272,6 +383,7 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
     // A cage base with no drag state has written nothing into the delivered arrays.
     const exact = base.kind === "cage" ? base.drag : base;
     if (!exact) return true;
+    if (base.kind === "cage") { exact.valid = null; exact.unchecked = false; }
     try {
       viewer.setSubVertices(name, { positions: exact.positions, normals: exact.normals }, { deformed: false });
     } catch {
@@ -291,15 +403,20 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
     }
     const inView = viewSubParts(part, getView(), params);
     const skinned = [];
-    let cageDrawn = false;
+    let cageDrawn = false, unchecked = false;
     const cageWasLive = cageDragNames().length > 0;
     const wasHeld = new Set(invalid);
     invalid.clear();
+    const ration = rationMove(cageWasLive && wasHeld.size === 0 && !guarding);
     for (const name of inView) {
       if (!bases.has(name) || !viewer.hasSubMesh(name)) continue;
       const base = bases.get(name);
-      // A cage pose that fails the check is not drawn: what is on screen stays.
-      if (base.kind === "cage" && cageVerdict(name, liveProbe(), deformed.has(name) || wasHeld.has(name))) {
+      const verdict = base.kind === "cage"
+        ? cageVerdict(name, liveProbe(), deformed.has(name) || wasHeld.has(name), ration) : null;
+      // A cage pose that fails the check is not drawn: what is on screen stays, unless it
+      // was drawn unchecked.
+      if (verdict && verdict !== UNCHECKED) {
+        backToValid(name);
         invalid.add(name);
         dragging = true;
         skinned.push(name);
@@ -315,7 +432,7 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
         if (base.kind === "cage") {
           const drag = prepareCage(name);
           scratch = drag?.scratch;
-          moved = !!drag && deformCage(drag.cage, live.cages[0], scratch.positions, scratch.normals);
+          moved = !!drag && deformCage(drag.cage, live.cages, scratch.positions, scratch.normals);
         } else {
           const motions = motionsOf(name);
           if (motions) { skinVertices(base, motions, base.scratch); moved = true; }
@@ -337,14 +454,19 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
       deformed.add(name);
       dragging = true;
       skinned.push(name);
-      if (base.kind === "cage") cageDrawn = true;
+      if (base.kind === "cage") {
+        cageDrawn = true;
+        if (verdict === UNCHECKED) base.drag.unchecked = unchecked = true;
+        else { base.drag.valid = live.cages; base.drag.unchecked = false; }
+      }
     }
+    if (!guarding) setPace();
     // A cage drag that begins here began at the live params before this change.
     if (!cageWasLive && cageDragNames().length > 0) {
       dragStart = { ...(before ?? params) };
       lastValid = { ...dragStart };
     }
-    if (cageDrawn && invalid.size === 0) lastValid = { ...params };
+    if (cageDrawn && !unchecked && invalid.size === 0) lastValid = { ...params };
     // A deformed sub-part that left the view goes back to its exact base.
     const shown = new Set(inView);
     for (const name of [...deformed]) if (!shown.has(name)) restore(name);
@@ -352,6 +474,7 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
     // nothing held: the drag is over, so a release takes the ordinary path.
     if (deformed.size === 0 && invalid.size === 0) {
       dragging = false;
+      resetPace();
       dropIdleCageState();
     }
     return skinned;
@@ -376,6 +499,17 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
     return out;
   }
 
+  // Did the drag showing now begin on a base that already fails the check? The answer is a
+  // function of the bases as they are now, for whenever it is needed (a build's reply, after
+  // the drag state or the base itself has gone): it costs a check, and is rarely asked.
+  function cageDragCrossed() {
+    const began = cageDragNames().map((n) => bases.get(n)).filter(Boolean);
+    return () => began.some((base) => {
+      const cage = base.drag?.cage ?? makeCageBase(base.snapshots, base.ties, base.delivered.positions);
+      return !!cage && restCrosses(cage);
+    });
+  }
+
   function restoreAll() {
     const restored = [];
     for (const name of [...deformed]) if (restore(name)) restored.push(name);
@@ -384,13 +518,14 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
   }
 
   return {
-    recordDelivered, forget, canSkin, canRebase, deform, restore, restoreAll,
+    recordDelivered, dataArrived, forget, canSkin, canRebase, deform, restore, restoreAll,
     hasBase: (name) => bases.has(name),
     isDeformed: (name) => deformed.has(name),
     anyDeformed: () => deformed.size > 0,
     isDragging: () => dragging,
-    endDrag: () => { dragging = false; invalid.clear(); dropIdleCageState(); },
-    // A cage pose the last deform() refused is held on screen (see the header).
+    endDrag: () => { dragging = false; invalid.clear(); resetPace(); dropIdleCageState(); },
+    checkSettled,
+    // A cage pose the last deform() or checkSettled() refused is held on screen (see the header).
     holdsInvalid: () => invalid.size > 0,
     lastValidParams: () => (lastValid ? { ...lastValid } : null),
     // A cage base is deformed or held: what a build sent now follows is a cage drag.
@@ -398,6 +533,7 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
     // The cage bases a drag is showing (deformed or held), and where that drag began: the
     // live params just before its first deform (null with none).
     cageDragNames,
+    cageDragCrossed,
     cageDragStart: () => (cageDragNames().length > 0 && dragStart ? { ...dragStart } : null),
     /**
      * A Pose-mode drag guard (pose-session.js's COLLISIONS contract) that refuses a pose an
@@ -409,13 +545,14 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
       const view = getView();
       const anyCage = viewSubParts(part, view, params).some((n) => bases.get(n)?.kind === "cage" && viewer.hasSubMesh(n));
       if (!anyCage) return inner;
+      guarding = true;
       return {
         settle(from, to, opts) {
           const s = inner ? inner.settle(from, to, opts) : { params: { ...to }, blocked: null };
           return poseValidAt({ ...from, ...s.params }) ? s : { params: { ...from }, blocked: null };
         },
         isClear: (p) => (inner ? inner.isClear(p) : true) && poseValidAt(p),
-        release: () => inner?.release?.(),
+        release: () => { guarding = false; resetPace(); inner?.release?.(); },
       };
     },
     // Hold deformation off until the returned release is called (idempotent). The

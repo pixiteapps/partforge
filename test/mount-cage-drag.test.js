@@ -10,6 +10,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 
 const fakeViewers = [];
+const realTimeout = globalThis.setTimeout;   // the tests run on fake timers
 vi.mock("../src/framework/viewer.js", () => ({
   createViewer: vi.fn(() => {
     const built = new Set();
@@ -191,6 +192,9 @@ import { probePoses } from "../src/framework/pose-probe.js";
 import { probeSubPartPose } from "../src/framework/pose-probe-core.js";
 import { createSkinDrag } from "../src/framework/skin/skin-drag.js";
 import { decodePreviewGlb } from "../src/framework/gltf/decode-preview.js";
+import twoCage from "./fixtures/two-cage.js";
+import crossedPart from "./fixtures/two-cage-crossed.js";
+import { twoCageBytes, twoCageData } from "./fixtures/two-cage-data.js";
 
 // A box with an arm out of +x; `swing` turns the arm's last segment about its hinge. At 60°
 // it is clear; at 140° it is back through the arm, and the drag check refuses it; at 120°
@@ -216,6 +220,19 @@ const makePart = ({ handles = false } = {}) => ({
     { key: "size", label: "Size", min: 16, max: 30, step: 1 },
   ] }],
 });
+// A box whose top face `swing` pushes down: at 15 the check passes it, at 30 it is inside
+// out and has no volume (its build throws).
+const pushPart = () => ({
+  meta: { title: "Push", backend: "manifold" },
+  defaults: { swing: 0 },
+  views: { v: { label: "V" } },
+  parts: { body: { label: "Body", views: ["v"], build: (k, p) => {
+    const c = k.cage({ box: { size: [20, 20, 20] } });
+    c.move("+z:0,0", [0, 0, -p.swing]);
+    return k.subdiv(c);
+  } } },
+  parameters: [{ id: "pose", title: "Pose", controls: [{ key: "swing", label: "Swing", min: 0, max: 40, step: 1 }] }],
+});
 // No cage: a box whose height a slider sets.
 const plainPart = () => ({
   meta: { title: "Plain", backend: "manifold" },
@@ -225,6 +242,9 @@ const plainPart = () => ({
   parts: { body: { label: "Body", views: ["v"], build: (k, p) => k.box({ min: [0, 0, 0], max: [1, 1, 1 + p.swing] }) } },
   parameters: [{ id: "pose", title: "Pose", controls: [{ key: "swing", label: "Swing", min: 0, max: 170, step: 1 }] }],
 });
+// The same slider moves the finished box in place().
+const placedPart = () => ({ ...plainPart(), parts: { body: { label: "Body", views: ["v"],
+  build: (k) => k.box({ min: [0, 0, 0], max: [1, 1, 1] }), place: (s, { p }) => s.translate([p.swing, 0, 0]) } } });
 
 let k;
 const built = {}; // swing -> the real delivered mesh at that swing (with ties)
@@ -242,7 +262,17 @@ beforeAll(async () => {
   // Bases at size 22 (an ordinary edit): the drag checks a base's mesh against its own cage.
   built.s22 = await gen(makePart(), { swing: 0, size: 22 });
   built.s22swing3 = await gen(makePart(), { swing: 3, size: 22 });
+  built.two = await gen(twoCage, { ...twoCage.defaults });
+  built.twoTall = await gen(twoCage, { ...twoCage.defaults, tall: 1.3 });
+  for (const [key, patch] of [["crossed", {}], ["crossedTall", { tall: 1.2 }], ["mended", { poke: 0 }]]) {
+    built[key] = await gen(crossedPart, { ...crossedPart.defaults, ...patch });
+  }
+  built[140] = await gen(makePart(), { swing: 140 });
+  built.data = await gen(twoCageData(), { ...twoCageData().defaults });
+  built.dataTall = await gen(twoCageData(), { ...twoCageData().defaults, tall: 1.2 });
   built.plain = await gen(plainPart(), { swing: 0 });
+  built.placed = await gen(placedPart(), { swing: 0 });
+  built.push = await gen(pushPart(), { swing: 0 });
 }, 120_000);
 // A fresh copy of a delivery: the fake viewer writes deformed poses into the payload's arrays.
 const delivery = (key) => {
@@ -443,6 +473,388 @@ describe("a slider drag on a cage body", () => {
     runtime.setParams({ size: 22 });
     expect(commits(onParamsCommit)).toEqual([{ changed: ["swing"], params: expect.objectContaining({ swing: 5, size: 20 }) }]);
   });
+});
+
+// The check takes 20 ms of a fake clock, over VALIDITY_BUDGET_MS: a drag's moves 1, 2, 5, 8
+// are checked and the moves between are drawn unchecked. The pose a drag settles on is checked anyway.
+describe("a slider drag that settles on an unchecked pose", () => {
+  function clocked(ms) {
+    let clock = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
+    const real = spies.validity.getMockImplementation();
+    spies.validity.mockImplementation((...args) => { clock += ms; return real(...args); });
+  }
+  afterEach(() => { performance.now.mockRestore?.(); spies.validity.mockRestore(); });
+  const checks = () => spies.validity.mock.calls.length;
+
+  test("a release on a valid one checks it once, then builds and commits it", () => {
+    clocked(20);
+    const { v, w, input, release, reply, slider, onParamsCommit } = setup();
+    for (const x of [40, 50, 60]) input(x);
+    expect(checks()).toBe(2);
+    const n = generates(w).length, drawn = v.setSubVertices.mock.calls.length;
+    release();
+    expect(checks()).toBe(3);
+    expect(v.setSubVertices.mock.calls.length).toBe(drawn);
+    expect(generates(w).length).toBe(n + 1);
+    expect(generates(w).at(-1)[0].params.swing).toBe(60);
+    reply([delivery(60)]);
+    vi.runAllTimers();
+    expect(slider().value).toBe("60");
+    expect(checks()).toBe(3);
+    expect(generates(w).length).toBe(n + 1);
+    expect(commits(onParamsCommit)).toEqual([{ changed: ["swing"], params: expect.objectContaining({ swing: 60 }) }]);
+  });
+
+  // [what, part, base, the checked pose, the unchecked bad one]
+  const BAD = [
+    ["passes through itself", makePart, 0, 60, 140],
+    ["has no volume", pushPart, "push", 15, 30],
+  ];
+  test.each(BAD)("a release on one that %s goes back to the last checked pose; the bad value is never built or committed", (_what, part, base, good, bad) => {
+    clocked(20);
+    const { v, w, input, release, slider, onParamsCommit, reply } = setup({ part: part(), first: delivery(base) });
+    input(good - 5);
+    input(good);
+    const at = drawsSince(v, 0).at(-1);
+    input(bad);
+    expect(drawsSince(v, 0).at(-1).p).not.toEqual(at.p);   // drawn, unchecked
+    const n = generates(w).length;
+    release();
+    expect(slider().value).toBe(String(good));
+    expect(drawsSince(v, 0).at(-1)).toEqual(at);
+    expect(generates(w).slice(n).map(([m]) => m.params.swing)).toEqual([good]);
+    reply([delivery(base === 0 ? good : base)]);
+    vi.runAllTimers();
+    expect(generates(w).slice(n).map(([m]) => m.params.swing)).toEqual([good]);
+    expect(commits(onParamsCommit)).toEqual([{ changed: ["swing"], params: expect.objectContaining({ swing: good }) }]);
+  });
+
+  test.each(BAD)("a pause on one that %s goes back to the last checked pose and builds that", (_what, part, base, good, bad) => {
+    clocked(20);
+    const { v, w, input, slider, onParamsCommit } = setup({ part: part(), first: delivery(base) });
+    input(good - 5);
+    input(good);
+    const at = drawsSince(v, 0).at(-1);
+    input(bad);
+    const n = generates(w).length;
+    vi.advanceTimersByTime(SKIN_PAUSE);
+    expect(slider().value).toBe(String(good));
+    expect(drawsSince(v, 0).at(-1)).toEqual(at);
+    expect(generates(w).slice(n).map(([m]) => m.params.swing)).toEqual([good]);
+    expect(onParamsCommit).not.toHaveBeenCalled();
+  });
+
+  test("a pause on a valid one checks it once and builds it", () => {
+    clocked(20);
+    const { w, input } = setup();
+    for (const x of [40, 50, 60]) input(x);
+    const n = generates(w).length;
+    vi.advanceTimersByTime(SKIN_PAUSE);
+    expect(checks()).toBe(3);
+    expect(generates(w).slice(n).map(([m]) => m.params.swing)).toEqual([60]);
+  });
+
+  // A capture puts the exact bases back, so it settles the unchecked pose first.
+  test.each(["release", "pause"])("a capture on a refused one, then a %s: the bad value is never built", (how) => {
+    clocked(20);
+    const { runtime, v, w, input, release, slider } = setup();
+    input(50);
+    input(60);
+    input(140);
+    const n = generates(w).length;
+    runtime.captureViews();
+    expect(v.setSubVertices.mock.calls.at(-1)[2]).toEqual({ deformed: false });   // the exact base
+    if (how === "release") release();
+    else vi.advanceTimersByTime(SKIN_PAUSE);
+    vi.runAllTimers();
+    expect(generates(w).slice(n).map(([m]) => m.params.swing)).toEqual([60]);
+    expect(slider().value).toBe("60");
+  });
+
+  test("a capture on a valid one: the drag goes on, and the release builds the live value", () => {
+    clocked(20);
+    const { runtime, w, input, release } = setup();
+    for (const x of [40, 50, 60]) input(x);
+    const n = generates(w).length;
+    runtime.captureViews();
+    release();
+    vi.runAllTimers();
+    expect(generates(w).slice(n).map(([m]) => m.params.swing)).toEqual([60]);
+  });
+
+  test("a check inside the budget is not run again at the release or the pause", () => {
+    clocked(3);
+    const { w, input, release } = setup();
+    input(50);
+    input(60);
+    expect(checks()).toBe(2);
+    vi.advanceTimersByTime(SKIN_PAUSE);
+    release();
+    expect(checks()).toBe(2);
+    expect(generates(w).at(-1)[0].params.swing).toBe(60);
+  });
+});
+
+describe("a slider drag on a body made of two cages", () => {
+  test("every move draws and posts no build; the release posts one, and its answer commits", () => {
+    const { v, w, input, release, reply, onParamsCommit } = setup({ part: twoCage, first: delivery("two") });
+    const n = generates(w).length, drawn = v.setSubVertices.mock.calls.length;
+    const moves = [1.05, 1.1, 1.15, 1.2, 1.25, 1.3];
+    for (const tall of moves) input(tall);
+    expect(generates(w).length).toBe(n);
+    const draws = drawsSince(v, drawn);
+    expect(draws).toHaveLength(moves.length);
+    expect(draws.every((d) => d.opts.deformed)).toBe(true);
+    release();
+    expect(generates(w).length).toBe(n + 1);
+    expect(generates(w).at(-1)[0].params).toMatchObject({ tall: 1.3, out: 0 });
+    reply([delivery("twoTall")]);
+    vi.runAllTimers();
+    expect(generates(w).length).toBe(n + 1);
+    expect(commits(onParamsCommit)).toEqual([{ changed: ["tall"], params: expect.objectContaining({ tall: 1.3 }) }]);
+  });
+
+  test("a change of one cage's faces mid-drag puts the exact mesh back and posts a build", () => {
+    const { v, w, els, input } = setup({ part: twoCage, first: delivery("two") });
+    input(1.2);
+    const n = generates(w).length, drawn = v.setSubVertices.mock.calls.length;
+    const box = els.controls.querySelector('input[type="checkbox"]');
+    box.checked = true;
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    box.dispatchEvent(new Event("change", { bubbles: true }));
+    vi.advanceTimersByTime(DEBOUNCE);
+    expect(generates(w).length).toBe(n + 1);
+    expect(generates(w).at(-1)[0].params.tall).toBe(1.2);
+    expect(generates(w).at(-1)[0].params.extra).toBeTruthy();
+    // Nothing deformed was drawn for the new faces.
+    expect(drawsSince(v, drawn).some((d) => d.opts.deformed)).toBe(false);
+  });
+});
+
+// The cages come from k.data and the body is labelled: the viewer's own probes need the file.
+describe("a slider drag on a body whose cages come from a data file", () => {
+  // Resolving hashes the bytes off this thread, so real time has to pass.
+  const landed = () => new Promise((done) => realTimeout(done, 40));
+  // A source the test settles, counting how often it is asked for.
+  const held = () => {
+    let settle;
+    const promise = new Promise((resolve, reject) => { settle = { resolve, reject }; });
+    return { source: vi.fn(() => promise), ...settle };
+  };
+  const open = (source) => setup({ part: twoCageData(source), first: delivery("data") });
+
+  test("once the data has resolved every move draws and posts no build; the release posts one and commits it", async () => {
+    const source = vi.fn(() => twoCageBytes());
+    const { v, w, input, release, reply, onParamsCommit } = open(source);
+    await landed();
+    const n = generates(w).length, drawn = v.setSubVertices.mock.calls.length;
+    for (const tall of [1.05, 1.1, 1.15, 1.2]) input(tall);
+    expect(generates(w).length).toBe(n);
+    const draws = drawsSince(v, drawn);
+    expect(draws).toHaveLength(4);
+    expect(draws.every((d) => d.opts.deformed)).toBe(true);
+    release();
+    expect(generates(w).slice(n).map(([m]) => m.params.tall)).toEqual([1.2]);
+    reply([delivery("dataTall")]);
+    vi.runAllTimers();
+    expect(commits(onParamsCommit)).toEqual([{ changed: ["tall"], params: expect.objectContaining({ tall: 1.2 }) }]);
+    // The new delivery is a base at once, and nothing is resolved again.
+    input(1.25);
+    expect(drawsSince(v, 0).at(-1).opts).toEqual({ deformed: true });
+    expect(source).toHaveBeenCalledTimes(1);
+  });
+
+  test("before it resolves a move rebuilds; the delivery that landed first gets its base when it does", async () => {
+    const { source, resolve } = held();
+    const { v, w, input, release, reply } = open(source);
+    const n = generates(w).length;
+    input(1.2);
+    release();
+    vi.advanceTimersByTime(DEBOUNCE);
+    expect(generates(w).slice(n).map(([m]) => m.params.tall)).toEqual([1.2]);
+    reply([delivery("dataTall")]);
+    expect(v.setSubVertices).not.toHaveBeenCalled();
+    resolve(twoCageBytes());
+    await landed();
+    input(1.25);
+    expect(generates(w).length).toBe(n + 1);
+    expect(drawsSince(v, 0).map((d) => d.opts)).toEqual([{ deformed: true }]);
+    expect(source).toHaveBeenCalledTimes(1);
+  });
+
+  test("a file that cannot be read is asked for once, and every move goes on rebuilding", async () => {
+    const { source, reject } = held();
+    const { v, w, input, reply } = open(source);
+    reject(new Error("offline"));
+    await landed();
+    for (const [i, tall] of [1.2, 1.25, 1.2].entries()) {
+      const n = generates(w).length;
+      input(tall);
+      vi.advanceTimersByTime(DEBOUNCE);
+      expect(generates(w).length, `move ${i}`).toBe(n + 1);
+      reply([delivery("dataTall")]);
+      await landed();
+    }
+    expect(v.setSubVertices).not.toHaveBeenCalled();
+    expect(source).toHaveBeenCalledTimes(1);
+  });
+
+  test("a mount disposed while the file is on its way takes nothing from it", async () => {
+    const { source, resolve } = held();
+    const { runtime, v } = open(source);
+    runtime.dispose();
+    resolve(twoCageBytes());
+    await landed();
+    expect(source).toHaveBeenCalledTimes(1);
+    expect(v.setSubVertices).not.toHaveBeenCalled();
+  });
+
+  test("a file that arrives while a handle is held is taken up when it is let go", async () => {
+    const { source, resolve } = held();
+    const part = { ...twoCageData(source), handles: { arm: { point: () => [0, 0, 0], drag: "point", params: ["tall"] } } };
+    const { v, input, reply, pose } = setup({ part, first: delivery("data") });
+    pose.opts.hold(true);
+    resolve(twoCageBytes());
+    await landed();
+    pose.opts.write({ tall: 1.2 });
+    expect(v.setSubVertices).not.toHaveBeenCalled();   // this drag has no guard: no base mid-way
+    pose.opts.hold(false);
+    reply([delivery("dataTall")]);
+    input(1.25);
+    expect(drawsSince(v, 0).map((d) => d.opts)).toEqual([{ deformed: true }]);
+  });
+
+  test("a part that declares data its builds never read resolves nothing", async () => {
+    const source = vi.fn(() => twoCageBytes());
+    const { input } = setup({ part: { ...makePart(), data: { cages: source } } });
+    input(5);
+    await landed();
+    expect(source).not.toHaveBeenCalled();
+  });
+});
+
+// The workers are stubs, so every run of a build here is one of the viewer's own dry runs. The
+// pose fast path and the skin both ask for the live build after a change: they share one.
+describe("dry runs of a build per change", () => {
+  const counted = (part) => {
+    const { build } = part.parts.body;
+    const spy = vi.fn(build);
+    return { spy, part: { ...part, parts: { body: { ...part.parts.body, build: spy } } } };
+  };
+  const runs = (spy, f) => { spy.mockClear(); f(); return spy.mock.calls.length; };
+
+  test("one slider input on a cage body: one, at that input's value", () => {
+    const { spy, part } = counted(makePart());
+    const { v, input } = setup({ part });
+    for (const swing of [3, 5, 4]) {
+      expect(runs(spy, () => input(swing))).toBe(1);
+      expect(spy.mock.calls[0][1].swing).toBe(swing);
+    }
+    expect(v.setSubVertices).toHaveBeenCalledTimes(3);
+  });
+
+  test("the same on a body that reads data, once the data is here", async () => {
+    const { spy, part } = counted(twoCageData());
+    const { v, input } = setup({ part, first: delivery("data") });
+    await new Promise((done) => realTimeout(done, 40));
+    for (const tall of [1.05, 1.1, 1.15]) expect(runs(spy, () => input(tall))).toBe(1);
+    expect(v.setSubVertices).toHaveBeenCalledTimes(3);
+  });
+
+  test("a slider that only places the body: none, and the body is moved with no build", () => {
+    const { spy, part } = counted(placedPart());
+    const { v, w, input } = setup({ part, first: delivery("placed") });
+    const n = generates(w).length;
+    for (const x of [3, 5]) {
+      expect(runs(spy, () => input(x))).toBe(0);
+      expect(v.setSubPose.mock.calls.at(-1)[1][12]).toBe(x);
+    }
+    vi.advanceTimersByTime(DEBOUNCE);
+    expect(generates(w).length).toBe(n);
+  });
+});
+
+describe("a drag from a pose that already passes through itself", () => {
+  // The small cage crosses itself where the drag begins; the first reply says so, or does not
+  // (then the drag check alone knows).
+  const from = (firstWarnings) => setup({ part: crossedPart, first: delivery("crossed"), firstWarnings });
+  const slide = (els, index, value) => {
+    const s = els.controls.querySelectorAll('input[type="range"]')[index];
+    s.value = String(value);
+    s.dispatchEvent(new Event("input"));
+    return s;
+  };
+
+  test.each([["warned", warned.warnings], ["not warned", undefined]])(
+    "a slider that moves the other cage is drawn, built and kept (the first build %s)", (_n, firstWarnings) => {
+      const { v, w, els, reply, onParamsCommit } = from(firstWarnings);
+      const n = generates(w).length;
+      const s = slide(els, 0, 1.2);
+      expect(drawsSince(v, 0).map((d) => d.opts)).toEqual([{ deformed: true }]);
+      s.dispatchEvent(new Event("change"));
+      expect(s.value).toBe("1.2");
+      expect(generates(w).slice(n).map(([m]) => m.params.tall)).toEqual([1.2]);
+      const geo = v.setSubGeometry.mock.calls.length;
+      reply([delivery("crossedTall")], warned);
+      vi.runAllTimers();
+      expect(v.setSubGeometry.mock.calls.length).toBe(geo + 1);
+      expect(s.value).toBe("1.2");
+      expect(commits(onParamsCommit)).toEqual([{ changed: ["tall"], params: expect.objectContaining({ tall: 1.2, poke: 1 }) }]);
+    });
+
+  test("a slider that mends it is drawn and built", () => {
+    const { v, w, els, reply, onParamsCommit } = from(warned.warnings);
+    const s = slide(els, 1, 0);
+    expect(drawsSince(v, 0).map((d) => d.opts)).toEqual([{ deformed: true }]);
+    s.dispatchEvent(new Event("change"));
+    expect(generates(w).at(-1)[0].params.poke).toBe(0);
+    reply([delivery("mended")]);
+    expect(commits(onParamsCommit)).toEqual([{ changed: ["poke"], params: expect.objectContaining({ poke: 0 }) }]);
+    // Sound now: the same slider is refused on the way back.
+    slide(els, 1, 1).dispatchEvent(new Event("change"));
+    expect(s.value).toBe("0");
+  });
+
+  test("a body of one cage: the same rule", () => {
+    const { v, w, els, reply } = setup({ part: { ...makePart(), defaults: { swing: 140, size: 20 } }, first: delivery(140), firstWarnings: warned.warnings });
+    const s = slide(els, 0, 130);
+    expect(drawsSince(v, 0).map((d) => d.opts)).toEqual([{ deformed: true }]);
+    s.dispatchEvent(new Event("change"));
+    expect(generates(w).at(-1)[0].params.swing).toBe(130);
+    reply([delivery(140)], warned);
+    expect(s.value).toBe("130");
+  });
+});
+
+// A preset or a typed value is one interactive change and its commit, as a slider's release is.
+test("a typed value the check refuses goes back to the last good value, and that is what is committed", () => {
+  const { w, els, onParamsCommit } = setup();
+  const n = generates(w).length;
+  const box = els.controls.querySelector('input[type="number"], input.pf-num, .pf-val input');
+  expect(box, "the slider's number box").toBeTruthy();
+  box.value = "140";
+  box.dispatchEvent(new Event("input", { bubbles: true }));
+  box.dispatchEvent(new Event("change", { bubbles: true }));
+  box.dispatchEvent(new Event("blur"));
+  vi.runAllTimers();
+  expect(els.controls.querySelector('input[type="range"]').value).toBe("0");
+  expect(generates(w).slice(n)).toEqual([]);
+  expect(commits(onParamsCommit).at(-1)).toEqual({ changed: ["swing"], params: expect.objectContaining({ swing: 0 }) });
+});
+
+test("a preset the check refuses does the same", () => {
+  const part = makePart();
+  part.parameters[0].controls.push({ type: "preset", id: "poses", label: "Poses", presets: { Straight: { swing: 0 }, Through: { swing: 140 } } });
+  const { w, els, onParamsCommit } = setup({ part });
+  const n = generates(w).length;
+  const pick = els.controls.querySelector("select.preset");
+  pick.value = "Through";
+  pick.dispatchEvent(new Event("change", { bubbles: true }));
+  vi.runAllTimers();
+  expect(els.controls.querySelector('input[type="range"]').value).toBe("0");
+  expect(generates(w).slice(n)).toEqual([]);
+  expect(commits(onParamsCommit).at(-1).params.swing).toBe(0);
 });
 
 describe("a full build after a cage drag that passes through itself", () => {
@@ -781,6 +1193,42 @@ describe("the skin controller with a cage base", () => {
     expect(skin.lastValidParams()).toEqual({ swing: 50, size: 20 });
   });
 
+  test("two cage sub-parts over the budget are checked on the same moves, a hold in between or not", () => {
+    // The first sub-part passes through itself at 140; the second turns a third as far.
+    const one = makePart();
+    const part = { ...one, parts: {
+      first: { label: "First", views: ["v"], build: (k, p) => k.subdiv(armCage(k.cage, p.swing, p.size)) },
+      second: { label: "Second", views: ["v"], build: (k, p) => k.subdiv(armCage(k.cage, p.swing / 3, p.size)) },
+    } };
+    let clock = 0, version = 0;
+    const real = spies.validity.getMockImplementation();
+    spies.validity.mockImplementation((...args) => { clock += 20; return real(...args); });
+    try {
+      const params = { ...part.defaults };
+      const skin = createSkinDrag(part, fakeViewer(), { params, getView: () => "v", getParamsVersion: () => version, now: () => clock });
+      for (const name of ["first", "second"]) skin.recordDelivered(name, { ...delivery(0), name }, { view: "v", params: { ...params } });
+      // How many of the two were checked on a move to `swing`.
+      const move = (swing) => {
+        const before = { ...params }, n = spies.validity.mock.calls.length;
+        params.swing = swing; version++;
+        skin.deform({ before });
+        return spies.validity.mock.calls.length - n;
+      };
+      const valid = [];
+      const go = (swing) => { const n = move(swing); valid.push(skin.lastValidParams().swing); return n; };
+      go(10);
+      while (!skin.holdsInvalid()) move(140 + version);   // on to the check that refuses the first
+      const checked = Array.from({ length: 21 }, (_, i) => go(60 + i));
+      expect(new Set(checked)).toEqual(new Set([0, 2]));
+      expect(valid.at(-1)).toBeGreaterThanOrEqual(75);
+      // A refused settle goes back a few moves, not to the drag's beginning.
+      move(150);
+      skin.checkSettled();
+      expect(skin.holdsInvalid()).toBe(true);
+      expect(skin.lastValidParams().swing).toBeGreaterThanOrEqual(75);
+    } finally { spies.validity.mockRestore(); }
+  });
+
   test("a live entry the cage code threw on is held as invalid", () => {
     let fail = false;
     const probe = (part, view, p, opts) => {
@@ -888,6 +1336,17 @@ describe("exportPreview with a cage body (encoder version 7)", () => {
     expect(mesh.ties.key).toBe(built[0].ties.key);
     expect(mesh.ties.level).toBe(built[0].ties.level);
     expect(mesh.ties.tri.length).toBe(mesh.positions.length / 3);
+    runtime.dispose();
+  });
+
+  test("ties of several cages (no top-level key) are left out of the file", async () => {
+    const { key, level, tri, w } = built[0].ties;
+    const several = { cages: [{ key, level }, { key, level }], cage: new Uint8Array(tri.length), tri, w };
+    const { runtime, v } = setup({ first: { ...delivery(0), ties: several } });
+    exportsDelivered(v);
+    vi.useRealTimers();
+    const [mesh] = (await decodePreviewGlb(await runtime.exportPreview())).meshes;
+    expect(mesh).not.toHaveProperty("ties");
     runtime.dispose();
   });
 

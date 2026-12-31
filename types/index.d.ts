@@ -5,6 +5,8 @@
 // their geometry helpers from "partforge/geometry".
 
 import type { BackendName } from "./kernel.js";
+import type { MorphTarget } from "./morph.js";
+import type { AlignedPhoto, AlignPhotoRequest, SavedPhoto, SavedPhotoRequest } from "./oracle.js";
 import type { CameraCue, CameraOrbit, CanonicalView, ParamValue, PartDefinition } from "./part.js";
 
 export * from "./kernel.js";
@@ -967,6 +969,16 @@ export interface PartRuntime {
    */
   captureView(viewName?: string, opts?: CaptureViewOptions): Promise<string | null>;
   /**
+   * 0.244.0: draw the part from the camera a photo was taken with: `photoView` of
+   * `partforge/oracle`, run in the geometry worker. The part is drawn at its `defaults`, and
+   * the view on screen, its camera and the parameters stay as they are. `liveDiffers` is
+   * there, and `true`, when a parameter had another value than its default as the picture
+   * arrived. Never rejects: a failure is `{ ok: false, error }`, and so is a disposed viewer.
+   * A worker that dies leaves it waiting until `dispose()`.
+   */
+  photoView(request: AlignPhotoRequest): Promise<(AlignedPhoto & { liveDiffers?: true }) | { ok: false; error: string }>;
+  photoView(request: SavedPhotoRequest): Promise<(SavedPhoto & { liveDiffers?: true }) | { ok: false; error: string }>;
+  /**
    * Park/unpark the viewer: stops the render loop and releases the drawing
    * buffer and cached capture target. For a host that hides the canvas without
    * unmounting it. Captures still work while parked. Safe after `dispose()`.
@@ -1039,6 +1051,17 @@ export interface PartRuntime {
    * other than the one on screen, and after `dispose()`.
    */
   exportPreview(opts?: { view?: string }): Promise<Uint8Array>;
+  /**
+   * What is on screen, for `partforge/morph`'s `become()`: the visible sub-parts, posed
+   * as drawn, and the camera as it is now. Add `rect`, the viewer's canvas in the morph
+   * player's element. Null while `previewActive`, before the view is fully built at the
+   * current params (a pending rebuild counts) and after `dispose()`. Changes nothing.
+   *
+   * Each sub-part has the color and finish the CAD view shows, the user's own choices
+   * included. Opacity, the realistic and cel looks, a cutaway, edge lines and
+   * declared `lines` are not carried.
+   */
+  getMorphTarget(): Omit<MorphTarget, "rect"> | null;
   /** Every custom control's non-empty transient state, keyed by param. Hand back as `panelState`. */
   getPanelState(): PanelState;
   /** What custom controls reported failing this mount, in order. */

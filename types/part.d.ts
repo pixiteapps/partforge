@@ -9,7 +9,8 @@
 // src/framework/oracle/verify.js + src/framework/verify-metrics.js (the `verify`
 // block's metric vocabulary).
 
-import type { BackendName, GeometryKernel, Point2, Point3, ProfileInput, Solid } from "./kernel.js";
+import type { BackendName, DataArray, GeometryKernel, Point2, Point3, ProfileInput, Solid } from "./kernel.js";
+import type { PhotoCamera } from "./geometry.js";
 
 /**
  * A value the control panel can hold. Sliders and number boxes write numbers;
@@ -553,7 +554,7 @@ export interface DfmProfile {
    */
   strain?: number | null;
   /**
-   * The steepest a flexing member's long axis may rise off the bed in the print pose, in
+   * The steepest a flexing member may run up off the bed from its root in the print pose, in
    * degrees (45 on the FDM profiles; absent on resin, which is isotropic), before its
    * layers stack across the root. A cost (`standing`), armed by the profile alone.
    */
@@ -1041,6 +1042,39 @@ export interface PartDefinition<P = ResolvedParams, D = Derived> {
    * pieces solid (`pose`, default true).
    */
   collisions?: CollisionsBlock;
+  /** Which sliders may be fitted to named points on photos, and where those points are on the part. */
+  fit?: FitBlock<P>;
+  /**
+   * Photos the part was aligned to, by name (1 to 32 of `a-z`, `0-9`, `_` and `-`): the camera
+   * each was taken with and any lines traced on it. It changes nothing that is built or exported.
+   */
+  photos?: Record<string, PhotoDecl>;
+}
+
+/** One entry of a part's `photos` block. */
+export interface PhotoDecl {
+  /** The host's handle for the photo. partforge only checks that it is not empty. */
+  ref: string;
+  /** The view the photo was aligned in, a key of `views` (default: the part's default view). */
+  view?: string;
+  camera: PhotoCamera;
+  /** Lines traced on the photo, by name: at least 2 points each, `[u, v]` as fractions from the top left. */
+  lines?: Record<string, Array<[number, number]>>;
+}
+
+/** `fitPhotos` (partforge/oracle) reads this. Every key is a visible slider or number control with a min and a max. */
+export interface FitBlock<P = ResolvedParams> {
+  /**
+   * The part's named points, in mm. Pure and cheap: a fit calls it thousands of times. `data(name)`
+   * returns what `k.data(name)` does, one copy for the whole fit: read it, never write to it.
+   */
+  points: (p: P, data: (name: string) => Record<string, DataArray>) => Record<string, ArrayLike<number>>;
+  /** Controls with one value for all the photos. */
+  shared?: string[];
+  /** Controls solved separately for each photo. */
+  perPhoto?: string[];
+  /** Where a control starts and is pulled toward, by key (default: the part's default). */
+  rest?: Record<string, number>;
 }
 
 export interface CollisionsBlock {

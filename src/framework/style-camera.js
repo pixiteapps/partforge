@@ -10,8 +10,7 @@ import { RENDER_STYLES } from "./renderStyles.js";
 const DEFAULT_RADIUS = 10; // the viewer's own `|| 10` fallback for an empty box
 const RECENTER_PASSES = 3; // fitPoseToPoints' recentre/re-solve rounds (see there)
 
-export function modelToWorld(arr) {
-  const out = new Float32Array(arr.length);
+export function modelToWorld(arr, out = new Float32Array(arr.length)) {
   for (let i = 0; i + 2 < arr.length; i += 3) {
     out[i] = arr[i]; out[i + 1] = arr[i + 2]; out[i + 2] = -arr[i + 1];
   }
@@ -127,6 +126,34 @@ export function stylePose(style, view, box, opts = {}) {
   out.pose = { ...out.pose, position: [0, 1, 2].map((i) => target[i] + (position[i] - target[i]) * k) };
   return strip(out);
 }
+
+// stylePose for a set of meshes, given as world positions: what renderStyled draws by, and what
+// anything that reads a spot off such a picture has to look through. Every mesh counts, drawn
+// or not: a fade must not reframe.
+export function styleFraming(style, view, meshes, { aspect = 1, box = boundsOf(meshes) } = {}) {
+  const points = new Float32Array(meshes.reduce((n, m) => n + m.length, 0));
+  meshes.reduce((o, m) => { points.set(m, o); return o + m.length; }, 0);
+  return stylePose(style, view, box, { aspect, points });
+}
+
+// Enclosing sphere of a part's box, for the depth planes and the edge lines' depth bias; a
+// shadow plane reaches 2·blur·diag past the footprint (contact-shadow.js pads by that much).
+export function sceneBoundsOf(style, box) {
+  const min = box?.min ?? [0, 0, 0], max = box?.max ?? [0, 0, 0];
+  const diag = Math.hypot(...sub(max, min));
+  const pad = style.shadow ? 2 * style.shadow.blur * diag : 0;
+  return { center: [0, 1, 2].map((i) => (min[i] + max[i]) / 2), radius: (diag / 2 || DEFAULT_RADIUS) + pad };
+}
+
+// A photo's camera (geometry/photo-camera.js: the part's frame, mm) as the pose a capture
+// takes, in the viewer's world. It is not checked here: ask validCamera first. The numbers
+// stay double precision, and `up` gets length 1 because the basis code downstream reads a
+// very short cross product as "up points along the view".
+export function cameraPose({ from, at, up, fov }) {
+  const world = (v) => modelToWorld(v, []);
+  return { pose: { position: world(from), target: world(at), up: norm(world(up)) }, fov };
+}
+
 const strip = ({ pose, fov, sceneBounds }) => ({ pose, fov, sceneBounds });
 
 function framedPose(style, view, box, { aspect = 1, points } = {}) {
@@ -135,10 +162,7 @@ function framedPose(style, view, box, { aspect = 1, points } = {}) {
   const center = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
   const size = sub(max, min);
   const diag = Math.hypot(size[0], size[1], size[2]);
-  // Enclosing radius for the depth planes; a shadow plane reaches 2·blur·diag
-  // past the footprint (contact-shadow.js pads by that much).
-  const pad = style.shadow ? 2 * style.shadow.blur * diag : 0;
-  const sceneBounds = { center, radius: (diag / 2 || DEFAULT_RADIUS) + pad };
+  const sceneBounds = sceneBoundsOf(style, box);
 
   if (style.camera.framing === "canonical" || diag === 0) {
     const radius = Math.max(size[0], size[1], size[2]) / 2 || DEFAULT_RADIUS;

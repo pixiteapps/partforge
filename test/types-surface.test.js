@@ -25,7 +25,7 @@
 // declarations plain, not to make the scanner cleverer.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 
 import {
   KERNEL_OPS, KERNEL_OPTIONAL_OPS, OCCT_ONLY_OPS,
@@ -69,6 +69,12 @@ const RUNTIME = {
   "./lines": () => import("../src/lines.js"),
   "./mechanisms": () => import("../src/framework/domains/mechanisms/index.js"),
   "./wiring": () => import("../src/framework/domains/wiring/index.js"),
+  "./morph": () => import("../src/morph.js"),
+  // A worker's entry: it puts its handler on `self`, which Node has not got.
+  "./morph/worker": () => {
+    vi.stubGlobal("self", {});
+    return import("../src/framework/morph/worker.js").finally(() => vi.unstubAllGlobals());
+  },
 };
 
 // Same comment-stripping rule the import-graph walker uses: this codebase

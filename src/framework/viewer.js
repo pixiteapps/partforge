@@ -12,7 +12,7 @@ import { grainAxisFor, setGrainAxis } from "./materials/patterns.js";
 import { ensureBoxUVs } from "./materials/uv.js";
 import { loadEnvironmentRig } from "./materials/environment.js";
 import { assetUrl } from "./materials/assets.js";
-import { resolveEnvironmentId } from "./materials/resolve.js";
+import { cadAppearance, resolveEnvironmentId } from "./materials/resolve.js";
 import { boxPlyFrame, burnsFor, realisticDisplay } from "./materials/sheet-look.js";
 import { effectiveDisplay, mergeOverride, sanitizeDisplayPatch, subPartVisibility, APPEARANCE_OVERRIDE_KEYS, VIEWING_KEYS } from "./materials/overrides.js";
 import { neutralToneMapToSrgb8 } from "./materials/tonemap-readback.js";
@@ -28,7 +28,8 @@ import { addViewerLights, captureLightPoses, createCaptureLights, createHemisphe
 import { makeCaptureCamera, recenteredView, captureDepthRange, coverRenderFrame } from "./capture-frame.js";
 import { CANONICAL_VIEWS, cameraPoseForView, cameraCueForPose } from "./view-angles.js";
 
-import { srgbEncodeInPlace, RENDER_STYLES, getRenderStyle, CAD_LIGHT_THEME, CAD_DARK_THEME } from "./renderStyles.js";
+import { srgbEncodeInPlace, RENDER_STYLES, getRenderStyle, CAD_LIGHT_THEME, CAD_DARK_THEME, BENCH_LOOK } from "./renderStyles.js";
+import { createCuttingMat, paintUnderPart } from "./cutting-mat.js";
 import { stylePose, modelToWorld } from "./style-camera.js";
 import { contactShadowMask } from "./contact-shadow.js";
 import { CEL, celGroundLightWorld, celField } from "./cel/cel-style.js";
@@ -207,9 +208,13 @@ function fitTextureCap(width, height, cap) {
 // (preview-player's animationPoses) — and the fill framing then fits the model
 // in every one of them as well as as shown, so a part that swings out of its
 // first pose's outline stays in frame.
+// `floor: "mat"` (mount's) is the workbench: a ruled cutting mat in place of the
+// grid (cutting-mat.js) with a contact shadow that follows the part, and, in the
+// light theme, BENCH_LOOK's brighter scene. It is a LIVE look: every agent-facing
+// capture steps out of it (withCaptureLook). Ignored by a transparent viewer.
 export function createViewer(container, part, {
   transparent = false, contactShadow = false, zoom = true, pan = true, frameFill = null, frameSwept = false,
-  edgeWidth = 1, edgeOpacity = 1, framePoses = null,
+  edgeWidth = 1, edgeOpacity = 1, framePoses = null, floor = "grid",
 } = {}) {
   const names = Object.keys(part.parts);
   // Membership for host-supplied names. subMesh, cadMats and part.parts are
@@ -239,7 +244,10 @@ export function createViewer(container, part, {
     light: { bg: CAD_LIGHT_THEME.bg, grid: [0xc4ccd6, 0xd6dce4], line: CAD_LIGHT_THEME.line },
   };
   // CAD mode's backdrop and grid; a transparent viewer has neither.
-  const cadBackground = (mode) => (transparent ? null : new THREE.Color(THEME[mode].bg));
+  const bench = floor === "mat" && !transparent;
+  let captureLook = false; // withCaptureLook: an agent-facing capture is being drawn
+  const benchLit = (mode) => bench && mode === "light" && !captureLook;
+  const cadBackground = (mode) => (transparent ? null : new THREE.Color(benchLit(mode) ? BENCH_LOOK.bg : THEME[mode].bg));
   const cadGrid = !transparent;
   scene.background = cadBackground("dark");
 
@@ -312,7 +320,17 @@ export function createViewer(container, part, {
   // 1 cm grid (mm units): 300 mm wide, 30 divisions -> 10 mm (1 cm) squares.
   const GRID_SIZE = 300, GRID_DIVS = 30;
   let floorY = 0; // world Y of the grid plane; set to the part's bbox bottom in frameTo
-  let grid = new THREE.GridHelper(GRID_SIZE, GRID_DIVS, THEME.dark.grid[0], THEME.dark.grid[1]);
+  const mat = bench ? createCuttingMat({
+    theme: "dark", anisotropy: renderer.capabilities?.getMaxAnisotropy?.() ?? 1, onRedraw: () => requestRender(),
+  }) : null;
+  let grid = mat?.object ?? new THREE.GridHelper(GRID_SIZE, GRID_DIVS, THEME.dark.grid[0], THEME.dark.grid[1]);
+  // How far back an unfilled framing stands, in part extents: a little more with
+  // the mat, so its numbers stay in the picture.
+  const FRAME_EXTENTS = mat ? 3 : 2.6;
+  const gridHalf = () => mat?.half ?? GRID_SIZE / 2;
+  // The mat sits a hair under the floor: coplanar with the part's bottom face it
+  // would shimmer through it.
+  const placeGrid = () => { grid.position.y = mat ? floorY - 1e-3 * mat.half : floorY; };
   grid.visible = cadGrid;
   scene.add(grid);
 
@@ -353,9 +371,16 @@ export function createViewer(container, part, {
   function materialFor(name) {
     return buildCadMaterial(effectiveDisplayOf(name), material);
   }
+  // …and the one a sub-part WEARS: with no library material it takes the look's
+  // drafting finish (applyDraftLook), so it is tagged.
+  function draftMaterialFor(name) {
+    const m = materialFor(name);
+    if (bench && effectiveDisplayOf(name).material == null) m.userData.pfDraft = true;
+    return m;
+  }
 
   const subMesh = Object.fromEntries(
-    names.map((n) => [n, new THREE.Mesh(new THREE.BufferGeometry(), materialFor(n))])
+    names.map((n) => [n, new THREE.Mesh(new THREE.BufferGeometry(), draftMaterialFor(n))])
   );
   for (const [n, m] of Object.entries(subMesh)) {
     m.name = n;
@@ -568,8 +593,9 @@ export function createViewer(container, part, {
   // returns it), which every other such sub-part is also on: never dispose it.
   function rematerialize(name) {
     if (cadMats[name] !== material) cadMats[name]?.dispose();
-    const cad = materialFor(name);
+    const cad = draftMaterialFor(name);
     cadMats[name] = cad;
+    if (bench) applyDraftLook();
     const phys = physicalMats.get(name);
     if (phys) { phys.dispose(); physicalMats.delete(name); }
     const cel = celMats.get(name);
@@ -587,6 +613,7 @@ export function createViewer(container, part, {
     matchGeneration++;
     cutaway.setVisible(effectiveVisible());
     if (realisticRig) shadowMovedAt = performance.now();
+    benchChanged();
     placeFloor();
   }
   // Shallow, key-by-key: effective displays hold only primitives.
@@ -740,7 +767,7 @@ export function createViewer(container, part, {
     // so copy before touching it.
     _depthBounds.copy(getVisibleWorldBounds());
     if (withGrid) {
-      const half = GRID_SIZE / 2;
+      const half = gridHalf();
       _depthBounds.expandByPoint(_gridCorner.set(-half, floorY, -half));
       _depthBounds.expandByPoint(_gridCorner.set(half, floorY, half));
     }
@@ -765,18 +792,24 @@ export function createViewer(container, part, {
   // one may legitimately be negative, which would be a broken perspective
   // matrix), and setProjection re-runs this on the camera it swaps in.
   function updateDepthRange() {
+    const range = liveDepthRange();
+    if (!range) return; // nothing shown — leave the planes where they are
+    const { near, far } = range;
+    if (activeCamera.near === near && activeCamera.far === far) return;
+    activeCamera.near = near;
+    activeCamera.far = far;
+    activeCamera.updateProjectionMatrix();
+  }
+
+  // The planes the live camera should have now, or null with nothing shown.
+  function liveDepthRange() {
     const bounds = sceneDepthBounds({ withGrid: grid.visible });
-    if (!bounds) return; // nothing shown — leave the planes where they are
-    const { near, far } = depthRangeFor({
+    return bounds && depthRangeFor({
       // _depthCenter is the vector sceneDepthBounds just wrote its centre into.
       distance: activeCamera.position.distanceTo(_depthCenter),
       radius: bounds.radius,
       projection: projectionMode,
     });
-    if (activeCamera.near === near && activeCamera.far === far) return;
-    activeCamera.near = near;
-    activeCamera.far = far;
-    activeCamera.updateProjectionMatrix();
   }
 
   const cutaway = createCutaway({
@@ -1255,6 +1288,7 @@ export function createViewer(container, part, {
   // sub-part leaves its rest-pose shadow behind — accepted. A turntable needs no
   // rebuild: it moves the camera, never a caster or the ground.
   const LIVE_SHADOW = RENDER_STYLES.thumbnail.shadow;
+  const castsLiveShadow = contactShadow || !!mat;
   let liveShadow = null;
   function disposeLiveShadow() {
     if (!liveShadow) return;
@@ -1265,23 +1299,55 @@ export function createViewer(container, part, {
     liveShadow = null;
   }
   const _liveShadowV = new THREE.Vector3();
+  const _benchCut = new THREE.Plane();
+  // The mesh a cutaway leaves (three clips the plane's negative side), as a
+  // triangle soup: the half it hides casts nothing. Triangles are cut at the
+  // plane, since one face of a box can span the whole part.
+  function clippedTriangles(P, indices, plane) {
+    const n = indices ? indices.length : P.length / 3, out = [];
+    const { x, y, z } = plane.normal;
+    for (let i = 0; i + 2 < n; i += 3) {
+      const tri = [0, 1, 2].map((k) => {
+        const v = 3 * (indices ? indices[i + k] : i + k);
+        return [P[v], P[v + 1], P[v + 2], x * P[v] + y * P[v + 1] + z * P[v + 2] + plane.constant];
+      });
+      const poly = [];
+      tri.forEach((p, k) => {
+        const q = tri[(k + 1) % 3];
+        if (p[3] >= 0) poly.push(p);
+        if ((p[3] >= 0) !== (q[3] >= 0)) {
+          const t = p[3] / (p[3] - q[3]);
+          poly.push([0, 1, 2].map((c) => p[c] + t * (q[c] - p[c])));
+        }
+      });
+      for (let k = 1; k + 1 < poly.length; k++) for (const p of [poly[0], poly[k], poly[k + 1]]) out.push(p[0], p[1], p[2]);
+    }
+    return { positions: Float32Array.from(out), indices: null };
+  }
   function rebuildLiveShadow() {
     disposeLiveShadow();
-    if (!contactShadow || renderMode !== "cad") return;
+    if (!castsLiveShadow || renderMode !== "cad" || captureLook) return;
     try {
       const bounds = getVisibleWorldBounds();
       if (bounds.isEmpty()) return;
       const box = { min: bounds.min.toArray(), max: bounds.max.toArray() };
+      if (mat) box.min[1] = Math.min(box.min[1], floorY); // on the mat, also while the part hangs above it
+      const cut = mat ? cutaway.getPlane?.(_benchCut) ?? null : null;
       const meshes = castersNow().filter((m) => m.geometry?.attributes?.position).map((mesh) => {
         mesh.updateWorldMatrix(true, false);
         const pos = mesh.geometry.attributes.position;
         const positions = new Float32Array(pos.count * 3);
         for (let i = 0; i < pos.count; i++) _liveShadowV.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld).toArray(positions, i * 3);
-        return { positions, indices: mesh.geometry.index?.array ?? null };
+        const indices = mesh.geometry.index?.array ?? null;
+        return cut ? clippedTriangles(positions, indices, cut) : { positions, indices };
       });
       const mask = contactShadowMask(meshes, box, LIVE_SHADOW);
       if (!mask) return;
       liveShadow = buildContactShadowPlane(mask, LIVE_SHADOW);
+      if (mat) { // on the mat, under the part, like the mat itself
+        paintUnderPart(liveShadow.material);
+        liveShadow.renderOrder = mat.object.renderOrder + 1;
+      }
       scene.add(liveShadow);
       requestRender();
     } catch (e) {
@@ -1289,6 +1355,112 @@ export function createViewer(container, part, {
     }
   }
   cutaway.onChange?.(() => requestRender());
+
+  // --- the workbench: the mat and shadow follow the part ----------------------
+  // The mat hides what is under it, so it can never lag above the part: a frame
+  // whose geometry reaches lower or wider moves it down, or up a size, before
+  // drawing. It rises (and the shadow gets its final render) only once the part
+  // has been still for BENCH_SETTLE_MS, so an animation that rebuilds geometry
+  // does not slide the floor about. Between, the shadow is refreshed on a budget:
+  // no sooner than BENCH_SHADOW_BUDGET times what the last one cost, which keeps
+  // a heavy part's CPU mask under a tenth of the main thread.
+  const BENCH_SETTLE_MS = 200, BENCH_SHADOW_MIN_MS = 60, BENCH_SHADOW_BUDGET = 12;
+  let benchMovedAt = null;   // performance.now() of a change the bench has not settled on
+  let benchStale = false;    // …that this frame has not looked at yet
+  let benchMayRise = false;  // geometry or visibility changed, not only a pose
+  let benchShadowAt = 0, benchShadowCost = 0;
+  function benchChanged({ rise = true } = {}) {
+    if (!mat) return;
+    benchMovedAt = performance.now();
+    benchStale = true;
+    benchMayRise ||= rise;
+  }
+  cutaway.onChange?.(() => benchChanged({ rise: false })); // the plane decides what casts
+  function benchFootprint(box) {
+    return box.isEmpty() ? 0 : 2 * Math.max(Math.abs(box.min.x), Math.abs(box.max.x), Math.abs(box.min.z), Math.abs(box.max.z));
+  }
+  function renderBenchShadow() {
+    const t0 = performance.now();
+    rebuildLiveShadow();
+    benchShadowAt = performance.now();
+    benchShadowCost = benchShadowAt - t0;
+  }
+  function moveBench({ rise }) {
+    const box = getVisibleWorldBounds();
+    if (box.isEmpty()) return;
+    const eps = 1e-6 * (1 + Math.abs(floorY));
+    if (box.min.y < floorY - eps || (rise && box.min.y > floorY + eps)) floorY = box.min.y;
+    mat.fit(benchFootprint(box), { shrink: false });
+    placeGrid();
+    requestRender();
+  }
+  function settleBench() {
+    benchMovedAt = null;
+    benchStale = benchMayRise = false;
+    if (renderMode !== "cad" || captureLook) return;
+    moveBench({ rise: true });
+    renderBenchShadow();
+  }
+  function followBench() {
+    if (!mat || benchMovedAt == null || renderMode !== "cad") return;
+    const now = performance.now();
+    if (now - benchMovedAt >= BENCH_SETTLE_MS) {
+      if (benchMayRise) { settleBench(); return; }
+      benchMovedAt = null;
+      renderBenchShadow();
+      return;
+    }
+    if (!benchStale) return;
+    benchStale = false;
+    moveBench({ rise: false });
+    if (now - benchShadowAt >= Math.max(BENCH_SHADOW_MIN_MS, BENCH_SHADOW_BUDGET * benchShadowCost)) renderBenchShadow();
+  }
+
+  // The lights and the drafting material for the CAD look being drawn: the
+  // bench's in the light theme, the shared CAD style's everywhere else. The fade
+  // and cutaway clones copy the tag with the material, so the walk finds them.
+  function draftMaterials() {
+    const out = new Set([material, ...Object.values(cadMats), ...fadeMats.values()]);
+    scene.traverse((o) => { if (o.isMesh) for (const m of [o.material].flat()) if (m) out.add(m); });
+    return out;
+  }
+  function applyDraftLook() {
+    if (!bench) return;
+    const look = benchLit(currentTheme) ? BENCH_LOOK : RENDER_STYLES.cad;
+    const { hemisphere, key, fill } = look.lights;
+    liveLights.hemisphere.color.set(hemisphere.sky);
+    liveLights.hemisphere.groundColor.set(hemisphere.ground);
+    liveLights.hemisphere.intensity = hemisphere.intensity;
+    for (const rig of [liveLights, _capLights]) {
+      if (!rig) continue;
+      rig.key.intensity = key.intensity;
+      rig.fill.intensity = fill.intensity;
+    }
+    for (const m of draftMaterials()) {
+      if (!m.userData.pfDraft) continue;
+      m.metalness = look.material.metalness;
+      m.roughness = look.material.roughness;
+    }
+  }
+  // An agent-facing capture (the canonical views, build sight) or a thumbnail
+  // render: the shared CAD style, exactly as a viewer without the bench draws it.
+  function withCaptureLook(fn) {
+    if (!bench || captureLook) return fn();
+    const shadow = liveShadow, shadowWas = shadow?.visible;
+    const look = (on) => {
+      captureLook = on;
+      applyDraftLook();
+      if (renderMode === "cad") scene.background = cadBackground(currentTheme);
+    };
+    try {
+      look(true);
+      if (shadow) shadow.visible = false;
+      return fn();
+    } finally {
+      look(false);
+      if (shadow) shadow.visible = shadowWas;
+    }
+  }
 
   const livePixelRatio = (mode) =>
     Math.min(devicePixelRatio, mode === "realistic" && isCoarsePointer() ? 1.5 : 2);
@@ -1375,7 +1547,8 @@ export function createViewer(container, part, {
     attempt(() => cutaway.setTheme(currentTheme, hatchInkForMode())); // the hatch and clipped lines back in the theme's colour
     attempt(lookDisplayObjects);
     if (live) attempt(() => applyPixelRatio("cad"));
-    if (contactShadow) attempt(rebuildLiveShadow);
+    if (mat) attempt(settleBench);
+    else if (contactShadow) attempt(rebuildLiveShadow);
     attempt(refreshFeatureLines);
     if (live) invalidateMaterialThumbnails();
     if (firstError) throw firstError;
@@ -1834,7 +2007,7 @@ export function createViewer(container, part, {
     const box = getVisibleWorldBounds();
     if (!box || box.isEmpty()) return null;
     const size = box.getSize(new THREE.Vector3());
-    return { center: box.getCenter(new THREE.Vector3()).toArray(), radius: Math.max(size.x, size.y, size.z) || 12 };
+    return { center: box.getCenter(new THREE.Vector3()).toArray(), radius: (Math.max(size.x, size.y, size.z) || 12) * (FRAME_EXTENTS / 2.6) };
   }
   // The pose tweenCameraTo lands on for a cue (a view name or an orbit), as
   // `{ position, target }`; null with nothing on screen. A pure read.
@@ -2321,6 +2494,7 @@ export function createViewer(container, part, {
     // updateMovingShadow); the ground itself stays put until showAssembly.
     if (realisticRig) shadowMovedAt = performance.now();
     celMovedAt = performance.now(); // cel's ground map drops to its small size while posing
+    benchChanged({ rise: false });
   }
 
   // Cache queries for the app's regenerate loop (so it never reaches into subCache).
@@ -2369,6 +2543,35 @@ export function createViewer(container, part, {
       indices: geo.index ? Uint32Array.from(geo.index.array) : null,
       triangles: geo.userData.triangles ?? (geo.index ? geo.index.count : pos.count) / 3,
       pose: pose.toArray(),
+    };
+  }
+
+  // What is on screen as partforge/morph's become() takes it: the visible sub-parts,
+  // posed, in their CAD colours and finish, and the camera. A camera that has moved since the
+  // last frame is read as it is now. Changes nothing but matrices the next frame
+  // would bring up to date anyway.
+  function getMorphTarget() {
+    partsGroup.updateWorldMatrix(true, false);
+    activeCamera.updateMatrixWorld();
+    // The live camera's planes were fitted to the last frame drawn, so a copy gets the
+    // ones that fit now.
+    const camera = Object.assign(activeCamera.clone(false), liveDepthRange());
+    camera.updateProjectionMatrix();
+    return {
+      meshes: effectiveVisible().filter((name) => subCache[name]).map((name) => {
+        const { positions, normals, indices } = getSubMeshPayload(name);
+        const { color, metalness, roughness } = cadAppearance(effectiveDisplayOf(name));
+        const finish = benchLit(currentTheme) && effectiveDisplayOf(name).material == null ? BENCH_LOOK.material : { metalness, roughness };
+        return { positions, normals, indices, color, metalness: finish.metalness, roughness: finish.roughness };
+      }),
+      // The light it is drawn in, where that is not the shared CAD style's.
+      ...(benchLit(currentTheme) ? { lights: {
+        intensities: [BENCH_LOOK.lights.hemisphere.intensity, BENCH_LOOK.lights.key.intensity, BENCH_LOOK.lights.fill.intensity],
+        ground: BENCH_LOOK.lights.hemisphere.ground,
+      } } : {}),
+      matrix: partsGroup.matrixWorld.toArray(),
+      view: activeCamera.matrixWorldInverse.toArray(),
+      projection: camera.projectionMatrix.toArray(),
     };
   }
 
@@ -2430,7 +2633,8 @@ export function createViewer(container, part, {
     // Drop the grid to the bottom of the bounding box (model Z -> world Y), so it reads
     // as a floor the part sits on rather than a plane through its middle.
     floorY = -size.z / 2;
-    grid.position.y = floorY;
+    placeGrid();
+    mat?.fit(benchFootprint(getVisibleWorldBounds()));
     const r = Math.max(size.x, size.y, size.z) || 12;
     const fill = fillFraming(_box, visibleNames, center);
     // Keep the VIEW DIRECTION (target -> camera), not the camera's direction
@@ -2447,7 +2651,7 @@ export function createViewer(container, part, {
     // A silhouette-centred fill framing aims off the pivot: the target moves in
     // the screen plane (and the camera with it, keeping the view direction).
     controls.target.copy(filled?.offset ?? _origin);
-    activeCamera.position.copy(_frameDir).multiplyScalar(filled ? filled.distance : r * 2.6 + 6).add(controls.target);
+    activeCamera.position.copy(_frameDir).multiplyScalar(filled ? filled.distance : r * FRAME_EXTENTS + 6).add(controls.target);
     // Framing under ortho is a frustum, not a distance — without this the
     // reframe button moves the camera and nothing visibly changes. A fill
     // framing sizes the frustum to the projected box directly (the sync
@@ -2740,7 +2944,8 @@ export function createViewer(container, part, {
     if (frame) frameTo(visibleNames);
     cutaway.setVisible(effectiveVisible());
     placeFloor(); // the ground comes to the part (realistic re-renders its shadow; cel refits its plane)
-    if (contactShadow) rebuildLiveShadow(); // CAD only (a no-op in realistic)
+    if (mat) { if (frame) settleBench(); else benchChanged(); }
+    else if (contactShadow) rebuildLiveShadow(); // CAD only (a no-op in realistic)
     for (const cb of [...assemblyListeners]) {
       try { cb(); } catch (e) { console.warn("partforge: assembly listener failed", e); }
     }
@@ -2809,12 +3014,16 @@ export function createViewer(container, part, {
       scene.background = transparent ? null : new THREE.Color(f.color);
       celGround?.setLook(f.shadow);
     }
-    scene.remove(grid);
-    grid = new THREE.GridHelper(GRID_SIZE, GRID_DIVS, t.grid[0], t.grid[1]);
-    grid.position.y = floorY; // keep the floor at the bbox bottom across theme swaps
-    grid.visible = renderMode === "cad" && cadGrid;
-    scene.add(grid);
+    if (mat) mat.setTheme(theme);
+    else {
+      scene.remove(grid);
+      grid = new THREE.GridHelper(GRID_SIZE, GRID_DIVS, t.grid[0], t.grid[1]);
+      placeGrid(); // keep the floor at the bbox bottom across theme swaps
+      grid.visible = renderMode === "cad" && cadGrid;
+      scene.add(grid);
+    }
     currentTheme = THEME[mode] ? mode : "dark";
+    applyDraftLook();
     syncLineLook(); // the clones follow the theme too (cel keeps its ink)
     cutaway.setTheme(mode, hatchInkForMode()); // in cel the hatch is ink, like the feature lines
     reassertLiveFades(); // setTheme re-clones every section's materials and reassigns them
@@ -2988,7 +3197,7 @@ export function createViewer(container, part, {
     const rt = frameSet?.rt ?? (cachedSize
       ? (_rt = _rt ?? new THREE.WebGLRenderTarget(_rtSize, _rtSize, RT_OPTIONS))
       : new THREE.WebGLRenderTarget(width, height, hdr ? { ...RT_OPTIONS, type: THREE.HalfFloatType } : RT_OPTIONS));
-    _capLights = _capLights ?? createCaptureLights();
+    _capLights = _capLights ?? createCaptureLights(benchLit(currentTheme) ? BENCH_LOOK.lights : undefined);
     // Canonical captures never pass `projection`, so agent-facing renders and
     // the CLI stay perspective no matter what the user is looking at. Built
     // through the same helper the recentring math projects through, so the two
@@ -3232,7 +3441,8 @@ export function createViewer(container, part, {
     // Asked with the hidden pieces revealed, or a part whose every sub-part the
     // user hid would return [] instead of its render.
     if (!withRevealed(true, hasVisibleBounds)) return []; // nothing to draw: don't swap the look for it
-    return withCutaway(keep === true, "cad", () => captureIn("cad", null, () => canonicalViewsInCurrentLook(viewNames, keep === true)));
+    return withCaptureLook(() =>
+      withCutaway(keep === true, "cad", () => captureIn("cad", null, () => canonicalViewsInCurrentLook(viewNames, keep === true))));
   }
   // The canonical views in whatever look the scene has right now — the body
   // both captureCanonicalViews and renderViews wrap in captureIn.
@@ -3317,12 +3527,15 @@ export function createViewer(container, part, {
     // A realistic look that cannot be borrowed falls back to the live one.
     const rig = want === "realistic" && renderMode !== "realistic" ? loadedRigs.get(environmentId) : null;
     const look = want === "cad" || want === "cel" || rig ? want : renderMode;
-    return withCutaway(keep !== false, look, () => {
+    // Pinning "cad" or asking for the hidden pieces is a host rendering for its
+    // agent, which gets the shared CAD style; anything else is the user's own view.
+    const inLook = want === "cad" || includeHidden ? withCaptureLook : (fn) => fn();
+    return inLook(() => withCutaway(keep !== false, look, () => {
       if (want === "cad") return captureIn("cad", null, capture);
       if (want === "cel") return captureIn("cel", null, capture);
       if (rig) return captureIn("realistic", rig, capture);
       return capture();
-    });
+    }));
   }
   // What a live frame refreshes and a capture would otherwise draw stale: a host
   // rendering video seeks and captures with no live frame in between (a pose-only
@@ -3339,6 +3552,11 @@ export function createViewer(container, part, {
   function catchUpForCapture(want) {
     if (cutaway.isEnabled) cutaway.updateForCamera();
     const inLiveLook = want == null || want === renderMode;
+    // The workbench's shadow, for a pose no live frame has caught up with.
+    if (inLiveLook && benchMovedAt != null && renderMode === "cad") {
+      moveBench({ rise: false });
+      renderBenchShadow();
+    }
     if (inLiveLook && renderMode === "realistic" && realisticRig && shadowMovedAt != null) {
       shadowMovedAt = null;
       renderShadow(undefined, { force: true });
@@ -3571,7 +3789,10 @@ export function createViewer(container, part, {
   // indices, …}] array — placement is already baked into shared-frame coords, so
   // meshes are NOT recentred. A payload may carry its own `display` block, which
   // its material is built from instead of the sub-part named `name`'s.
-  function renderMeshPayloads(payloads, { angle = "iso", size = 640, quality = 0.8, background, style = "thumbnail" } = {}) {
+  function renderMeshPayloads(payloads, opts) {
+    return withCaptureLook(() => renderPayloads(payloads, opts)); // the shared material's own values
+  }
+  function renderPayloads(payloads, { angle = "iso", size = 640, quality = 0.8, background, style = "thumbnail" } = {}) {
     if (disposed) return null; // same guard as captureCurrent/captureCanonicalViews — never touch a torn-down renderer
     const st = getRenderStyle(style);
     const tmpScene = new THREE.Scene();
@@ -3770,6 +3991,7 @@ export function createViewer(container, part, {
       try { cb(dt); } catch (e) { console.warn("partforge: frame listener failed", e); }
     }
     updateMovingShadow(); // after the listeners, so it sees this frame's poses
+    followBench();
     // Nothing asked for a frame: the canvas keeps showing the last one.
     if (!renderRequested && performance.now() >= renderUntil) return;
     renderRequested = false;
@@ -4129,8 +4351,8 @@ export function createViewer(container, part, {
     disposeLiveShadow();
     material.dispose();
     lineMaterial.dispose();
-    grid.geometry.dispose();
-    grid.material.dispose();
+    if (mat) mat.dispose();
+    else { grid.geometry.dispose(); grid.material.dispose(); }
     _rt?.dispose();
     releaseFrameSet();
     renderer.dispose();
@@ -4156,6 +4378,7 @@ export function createViewer(container, part, {
     hasSubMesh,
     subTriangles,
     getSubMeshPayload,
+    getMorphTarget,
     getSubOrigins,
     getSubBounds,
     getSubMeshLocal,
@@ -4183,6 +4406,8 @@ export function createViewer(container, part, {
     setActive,
     onContextLost,
     setTheme,
+    // The unit the mat is ruled in ("mm" | "in"); nothing to do without one.
+    setFloorUnits(u) { mat?.setUnits(u === "in" ? "in" : "mm"); },
     onThemeChange,
     getTheme: () => currentTheme,
     getCameraState,
