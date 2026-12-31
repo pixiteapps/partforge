@@ -106,6 +106,21 @@ describe("strokes that cannot be drawn", () => {
     expect(memo.size).toBe(1);
   });
 
+  // The remedies ERROR-PATTERNS.md gives for each message.
+  it("are drawn once the advice for being too small is followed", () => {
+    const left = (cage, stroke) => build(cage, { detail: [fold(stroke)] }).warnings.filter((w) => w.includes("left out")).map((w) => w.split("left out: ")[1]);
+    const line = (length, width, more) => ({ name: "dot", path: [[1.3, 1.1, 0], [1.3 + length, 1.1, 0]], width, ...more });
+    const plate = boxCage([40, 40, 20], [4, 4, 2]), short = (length, more) => ({ name: "short", path: [[-2.2, 3.3, 0], [-2.2 + length, 3.3, 0]], width: 8, ...more });
+    expect(left(plate, short(0.2))).toEqual(["it is too short for its fade to show"]);
+    expect(left(plate, short(0.2, { fade: 0 }))).toEqual([]);
+    expect(left(plate, short(8))).toEqual([]);
+    const block = (segs) => boxCage([400, 300, 200], segs);
+    expect(left(block([1, 1, 1]), line(0.27, 0.03))).toEqual(["it is too small for the mesh to show"]);
+    expect(left(block([1, 1, 1]), line(0.27, 0.03, { fade: 0 }))).toEqual([]);
+    expect(left(block([1, 1, 1]), line(2.7, 0.3))).toEqual([]);
+    expect(left(block([8, 8, 8]), line(0.27, 0.03))).toEqual([]);
+  });
+
   it("never stop a sound body, whatever their size", () => {
     for (const height of [-1000, 1000, 1e6, -1e6, 1e39, -1e39, 1e200, -1e200, 1e308, -1e308]) {
       const all = [[-8, 0, 0], [8, 0, 0]], out = build(boxCage(), { detail: [soft({ path: all, width: 200, height }), soft({ path: all, width: 200, height }), fold({ depth: Math.abs(height) })] });

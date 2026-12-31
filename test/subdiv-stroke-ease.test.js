@@ -133,13 +133,19 @@ describe("easing", () => {
     expect(moves).toBe(1);
   });
 
-  it("does not ease a stroke further because the body itself is thin there", () => {
-    const sheet = box([40, 30, 0.15], [4, 3, 1]), fold = { kind: "fold", from: "+z", path: [[-8, 0, 0], [8, 0, 0]], width: 2, depth: 0.25 };
-    const { positions, indices, stroked, warnings } = meshStroked(sheet, "preview", readStrokes({ detail: [fold] }, sheet), { memo: new Map() });
-    expect(warnings).toEqual(["subdiv: strokes eased where the surface would pass through itself: detail[0]"]);
-    expect(thinTriangles({ positions, indices }, new Uint8Array(indices.length / 3).fill(1), 0.2).length).toBeGreaterThan(100);
-    // One pass, and once more by 0.7: a third step would leave less than 0.35.
-    expect(Math.min(...stroked.ease)).toBeCloseTo(0.35, 5);
+  // One pass that halves, and LAST: the least share is 0.35, whatever the sheet's thickness.
+  it("does not ease a stroke further on a sheet, however thin, nor where the last step leaves enough skin", () => {
+    const across = (from, depth) => ({ kind: "fold", from, path: [[-8, 0, 0], [8, 0, 0]], width: 2, depth });
+    const share = (thick, ...detail) => {
+      const sheet = box([40, 30, thick], [4, 3, 1]), { stroked, warnings } = meshStroked(sheet, "preview", readStrokes({ detail }, sheet), { memo: new Map() });
+      expect(warnings.filter((w) => w.startsWith("subdiv: strokes eased")).length).toBe(1);
+      return Math.min(...stroked.ease);
+    };
+    for (const t of [0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.65, 0.72, 0.8, 1]) {
+      expect(share(t, across("+z", 1.5 * t)), `${t}, one side`).toBeCloseTo(0.35, 5);
+      expect(share(t, across("+z", 1.8 * t)), `${t}, one side, deep`).toBeCloseTo(0.35, 5);
+      expect(share(t, across("+z", 0.9 * t), across("-z", 0.9 * t)), `${t}, both sides`).toBeCloseTo(0.35, 5);
+    }
   });
 
   it("removes the strokes where 8 passes do not clear them, and gives back the smooth surface there", () => {
@@ -177,11 +183,11 @@ describe("easing a bent hand", () => {
       }
     }
     const mean = (list) => list.reduce((a, b) => a + b, 0) / list.length;
-    // With no easing it is 21 to 100 mm² a pose there. What is left, 0.15 at worst and 0.026 on
+    // With no easing it is 21 to 100 mm² a pose there. What is left, 0.19 at worst and 0.028 on
     // average today, is on ridges that run on out of the eased skin: small flaps can remain. With
     // no look for thin places it is up to 4.8. Too short an easing reach fails here too.
     expect(Math.min(...before)).toBeGreaterThan(20);
-    expect(Math.max(...left)).toBeLessThan(0.17);
+    expect(Math.max(...left)).toBeLessThan(0.2);
     expect(mean(left)).toBeLessThan(0.05);
   }, 120_000);
 });

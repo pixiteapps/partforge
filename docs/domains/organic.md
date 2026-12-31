@@ -2363,8 +2363,10 @@ subdiv: strokes eased where the surface would pass through itself: groove
 ```
 
 - **Left out**: a point (they count from 0) lies just off the body as seen from `from`. Move
-  it inward by the distance given and a little more. `it is too small for the mesh to show`
-  asks for a longer line, or `fade: 0`. A wider one is no help, since the mesh is coarser under it.
+  it inward by the distance given and a little more.
+  `it is too short for its fade to show` asks for `fade: 0`, or a line as long as it is wide;
+  a wider one is no help. `it is too small for the mesh to show` asks for a wider and longer
+  line, or more cage faces there.
 - **Eased**: the strokes named are too deep or high for the room there, so they were made
   shallower. Do that yourself, or move them apart. A drag keeps the easing of the
   last exact build, and it settles on release.

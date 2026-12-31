@@ -556,6 +556,15 @@ describe("a line shorter than a step between its points", () => {
     expect(left).toBeGreaterThan(4);
   });
 
+  it("is drawn on a coarse cage, however much wider and flatter the mesh makes it", () => {
+    const coarse = box([200, 200, 60], [2, 2, 1]);
+    for (const fade of [0, 0.4]) for (const [x, y] of [[1.3, 1.1], [10, 10], [-31, 17]]) {
+      const { weights } = place(coarse, [{ kind: "fold", from: "+z", path: [[x, y, 0], [x + 0.54, y, 0]], width: 0.6, depth: 0.5, fade }], { tier: "preview" });
+      expect(weights.idle).toEqual([]);
+      expect(peak({ weights })).toBeGreaterThan(0);
+    }
+  });
+
   it("is not too small because a panel or a deeper fold covers it", () => {
     const line = { kind: "fold", from: "+z", path: [[-3, 0.3, 0], [3, 0.3, 0]], width: 3, depth: 0.2 };
     const panel = { kind: "panel", from: "+z", path: [[-8, -8, 0], [8, -8, 0], [8, 8, 0], [-8, 8, 0]], height: 1, edge: 1 };

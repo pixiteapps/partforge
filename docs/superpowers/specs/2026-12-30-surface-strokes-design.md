@@ -113,7 +113,7 @@ and into the body for `depth`. A depth of 0 is allowed and does nothing, so a sl
 a fold out. Unknown keys, missing fields and non-finite numbers are errors that name the
 stroke. A path point that misses the body is not: a slider can cause that at some values only.
 That stroke is left out and a build warning names it, as is one that
-reaches no vertex, or a line shorter than its width with no vertex at a quarter of its height,
+reaches no vertex, or a line shorter than its width whose fade leaves no vertex a quarter of its height,
 unless its depth or height is 0. At most 500 strokes a body; a
 life-size hand with full skin takes about 220.
 
@@ -192,8 +192,8 @@ miss a pass-through of that kind.
 
 Lowering a stroke a little can leave thin skin. In a joint that closes, a fold's raised rim or the
 skin between two folds is pinched to a standing ridge. So where strokes were eased, skin with less
-than 0.2 mm of body under it is eased further, unless the smooth body is as thin there. Easing
-still falls evenly at its edge and reaches no farther, so strokes that cross nothing are left as
+than 0.2 mm of body under it is eased further, unless the smooth body is itself a sheet there, under
+0.7 mm thick. Easing still falls evenly at its edge and reaches no farther, so strokes that cross nothing are left as
 they were drawn, thin ridges and all. Where such a ridge runs on out of the eased skin, a small
 flap can remain.
 
@@ -215,15 +215,18 @@ whether the worker sends them or the viewer rebuilds them, within the targets.
 
 Targets, on the stroked hand (about 220 strokes) in Node on the calibration desktop:
 
-| | target | known so far |
+| | target | measured (`npm run bench:stroke-drag`, median of three runs) |
 | --- | --- | --- |
-| Extra JS per drag move | 25 ms | moving 95,000 vertices and two rounds of normals: 10 ms |
-| Extra preview build, strokes already placed | 350 ms | not measured |
-| Extra preview build, first placement | 800 ms | place and weigh alone, unoptimised: about 380 ms |
-| Extra print build | 5 s | not measured |
+| Extra JS per drag move | 25 ms | 22.4 ms |
+| Extra preview build, strokes already placed | 350 ms | at rest 137 ms, curled 261 ms, in a fist 373 ms: missed |
+| Extra preview build, first placement | 800 ms | at rest 620 ms, curled 714 ms, in a fist 836 ms: missed |
+| Extra print build | 5 s | 0.9 to 3.4 s: met in every pose |
 
 The build times include easing. They are goals to tune towards; only the drag target can stop
-the project.
+the project. The bench draws the hand's folds deeper and wider than the part does, so that they run
+into each other. In a fist both preview goals are missed, by about 5% and 7%. That is accepted:
+the time goes into easing thin skin, which left about 98% less of it. Every other pose meets them,
+and the shipped hand has nothing to ease.
 
 The first task proves the drag target on a real refined mesh. If it cannot be met, stop and
 reconsider: that would change the design.

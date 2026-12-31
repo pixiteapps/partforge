@@ -13,7 +13,7 @@ import { meshSubdiv, throughMessage, signedVolume, FINER_ONLY, PASSES_THROUGH } 
 import { strokeShapeKey, strokeAmounts } from "./stroke-read.js";
 import { layPaths, wantEdgeFor, strokeWeights } from "./stroke-place.js";
 import { moveStrokes } from "./stroke-move.js";
-import { strokeWidth, MOVES_NOTHING } from "./stroke-weigh.js";
+import { strokeWidth } from "./stroke-weigh.js";
 import { turnDiagonals } from "./stroke-diagonals.js";
 import { easeStrokes, movedTriangles } from "./stroke-ease.js";
 
@@ -53,7 +53,7 @@ export function meshStroked(snapshot, tier, lowered, { memo = new Map(), maxTria
   const own = labelsOf(snapshot, lowered.on, smooth, refined.triFace);
 
   // A stroke turned off by its amount moves nothing either, and that is no fault.
-  const missing = [...skipped, ...idle.filter((s) => amounts[s] !== 0).map((s) => ({ name: strokes[s].name, reason: MOVES_NOTHING }))];
+  const missing = [...skipped, ...idle.filter(({ stroke }) => amounts[stroke] !== 0).map(({ stroke, reason }) => ({ name: strokes[stroke].name, reason }))];
   const warnings = [...smooth.warnings, ...missing.map(({ name, reason }) => `subdiv: stroke "${name}" was left out: ${reason}`)];
   if (tier === "print") warnings.push(...coarseWarning(refined, maxTriangles));
   const names = new Set(eased.filter((s) => amounts[s] !== 0).map((s) => strokes[s].name));

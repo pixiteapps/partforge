@@ -22,12 +22,15 @@ const DETOUR = [1.6, 4];
 const LEAST_WEIGHT = 1e-4;
 /** Why a panel is skipped whose outline has no inside. */
 export const HOLDS_NOTHING = "its path encloses none of the surface";
-// A line shorter than it is wide is too small for the mesh when no vertex takes this share of its
-// height: one that fades towards its ends is strong only near its middle, which may lie between
-// vertices. One a quarter as long as it is wide, or with no fade, keeps more than this wherever it
-// lies. A longer line a coarse mesh draws only here and there is still drawn.
+// A line that fades towards its ends is strong only near its middle. When it is shorter than it
+// is wide, the middle may lie between vertices: it is left out when its fade and its profile leave
+// every vertex less than this. One a quarter as long as it is wide keeps more wherever it lies. How
+// much a coarse mesh widens and flattens a stroke is not counted: that alone never leaves it out
+// before it moves nothing.
 const LEAST_PEAK = 0.25;
-/** Why a stroke is left out that no vertex shows. */
+/** Why a line is left out that would show without its fade. */
+export const FADES_OUT = "it is too short for its fade to show";
+/** Why any other stroke is left out that moves no vertex: the mesh is too coarse for it. */
 export const MOVES_NOTHING = "it is too small for the mesh to show";
 const BLOCK = 8;                      // segments of a line checked as one ball
 
@@ -375,8 +378,8 @@ function widening(stroke, { positions: P, indices: I }, points, tris, grid) {
 }
 
 // A fold's or soft stroke's depth and half width at each point of its line: tapered at the
-// ends, then wobbled. Wobble only takes away, so `width` stays the full visible width. One
-// drawn wider for the mesh is as much shallower, so it moves as much skin.
+// ends, then wobbled. Wobble only takes away, so `width` stays the full visible width. `half` is
+// as wide as it is drawn for the mesh; the caller makes `depth` as much shallower.
 function sizesAlong(stroke, line, wide) {
   const points = line.length / 3, at = new Float64Array(points), depth = new Float64Array(points), half = new Float64Array(points);
   for (let i = 1, a = 0; i < points; i++, a += 3) at[i] = at[i - 1] + hypot3(line[a + 3] - line[a], line[a + 4] - line[a + 1], line[a + 5] - line[a + 2]);
@@ -387,7 +390,7 @@ function sizesAlong(stroke, line, wide) {
     const a = tapered > 0 ? smoothstep(Math.min(at[i], length - at[i]) / tapered) : 1;
     depth[i] = a; half[i] = 0.5 * width * (0.5 + 0.5 * a);
     if (wobble > 0) { depth[i] *= less(0, WOBBLE.depth, at[i]); half[i] *= less(1, WOBBLE.width, at[i]); }
-    depth[i] /= wide[i]; half[i] *= wide[i];
+    half[i] *= wide[i];
   }
   return { depth, half };
 }
@@ -433,8 +436,8 @@ const lengthOf = (line) => {
  * @param {(Float64Array | null)[]} lines  layPaths' lines, one a stroke
  * @param {object[]} strokes  readStrokes' strokes
  * @returns {object} the Weights stroke-move.js takes; `skipped`, the panels whose sides are
- *   one skin on this mesh, as layPaths names them; `idle`, the numbers of the other strokes
- *   that have a line and are too small for the mesh, which reach nothing; and `near`, for turnDiagonals: how far each
+ *   one skin on this mesh, as layPaths names them; `idle`, the other strokes that have a line
+ *   and are left out, { stroke: its number, reason }, which reach nothing; and `near`, for turnDiagonals: how far each
  *   vertex is from the line of the stroke that shapes it most, in half widths (Infinity past
  *   1), and which way that line runs there. A stroke with no line reaches nothing.
  */
@@ -449,7 +452,7 @@ export function strokeWeights(mesh, lines, strokes) {
   // the widest fold or panel edge has the say, a fold being about as deep as it is wide and a
   // soft stroke gentle: the amounts themselves must not decide.
   const rank = new Float32Array(near.off.length).fill(-1);
-  let own = 0;
+  let own = 0, peak = 0;   // `peak`: the most any vertex takes of the current line, before the mesh flattens it
   const passes = (v, off, points, k) => {
     if (own < rank[v] || (own === rank[v] && !(off < near.off[v]))) return;
     rank[v] = own;
@@ -458,14 +461,18 @@ export function strokeWeights(mesh, lines, strokes) {
   };
   strokes.forEach((stroke, s) => {
     own = stroke.kind === "soft" ? 0 : Math.fround(strokeWidth(stroke));
+    peak = 0;
     const { points, tris } = lines[s] ? ontoMesh(lines[s], grid, mesh.indices, stroke.kind === "panel") : { points: [] };
     const left = skipped.length;
     if (points.length >= 6) (stroke.kind === "panel" ? weighPanel : weighLine)(stroke, points, tris);
-    // Its own weights, whatever covers it: a stroke under a panel is not too small.
-    const least = stroke.kind !== "panel" && lengthOf(points) < strokeWidth(stroke) ? LEAST_PEAK : 0;
-    if (lines[s] && skipped.length === left && !w.slice(start[s]).some((x) => x >= least)) {
-      idle.push(s);
-      vertex.length = w.length = rim.length = start[s];
+    // By its own weights, whatever covers it.
+    const drop = () => { vertex.length = w.length = rim.length = start[s]; };
+    const faint = stroke.fade > 0 && lengthOf(points) < strokeWidth(stroke) && peak < LEAST_PEAK;
+    if (lines[s] && skipped.length === left && (faint || vertex.length === start[s])) {
+      drop();
+      if (faint) weighLine({ ...stroke, fade: 0 }, points, tris);
+      idle.push({ stroke: s, reason: vertex.length > start[s] ? FADES_OUT : MOVES_NOTHING });
+      drop();
     }
     start[s + 1] = vertex.length;
   });
@@ -473,15 +480,16 @@ export function strokeWeights(mesh, lines, strokes) {
   // A line that comes back to itself is weighed in runs that do not, and each vertex takes
   // the most of any, so a tapered end never cuts into the full depth it crosses.
   function weighLine(stroke, points, tris) {
-    const { depth, half } = sizesAlong(stroke, points, widening(stroke, mesh, points, tris, grid)), fold = stroke.kind === "fold";
-    const runs = runsOf(points, half), most = runs.length > 1 ? new Map() : null;
+    const wide = widening(stroke, mesh, points, tris, grid), { depth, half } = sizesAlong(stroke, points, wide), fold = stroke.kind === "fold";
+    const strength = depth.map((a, i) => a / wide[i]), runs = runsOf(points, half), most = runs.length > 1 ? new Map() : null;
     for (const [from, to] of runs) {
       walker.walk(points.subarray(3 * from, 3 * to + 3), tris.slice(from, to + 1), half.subarray(from, to + 1).reduce((a, b) => Math.max(a, b)));
       for (let i = 0; i < walker.count; i++) {
         const v = found[i], k = from + segment[v], t = along[v], x = away(v) / (half[k] + t * (half[k + 1] - half[k]));
         if (!(x < 1)) continue;
         passes(v, x, points, k);
-        const a = depth[k] + t * (depth[k + 1] - depth[k]), weight = a * (fold ? cutAt(x) : softAt(x)), raised = fold ? a * stroke.rim * rimAt(x) : 0;
+        const shape = fold ? cutAt(x) : softAt(x), a = strength[k] + t * (strength[k + 1] - strength[k]), weight = a * shape, raised = fold ? a * stroke.rim * rimAt(x) : 0;
+        peak = Math.max(peak, (depth[k] + t * (depth[k + 1] - depth[k])) * shape);
         const had = most?.get(v);
         if (had) { had[0] = Math.max(had[0], weight); had[1] = Math.max(had[1], raised); }
         else if (most) most.set(v, [weight, raised]);

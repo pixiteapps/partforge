@@ -16,7 +16,7 @@ const WIDEST = 8;
 const LAST = 0.7;
 // In a joint that closes, a fold's raised rim or the skin between two folds is pinched to a
 // ridge, and lowering it a little leaves it standing. So where strokes were eased, skin with less
-// than THIN (mm) of body under it is eased further, unless the smooth body is as thin there. The
+// than THIN (mm) of body under it is eased further, unless the smooth body is a sheet there. The
 // share a vertex has left is taken to its fourth power, and again, in at most MOST_THIN looks:
 // a milder step leaves the same places thin in the end, and takes more looks to get there.
 //
@@ -24,6 +24,10 @@ const LAST = 0.7;
 // cross nothing, and stopping dead would leave a step. So the share still falls evenly from 1 at
 // the edge of the eased skin, by at most STEEPEST in one reach: a thin place this holds up stays.
 const THIN = 0.2, MOST_THIN = 8, STEEPEST = 1.98;
+// A body thinner than this (mm) is a sheet, and what a stroke leaves of it is no ridge. Strokes that
+// no longer come through a body leave at least 1 - LAST of it, so this is just over THIN / (1 - LAST):
+// a thicker body keeps THIN by itself, and no sheet loses its strokes where a thinner one keeps them.
+const SHEET = 0.7;
 // A stroke that loses less than this share of its strength at every vertex is not called eased.
 const NOTICED = 0.01;
 
@@ -63,12 +67,12 @@ export function easeStrokes(move, mesh, weights, widths) {
   let ease = null, passes = 0, removals = 0, spread = null;
   const met = new Set();   // every triangle that has crossed
   // The thin places among some marked triangles that can still be lowered to `floor`. Both sides of
-  // a ridge are eased skin, or crossed: a stroke can come through a far side that no stroke is on.
-  // `made` holds those already known not to be the smooth body's.
+  // a ridge are eased skin.
+  // `made` holds those already known not to be on a sheet.
   const thinAmong = (marked, floor, made) => {
     const can = (v) => ease[v] > floor[v] + NOTICED, canLower = (t) => can(indices[3 * t]) || can(indices[3 * t + 1]) || can(indices[3 * t + 2]);
     const found = thinTriangles(moved, marked, THIN, canLower), fresh = new Set(found.filter((t) => !made.has(t)));
-    const bodys = fresh.size > 0 ? new Set(thinTriangles(mesh, marked, THIN, (t) => fresh.has(t))) : fresh;
+    const bodys = fresh.size > 0 ? new Set(thinTriangles(mesh, marked, SHEET, (t) => fresh.has(t))) : fresh;
     for (const t of fresh) if (!bodys.has(t)) made.add(t);
     return found.filter((t) => made.has(t));
   };
@@ -82,16 +86,16 @@ export function easeStrokes(move, mesh, weights, widths) {
     // the latest every stroke is gone.
     if (clear) {
       const core = spread(met, 0), floor = floorOf(core, ease.length), made = new Set();
-      let thin = thinAmong(trianglesOn(mesh, core, met), floor, made);   // as it is before LAST, which saves a move
       lower(ease, core, LAST);
+      moved = move(ease);   // LAST alone thickens some thin places enough
+      let thin = thinAmong(trianglesOn(mesh, core), floor, made);
       for (let look = 1; thin.length > 0; look++) {
         const away = spread(thin, 0);
         deepen(ease, away, floor);
         spread.even(ease, core);
         moved = move(ease);
-        thin = look < MOST_THIN ? thinAmong(trianglesOn(mesh, away, met), floor, made) : [];   // only what was lowered since
+        thin = look < MOST_THIN ? thinAmong(trianglesOn(mesh, away), floor, made) : [];   // only what was lowered since
       }
-      if (moved.positions === before) moved = move(ease);
     } else {
       if (passes < MOST_PASSES) { lower(ease, spread(crossing, 0), 0.5); passes++; }
       else lower(ease, spread(crossing, 2 ** removals++ - 1), 0);
@@ -194,12 +198,11 @@ function deepen(ease, away, floor) {
   away.forEach((u, v) => { ease[v] = Math.min(ease[v], Math.max(floor[v], ease[v] * (1 - (1 - ease[v] ** 3) * (1 - u * u * (3 - 2 * u))))); });
 }
 
-// The triangles with a corner in `away`, and those of `also`, as marks.
-function trianglesOn({ positions: P, indices: I }, away, also) {
+// The triangles with a corner in `away`, as marks.
+function trianglesOn({ positions: P, indices: I }, away) {
   const marks = new Uint8Array(I.length / 3), on = new Uint8Array(P.length / 3);
   for (const v of away.keys()) on[v] = 1;
   for (let i = 0; i < I.length; i += 3) if (on[I[i]] | on[I[i + 1]] | on[I[i + 2]]) marks[i / 3] = 1;
-  for (const t of also) marks[t] = 1;
   return marks;
 }
 
