@@ -28,6 +28,7 @@ vi.mock("three", async (importOriginal) => {
   return { ...actual, WebGLRenderer: FakeRenderer };
 });
 
+import * as THREE from "three";
 import { createViewer } from "../../src/framework/viewer.js";
 
 function createContainer() {
@@ -68,6 +69,9 @@ test("setSubVertices rewrites positions and normals in place, updates bounds and
   expect(geo.getAttribute("position").array).toBe(posArray); // same buffer, written in place
   expect(geo.getAttribute("position").version).toBeGreaterThan(0);
   expect(geo.boundingBox.max.toArray()).toEqual([5, 7, 2]);
+  const same = new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(p2, 3));
+  same.computeBoundingSphere();
+  expect(geo.boundingSphere).toEqual(same.boundingSphere);
   const payload = viewer.getSubMeshPayload("body");
   expect(Array.from(payload.positions)).toEqual(Array.from(p2));
   expect(Array.from(payload.normals)).toEqual(Array.from(n2));

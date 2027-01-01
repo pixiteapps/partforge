@@ -29,7 +29,7 @@ import { handlesShownInView } from "./pose/handle-views.js";
 import { handleKeys } from "./pose/pose-collide.js";
 import { rangesOf } from "./pose/param-solve.js";
 import { probeSubPartPose } from "./pose-probe-core.js";
-import { topologyKey } from "./geometry/subdiv/surface.js";
+import { cageKey } from "./geometry/subdiv/stroke-read.js";
 import { oneCagePosableEntry } from "./skin/cage-deform.js";
 import { normalizeCollisions } from "./collide/declaration.js";
 
@@ -179,7 +179,7 @@ export function previewHandlesStepper(part, view, fileParams, meshNames, { cageK
       const key = cageKeys?.get(n);
       if (typeof key !== "string") continue;
       const e = cageEntry(n, r0);
-      if (!e || topologyKey(e.cages[0]) !== key) continue;
+      if (!e || cageKey(e.cages[0]) !== key) continue;
       if (collisionsCoverCages(part)) covered.add(n);
       else cages.set(n, { key, shapeHash: e.shapeHash });
     }
@@ -194,7 +194,7 @@ export function previewHandlesStepper(part, view, fileParams, meshNames, { cageK
   // Does a tied cage body's build at a sample move only its cage points?
   const cageFollows = (n, r, tied) => {
     const e = cageEntry(n, r);
-    return !!e && e.shapeHash === tied.shapeHash && topologyKey(e.cages[0]) === tied.key;
+    return !!e && e.shapeHash === tied.shapeHash && cageKey(e.cages[0]) === tied.key;
   };
 
   // One verdict per (key, value): a reason, or null when place-only there.

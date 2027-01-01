@@ -26,7 +26,7 @@ import { addSugar } from "./geometry/solid-sugar.js";
 import { SOLID_OPS, SOLID_OPTIONAL_OPS, SHAPE2D_OPS, OCCT_ONLY_OPS } from "./geometry/kernel.js";
 import { MAX_PROBE_OPS, ProbeRunawayError } from "./geometry/probe.js";
 import { createCage, isCage } from "./geometry/subdiv/cage.js";
-import { topologyKey } from "./geometry/subdiv/surface.js";
+import { cageKey, readStrokes, strokedSolidKey } from "./geometry/subdiv/stroke-read.js";
 import { meshKey } from "./geometry/surface-mesh.js";
 import { MAX_TIED_CAGES } from "./geometry/subdiv/ties.js";
 import { createDryRunData } from "./geometry/data-store.js";
@@ -37,7 +37,7 @@ export const CANONICAL = h("canonical");
 const NAN3 = () => [NaN, NaN, NaN];
 
 function makeProbeSession(data) {
-  const state = { count: 0, queried: false, unhashable: false, dataRefused: false, implicitSpecs: [], cages: [] };
+  const state = { count: 0, queried: false, unhashable: false, dataRefused: false, strokesRefused: false, implicitSpecs: [], cages: [] };
   const tick = () => { if (++state.count > MAX_PROBE_OPS) throw new ProbeRunawayError(`pose probe exceeded ${MAX_PROBE_OPS} ops`); };
 
   // Queries return dummies AND poison trust (see module comment).
@@ -101,9 +101,10 @@ function makeProbeSession(data) {
   // is hashed without its `frames` (stripFrames), so it is stable across a frames-only drag
   // and moves with anything else the build made. Functions already poison trust via argKey.
   // The CAGE SHAPE hash is a second one for cage bodies: built identically, except a
-  // k.subdiv(cage) call is hashed by the cage's faces (topologyKey) and not its points, so
-  // it is stable across a drag that moves only cage points. Two hashes, not one, because
-  // the implicit path treats a cage as a plain solid whose points are part of its shape.
+  // k.subdiv(cage) call is hashed by the cage's faces (topologyKey) and not its points, and
+  // its strokes without their amounts, so it is stable across a drag that moves only those.
+  // Two hashes, not one, because the implicit path treats a cage as a plain solid whose
+  // points are part of its shape.
   const keyBy = (fold) => {
     const key = (a) => {
       if (a && a.__poseToken) return a[fold]();
@@ -186,8 +187,14 @@ function makeProbeSession(data) {
           // snapshot is a fresh copy, so later edits to the cage in this build leave it be.
           const snap = args[0].snapshot();
           state.cages.push(snap);
-          const cageHash = h(key, snap);
-          return token(cageHash, [], { _cage: true, _cageSpace: true }, cageHash, h(key, topologyKey(snap)));
+          // Strokes are read as the kernel reads them (options it refuses throw here too), and
+          // every one is in the hash. The cage's shape keeps what a drag cannot follow: where
+          // they lie and their form, not their amounts (stroke-read.js's strokedKey).
+          let strokes;
+          try { strokes = readStrokes(args[1], snap); } catch (e) { state.strokesRefused = true; throw e; }
+          const cageHash = strokes ? strokedSolidKey(snap, "probe", strokes) : h(key, snap);
+          if (strokes) snap.strokes = strokes;
+          return token(cageHash, [], { _cage: true, _cageSpace: true }, cageHash, h(key, cageKey(snap)));
         }
         // A k.mesh surface can be hundreds of thousands of numbers: key it on their bits.
         if (key === "mesh") return token(h(key, meshKey(args[0])), []);
@@ -224,11 +231,12 @@ const stepsFinite = (steps) => steps.every((st) =>
 // { trusted: false, baseHash, pose } with baseHash !== CANONICAL — see Ruling A.
 //
 // Outside place scope the result also carries: implicitSpecs and skinnable (the implicit
-// skin drag), cages (each k.subdiv call's cage snapshot, in call order) and cagePosable
+// skin drag), cages (each k.subdiv call's cage snapshot, in call order, with its lowered
+// `strokes` when the call draws some) and cagePosable
 // (the build result is its cages' smooth surfaces where the cages put them: in cage space,
 // unposed, one cage to MAX_TIED_CAGES, no creases, no k.implicit), and shapeHash, the build less what a pose
-// drag moves: every spec's frames for an implicit build, the cages' points for any other.
-// baseHash always holds everything, cage points included.
+// drag moves: every spec's frames for an implicit build, the cages' points and their strokes'
+// amounts for any other. baseHash always holds everything, points and strokes included.
 export function probeSubPartPose(sp, { view, purpose = "display", p, d }, { scope = "full", data } = {}) {
   let session;
   const refusal = () => (session?.state.dataRefused ? { dataRefused: true } : {});
@@ -259,7 +267,8 @@ export function probeSubPartPose(sp, { view, purpose = "display", p, d }, { scop
   } catch {
     // `threw`: this is the one untrusted answer that means the build failed at these params
     // (the cage drag holds such a pose as invalid; any other untrusted answer only means the
-    // probe cannot follow the change) — unless `dataRefused` says it was only refused its data.
-    return { trusted: false, threw: true, ...refusal(), implicitSpecs: [], skinnable: false, cages: [], cagePosable: false, shapeHash: undefined };
+    // probe cannot follow the change) — unless `dataRefused` says it was only refused its data,
+    // or `strokesRefused` that k.subdiv refused its surface strokes, which are no pose.
+    return { trusted: false, threw: true, ...refusal(), ...(session?.state.strokesRefused ? { strokesRefused: true } : {}), implicitSpecs: [], skinnable: false, cages: [], cagePosable: false, shapeHash: undefined };
   }
 }

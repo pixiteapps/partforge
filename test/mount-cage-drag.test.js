@@ -247,6 +247,35 @@ const plainPart = () => ({
 const placedPart = () => ({ ...plainPart(), parts: { body: { label: "Body", views: ["v"],
   build: (k) => k.box({ min: [0, 0, 0], max: [1, 1, 1] }), place: (s, { p }) => s.translate([p.swing, 0, 0]) } } });
 
+// A box with two strokes; each slider changes one thing about it. `bend` moves the cage's
+// points, `depth` a stroke's amount: a drag can follow those. `wide`, `along` (the path) and
+// `under` (the points of the `on` cage) change where a stroke lies: a build has to.
+const strokedPart = () => ({
+  meta: { title: "Stroked", backend: "manifold" },
+  defaults: { depth: 0.5, wide: 2, along: 0, under: 0, bend: 0 },
+  handles: { fold: { point: () => [0, 0, 0], drag: "point", params: ["depth"] } },
+  views: { v: { label: "V" } },
+  parts: { body: { label: "Body", views: ["v"], build: (k, p) => {
+    const box = (up) => {
+      const c = k.cage({ box: { size: [40, 30, 20], segs: [3, 2, 2] } });
+      c.move("+z:1,1", [0, 0, up]);
+      return c;
+    };
+    return k.subdiv(box(p.bend), { on: box(p.under), detail: [
+      { kind: "fold", path: [[-10 + p.along, 0, 10], [10, 0, 10]], from: "+z", width: p.wide, depth: p.depth },
+      { kind: "soft", path: [[-8, -8, 10], [8, -8, 10]], from: "+z", width: 4, height: 0.5 },
+    ] });
+  } } },
+  parameters: [{ id: "s", title: "S", controls: [
+    { key: "depth", label: "Depth", min: 0, max: 1, step: 0.1 },
+    { key: "wide", label: "Width", min: 1, max: 4, step: 0.5 },
+    { key: "along", label: "Along", min: 0, max: 4, step: 1 },
+    { key: "under", label: "Under", min: 0, max: 4, step: 1 },
+    { key: "bend", label: "Bend", min: 0, max: 4, step: 1 },
+  ] }],
+});
+
+const STROKE_CHANGES = { stroked: {}, strokeDepth: { depth: 0.9 }, strokeWidth: { wide: 3 }, strokePath: { along: 3 }, strokeOn: { under: 2 }, strokeBend: { bend: 3 } };
 let k;
 const built = {}; // swing -> the real delivered mesh at that swing (with ties)
 const gen = async (part, params) => {
@@ -274,6 +303,7 @@ beforeAll(async () => {
   built.plain = await gen(plainPart(), { swing: 0 });
   built.placed = await gen(placedPart(), { swing: 0 });
   built.push = await gen(pushPart(), { swing: 0 });
+  for (const [key, patch] of Object.entries(STROKE_CHANGES)) built[key] = await gen(strokedPart(), { ...strokedPart().defaults, ...patch });
 }, 120_000);
 // A fresh copy of a delivery: the fake viewer writes deformed poses into the payload's arrays.
 const delivery = (key) => {
@@ -630,6 +660,198 @@ describe("a slider drag on a body made of two cages", () => {
     expect(generates(w).at(-1)[0].params.extra).toBeTruthy();
     // Nothing deformed was drawn for the new faces.
     expect(drawsSince(v, drawn).some((d) => d.opts.deformed)).toBe(false);
+  });
+});
+
+describe("a slider on a body with surface strokes", () => {
+  const open = (options) => setup({ part: strokedPart(), first: delivery("stroked"), ...options });
+  const sliders = (els) => Object.fromEntries(strokedPart().parameters[0].controls.map(({ key }, i) => [key, els.controls.querySelectorAll('input[type="range"]')[i]]));
+  const drag = (slider, values) => {
+    for (const value of values) { slider.value = String(value); slider.dispatchEvent(new Event("input")); }
+  };
+  // The farthest any vertex of one mesh lies from the nearest of the other (a build lists its
+  // triangles in its own order), told up to 0.2 mm.
+  const farFrom = (P, Q) => {
+    const cells = new Map(), at = (i, j, l) => `${i},${j},${l}`, cell = (A, v) => [0, 1, 2].map((c) => Math.floor(A[v + c] / 0.2));
+    for (let v = 0; v < Q.length; v += 3) { const key = at(...cell(Q, v)); if (!cells.has(key)) cells.set(key, []); cells.get(key).push(v); }
+    let far = 0;
+    for (let v = 0; v < P.length; v += 3) {
+      const [i, j, l] = cell(P, v);
+      let near = 0.2;
+      for (const a of [-1, 0, 1]) for (const b of [-1, 0, 1]) for (const c of [-1, 0, 1]) for (const u of cells.get(at(i + a, j + b, l + c)) ?? [])
+        near = Math.min(near, Math.hypot(P[v] - Q[u], P[v + 1] - Q[u + 1], P[v + 2] - Q[u + 2]));
+      far = Math.max(far, near);
+    }
+    return far;
+  };
+  const deformedSince = (v, from) => drawsSince(v, from).filter((d) => d.opts.deformed);
+  // One build answers the release, and one commit goes out: nothing more however long it waits.
+  const settles = ({ w, reply, onParamsCommit }, n, key, value, answer) => {
+    vi.advanceTimersByTime(DEBOUNCE);
+    expect(generates(w).slice(n).map(([m]) => m.params[key])).toEqual([value]);
+    reply([delivery(answer)]);
+    vi.runAllTimers();
+    expect(generates(w).length).toBe(n + 1);
+    expect(commits(onParamsCommit)).toEqual([{ changed: [key], params: expect.objectContaining({ [key]: value }) }]);
+  };
+
+  test.each([
+    ["a stroke's depth", "depth", [0.6, 0.7, 0.8, 0.9], "strokeDepth"],
+    ["the cage's points", "bend", [1, 2, 3], "strokeBend"],
+  ])("%s follows the slider with no build; the release sends one, and its answer is what was drawn", (_n, key, values, answer) => {
+    const m = open(), slider = sliders(m.els)[key], n = generates(m.w).length;
+    drag(slider, values);
+    vi.advanceTimersByTime(DEBOUNCE / 2);
+    expect(generates(m.w).length).toBe(n);
+    const draws = deformedSince(m.v, 0);
+    expect(draws).toHaveLength(values.length);
+    expect(farFrom(draws.at(-1).p, built[answer].positions)).toBeLessThan(2e-3);
+    expect(farFrom(draws.at(-1).p, built.stroked.positions)).toBeGreaterThan(0.1);
+    slider.dispatchEvent(new Event("change"));
+    settles(m, n, key, values.at(-1), answer);
+  });
+
+  test.each([
+    ["a stroke's width", "wide", 3, "strokeWidth"],
+    ["a stroke's path", "along", 3, "strokePath"],
+    ["the cage in `on`", "under", 2, "strokeOn"],
+  ])("%s is never drawn on the old mesh, nor taken for the same build: it is built", (_n, key, value, answer) => {
+    const m = open(), slider = sliders(m.els)[key], n = generates(m.w).length;
+    drag(slider, [value]);
+    slider.dispatchEvent(new Event("change"));
+    expect(deformedSince(m.v, 0)).toEqual([]);
+    settles(m, n, key, value, answer);
+    expect(m.v.setSubGeometry.mock.calls.at(-1)[1].positions).toEqual(built[answer].positions);
+  });
+
+  test("a width changed mid-drag puts the exact mesh back and builds", () => {
+    const m = open(), s = sliders(m.els), n = generates(m.w).length;
+    drag(s.depth, [0.8]);
+    drag(s.wide, [3]);
+    expect(drawsSince(m.v, 0).at(-1)).toEqual({ p: Array.from(built.stroked.positions), opts: { deformed: false } });
+    vi.advanceTimersByTime(DEBOUNCE);
+    expect(generates(m.w).slice(n).map(([g]) => [g.params.depth, g.params.wide])).toEqual([[0.8, 3]]);
+  });
+
+  test("a handle that writes a depth draws every frame and builds once", () => {
+    const m = open(), { hold, write, commit } = m.pose.opts, n = generates(m.w).length;
+    hold(true);
+    for (const depth of [0.6, 0.7, 0.9]) write({ depth });
+    expect(generates(m.w).length).toBe(n);
+    expect(deformedSince(m.v, 0)).toHaveLength(3);
+    commit(["depth"]);
+    hold(false);
+    settles(m, n, "depth", 0.9, "strokeDepth");
+  });
+
+  test("a build that finds a crossing only its finer mesh shows is kept: strokes send no value back", () => {
+    const m = open(), slider = sliders(m.els).depth, n = generates(m.w).length;
+    drag(slider, [0.9]);
+    slider.dispatchEvent(new Event("change"));
+    vi.advanceTimersByTime(DEBOUNCE);
+    m.reply([delivery("strokeDepth")], { warnings: [{ part: "body", message: `${THROUGH}; seen only in the finer mesh its strokes need` }] });
+    vi.runAllTimers();
+    expect(generates(m.w).length).toBe(n + 1);
+    expect(commits(m.onParamsCommit)).toEqual([{ changed: ["depth"], params: expect.objectContaining({ depth: 0.9 }) }]);
+  });
+});
+
+// A fold whose depth the curl sets: at 4 it is below 0, which k.subdiv refuses to build.
+describe("a drag that takes a stroke to a value its reader refuses", () => {
+  const curledPart = () => ({
+    meta: { title: "Curled", backend: "manifold" },
+    defaults: { swing: 20 },
+    handles: { arm: { point: () => [0, 0, 0], drag: "point", params: ["swing"] } },
+    views: { v: { label: "V" } },
+    parts: { body: { label: "Body", views: ["v"], build: (k, p) => {
+      const box = (up) => {
+        const c = k.cage({ box: { size: [40, 30, 20], segs: [3, 2, 2] } });
+        c.move("+z:1,1", [0, 0, up]);
+        return c;
+      };
+      return k.subdiv(box(p.swing / 20), { on: box(0), detail: [
+        { kind: "fold", path: [[-10, 0, 10], [10, 0, 10]], from: "+z", width: 2, depth: 0.02 * p.swing - 0.1 },
+      ] });
+    } } },
+    parameters: [{ id: "pose", title: "Pose", controls: [{ key: "swing", label: "Curl", min: 0, max: 40, step: 1 }] }],
+  });
+  let base, back, refusal;
+  beforeAll(async () => {
+    base = await gen(curledPart(), { swing: 20 });
+    back = await gen(curledPart(), { swing: 10 });
+    refusal = await gen(curledPart(), { swing: 4 }).then(() => null, (e) => e.message);
+  });
+  const fresh = (m) => ({ ...m, positions: m.positions.slice(), normals: m.normals.slice() });
+  // `asked`: the curl of each build asked for since, as it was then (a job carries the live params).
+  const open = () => {
+    const m = setup({ part: curledPart(), first: fresh(base) }), asked = [];
+    m.w.postMessage.mockImplementation((job) => { if (job.type === "generate") asked.push(job.params.swing); });
+    return { ...m, asked };
+  };
+  // The worker's answer to the last build asked for.
+  const answers = ({ w, els }) => {
+    expect(refusal).toMatch(/depth must be a number of mm, 0 or more/);
+    w.onmessage({ data: { type: "error", message: refusal } });
+    expect(els.status.status.textContent).toContain(refusal);
+  };
+
+  test("a slider keeps its value, the exact build says why, and a good value draws again", () => {
+    const m = open(), { v, asked, input, release, slider, params, onParamsCommit } = m;
+    input(10);
+    input(6);
+    expect(drawsSince(v, 0).at(-1).opts).toEqual({ deformed: true });
+    input(4);
+    // No build of this value is on screen: the last exact mesh is, not a pose of the drag.
+    expect(drawsSince(v, 0).at(-1)).toEqual({ p: Array.from(base.positions), opts: { deformed: false } });
+    release();
+    vi.advanceTimersByTime(DEBOUNCE);
+    expect(params().swing).toBe(4);
+    expect(slider().value).toBe("4");
+    expect(asked).toEqual([4]);
+    answers(m);
+    vi.runAllTimers();
+    expect(params().swing).toBe(4);
+    expect(commits(onParamsCommit)).toEqual([{ changed: ["swing"], params: expect.objectContaining({ swing: 4 }) }]);
+
+    input(10);
+    expect(drawsSince(v, 0).at(-1).opts).toEqual({ deformed: true });
+    release();
+    vi.advanceTimersByTime(DEBOUNCE);
+    expect(asked).toEqual([4, 10]);
+    m.reply([fresh(back)]);
+    vi.runAllTimers();
+    expect(params().swing).toBe(10);
+    expect(m.els.status.status.textContent).not.toContain(refusal);
+    expect(commits(onParamsCommit).map((c) => c.params.swing)).toEqual([4, 10]);
+  });
+
+  test("a handle is not stopped, the exact build says why, and a good value draws again", () => {
+    const m = open(), { v, asked, pose, params, onParamsCommit } = m, s = pose.session;
+    s.begin("arm");
+    s.frame([10, 0, 0]);
+    s.frame([4, 0, 0]);
+    expect(params().swing).toBe(4);
+    s.frame([8, 0, 0]);   // back and forth in one drag
+    expect(params().swing).toBe(8);
+    expect(drawsSince(v, 0).at(-1).opts).toEqual({ deformed: true });
+    s.frame([4, 0, 0]);
+    s.end();
+    vi.advanceTimersByTime(DEBOUNCE);
+    expect(asked).toEqual([4]);
+    answers(m);
+    vi.runAllTimers();
+    expect(params().swing).toBe(4);
+    expect(commits(onParamsCommit)).toEqual([{ changed: ["swing"], params: expect.objectContaining({ swing: 4 }) }]);
+
+    s.begin("arm");
+    s.frame([10, 0, 0]);
+    expect(params().swing).toBe(10);
+    expect(drawsSince(v, 0).at(-1).opts).toEqual({ deformed: true });
+    s.end();
+    m.reply([fresh(back)]);
+    vi.runAllTimers();
+    expect(asked).toEqual([4, 10]);
+    expect(commits(onParamsCommit).map((c) => c.params.swing)).toEqual([4, 10]);
   });
 });
 

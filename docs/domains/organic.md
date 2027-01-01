@@ -37,7 +37,8 @@ The domain has reference parts. `src/parts/organic-hand.js` is a posable hand bu
 with `k.implicit`: five digits on frame chains, a `contact` root, attachments and crease
 detail (its builders are also the fixture in `test/fixtures/implicit-trees.js`).
 `src/parts/organic-whale.js` is a whale built from one subdivision cage.
-`src/parts/slime-stand.js` is a controller stand made of stretched goo, built with the
+`src/parts/skin-hand.js` is a posable hand on a cage, with folds, creases and nails drawn on
+its surface. `src/parts/slime-stand.js` is a controller stand made of stretched goo, built with the
 goo helpers (see "Goo"). The worked
 examples in "Worked example: a two-toe paw" and "Worked example: a wall hook" are
 complete and tested, and so is the whale in "Worked example: a whale".
@@ -135,7 +136,8 @@ implicit: OCCT cannot build k.implicit (it is mesh-native) — this part reached
     at a point where five faces meet: more cage faces do not remove it there.
   - **Large cages.** A cage of more than 732 faces is refined round its irregular points
     to at most level 4 (level 5 for smaller cages), which bounds the export's memory.
-  - A sub-part that calls both `k.subdiv` and `k.implicit` is one mesh body, as above.
+  - A sub-part that calls both `k.subdiv` and `k.implicit` is one mesh body, as above. So is
+    one whose `k.subdiv` has strokes, with a `tessellated` note.
   - Export STL or 3MF for printing.
 
 ## The spec
@@ -705,13 +707,15 @@ Relevant entries in `docs/ERROR-PATTERNS.md`: `implicit-limbs-miss-target`, `imp
 The domain adds lint rules and no verify metrics. Lint runs every `k.implicit` and
 `k.implicitFrames` spec that the build makes at the lint params, so it judges the
 **default pose**. A pose a slider reaches but the defaults do not is not checked. Of
-these rules, only `implicit-needs-manifold` applies to `k.subdiv` and `k.mesh`. Lint does not mesh a
-cage, so the build finds a cage that passes through itself (see "Validity").
+these rules, only `implicit-needs-manifold` applies to `k.mesh`, and it and
+`subdiv-strokes-need-on` to `k.subdiv`. Lint does not mesh a cage, so the build finds a cage that
+passes through itself (see "Validity") and a stroke that misses the body.
 
 | Rule | Severity | Reports |
 |---|---|---|
 | `implicit-spec-invalid` | error | The engine's compiler rejects the spec: a bad node or field, a frame cycle, a formula error, a contact below the root, an attach naming a missing label, an undeclared image. The message is the build's own error. Image names are checked only against a static `images` object. |
 | `implicit-needs-manifold` | error | `k.implicit`, `k.subdiv` or `k.mesh` (the message names which) in a part that builds on OCCT: `meta.backend: "occt"`, a `shell` that routes the part there, or a `fillet`/`chamfer` with a function selector in any sub-part (whatever the pin). |
+| `subdiv-strokes-need-on` | warning | `k.subdiv` draws `detail` on a cage that `skin` posed, with no `on`. See "Drawing on the surface". |
 | `implicit-thin-feature` | warning | The thinnest feature is under 2 cells of the preview grid (the spec's `preview`, or the automatic choice) or the print grid. |
 | `implicit-blend-eats-child` | warning | A blend's `k`, or a contact `attach` entry's `k`, is wider than a child it joins: the child melts into a blob. Lint has no geometry for a `solid` leaf, so the rule does not check a solid leaf. It still checks the other children of that blend. A `damped` blend with two children warns like a plain one. A `damped` blend with three or more children warns only when a child is thinner than `k / 4`, and only for a child that two other children come within `k` of (by bounding box): a heuristic for many pieces melting together, not a bound (the true bound is `c · (1 − 1/√n)`, `c = 0.854 · k`). A thin child that meets only one other piece is a two-way joint and warns at `k`. |
 | `implicit-lipschitz-low` | warning | An `expr` formula, sampled on 512 points of its `box`, changes faster per mm than its `lipschitz`. A spot check, not a proof. Formulas that read a texture are skipped. |
@@ -1592,12 +1596,12 @@ it. It builds on Manifold only (see "Backend: Manifold only").
   bends them through `cage.skin` (see "Posing a cage with limbs: `skin`"), so a
   Pose-mode handle can drag the limb, as long as the bent parts do not touch each other
   or the body.
-- **Use an implicit tree for pieces that press together, blend where they meet, or pose
-  by frames**: fingers that close against the palm, toes that fan and merge, a body with
-  crease detail. The cage has none of these: it has no frames, no `contact`, no detail,
-  and a cage that passes through itself is an error. A pose drag on a cage follows the
-  pointer (see "The surface: `k.subdiv`"), but it stops where the body would pass through
-  itself.
+- **Use an implicit tree for pieces that press together, blend where they meet, or pose by
+  frames**: fingers that close against the palm, toes that fan and merge, a body with noise
+  or image texture. The cage has none of these: it has no frames, no `contact` and no
+  texture (folds, ridges and nails it has: "Drawing on the surface"), and a cage that passes
+  through itself is an error. A pose drag on a cage follows the pointer (see "The surface:
+  `k.subdiv`"), but it stops where the body would pass through itself.
 - To join a cage body to anything else with a smooth blend, put both in one tree as
   `solid` leaves under a `union` with `k`. The result is one mesh at the grid. Sharp
   edges of an ordinary solid are kept, but a round smaller than about a tenth of the grid
@@ -2176,19 +2180,18 @@ no solid already built, so you can build, change and build again.
 - **A cage has at most 2,000 faces.**
 - **It shades smooth** and takes every ordinary `Solid` op afterwards. A flat to print
   on is an ordinary `cut` with a box.
-- **A drag that moves the cage's points follows the pointer.** While a slider or a
-  Pose-mode handle drag changes only where the cage's points are (a `rotate` angle, an
-  extrude length), the viewer re-poses the last exact mesh from the moved points, with
-  no build. The exact build replaces it after a 150 ms pause or on release, and the
-  drag's commit is reported once, after that build. This needs a build that smooths
-  cages with no creases and asks no geometry question of a solid (reading the cage is
-  fine), and a `place()`, if any, that only moves the body. A `cut` with a plain solid is
-  fine while its numbers stay the same during the drag. A cut placed from a cage value
-  that moves with the pose changes the build's shape, so every move rebuilds. During the drag
-  a cut face is not recut (its rim rides the skin), and shading at a sharply bent joint
-  can differ slightly, until the exact build lands. This is not the approximate bend of a
-  `k.implicit` drag ("Dragging a pose"): the re-posed skin lies on the smooth surface of
-  the moved cage.
+- **A drag that moves the cage's points follows the pointer.** While a slider or a Pose-mode
+  handle drag changes only where the cage's points are (a `rotate` angle, an extrude length)
+  or a stroke's depth or height, the viewer re-poses the last exact mesh from the moved
+  points, with no build. The exact build replaces it after a 150 ms pause or on release, and
+  the drag's commit is reported once, after that build. This needs a build that smooths
+  cages with no creases and asks no geometry question of a solid (reading the cage is fine),
+  and a `place()`, if any, that only moves the body. A `cut` with a plain solid is fine
+  while its numbers stay the same during the drag. A cut placed from a cage value that moves
+  with the pose changes the build's shape, so every move rebuilds. During the drag a cut
+  face is not recut (its rim rides the skin), and shading at a sharply bent joint can differ
+  slightly, until the exact build lands. This is not the approximate bend of a `k.implicit`
+  drag ("Dragging a pose"): the re-posed skin lies on the smooth surface of the moved cage.
   The cage's points may come from a data file (`k.data`), and `label` on the body or on a
   piece of it changes nothing here.
 - **A body made of several cages follows the pointer too.** Smooth each cage, join them
@@ -2206,24 +2209,25 @@ no solid already built, so you can build, change and build again.
   overlap a little. It is exact again when the drag pauses. A cage that starts wholly
   inside another is not drawn during a drag, even when the drag moves it out through the
   skin; the exact build shows it.
-- **The same drag works on a cached preview** (`mountPreview({ glb, part })`, a public
-  forge page). A preview file written by partforge 0.202.0 or later stores, for a body
-  of one cage that takes this fast path, where each vertex sits on the smooth surface. A
-  Pose-mode handle that moves only the cage's points then shows on the preview and
-  re-poses the body there, with no kernel and the same limits: it stops at the last pose
-  in which the body does not pass through itself. A preview has no exact build, so the
-  last pose drawn stays on screen after release. The re-posed body is drawn without its
-  edge lines until it returns to the pose the file was built at. The handles stay hidden
-  on a preview file from an older version, on a body made of several cages, on a body
-  whose build reads a data file (`k.data`), and on a part with a `collisions` block that keeps pieces solid in Pose mode (the preview
-  checks collisions against the file's mesh only). `partforge measure` answers for a
-  file this version writes. So it lists such handles under `preview handles:` as shown,
-  unless the part's collisions hide them.
-- **Anything else rebuilds the whole body on each move**: a piece unioned onto the body
-  that is not a smoothed cage (eyes, nails), a fillet or chamfer on it, a creased cage,
-  a change to a cage's faces (an extrude count, `steps`), `setParams`, an animation and
-  the print tier. The rebuild is fast for a small cage: the whale below rebuilds in well
-  under a second at print quality. A large cage, such as the hand below, takes longer.
+- **The same drag works on a cached preview** (`mountPreview({ glb, part })`, a public forge
+  page). A preview file written by partforge 0.202.0 or later stores, for a body of one cage
+  that takes this fast path, where each vertex sits on the smooth surface. A Pose-mode
+  handle that moves only the cage's points then shows on the preview and re-poses the body
+  there, with no kernel and the same limits: it stops at the last pose in which the body
+  does not pass through itself. A preview has no exact build, so the last pose drawn stays
+  on screen after release. The re-posed body is drawn without its edge lines until it
+  returns to the pose the file was built at. The handles stay hidden on a preview file from
+  an older version, on a body made of several cages or with strokes, on a body whose build
+  reads a data file (`k.data`), and on a part with a `collisions` block that keeps pieces
+  solid in Pose mode (the preview checks collisions against the file's mesh only).
+  `partforge measure` answers for a file this version writes. So it lists such handles under
+  `preview handles:` as shown, unless the part's collisions hide them.
+- **Anything else rebuilds the whole body on each move**: a piece unioned onto the body that
+  is not a smoothed cage (eyes, nails), a fillet or chamfer on it, a creased cage, a change
+  to a cage's faces (an extrude count, `steps`), a change to a stroke other than its depth
+  or height ("Drawing on the surface"), `setParams`, an animation and the print tier. The
+  rebuild is fast for a small cage: the whale below rebuilds in well under a second at print
+  quality. A large cage, such as the hand below, takes longer.
 
 To keep a drag fast:
 
@@ -2232,10 +2236,10 @@ To keep a drag fast:
 2. Bend and reshape with moves of points (`rotate`, `move`, `scale`) that the slider
    drives. A parameter that changes the number of faces (an extrude count, `steps`)
    rebuilds on each move.
-3. Union only smoothed cages into the body. Make eyes, nails or other added pieces cages
-   too, or give them their own sub-part: each sub-part is checked alone, so the body still
-   follows the pointer (the added piece rebuilds when the drag changes it). Or accept a
-   rebuild on each move.
+3. Union only smoothed cages into the body. Draw nails and folds as strokes ("Drawing on the
+   surface"). Make eyes or other added pieces cages too, or give them their own sub-part:
+   each sub-part is checked alone, so the body still follows the pointer (the added piece
+   rebuilds when the drag changes it). Or accept a rebuild on each move.
 4. Give slow work a sub-part of its own: a sculpted surface computed point by point (hair,
    fur, bark). The viewer dry-runs a build to see whether it can follow a drag, and stops
    doing so for a sub-part whose own code takes about a second. That sub-part then rebuilds
@@ -2247,6 +2251,132 @@ const smoothBox = (segs) => k.subdiv(k.cage({ box: { size: [20, 20, 20], segs } 
 Math.round(10 * (smoothBox([1, 1, 1]).max[0] - smoothBox([1, 1, 1]).min[0])) / 10;   // 16.8
 smoothBox([2, 2, 2]).max[0];   // 10
 ```
+
+### Drawing on the surface
+
+`k.subdiv(cage, { detail })` draws on the smooth skin: wrinkles, creases, tendons, nails,
+scales. Do not model these in the cage: the mesh is made finer near each stroke, so the cage
+stays coarse. `detail` is a list of at most 500 strokes, of three kinds:
+
+| kind | needs | may take | draws |
+| --- | --- | --- | --- |
+| `fold` | `path`, `width`, `depth` | `rim`, `from`, `fade`, `wobble`, `name` | A soft-edged V groove with raised lips. |
+| `soft` | `path`, `width`, `height` | `from`, `fade`, `wobble`, `name` | A rounded ridge: a tendon, a pad. Negative: a wide hollow. |
+| `panel` | `path`, `height` | `edge`, `from`, `name` | The whole area inside the path, raised, or sunk if negative. |
+
+- **`path`** is a list of `[x, y, z]` points (mm) in the cage's own coordinates, with a
+  smooth curve through them. Two points make a straight line. A panel takes three or more
+  and closes itself: do not repeat the first point. `centroid` gives positions on the cage.
+  The smooth body is smaller, most of all near a rounded end, so stay a few mm inside there.
+- **`from`** is the side you look from: `"+x"` to `"-z"`, or an `[x, y, z]` direction. Each
+  point slides in from that side onto the first skin it meets, so its coordinate along
+  `from` is ignored: with `"+y"`, write `[x, 0, z]`. Without `from`, a point goes to the
+  nearest place on the skin.
+- **Sizes** are in mm. `width` is the full visible width. `depth` is 0 or more. `edge` is how
+  wide a panel's border is (default 0.35).
+- **Shares.** `fade` is the part of the length that tapers at each end (0 to 0.5, default
+  0.4). `rim` is how far a fold's lips rise, as a share of its depth (0 to 1, default 0.35).
+  `wobble` makes the width, depth and line uneven (0 to 1, default 0), the same way in every
+  build.
+- **Where strokes meet,** soft strokes add up first, and folds and panels are drawn on the
+  result. Where folds cross, the deepest wins. No fold shows inside a panel.
+- **`name`** is what messages call the stroke. A cage's `mirror` does not mirror strokes:
+  write both sides.
+
+**Keep strokes wide and shallow.** This decides whether they look like skin or like knife
+cuts, and nothing warns you:
+
+- **Fold:** depth about a tenth of the width for skin, a quarter for a sharp crease, never
+  over a third. For a deeper fold, make it wider. On a life-size hand or face, folds are 2 to
+  8 mm wide, mostly 3 to 5. The narrowest folds set the triangle count.
+- **Soft stroke:** height about a twentieth of the width, never over a fifth, and mostly 8
+  to 30 mm wide. Make its path longer than its width, or it makes a shelf.
+- **Sharp line in soft skin:** lay a narrow fold on a low soft pad.
+
+**Smallest sizes that print.** On a life-size FDM test piece (0.4 mm nozzle, upright walls),
+folds of `width` 1.7 and `depth` 0.25 could be seen. Finer ones are untested. A panel edge
+0.15 mm high was the hardest line to see: make a nail's step two print layers or more, or lay a fold
+round it.
+
+Keep the cage's faces near square under folds.
+
+**On a cage posed with `skin`, pass the unposed cage as `on`.** Write the paths for the
+straight body: each stroke then stays on its own patch of skin at every pose. `on` must have
+the same faces and creases as the cage you build, so make both with one function. Reshape a
+cage before `skin`, not after. Without `on`, the strokes slide over the skin as it moves
+(lint: `subdiv-strokes-need-on`).
+
+Here is the arm of the `skin` section as a fingertip. Its back faces +Y:
+
+```js
+// `from` is "+y" or "-y", so y is ignored.
+const line = (...points) => points.map(([x, z]) => [x, 0, z]);
+const fingerDetail = (wrist) => {
+  const fold = (name, width, depth, path, from = "+y") =>
+    ({ kind: "fold", name, from, path, width, depth, wobble: 0.2 });
+  const soft = (name, width, height, path) =>
+    ({ kind: "soft", name, from: "+y", path, width, height });
+  return [
+    // The knuckle: a soft pad, one main crease broken in two, and finer ones beside it.
+    soft("knuckle pad", 13, 0.7, line([0, 47], [0, 63])),
+    fold("main left", 2.6, 0.36, line([-7, 55.6], [-3, 55], [1.5, 55.1])),
+    fold("main right", 2.4, 0.3, line([-1.5, 54.2], [3, 54.3], [7, 55])),
+    fold("fine low", 2, 0.26, line([-4.5, 52], [0, 51.5], [5.5, 52.1])),
+    fold("fine high", 2, 0.25, line([-6, 58], [-1, 57.5], [4, 57.8])),
+    // The inside of the joint: shallower as the joint closes, and gone at full bend.
+    fold("inside", 2.6, 0.36 * (1 - wrist / 60),
+      line([-6, 55.4], [0, 54.8], [6, 55.2]), "-y"),
+    // The nail: one panel, and one soft stroke round its base for the skin beside it.
+    soft("nail fold", 3.4, 0.35,
+      line([-4.8, 69], [-4.6, 64.5], [0, 62], [4.6, 64.5], [4.8, 69])),
+    { kind: "panel", name: "nail", from: "+y", height: 0.35,
+      path: line([-3.6, 65], [0, 63.6], [3.6, 65], [3.4, 70], [0, 71.4], [-3.4, 70]) },
+  ];
+};
+const drawnFinger = (k, bend) => {
+  const posed = stalk(k.cage);
+  posed.skin(arm.pose({ bend }));
+  return k.subdiv(posed, { on: stalk(k.cage), detail: fingerDetail(bend.wrist) });
+};
+drawnFinger(k, { elbow: 60, wrist: 40 });
+```
+
+**To make folds look natural:** draw the soft shapes they sit on first. Space the folds
+unevenly, and set finer, shallower ones beside a main one. Break a long line into two or three
+that overlap a little. Give each a `wobble` of 0.2 to 0.5.
+
+**Strokes do not know about the pose.** Folds on the inside of a bend crowd together as it
+closes, and can leave thin, sharp ridges. Make their depth fall to 0 at full bend, as
+`inside` does above.
+
+**To turn a fold or a soft stroke off,** set its depth or height to 0 and keep it in the list.
+A panel at 0 is flat but still hides the folds inside it: to show them, take it out.
+
+**What a drag follows.** Depths, heights and the cage's points follow the pointer. Any other
+change (a path, a width, `from`, `on`, the number of strokes) rebuilds on each move.
+
+**A stroke that cannot be drawn does not stop the build.** It gives a build warning:
+
+```text
+subdiv: stroke "nail" was left out: point 0 misses the body by 0.84 mm
+subdiv: strokes eased where the surface would pass through itself: groove
+```
+
+- **Left out**: a point (they count from 0) lies just off the body as seen from `from`. Move
+  it inward by the distance given and a little more.
+  `it is too short for its fade to show` asks for `fade: 0`, or a line as long as it is wide;
+  a wider one is no help. `it is too small for the mesh to show` asks for a wider and longer
+  line, or more cage faces there.
+- **Eased**: the strokes named are too deep or high for the room there, so they were made
+  shallower. Do that yourself, or move them apart. A drag keeps the easing of the
+  last exact build, and it settles on release.
+
+A malformed stroke is an error, and names itself: `subdiv: detail[2] ("nail") …`. Lint
+reports it as `build-throws`.
+
+**Exports and previews.** STL and 3MF carry the strokes. A STEP file writes a body with strokes
+as a mesh, with a note, not as an exact solid. On a cached preview the strokes show, but a handle
+that reshapes a body with strokes stays hidden.
 
 ### Validity
 

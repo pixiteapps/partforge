@@ -50,6 +50,12 @@ const FLAT = [[0, 0, 0], [10, 0, 0], [0, 10, 0]];
 it("finds two triangles that clearly cross", () => {
   expect(selfIntersections(pairMesh(FLAT, [[2, 2, -5], [3, 2, 5], [2, 3, 5]]))).toEqual([[0, 1]]);
 });
+it("takes a tolerance (mm) in place of the mesh's own", () => {
+  const shallow = pairMesh(FLAT, [[2, 2, -0.001], [3, 2, 5], [2, 3, 5]]);
+  expect(selfIntersections(shallow)).toEqual([[0, 1]]);
+  expect(selfIntersections(shallow, { eps: 0.0005 })).toEqual([[0, 1]]);
+  expect(selfIntersections(shallow, { eps: 0.002 })).toEqual([]);
+});
 it("finds nothing for two triangles clearly apart", () => {
   expect(selfIntersections(pairMesh(FLAT, [[2, 2, 1], [3, 2, 5], [2, 3, 5]]))).toEqual([]);
 });

@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, vi } from "vitest";
+import { FINER_ONLY } from "../src/framework/geometry/subdiv/smooth.js";
 import { rangePoses, sweepRanges } from "../src/framework/oracle/ranges.js";
 import * as testing from "../src/testing.js";
 import { bootManifoldKernel } from "../src/testing.js";
@@ -192,6 +193,11 @@ describe("sweepRanges", () => {
     expect(r.failed[0].error).toBe("boom");
     expect(r.failed[0].kind).toBe("error");
     expect(r.faces).toEqual([]);
+  });
+
+  it("names the faces alone when only a stroked body's finer mesh shows the crossing", () => {
+    const failing = { ...stub, parts: { x: { build: () => { throw new Error(THROUGH + FINER_ONLY); }, views: { main: true } } } };
+    expect(sweepRanges({}, failing, "main", { random: 0 }).faces.map((f) => f.id)).toEqual(["k.s1", "k.s2"]);
   });
 
   // A stand-in kernel with the build-warning channel buildView drains

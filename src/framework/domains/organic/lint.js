@@ -205,6 +205,15 @@ export const ORGANIC_LINT_RULES = [
     },
   },
   {
+    // The probe reads a k.subdiv call's strokes as the build does (a malformed one throws
+    // there: build-throws) and marks the call when they would sit on a cage skin() posed.
+    id: "subdiv-strokes-need-on",
+    run: (ctx) => (ctx.probe().calls.some((c) => c.strokesOnPosed) ? [warn("subdiv-strokes-need-on",
+      "the strokes are placed on the posed cage, so they slide over the skin as it moves; pass the unposed cage as `on`",
+      "Build the cage in a function, call it once more without skin(), and pass that: k.subdiv(posed, { on: rest, detail }). See ERROR-PATTERNS.md#subdiv-strokes-need-on.",
+      "parts")] : []),
+  },
+  {
     id: "implicit-thin-feature",
     run: (ctx) => compiledCalls(ctx).flatMap(({ spec, compiled }) => {
       // The automatic preview grid comes from a cost prediction over the field, which a

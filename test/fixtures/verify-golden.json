@@ -34963,6 +34963,270 @@
     "declared": 0,
     "evaluated": 0
   },
+  "skin-hand.js#assembly": {
+    "ok": true,
+    "view": "assembly",
+    "cases": [
+      {
+        "name": "defaults",
+        "params": {
+          "indexKnuckle": 10,
+          "indexCurl": 16,
+          "middleKnuckle": 14,
+          "middleCurl": 20,
+          "ringKnuckle": 18,
+          "ringCurl": 24,
+          "pinkyKnuckle": 22,
+          "pinkyCurl": 28,
+          "thumbCurl": 12,
+          "thumbOppose": 0,
+          "thumbAbduct": 0,
+          "skinDepth": 1
+        },
+        "checks": [
+          {
+            "scope": "subpart",
+            "subpart": "hand",
+            "metric": "watertight",
+            "kind": "gate",
+            "expr": "true",
+            "actual": true,
+            "status": "pass",
+            "pass": true,
+            "message": "true == true"
+          }
+        ]
+      },
+      {
+        "name": "relaxed",
+        "params": {
+          "indexKnuckle": 10,
+          "indexCurl": 16,
+          "middleKnuckle": 14,
+          "middleCurl": 20,
+          "ringKnuckle": 18,
+          "ringCurl": 24,
+          "pinkyKnuckle": 22,
+          "pinkyCurl": 28,
+          "thumbCurl": 12,
+          "thumbOppose": 0,
+          "thumbAbduct": 0,
+          "skinDepth": 1
+        },
+        "checks": [
+          {
+            "scope": "subpart",
+            "subpart": "hand",
+            "metric": "watertight",
+            "kind": "gate",
+            "expr": "true",
+            "actual": true,
+            "status": "pass",
+            "pass": true,
+            "message": "true == true"
+          }
+        ]
+      },
+      {
+        "name": "open",
+        "params": {
+          "indexKnuckle": 0,
+          "indexCurl": 0,
+          "middleKnuckle": 0,
+          "middleCurl": 0,
+          "ringKnuckle": 0,
+          "ringCurl": 0,
+          "pinkyKnuckle": 0,
+          "pinkyCurl": 0,
+          "thumbCurl": 0,
+          "thumbOppose": 0,
+          "thumbAbduct": 0,
+          "skinDepth": 1
+        },
+        "checks": [
+          {
+            "scope": "subpart",
+            "subpart": "hand",
+            "metric": "watertight",
+            "kind": "gate",
+            "expr": "true",
+            "actual": true,
+            "status": "pass",
+            "pass": true,
+            "message": "true == true"
+          }
+        ]
+      },
+      {
+        "name": "fist",
+        "params": {
+          "indexKnuckle": 90,
+          "indexCurl": 100,
+          "middleKnuckle": 90,
+          "middleCurl": 100,
+          "ringKnuckle": 90,
+          "ringCurl": 100,
+          "pinkyKnuckle": 90,
+          "pinkyCurl": 100,
+          "thumbCurl": 40,
+          "thumbOppose": 80,
+          "thumbAbduct": 35,
+          "skinDepth": 1
+        },
+        "checks": [
+          {
+            "scope": "subpart",
+            "subpart": "hand",
+            "metric": "watertight",
+            "kind": "gate",
+            "expr": "true",
+            "actual": true,
+            "status": "pass",
+            "pass": true,
+            "message": "true == true"
+          }
+        ]
+      }
+    ],
+    "failures": [],
+    "warnings": [],
+    "costs": [],
+    "unevaluated": [],
+    "declared": 4,
+    "evaluated": 4
+  },
+  "skin-hand.js#print": {
+    "ok": true,
+    "view": "print",
+    "cases": [
+      {
+        "name": "defaults",
+        "params": {
+          "indexKnuckle": 10,
+          "indexCurl": 16,
+          "middleKnuckle": 14,
+          "middleCurl": 20,
+          "ringKnuckle": 18,
+          "ringCurl": 24,
+          "pinkyKnuckle": 22,
+          "pinkyCurl": 28,
+          "thumbCurl": 12,
+          "thumbOppose": 0,
+          "thumbAbduct": 0,
+          "skinDepth": 1
+        },
+        "checks": [
+          {
+            "scope": "subpart",
+            "subpart": "hand",
+            "metric": "watertight",
+            "kind": "gate",
+            "expr": "true",
+            "actual": true,
+            "status": "pass",
+            "pass": true,
+            "message": "true == true"
+          }
+        ]
+      },
+      {
+        "name": "relaxed",
+        "params": {
+          "indexKnuckle": 10,
+          "indexCurl": 16,
+          "middleKnuckle": 14,
+          "middleCurl": 20,
+          "ringKnuckle": 18,
+          "ringCurl": 24,
+          "pinkyKnuckle": 22,
+          "pinkyCurl": 28,
+          "thumbCurl": 12,
+          "thumbOppose": 0,
+          "thumbAbduct": 0,
+          "skinDepth": 1
+        },
+        "checks": [
+          {
+            "scope": "subpart",
+            "subpart": "hand",
+            "metric": "watertight",
+            "kind": "gate",
+            "expr": "true",
+            "actual": true,
+            "status": "pass",
+            "pass": true,
+            "message": "true == true"
+          }
+        ]
+      },
+      {
+        "name": "open",
+        "params": {
+          "indexKnuckle": 0,
+          "indexCurl": 0,
+          "middleKnuckle": 0,
+          "middleCurl": 0,
+          "ringKnuckle": 0,
+          "ringCurl": 0,
+          "pinkyKnuckle": 0,
+          "pinkyCurl": 0,
+          "thumbCurl": 0,
+          "thumbOppose": 0,
+          "thumbAbduct": 0,
+          "skinDepth": 1
+        },
+        "checks": [
+          {
+            "scope": "subpart",
+            "subpart": "hand",
+            "metric": "watertight",
+            "kind": "gate",
+            "expr": "true",
+            "actual": true,
+            "status": "pass",
+            "pass": true,
+            "message": "true == true"
+          }
+        ]
+      },
+      {
+        "name": "fist",
+        "params": {
+          "indexKnuckle": 90,
+          "indexCurl": 100,
+          "middleKnuckle": 90,
+          "middleCurl": 100,
+          "ringKnuckle": 90,
+          "ringCurl": 100,
+          "pinkyKnuckle": 90,
+          "pinkyCurl": 100,
+          "thumbCurl": 40,
+          "thumbOppose": 80,
+          "thumbAbduct": 35,
+          "skinDepth": 1
+        },
+        "checks": [
+          {
+            "scope": "subpart",
+            "subpart": "hand",
+            "metric": "watertight",
+            "kind": "gate",
+            "expr": "true",
+            "actual": true,
+            "status": "pass",
+            "pass": true,
+            "message": "true == true"
+          }
+        ]
+      }
+    ],
+    "failures": [],
+    "warnings": [],
+    "costs": [],
+    "unevaluated": [],
+    "declared": 4,
+    "evaluated": 4
+  },
   "slime-stand.js#stand": {
     "ok": true,
     "view": "stand",

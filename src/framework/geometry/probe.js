@@ -19,6 +19,7 @@ import {
 } from "./kernel.js";
 import { KERNEL_OP_SPECS, SOLID_OP_SPECS, isPlainOptions } from "./op-options.js";
 import { createCage, isCage } from "./subdiv/cage.js";
+import { readStrokes } from "./subdiv/stroke-read.js";
 import { meshKey } from "./surface-mesh.js";
 import { isHelperPoints } from "./helper-points.js";
 import { createDryRunData } from "./data-store.js";
@@ -272,6 +273,13 @@ export function createValidatingProbe({ maxOps = MAX_PROBE_OPS, data } = {}) {
     }
     const solids = scope === "kernel" && SOLID_IN_SPEC_OPS.has(op) && args.length === 1 && args[0] !== solidProxy ? solidPaths(args[0]) : [];
     calls.push({ scope, op, args: op === "mesh" && scope === "kernel" ? [`<mesh ${meshKey(args[0])}>`] : args.map(describe), ...(fn ? { fn: true } : {}), ...(solids.length ? { solids } : {}) });
+    // A cage and its strokes are real data here, so read them as the build does: a malformed
+    // `detail` throws its own message. `strokesOnPosed` marks strokes that would be placed on
+    // a cage skin() already posed, for lint's subdiv-strokes-need-on.
+    if (scope === "kernel" && op === "subdiv" && args.length > 1 && isCage(args[0])) {
+      const strokes = readStrokes(args[1], args[0].snapshot());
+      if (strokes && !strokes.on && args[0].skinned) calls.at(-1).strokesOnPosed = true;
+    }
   };
 
   const onQuery = (scope, op) => {

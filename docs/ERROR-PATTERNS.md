@@ -1274,6 +1274,84 @@ Some `k.implicit` results carry a few folded triangles on rims and tapers, for e
 - **Cause:** The view's placement moves the piece after the posed limb has placed it, by a parameter `derive` does not read: `views: { pose: (s, p, d) => d.finger.place(s, "pip", { from: "rest" }).rotateAbout({ axis: "Z", deg: p.swivel, through: [0, 0, 0] }) }`. A handle's point comes from `derive` (or its `point`), never from a placement ([AUTHORING-PARTS.md](AUTHORING-PARTS.md) "Where it is").
 - **Fix:** Move the motion into `derive`. For a whole posed body, make the turn the root limb's first joint, so every limb on it carries the turn ([domains/kinematics.md](domains/kinematics.md) "Turning a whole posed body"), and drop the extra transform from the placements. A parameter read inside the posed frame (`d.arm.place(s.translate([p.gripper, 0, 0]), "wrist")`) does not move the piece away from its dots, and lint does not flag it.
 
+## subdiv-stroke-malformed
+
+- **Symptom:** `subdiv: detail[` starts an error from `k.subdiv(cage, { detail })`, such as `subdiv: detail[2] ("nail") height must be a number of mm (negative goes into the body), not "tall"`. Lint reports it as `build-throws`. After the index and name comes one of: `must be a stroke, { kind, path, … }`; `kind is missing`, `kind must be "fold", "soft" or "panel"`; `has unknown key "x" — a fold takes …`; `depth is missing: a fold needs …`; `width must be a number of mm above 0` (each number states its own range); `name must be a non-empty string`; `path must be a list of [x, y, z] points`, `path needs 2 or more points`, `path[1] must be [x, y, z] in finite numbers`; `path[0] and path[1] are the same point`; `path[3] is the same point as path[0]`; `from must be "+x", … or a non-zero [x, y, z]`.
+- **Cause:** One stroke in the list is not usable: a wrong `kind`, a field its kind does not take, a missing or non-finite number, a value out of range, or a path with too few points or the same point twice in a row. A `NaN` usually comes from a parameter name that is not in `defaults`.
+- **Fix:** Correct the field the message names. `detail[2]` counts from 0, and the stroke's `name` follows it. A fold's `depth` is 0 or more: for a wide hollow use a `soft` stroke with a negative `height`. A panel closes itself, so leave out a last point equal to the first. See the organic guide, "Drawing on the surface".
+
+## subdiv-options-not-an-object
+
+- **Symptom:** `subdiv: options must be { detail, on }` starts an error from `k.subdiv`, then `, not a list — write { detail: […] }` or `, not "…"`.
+- **Cause:** The second argument is the stroke list itself, or some other value.
+- **Fix:** Write `k.subdiv(cage, { detail: [ … ] })`, with `on` beside `detail` when the cage was posed by `skin`.
+
+## subdiv-options-unknown-key
+
+- **Symptom:** `subdiv takes detail and on` ends an error such as `subdiv: unknown option "details"`.
+- **Cause:** `k.subdiv`'s options hold a key that is not `detail` or `on`: a misspelling, or a stroke's own field (`from`, `width`) written beside the list.
+- **Fix:** Correct the key, or move the field into the stroke.
+
+## subdiv-detail-not-a-list
+
+- **Symptom:** `subdiv: detail` starts an error about the whole list: `detail must be a list of strokes, not …`, or `detail has 640 strokes, and a body takes at most 500`.
+- **Cause:** `detail` is one stroke, not a list, or it holds more than 500 strokes.
+- **Fix:** Put a single stroke in a list. Over 500, draw fewer and longer strokes, or split the body into sub-parts that each have their own.
+
+## subdiv-on-without-detail
+
+- **Symptom:** `is given with no detail` is in an error about `on`, from `k.subdiv(cage, { on })`.
+- **Cause:** `on` only says where strokes are placed, and there is no `detail`.
+- **Fix:** Add `detail`, or leave `on` out. For a body with no strokes for now, `detail: []` is accepted.
+
+## subdiv-on-not-a-cage
+
+- **Symptom:** `must be a cage from k.cage(...)` is in an error about `on`, from `k.subdiv(cage, { on, detail })`.
+- **Cause:** `on` is something else: a solid from `k.subdiv`, a `snapshot()`, a posed limb, or the function that builds the cage.
+- **Fix:** Pass the unposed cage itself: `on: body(k.cage)`.
+
+## subdiv-strokes-on-mismatch
+
+- **Symptom:** `as the cage being built` is in an error that the cage in `on` must have `the same faces` (with both counts) or `the same creases`, from `k.subdiv(cage, { on, detail })`.
+- **Cause:** `on` is the same cage in its unposed shape, and the strokes are carried from it to the built cage face by face. The two were made with different calls: another `segs`, extrude count or `steps`, or a crease on one only.
+- **Fix:** Build both with one function of the builder, and call `skin` on one of them only: `const posed = body(k.cage); posed.skin(d.limb); k.subdiv(posed, { on: body(k.cage), detail })`.
+
+## subdiv-strokes-need-on
+
+- **Symptom:** `the strokes are placed on the posed cage` starts a lint warning. In the viewer, creases and nails slide over the skin, or are left out, as a pose slider moves.
+- **Cause:** `k.subdiv` got `detail` for a cage that `skin` had posed, and no `on`. The paths are fixed points in space, so each pose puts them on a different piece of skin.
+- **Fix:** Write the paths for the straight body and pass the unposed cage: `k.subdiv(posed, { on: body(k.cage), detail })`, where `body` is the function that builds the cage without `skin`.
+
+## subdiv-stroke-left-out
+
+- **Symptom:** `subdiv: stroke "` starts a build warning that ends `was left out: point 0 misses the body by 0.84 mm`, `its path crosses a gap in the surface`, `its path comes to a single point on the surface`, `its outline crosses itself`, `its path encloses none of the surface`, `it is too short for its fade to show` or `it is too small for the mesh to show`. The body builds without that stroke.
+- **Cause:** The stroke has no place on the surface. Most often a path point lies just off the outline of the body as seen from `from`: the smooth surface is smaller than the cage. A line fades towards its ends, so one much shorter than it is wide is strong only at its middle, which can lie between the mesh's vertices: that one is too short for its fade. One too small for the mesh is a hair of a line on a large body with few cage faces: the mesh there is so coarse that nothing of it is left.
+- **Fix:** Move the named point (they count from 0) inside the outline, or look from another side with `from`. Too short for its fade: give it `fade: 0`, or make it as long as it is wide. Wider does not help. Too small for the mesh: make it wider and longer, or split the cage into more faces there; `fade: 0` draws it too, but faintly. For a gap, split the stroke in two, one on each side. For a panel, order the points round its border so that no two sides cross.
+
+## subdiv-strokes-eased
+
+- **Symptom:** `subdiv: strokes eased where the surface would pass through itself` is a build warning, followed by the strokes' names. Those strokes are shallower than asked, at least in one place.
+- **Cause:** At its full depth or height the stroke would push the surface through itself: a deep narrow fold, folds too close together, or folds on the inside of a bend that closes.
+- **Fix:** Make the named strokes shallower or wider, or move them apart. For a warning that comes only at bent poses, make the depth fall with the angle (`depth: 0.4 * (1 - 0.7 * curl / 90)` on a 3 mm wide fold), which a drag still follows.
+
+## subdiv-strokes-coarse
+
+- **Symptom:** `subdiv: the strokes are drawn with edges` is a warning at print quality only, and goes on `3 times longer than they need, …`. Fine strokes look jagged or soft in the STL.
+- **Cause:** The mesh near the strokes could not be made as fine as their widths ask for: the body reached the print triangle limit, or one cage face can split only so far. The message says which.
+- **Fix:** For the triangle limit, use fewer or wider strokes. For the split limit, split the cage into more faces under the strokes (more `segs`, more `steps`), or use wider strokes.
+
+## subdiv-strokes-finer-crossing
+
+- **Symptom:** `seen only in the finer mesh its strokes need` ends a warning that `the body passes through itself between …`. The same body without `detail` builds with no warning.
+- **Cause:** The smooth body itself, not a stroke, crosses itself by a very small amount, usually on the inside of a sharp bend. The mesh of the plain body is too coarse to show it, and the finer mesh under the strokes does.
+- **Fix:** Give the bend more room at the cage faces the message names: a smaller angle, longer rings, or a larger `blend` in `skin`. Changing the strokes does not help.
+
+## subdiv-strokes-step-mesh
+
+- **Symptom:** `k.subdiv with detail has no exact surface` is the reason in a STEP export's note that a sub-part `was written as a mesh`.
+- **Cause:** An exact STEP surface exists for the smooth body only. Strokes are drawn in the mesh, so the sub-part is written as a tessellated solid. This is a note, not a failure.
+- **Fix:** Nothing, if a mesh body is acceptable; print from the STL or 3MF. For an exact solid, export without `detail`, for example with a parameter that turns it off.
+
 # Hardware library
 
 Reserved for `hardware-*` patterns (issue #30). No entries yet.
