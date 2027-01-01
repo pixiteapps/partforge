@@ -1068,6 +1068,19 @@ test("each tab opens in its look, and none of it is a pick", async () => {
   runtime.dispose();
 });
 
+test("a part that opens on its print tab opens on the bed, and a pick there is not the main tab's", async () => {
+  localStorage.setItem("partforge:renderMode", "cad"); // remembered from another part
+  const { runtime, els, picks } = await mountTabs({ views: { main: {}, print: { default: true } } });
+  expect(runtime.getView()).toBe("print");
+  await looksLike(runtime, "realistic", "print-bed");
+  pickTile(els, "cel");
+  await vi.waitFor(() => expect(picks).toEqual([{ view: "print", style: "cel", main: false }]));
+  expect(storedStyle()).toEqual(["cad", null]);
+  showTab(els, "main");
+  await looksLike(runtime, "cad");
+  runtime.dispose();
+});
+
 test("a remount on a tab opens straight in that tab's look", async () => {
   const first = await mountTabs();
   showTab(first.els, "print");

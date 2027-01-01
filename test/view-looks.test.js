@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { createViewLooks, VIEW_STYLE_IDS } from "../src/framework/view-looks.js";
+import { createViewLooks, resolveMainLookView, VIEW_STYLE_IDS } from "../src/framework/view-looks.js";
+import { resolveDefaultView } from "../src/framework/default-view.js";
 
 const part = (views, meta = {}) => ({ meta, defaults: {}, views, parts: { a: { views: Object.keys(views ?? {}) } } });
 const HOOK = { hook: { default: true }, lid: {}, print: {}, showcase: { style: "workshop" } };
@@ -23,8 +24,7 @@ describe("which look a tab opens in", () => {
     looks.beginPick("hook", "cel"); looks.commitPick("hook");
     expect(looks.lookOf("lid").style).toBe("cel");
   });
-  it("the print rule needs the exact key and never applies to the main tab", () => {
-    expect(createViewLooks(part({ print: {} })).lookOf("print").style).toBe("cad");
+  it("the print rule needs the exact key, and a style outranks it", () => {
     expect(createViewLooks(part({ a: { default: true }, Print: {} })).lookOf("Print").style).toBe("cad");
     expect(createViewLooks(part({ a: { default: true }, print: { style: "cad" } })).lookOf("print").style).toBe("cad");
   });
@@ -43,6 +43,62 @@ describe("which look a tab opens in", () => {
     expect(looks.lookOf("a")).toEqual({ style: "cad", mode: "cad", environment: "outdoor", named: false });
     looks.setHost("a", { mode: "realistic" });
     expect(looks.lookOf("a")).toEqual({ style: "outdoor", mode: "realistic", environment: "outdoor", named: false });
+  });
+});
+
+// A kit of loose pieces with no view flagged: `print` places every piece, so the part
+// opens on it. It still opens on the bed, and another tab leads the looks.
+describe("a part that opens on its print tab", () => {
+  const kit = (views = {}) => ({
+    meta: {}, defaults: {},
+    parts: { lid: { views: { lid: true, print: true } }, nest: { views: { nest: true, print: true } }, pin: { views: { nest: true, print: true } } },
+    views: { lid: {}, nest: {}, print: {}, ...views },
+  });
+  const all = (looks) => ["lid", "nest", "print"].map((v) => looks.lookOf(v).style);
+  it("opens on the bed, and the other tabs stay in CAD", () => {
+    expect(resolveDefaultView(kit())).toBe("print");
+    expect(all(createViewLooks(kit()))).toEqual(["cad", "cad", "print-bed"]);
+    expect(all(createViewLooks(kit({ print: { default: true } })))).toEqual(["cad", "cad", "print-bed"]);
+  });
+  it("the next-biggest tab leads: its style and its pick reach the plain tabs", () => {
+    expect(resolveMainLookView(kit())).toBe("nest");
+    expect(all(createViewLooks(kit({ nest: { style: "cel" } })))).toEqual(["cel", "cel", "print-bed"]);
+    const looks = createViewLooks(kit());
+    expect(looks.mainView).toBe("nest");
+    looks.beginPick("nest", "outdoor"); looks.commitPick("nest");
+    expect(all(looks)).toEqual(["outdoor", "outdoor", "print-bed"]);
+  });
+  it.each([
+    ["stored", { stored: { mode: "cad", environment: null } }],
+    ["carried", { viewerState: { renderMode: "cad" } }],
+  ])("a %s style lands on the other tabs, never on print", (_, opts) => {
+    const looks = createViewLooks(kit(), opts);
+    expect(looks.lookOf("print").style).toBe("print-bed");
+    expect(looks.picks()).toEqual({ nest: "cad" });
+    looks.setMainPick("cel");
+    expect(all(looks)).toEqual(["cel", "cel", "print-bed"]);
+  });
+  it("the print tab's own style and pick still win there, and nowhere else", () => {
+    expect(all(createViewLooks(kit({ print: { style: "cel" } })))).toEqual(["cad", "cad", "cel"]);
+    const looks = createViewLooks(kit());
+    looks.beginPick("print", "cad"); looks.commitPick("print");
+    expect(looks.picks()).toEqual({ print: "cad" });
+    expect(all(createViewLooks(kit(), { viewerState: { viewStyles: looks.picks() } }))).toEqual(["cad", "cad", "cad"]);
+  });
+  it("with print as its only tab, nothing leads and a remembered style has nowhere to land", () => {
+    const only = part({ print: {} });
+    expect(resolveMainLookView(only)).toBe(null);
+    const looks = createViewLooks(only, { stored: { mode: "cel", environment: "outdoor" } });
+    expect(looks.lookOf("print").style).toBe("print-bed");
+    expect(looks.picks()).toEqual({});
+    looks.setMainPick("workshop");
+    expect(looks.picks()).toEqual({});
+    expect(looks.lookOf("print").style).toBe("print-bed");
+  });
+  it("names the main tab as before everywhere else", () => {
+    expect(resolveMainLookView(part(HOOK))).toBe("hook");
+    expect(resolveMainLookView({ meta: {}, parts: {} })).toBe("");
+    expect(resolveMainLookView(part({}))).toBe("");
   });
 });
 

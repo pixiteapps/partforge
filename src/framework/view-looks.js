@@ -2,8 +2,9 @@
 // Which look (view style) each view tab opens in. The first rule that applies wins:
 //   1. the person's own pick on that tab
 //   2. the tab's `style`
-//   3. a tab keyed exactly `print`, when it is not the main tab: print-bed
+//   3. a tab keyed exactly `print`: print-bed
 //   4. the main tab: cad; any other tab: whatever the main tab is showing
+// The main tab here is resolveMainLookView's: the default view, but never `print`.
 // Over those sit a host's `setHost` values for the tab, then a forced look. Neither
 // is a pick, so neither is ever carried. meta.environment is only the scene for a
 // realistic mode nobody named a scene for; it never opens a tab in a scene.
@@ -28,8 +29,20 @@ const isPick = (id) => isStyle(id) || id === UNNAMED_SCENE;
 const modeOf = (id) => (id === "cad" || id === "cel" ? id : "realistic");
 const sceneOf = (id) => (isScene(id) ? id : undefined);
 
+// The tab that leads the looks: the one plain tabs follow, and a remembered style lands
+// on. It is the default view, except that `print` never leads: a part that opens on its
+// print layout still shows it on the bed, with its other tabs off it. "" is the key for a
+// part with no views; null means `print` is the only tab, so nothing leads. A host that
+// writes `viewStyles` itself must use this, not resolveDefaultView.
+export function resolveMainLookView(part) {
+  const view = resolveDefaultView(part);
+  if (view !== PRINT_VIEW) return view ?? "";
+  const { [PRINT_VIEW]: _print, ...views } = part.views;
+  return resolveDefaultView({ ...part, views });
+}
+
 export function createViewLooks(part, { viewerState = null, stored = null, force = null } = {}) {
-  const mainView = resolveDefaultView(part) ?? "";
+  const mainView = resolveMainLookView(part);
   const partScene = resolveEnvironmentId(part?.meta?.environment).id;
 
   const settled = new Map(); // view → picked id
@@ -51,7 +64,7 @@ export function createViewLooks(part, { viewerState = null, stored = null, force
   };
   // Rules 1 to 3; undefined when the tab has nothing of its own.
   const ownStyle = (tab) =>
-    pickOn(tab) ?? styleOn(tab) ?? (tab === PRINT_VIEW && tab !== mainView ? "print-bed" : undefined);
+    pickOn(tab) ?? styleOn(tab) ?? (tab === PRINT_VIEW ? "print-bed" : undefined);
 
   const look = (mode, scene) => {
     const environment = scene ?? partScene;
@@ -97,7 +110,7 @@ export function createViewLooks(part, { viewerState = null, stored = null, force
   }
 
   function setMainPick(id) {
-    if (id !== null && !isPick(id)) return;
+    if (mainView === null || (id !== null && !isPick(id))) return;
     pending.delete(mainView);
     hostSet.delete(mainView);
     if (id === null) settled.delete(mainView);
