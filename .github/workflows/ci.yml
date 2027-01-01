@@ -60,19 +60,18 @@ jobs:
 
   # The checks run as parallel jobs, not as steps of one job: run one after another
   # they took ~18 min, about 12 of it browser checks waiting on each other. The
-  # slowest job now sets the wall time (~6 min).
+  # slowest job, a unit shard, sets the wall time.
   #
   # Every job and slow step carries a ceiling. Without one a hang — a stalled
   # Chromium/apt download, a test that never settles — runs to GitHub's 6-hour
   # default and holds the PR's checks for that long; with one it fails in
   # minutes and a re-run usually clears it. Ceilings sit at roughly 3-4x a
   # healthy run, so a slow day still passes.
-  unit:
+
+  # Lint and types: they take seconds and need no shard, so they run once, here.
+  lint:
     runs-on: ubuntu-latest
-    # Set above the shared ceiling rule's 3-4x: npm test is the slowest step on a runner
-    # (core-parity, the implicit speed gates and the goo/slime builds are most of it), so
-    # this job sets the wall time.
-    timeout-minutes: 45
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
@@ -89,12 +88,30 @@ jobs:
       # checker both see straight through.
       - run: npm run lint:dead
       # The shipped .d.ts files are hand-written, so nothing but tsc catches it when
-      # they drift from the JS they describe. Before the suite: it takes seconds.
+      # they drift from the JS they describe.
       - run: npm run typecheck
-      # 23.7 min on 2026-12-19 (18.2 a commit earlier), before the goo/slime tests were
-      # trimmed from about 21 min of runner time to about 4 (their opt-in sweep is
-      # PARTFORGE_SLOW_TESTS=1). Re-measure from the next run's log.
-      - run: npm test
+
+  # The unit suite, split over two machines by vitest's --shard: every test file runs on
+  # exactly one of them, and a new file needs no entry here. One machine took 20-30 min,
+  # and a slow one ran out of its 30-minute limit with no test failing.
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    name: unit (${{ matrix.shard }})
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # vitest halves the files by a hash of their paths, not by time. On 2027-01-01's
+      # timings shard 1 holds about 60% of the work (core-parity alone is 9 min of it).
+      - run: npm test -- --shard=${{ matrix.shard }}/2
         timeout-minutes: 30
 
   # The headless smoke check boots each app in real Chromium, catching
@@ -194,7 +211,7 @@ jobs:
   # run (and fail) when one of them failed or was cancelled, rather than being
   # skipped — a skipped required check counts as passing.
   test:
-    needs: [unit, smoke, pose]
+    needs: [lint, unit, smoke, pose]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
