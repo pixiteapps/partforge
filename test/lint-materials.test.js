@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { lintPart } from "../src/lint.js";
+import { VIEW_STYLE_IDS } from "../src/framework/view-looks.js";
 import { sheetPart } from "../src/framework/sheet/part.js";
 
 const goodPart = () => ({
@@ -34,6 +35,23 @@ test("an unknown environment is a warning", () => {
   const part = goodPart();
   part.meta.environment = "moon";
   expect(warnIds(part)).toContain("unknown-environment");
+});
+
+test("a view's unknown style is a warning; a known one, or none, is not", () => {
+  const part = goodPart();
+  expect(warnIds(part)).not.toContain("unknown-view-style");
+  for (const style of VIEW_STYLE_IDS) {
+    part.views.main.style = style;
+    expect(warnIds(part), style).not.toContain("unknown-view-style");
+  }
+  part.views.main.style = "realistic"; // a pick only, never a declared style
+  expect(warnIds(part)).toContain("unknown-view-style");
+  part.views.main.style = "Print Bed";
+  const f = lintPart(part).warnings.find((w) => w.rule === "unknown-view-style");
+  expect(f.message).toBe('view "main" has unknown style "Print Bed"');
+  expect(f.hint).toBe("The key is ignored. Known styles: cad, cel, studio, workshop, print-bed, outdoor.");
+  expect(f.path).toBe("views.main.style");
+  expect(lintPart(part).ok).toBe(true);
 });
 
 test("an unknown display key is a warning", () => {

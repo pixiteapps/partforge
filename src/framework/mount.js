@@ -7,13 +7,14 @@ import { attachRail } from "./rail.js";
 import { declaredSourceLookup } from "./panel/declared-source.js";
 import { attachMobileTabs } from "./mobile-tabs.js";
 import { createTooltipPresenter, attachButtonTooltips } from "./tooltip.js";
-import { loadCamera, loadRenderMode, loadEnvironment } from "./view-state.js";
+import { loadCamera, loadRenderMode, loadEnvironment, saveRenderMode, saveEnvironment } from "./view-state.js";
 import { isFaceAlignedState } from "./projection.js";
 import { isCameraCue } from "./view-angles.js";
 import { attachViewStyleControls } from "./view-style-controls.js";
+import { createViewLooks } from "./view-looks.js";
 import { attachSelectionPopover } from "./selection-popover.js";
 import { ENVIRONMENTS } from "./materials/environments.js";
-import { declaresMaterials, resolveMaterial } from "./materials/resolve.js";
+import { declaresMaterials, resolveEnvironmentId, resolveMaterial } from "./materials/resolve.js";
 import { printFrameMatrix } from "./materials/print-frame.js";
 import { realisticDisplay, sheetFrameFor, wantsSheetFrame } from "./materials/sheet-look.js";
 import { pruneOverrides } from "./materials/overrides.js";
@@ -108,7 +109,7 @@ const IMPORT_MESH_BROKEN_MESSAGE = "STEP import tessellation failed to satisfy t
 // carries the worker's own error text. See the correlated "error" case below.
 const importTessellateFailedMessage = (workerMessage) => `STEP import tessellation failed — ${workerMessage}`;
 
-export function makeHandle({ ready, dispose, viewer, setParams, whenSettled, listExportableParts, listExportFormats, exportParts, describeKit, exportKit, warmExportKernel, setHostPane, setRailLayout, animation, getView, setView, captureView, photoView, attachTooltips, measure, picking, annotate, pose, poseState, projection, pickMarker, getPanelState, getPanelErrors, controlsFor, renderMode, environment, declaresMaterials, renderViews, isPreviewActive, exportPreview, getMorphTarget, pendingCutaway, listSubParts, openAppearance, setDisplaySaveState, selection, selectionState, beforeCapture, units }) {
+export function makeHandle({ ready, dispose, viewer, setParams, whenSettled, listExportableParts, listExportFormats, exportParts, describeKit, exportKit, warmExportKernel, setHostPane, setRailLayout, animation, getView, setView, captureView, photoView, attachTooltips, measure, picking, annotate, pose, poseState, projection, pickMarker, getPanelState, getPanelErrors, controlsFor, renderMode, environment, viewStyle, viewStyles, declaresMaterials, renderViews, isPreviewActive, exportPreview, getMorphTarget, pendingCutaway, listSubParts, openAppearance, setDisplaySaveState, selection, selectionState, beforeCapture, units }) {
   // Run before every capture of the live scene: mount puts a pose drag's deformed
   // meshes back to their exact bases (skin/skin-drag.js), so no capture reads them.
   // beforeCapture may return a release function: the hold it took lasts until the
@@ -224,6 +225,11 @@ export function makeHandle({ ready, dispose, viewer, setParams, whenSettled, lis
       // A carried cutaway not yet restored (the preview holds it back) is still
       // what the user last had: echo it, or a remount in that window drops it.
       cutaway: pendingCutaway?.() ?? viewer.getCutawayState?.() ?? null,
+      // The person's View style picks, by view tab, unconfirmed ones included:
+      // what the next mount opens each tab in. Always present, so that mount
+      // ignores the two fields below, which only say what is on screen. A look the
+      // part, a host call or a forced style gave a tab is never in it.
+      viewStyles: viewStyles?.() ?? {},
       // The mode the user is headed for, not only the one on screen: a
       // realistic restore or switch still loading reads "realistic", so a
       // remount mid-load (the cloud remounts on every edit) doesn't drop it.
@@ -376,6 +382,9 @@ export function makeHandle({ ready, dispose, viewer, setParams, whenSettled, lis
     // switch while realistic reverts to the one still shown, and onChange hears
     // both); list() is every environment as {id, label}, for a host picker.
     environment: environment ?? { get: () => "studio", set: async (id) => id, onChange: () => () => {}, list: () => [] },
+    // The current tab's look, and a person's picks in the View style popover (see
+    // mount's docs): { get, setMain, force, onPick }.
+    viewStyle: viewStyle ?? { get: () => "cad", setMain: async () => {}, force: async () => {}, onPick: () => () => {} },
     // True when any sub-part names a display.material — a host can offer
     // realistic rendering only where it shows something a CAD view does not.
     declaresMaterials: declaresMaterials ?? false,
@@ -544,8 +553,20 @@ function createCleanupStack() {
 //                                         // the LIVE view and captureCurrent only —
 //                                         // captureCanonicalViews, renderMeshPayloads and the CLI
 //                                         // stay perspective.
+//   runtime.viewStyle: { get, setMain, force, onPick }
+//                                         // each view tab has its own look (view-looks.js).
+//                                         // get() → the look the current tab resolves to, as a
+//                                         // View style id. setMain(id | "realistic" | null) sets
+//                                         // or clears the MAIN tab's pick; force(id | null) puts
+//                                         // one look over every tab and refuses popover picks
+//                                         // while it holds; neither fires onPick. onPick(cb) hears
+//                                         // {view, style, main} for a popover pick that succeeded,
+//                                         // and for nothing else; returns an unsubscribe
 //   runtime.renderMode: { get, set, onChange }
-//                                         // "cad" | "realistic". set() resolves to the mode in
+//                                         // "cad" | "realistic" | "cel", on the current tab and for
+//                                         // this mount only: never a pick. "realistic" keeps the
+//                                         // scene of a tab already realistic, else uses
+//                                         // meta.environment. set() resolves to the mode in
 //                                         // effect ("cad" if the realistic assets failed);
 //                                         // onChange gets {mode, busy, error}. Same shape as
 //                                         // projection. Drives the live view; captureCurrent
@@ -554,7 +575,8 @@ function createCleanupStack() {
 //                                         // the agent sees. Feature lines follow it directly:
 //                                         // CAD always draws them, realistic never does.
 //   runtime.environment: { get, set, onChange, list }
-//                                         // the realistic environment ("studio" | "workshop" |
+//                                         // the current tab's realistic environment, for this
+//                                         // mount only ("studio" | "workshop" |
 //                                         // "print-bed" | "outdoor"); list() → [{id, label}].
 //                                         // A failed switch while realistic reverts, and onChange
 //                                         // hears the revert.
@@ -612,8 +634,10 @@ function createCleanupStack() {
 //                                         // KB of base64 apiece, so a host should not assume this
 //                                         // payload is small, only that it is bounded.
 // viewerState: ViewerState               // a previous mount's runtime.getViewerState(), handed back to
-//                                         // resume the camera, projection, cutaway, render mode,
-//                                         // environment, per-style feature-line preferences and
+//                                         // resume the camera, projection, cutaway, each tab's
+//                                         // picked look (`viewStyles`; a state without it has its
+//                                         // renderMode and environment read as the main tab's pick),
+//                                         // per-style feature-line preferences and
 //                                         // per-sub-part display overrides (`display`, pruned for
 //                                         // this part), display unit (`units`: "mm" | "in",
 //                                         // present only when not "mm"; any other value is
@@ -623,6 +647,9 @@ function createCleanupStack() {
 //                                         // first mount — the viewer then restores its own persisted
 //                                         // camera as before. Restore is best-effort per field: a pose
 //                                         // this part cannot support is dropped, never fatal.
+// forceStyle: ViewStyleId                // open with one look over every tab, as
+//                                         // runtime.viewStyle.force does. Never carried in
+//                                         // viewerState: pass it again on a remount.
 // preview: Uint8Array | ArrayBuffer      // a GLB from encodePreviewGlb / exportPreview, drawn before
 //                                         // the worker is ready and replaced sub-part by sub-part by
 //                                         // the first live build, camera kept. Only a file for the view
@@ -686,7 +713,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
                               fontCatalog,
                               imageCatalog,
                               onAssetUpload,
-                              viewerState, preview,
+                              viewerState, forceStyle, preview,
                               files, panelState,
                               annotateSend = "viewbar",
                               selectionPopover,
@@ -868,6 +895,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
         // refreshView included, since it frames the camera to the posed bounds.
         fastPath.apply(viewSubParts(part, view(), params));
         refreshView();
+        showTabLook();
         updateRelevance(); loop.kick(); animCtl?.autoplayKick();
         // The outgoing layout's hover, focus, cursor and claim go, and the incoming view's
         // handles are read (syncPoseVisible above re-read only if the shown SET changed).
@@ -881,6 +909,74 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
     });
     cleanup.defer(() => tabsCtl.detach());
     const view = () => tabsCtl.current();
+    // Which look each tab has (view-looks.js decides; the viewer only shows it).
+    const looks = createViewLooks(part, {
+      viewerState,
+      stored: { mode: loadRenderMode(), environment: loadEnvironment() },
+      force: forceStyle,
+    });
+    const applyLook = (onFail) => viewer.setLook(looks.lookOf(view()), { onFail });
+    let viewStyle = null; // the View style popover, attached further down
+    // Show the current tab's look; a scene that cannot load leaves CAD. An unconfirmed
+    // pick on the open tab is already loading, and IS its look: asking again would
+    // overtake the pick itself.
+    async function syncLook() {
+      if (looks.unconfirmedPick(view()) !== null) return;
+      viewStyle?.clearBusy();
+      await applyLook("cad");
+    }
+    // The tab bar was clicked. Reopening a tab whose pick never landed resumes that pick
+    // as a click would; a click on the open tab only tries a failed scene again.
+    let openTab = looks.tabOf(view());
+    function showTabLook() {
+      const tab = looks.tabOf(view());
+      const unfinished = tab !== openTab ? looks.unconfirmedPick(tab) : null;
+      openTab = tab;
+      if (unfinished !== null) viewStyle.choose(unfinished);
+      else syncLook();
+    }
+    // After a pick or a host switch failed and was taken back. "keep" kept what was
+    // lit, which is another tab's look if the switch overtook this tab's own. In CAD and
+    // cel only the scene's id is left to put back, silently, so the error stands.
+    async function restoreLook() {
+      const look = looks.lookOf(view());
+      if (viewer.getRenderMode() !== look.mode) await syncLook();
+      else if (look.mode !== "realistic") viewer.recordEnvironment(look);
+      else if (viewer.getEnvironment() !== look.environment) await syncLook();
+    }
+    // runtime.renderMode.set and runtime.environment.set: the current tab, this mount.
+    async function setHostLook(values) {
+      const undo = looks.setHost(view(), values);
+      viewStyle?.clearBusy();
+      if (await applyLook("keep") !== "failed") return;
+      undo();
+      await restoreLook();
+    }
+    // A tile clicked in the View style popover, or such a click resumed: the one thing
+    // that is a person's pick, and only once its look is on screen. Overtaken, it stays
+    // unconfirmed on its tab, or whatever overtook it has dropped it.
+    const pickListeners = new Set();
+    async function pickStyle(id) {
+      const tab = looks.tabOf(view());
+      if (!looks.beginPick(tab, id)) return;
+      const outcome = await applyLook("keep");
+      if (cleanup.isDisposed()) return;
+      if (outcome === "failed") {
+        looks.cancelPick(tab);
+        await restoreLook();
+      }
+      if (outcome !== "ok" || !looks.commitPick(tab)) return;
+      const main = tab === looks.mainView;
+      if (main) {
+        const scene = id !== "cad" && id !== "cel";
+        if (scene) saveEnvironment(id);
+        saveRenderMode(scene ? "realistic" : id);
+      }
+      for (const cb of [...pickListeners]) {
+        if (cleanup.isDisposed()) return;
+        try { cb({ view: tab, style: id, main }); } catch (e) { console.warn("partforge: view-style pick listener failed", e); }
+      }
+    }
     // Tell the embedder the starting tab exactly once, synchronously, so a host
     // (partforge-cloud) never has to poll getView() to learn where we opened.
     onViewChange?.(tabsCtl.current());
@@ -1223,13 +1319,6 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
         ? "orthographic"
         : "perspective",
     );
-    // The environment by the same precedence (carried, stored, then the part's
-    // own meta.environment — which the viewer already starts on, unchosen). A
-    // carried or stored one was chosen, so it stays chosen and carries on. In
-    // CAD this only records the id, so the realistic restore below loads the
-    // right rig first time rather than the default and then this one.
-    const initialEnv = viewerState?.environment ?? loadEnvironment();
-    if (initialEnv) viewer.setEnvironment(initialEnv);
     // Carried display overrides, pruned for THIS part (materials/overrides.js):
     // a renamed sub-part's entry goes, and an appearance key that now equals the
     // authored value goes — which is how an owner's saved change self-cleans
@@ -1238,19 +1327,22 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
     for (const [name, override] of Object.entries(pruneOverrides(viewerState?.display, part))) {
       viewer.setSubPartDisplay(name, override);
     }
-    // Realistic (or cel) mode by the same precedence, requested HERE rather than on the
-    // first accepted build: every mount has a fresh renderer, so the
-    // environment loads again, and starting now runs that alongside the build
-    // instead of showing CAD until the build lands and only then waiting on
-    // the assets (a CAD flash on every edit for a host that remounts per
-    // edit). Nothing needs a part yet — unbuilt sub-parts compile when first
-    // shown, and showAssembly brings the ground to the part when it arrives.
-    // While it loads the viewer reports it pending, which is what
-    // getViewerState carries; an explicit mode change supersedes it, and a
-    // failed load settles to CAD. Cel has no assets to load, only its programs
-    // to compile, and comes back the same way.
-    const initialMode = viewerState?.renderMode ?? loadRenderMode() ?? "cad";
-    if (initialMode !== "cad") viewer.setRenderMode(initialMode);
+    // Chrome drawn straight on the backdrop (the rail toggle) needs a surface of its
+    // own over a scene's photo: app.css keys that on this attribute.
+    const markScene = () => els.viewer.toggleAttribute("data-pf-scene", viewer.getRenderMode() === "realistic");
+    const offScene = viewer.onRenderModeChange(markScene);
+    cleanup.defer(() => { offScene(); els.viewer.removeAttribute("data-pf-scene"); });
+    // The opening tab's look, requested HERE rather than on the first accepted
+    // build: every mount has a fresh renderer, so the environment loads again, and
+    // starting now runs that alongside the build instead of showing CAD until the
+    // build lands and only then waiting on the assets (a CAD flash on every edit
+    // for a host that remounts per edit). Nothing needs a part yet — unbuilt
+    // sub-parts compile when first shown, and showAssembly brings the ground to the
+    // part when it arrives. While it loads the viewer reports it pending, which is
+    // what getViewerState carries; a later look supersedes it, and a failed load
+    // settles to CAD. Cel has no assets to load, only its programs to compile, and
+    // comes back the same way.
+    syncLook();
     const viewcube = attachViewcubeControls(viewer, { stage: els.viewer });
     cleanup.defer(() => viewcube.detach());
     // The view style button + popover (the style grid). With a #viewbar
@@ -1270,11 +1362,13 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       onViewChange: (cb) => { viewChangeListeners.add(cb); return () => viewChangeListeners.delete(cb); },
       getState: (name) => viewer.getSubPartDisplayState(name),
     };
-    const viewStyle = attachViewStyleControls(viewer, {
+    viewStyle = attachViewStyleControls(viewer, {
       stage: els.viewer,
       toolbar: els.viewer.querySelector("#viewbar"),
       anchor: viewcube.element,
       parts: partsSeam,
+      pick: pickStyle,
+      loading: () => (viewer.isRealisticPending?.() || viewer.isCelPending?.() ? looks.lookOf(view()).style : null),
     }, { tooltip });
     cleanup.defer(() => viewStyle.detach());
     // The selection popover (spec 2026-10-14): opened by the picker below,
@@ -1866,6 +1960,9 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       // unless the user moved the camera meanwhile or a restored camera stands.
       if (partialView === view()) {
         partialView = null;
+        // Its floor was placed under the first batch; an animation that already holds
+        // it must not keep that one under the whole view.
+        viewer.forgetGround?.();
         if (frame && partialCameraKept) { frame = false; framedView = view(); cameraRestored = true; }
       }
       // The first show and every view switch draw the view's lines (a param change draws
@@ -3153,17 +3250,25 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
       },
       renderMode: {
         get: () => viewer.getRenderMode(),
-        set: (mode) => viewer.setRenderMode(mode),
+        set: async (mode) => { await setHostLook({ mode }); return viewer.getRenderMode(); },
         onChange: (cb) => viewer.onRenderModeChange(cb),
       },
       environment: {
         get: () => viewer.getEnvironment(),
-        set: (id) => viewer.setEnvironment(id),
+        set: async (id) => { await setHostLook({ environment: resolveEnvironmentId(id).id }); return viewer.getEnvironment(); },
         onChange: (cb) => viewer.onEnvironmentChange(cb),
         list: () => Object.values(ENVIRONMENTS).map(({ id, label }) => ({ id, label })),
       },
+      viewStyle: {
+        get: () => looks.lookOf(view()).style,
+        setMain: (id) => { looks.setMainPick(id); return syncLook(); },
+        force: (id) => { looks.setForce(id); return syncLook(); },
+        onPick: (cb) => { pickListeners.add(cb); return () => { pickListeners.delete(cb); }; },
+      },
+      viewStyles: looks.picks,
       declaresMaterials: declaresMaterials(part),
-      renderViews: (viewNames, opts) => viewer.renderViews(viewNames, opts),
+      // The agent's realistic captures: one scene, whichever tab the person has open.
+      renderViews: (viewNames, opts) => viewer.renderViews(viewNames, { ...opts, environment: looks.captureEnvironment() }),
     });
   } catch (error) {
     try {

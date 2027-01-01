@@ -433,7 +433,7 @@ Deviations from the plan, and details:
   stop at a line and the viewer draws no contact tint (section 5). Phase 4
   (`partforge/wiring`, slack lines) is below; phase 5 is still to come.
 
-Phase 4 as built (0.246.0): `partforge/wiring` routes electrical cables between ports, through
+Phase 4 as built (0.248.0): `partforge/wiring` routes electrical cables between ports, through
 clips and across joints. `lines/slack.js` solves a loop's shape, `domains/wiring/` holds `harness`
 and the three crossings, and a cable is an ordinary entry of the part's `lines` block, so the
 drawing, the cached preview, the sweeps and `lineContacts` of phases 2 and 3 apply to it. The
@@ -549,7 +549,7 @@ pose and, through a probe sampled by the part, over a range.
    `VIEW_METRICS`.*
 5. **Capstan in mechanisms, cable in a new domain** (recommended), or one
    `partforge/lines` domain holding both.
-   *Taken as recommended in phase 4 (0.246.0): `partforge/wiring`.*
+   *Taken as recommended in phase 4 (0.248.0): `partforge/wiring`.*
 6. **Withholding the verdict.** Should a line riding a moving frame with no sweep
    hold `verify.ok` at null, as an unswept motion does, or only warn? Recommended:
    warn in phase 2, revisit after the capstan joint has been through it.

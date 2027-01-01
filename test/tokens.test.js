@@ -172,6 +172,15 @@ test("no accent tint on the floating rail toggle", () => {
   expect(tinted, ".pf-float-rail-toggle.on must not restyle the button").toEqual([]);
 });
 
+test("over a scene the rail toggle gets a surface, from tokens both themes define", () => {
+  const rule = (selector) => rules(read("app.css")).find((r) => r.selector.trim().endsWith(selector))?.body ?? "";
+  const rest = rule("[data-pf-scene] .pf-float-rail-toggle");
+  expect(rest).toMatch(/background\s*:\s*var\(--pf-surface\)/);
+  expect(rest).toMatch(/box-shadow\s*:\s*var\(--pf-shadow-float\)/);
+  expect(rest).toMatch(/color\s*:\s*var\(--pf-text\)/);
+  expect(rule("[data-pf-scene] .pf-float-rail-toggle:hover")).toMatch(/background\s*:\s*var\(--pf-surface-2\)/);
+});
+
 // The view style button centres its icon with an author-origin `display: flex`,
 // which outranks the UA's `[hidden]` rule; setHidden() would do nothing without
 // this guard.

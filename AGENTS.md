@@ -346,6 +346,24 @@ the installed package, so let the publish finish before bumping the dep there.
   sheets beside an unburnt twin that differs only by the burn;
   `scripts/capture-contact-sheet.mjs` renders both in every environment and
   diffs them) - to check by eye after any preset or shader change.
+- **`src/framework/view-looks.js`** (`createViewLooks`) - the ONLY place that decides which
+  look a view tab has: the person's pick, the view's `style`, the `print` rule, then CAD on
+  the main tab and the main tab's look on any other; a host's `setHost` values, then a
+  forced look, sit over those. Pure (no DOM, no three: lint imports it). `mount.js` asks it
+  and `viewer.setLook(look, { onFail })` shows the answer in one switch, keeping the old
+  look on screen until the new one is ready and resolving to `"ok"`, `"failed"` or
+  `"superseded"` (the last call wins). `onFail` is `"cad"` for a tab's look (`syncLook`),
+  so a tab whose scene will not load (its floor images included, which `setRenderMode`
+  and captures forgive) ends in CAD, and `"keep"` for a popover pick
+  (`pickStyle`) or a host switch (`setHostLook`), which leaves the scene already lit; then
+  `restoreLook` puts the tab's own look back if that scene was another tab's. A pick is
+  settled only once its look is on screen. One whose scene is still loading when its tab is
+  left stays unconfirmed on that tab (`unconfirmedPick`): `getViewerState().viewStyles`
+  carries it, captures ignore it, and reopening the tab resumes it (`showTabLook`). Only
+  `runtime.viewStyle.onPick` means a person chose something: mode and environment events
+  also fire for tab switches, mounts and host calls, so never infer a pick from them. The
+  agent's realistic captures (`renderViews`) use `captureEnvironment()`, the same scene
+  whichever tab is open.
 - **`src/framework/cel/`** - the cel-shaded render mode (spec
   `docs/superpowers/specs/2026-11-07-cel-shading-design.md`, whose table the
   constants follow): `cel-style.js` (the constants and the tone maths, pure),
@@ -978,7 +996,7 @@ the installed package, so let the publish finish before bumping the dep there.
   (`domains/mechanisms/`, `partforge/mechanisms`: gear trains, belts, racks and
   crank-sliders as derive-time point sources that also place sub-parts; `capstan`, a rope
   drive, also returns its rope's path as `lineInfo()` and a `report()`) tag no kernel
-  op. Wiring (`domains/wiring/`, `partforge/wiring`, 0.246.0) tags none either: `harness()` routes
+  op. Wiring (`domains/wiring/`, `partforge/wiring`, 0.248.0) tags none either: `harness()` routes
   electrical cables from port to port in `derive` and is a line source (`lineInfo()`), a point source
   (`handleInfo()`) and a `report()`. `harness.js` checks the declaration and walks each run,
   `fixed.js` is the stretch on one piece (straight legs, an arc a corner), `crossing.js` the one
@@ -1079,7 +1097,7 @@ the installed package, so let the publish finish before bumping the dep there.
   3.5% of the rope's radius too small and never too large. Known limits: the pose reading keeps the nearest
   piece only, a tube wholly inside a piece reads a positive gap, nothing is read between
   samples, a drag does not stop at a line and the viewer draws no contact tint. Still to
-  come: phase 5 (out-of-plane slack, bundles, the cut list in the kit). Phase 4 (0.246.0) is `slack.js`
+  come: phase 5 (out-of-plane slack, bundles, the cut list in the kit). Phase 4 (0.248.0) is `slack.js`
   and the wiring domain. `solveSlack` finds the least-energy shape of a fixed length between two
   clamped ends in a plane (`SLACK_SEGMENTS` 48; Newton on a tridiagonal system, accepted only on
   the right inertia, a second lopsided seed for the bow that stops being a minimum); `slackDistance`

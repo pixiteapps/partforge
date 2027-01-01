@@ -485,6 +485,8 @@ export interface SheetDeclaration<P = ResolvedParams, D = Derived> {
   generatedPlace: ((solid: Solid, ctx: PlaceContext<P, D>) => Solid) | null;
 }
 
+export type ViewStyleId = "cad" | "cel" | "studio" | "workshop" | "print-bed" | "outdoor";
+
 export interface ViewDefinition {
   label: string;
   /**
@@ -492,6 +494,8 @@ export interface ViewDefinition {
    * `default-view.js`, which also falls back when the flagged view is empty.
    */
   default?: boolean;
+  /** The look this tab opens in. Omit it on the main tab for CAD; other tabs then follow the main tab, and a tab keyed `print` opens on the print bed. A person's own pick outranks it. */
+  style?: ViewStyleId;
   /**
    * Named animations belonging to this view — keyframe data driving this view's
    * params and sub-part opacity over time. See `AnimationSpec` below; the
