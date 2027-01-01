@@ -31,6 +31,7 @@ import type {
   Solid,
   SubPartDefinition,
   SelectionRuntime,
+  ViewStyleId,
 } from "partforge";
 import { circleProfile, circlePolygon, ringSectorProfile, offsetPolygon, pathProfile, roundedProfile, roundedRectPolygon, scatterPoints, voronoiHoles, circularPattern, fingerBox, sheetHole, sheetPart, worldToSheet } from "partforge/geometry";
 import type { ArcContour, Region2D, SheetPose } from "partforge/geometry";
@@ -400,11 +401,25 @@ expectType<boolean>(runtime.declaresMaterials);
 expectType<Promise<CanonicalCapture[]>>(runtime.renderViews(["iso"], { renderMode: "realistic" }));
 expectType<Promise<CanonicalCapture[]>>(runtime.renderViews(["iso"], { renderMode: "realistic", cutaway: true }));
 expectType<"cad" | "realistic" | "cel" | undefined>(runtime.getViewerState().renderMode);
+// Each tab's look.
+expectType<ViewStyleId>(runtime.viewStyle.get());
+expectType<Promise<void>>(runtime.viewStyle.setMain("realistic"));
+expectType<Promise<void>>(runtime.viewStyle.setMain(null));
+expectType<Promise<void>>(runtime.viewStyle.force("outdoor"));
+expectType<Promise<void>>(runtime.viewStyle.force(null));
+expectType<() => void>(runtime.viewStyle.onPick((e) => {
+  expectType<{ view: string; style: ViewStyleId; main: boolean }>(e);
+}));
+expectType<Record<string, ViewStyleId | "realistic">>(runtime.getViewerState().viewStyles);
+expectType<ViewStyleId | undefined>(({} as MountOptions).forceStyle);
 expectType<SelectionRuntime | null>(runtime.selection);
 expectType<{ subPart: string | null; point: [number, number, number]; page: "spot" | "appearance" } | undefined>(runtime.getViewerState().selection);
 
 // @ts-expect-error - "photo" is not a render mode
 runtime.renderMode.set("photo");
+
+// @ts-expect-error - a forced look names its scene; only setMain takes "realistic"
+runtime.viewStyle.force("realistic");
 
 // @ts-expect-error - "sidebar" is not a pane
 runtime.setHostPane("sidebar");

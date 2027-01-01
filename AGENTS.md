@@ -342,6 +342,24 @@ the installed package, so let the publish finish before bumping the dep there.
   sheets beside an unburnt twin that differs only by the burn;
   `scripts/capture-contact-sheet.mjs` renders both in every environment and
   diffs them) - to check by eye after any preset or shader change.
+- **`src/framework/view-looks.js`** (`createViewLooks`) - the ONLY place that decides which
+  look a view tab has: the person's pick, the view's `style`, the `print` rule, then CAD on
+  the main tab and the main tab's look on any other; a host's `setHost` values, then a
+  forced look, sit over those. Pure (no DOM, no three: lint imports it). `mount.js` asks it
+  and `viewer.setLook(look, { onFail })` shows the answer in one switch, keeping the old
+  look on screen until the new one is ready and resolving to `"ok"`, `"failed"` or
+  `"superseded"` (the last call wins). `onFail` is `"cad"` for a tab's look (`syncLook`),
+  so a tab whose scene will not load (its floor images included, which `setRenderMode`
+  and captures forgive) ends in CAD, and `"keep"` for a popover pick
+  (`pickStyle`) or a host switch (`setHostLook`), which leaves the scene already lit; then
+  `restoreLook` puts the tab's own look back if that scene was another tab's. A pick is
+  settled only once its look is on screen. One whose scene is still loading when its tab is
+  left stays unconfirmed on that tab (`unconfirmedPick`): `getViewerState().viewStyles`
+  carries it, captures ignore it, and reopening the tab resumes it (`showTabLook`). Only
+  `runtime.viewStyle.onPick` means a person chose something: mode and environment events
+  also fire for tab switches, mounts and host calls, so never infer a pick from them. The
+  agent's realistic captures (`renderViews`) use `captureEnvironment()`, the same scene
+  whichever tab is open.
 - **`src/framework/cel/`** - the cel-shaded render mode (spec
   `docs/superpowers/specs/2026-11-07-cel-shading-design.md`, whose table the
   constants follow): `cel-style.js` (the constants and the tone maths, pure),

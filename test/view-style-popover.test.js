@@ -53,6 +53,50 @@ describe("view style popover: cel tile", () => {
   });
 });
 
+describe("view style popover: the `pick` option", () => {
+  const tileOf = (vs, id) => vs.popover.querySelector(`[data-style="${id}"]`);
+  it("a click calls it, never the viewer's setters or storage, and is busy until it resolves", async () => {
+    localStorage.clear();
+    let settle;
+    const pick = vi.fn(() => new Promise((r) => { settle = r; }));
+    const viewer = { ...viewerStub(), setRenderMode: vi.fn(), setEnvironment: vi.fn() };
+    const vs = attachViewStyleControls(viewer, { stage, toolbar, pick });
+    tileOf(vs, "outdoor").click();
+    expect(pick.mock.calls).toEqual([["outdoor"]]);
+    expect(tileOf(vs, "outdoor").dataset.busy).toBe("true");
+    settle();
+    await vi.waitFor(() => expect(tileOf(vs, "outdoor").dataset.busy).toBeUndefined());
+    expect(viewer.setRenderMode).not.toHaveBeenCalled();
+    expect(viewer.setEnvironment).not.toHaveBeenCalled();
+    expect(localStorage.getItem("partforge:renderMode")).toBeNull();
+    expect(localStorage.getItem("partforge:environment")).toBeNull();
+    vs.detach();
+  });
+  it("clicking the loading tile again keeps it busy until the LAST click settles", async () => {
+    const settles = [];
+    const pick = () => new Promise((r) => settles.push(r));
+    const vs = attachViewStyleControls(viewerStub(), { stage, toolbar, pick });
+    tileOf(vs, "outdoor").click();
+    tileOf(vs, "outdoor").click();
+    settles[0]();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(tileOf(vs, "outdoor").dataset.busy).toBe("true");
+    settles[1]();
+    await vi.waitFor(() => expect(tileOf(vs, "outdoor").dataset.busy).toBeUndefined());
+    vs.detach();
+  });
+  it("choose() is the click path, and clearBusy() takes the mark away", () => {
+    const pick = vi.fn(() => new Promise(() => {}));
+    const vs = attachViewStyleControls(viewerStub(), { stage, toolbar, pick });
+    vs.choose("outdoor");
+    expect(pick).toHaveBeenCalledWith("outdoor");
+    expect(tileOf(vs, "outdoor").dataset.busy).toBe("true");
+    vs.clearBusy();
+    expect(tileOf(vs, "outdoor").dataset.busy).toBeUndefined();
+    vs.detach();
+  });
+});
+
 describe("view style popover: parts section", () => {
   it("renders nothing new without a `parts` option (the cloud scaffold contract)", () => {
     const vs = attachViewStyleControls(viewerStub(), { stage, toolbar });

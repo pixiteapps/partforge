@@ -187,6 +187,29 @@ the part rather than of the user's choice. Omit `viewerState` on a first mount
 perspective (the projection is automatic — orthographic only on a view cube
 face view — so it is not persisted).
 
+**Each view tab has its own look (0.246.0+).** A tab opens in the look its part gives it
+(the guide's "Which look a tab opens in") until the person picks another in the View
+style popover. `runtime.viewStyle` is a host's side of that. A style id is `"cad"`,
+`"cel"`, `"studio"`, `"workshop"`, `"print-bed"` or `"outdoor"`.
+
+- `get()` returns the look the current tab resolves to.
+- `onPick(cb)` calls `cb({ view, style, main })` once a look the person picked is on
+  screen, and returns an unsubscribe. It is the only sign that a person chose a look:
+  tab switches, mounts, host calls and failed loads never fire it, while
+  `renderMode.onChange` and `environment.onChange` fire for all of them. `main` is true
+  on the main tab.
+- `setMain(id)` sets the main tab's pick, for a host that remembers the style itself.
+  `null` clears it; `"realistic"` means realistic with no scene named.
+- `force(id)` puts one look over every tab until `force(null)`. While it holds, clicking a
+  style in the popover does nothing. `mount({ forceStyle })` opens that way.
+
+Neither `setMain` nor `force` fires `onPick`. `getViewerState().viewStyles` carries the
+picks across a remount; a forced look is not carried, so pass `forceStyle` again.
+partforge also stores the main tab's pick in `localStorage` and reads it back on a mount
+with no `viewerState`, or one that names no look. To open on the part's own looks and
+ignore the style this browser stored, mount with `viewerState: { viewStyles: {} }`. (Any
+`viewerState` also decides the display unit: add `units: "in"` to keep inches.)
+
 **Park the viewer when you hide it.** A host that hides the canvas with
 `display: none` needs nothing — the container collapses and the ResizeObserver
 shrinks the drawing buffer for free. A host that hides it any other way
@@ -450,7 +473,9 @@ handle do this:
   do not capture during a drag. It can wait indefinitely in two cases — a
   worker that dies without replying (until dispose, as `runtime.ready` does),
   and an imported model whose tessellation fails without reporting back — so
-  race it against a timeout.
+  race it against a timeout. It covers geometry only: a tab's look may still be
+  loading. While the last `renderMode.onChange` event had `busy: true`, wait for
+  the next one with `busy: false` before you capture.
 - `runtime.setCameraCue(cue)` and `runtime.setCamera({ pos, target })` jump the
   camera with no tween. `setCameraCue` takes a camera cue — a view name or an
   `{ azimuth, elevation, distance? }` orbit in degrees — which is what a host

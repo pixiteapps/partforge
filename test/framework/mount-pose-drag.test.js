@@ -65,6 +65,7 @@ vi.mock("../../src/framework/viewer.js", () => ({
       onRenderModeChange: () => () => {},
       getEnvironment: () => "studio",
       setEnvironment: vi.fn(async (id) => id),
+      setLook: vi.fn(async () => "ok"),
       onEnvironmentChange: () => () => {},
       setPrintFrames: vi.fn(),
       setSheetFrames: vi.fn(),
