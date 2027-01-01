@@ -13,6 +13,7 @@ import { ensureBoxUVs } from "./materials/uv.js";
 import { loadEnvironmentRig } from "./materials/environment.js";
 import { assetUrl } from "./materials/assets.js";
 import { cadAppearance, resolveEnvironmentId } from "./materials/resolve.js";
+import { ENVIRONMENTS } from "./materials/environments.js";
 import { boxPlyFrame, burnsFor, realisticDisplay } from "./materials/sheet-look.js";
 import { effectiveDisplay, mergeOverride, sanitizeDisplayPatch, subPartVisibility, APPEARANCE_OVERRIDE_KEYS, VIEWING_KEYS } from "./materials/overrides.js";
 import { neutralToneMapToSrgb8 } from "./materials/tonemap-readback.js";
@@ -847,7 +848,8 @@ export function createViewer(container, part, {
   let modeToken = 0;                 // bumped by every request; a stale completion does nothing
   let realisticPending = false;      // a realistic request is in flight (setEnvironment joins it)
   let celPending = false;            // a cel request is compiling its programs (getViewerState reports it as the mode headed for)
-  let environmentChosen = false;     // set by setEnvironment; false while seeded from meta/default
+  let environmentChosen = false;     // set by setEnvironment and setLook; false while seeded from meta/default
+  let litChosen = false;             // environmentChosen as it was when the lit scene landed
 
   // Feature lines are CAD-only: applySubOpacity reads the render mode
   // directly, so this just re-applies it to every sub-part after a mode
@@ -865,6 +867,7 @@ export function createViewer(container, part, {
   const celFieldNow = () => { const f = celField(currentTheme); return { color: new THREE.Color(f.color), dot: new THREE.Color(f.dot) }; };
   const rigCache = new Map();        // environment id -> Promise<Rig>
   const loadedRigs = new Map();      // environment id -> Rig, once its load has landed (synchronous captures)
+  const shownRigIds = new Set();     // environment ids that have been the live look: kept until dispose
   const borrowedRigRefs = new Map();  // environment id -> count of in-flight captures (thumbnails, renderViews) borrowing it
   const textureCache = new Map();    // asset file name -> Texture
   const textureLoader = new THREE.TextureLoader();
@@ -890,21 +893,43 @@ export function createViewer(container, part, {
   // physical material) is "ready" long before its maps are: a capture taken
   // straight away draws the floor and the wood untextured. Each load therefore
   // records a settle promise (resolved on load AND on error — a missing map is
-  // drawn without it, never an error), and whenTexturesSettled() waits for them.
+  // drawn without it), and whenTexturesSettled() waits for them. The one place a
+  // missing map is an error is a scene's floor under setLook (missingFloorFiles).
   const pendingTextures = new Set();
+  const textureStates = new Map();   // asset file name -> "loading" | "loaded" | "failed"
+  function requestTexture(file, onImage) {
+    let settle;
+    const settled = new Promise((resolve) => { settle = resolve; });
+    pendingTextures.add(settled);
+    settled.then(() => pendingTextures.delete(settled));
+    textureStates.set(file, "loading");
+    const done = (state) => { textureStates.set(file, state); settle(); };
+    return textureLoader.load(assetUrl(file), (t) => { onImage?.(t); done("loaded"); requestRender(); }, undefined, () => done("failed"));
+  }
   const loadTexture = (file) => {
     let t = textureCache.get(file);
     if (!t) {
-      let settle;
-      const settled = new Promise((resolve) => { settle = resolve; });
-      pendingTextures.add(settled);
-      settled.then(() => pendingTextures.delete(settled));
-      t = textureLoader.load(assetUrl(file), () => { settle(); requestRender(); }, undefined, () => settle());
+      t = requestTexture(file);
       t.anisotropy = Math.min(8, renderer.capabilities?.getMaxAnisotropy?.() ?? 1);
       textureCache.set(file, t);
     }
     return t;
   };
+  // The floor images of a scene that were asked for and have no picture yet.
+  const missingFloorFiles = (id) => {
+    const { texture, roughnessTexture, normalTexture } = ENVIRONMENTS[id].ground;
+    return [texture, roughnessTexture, normalTexture].filter((file) => textureStates.has(file) && textureStates.get(file) !== "loaded");
+  };
+  // Ask again for the ones that failed. The picture goes into the Texture already
+  // cached, so whatever holds it (a rig a capture is borrowing, a material that
+  // shares the file) gets it too.
+  function retryFloor(id) {
+    for (const file of missingFloorFiles(id)) {
+      if (textureStates.get(file) !== "failed") continue;
+      const t = textureCache.get(file);
+      requestTexture(file, (fresh) => { t.image = fresh.image; t.needsUpdate = true; });
+    }
+  }
   // Every texture requested so far has loaded or failed. Loops, because waiting
   // can overlap more requests (a material built by a later compile). Bounded:
   // an image request that never answers must not hang a mode switch or a
@@ -938,8 +963,9 @@ export function createViewer(container, part, {
 
   // A rig loaded only to draw a capture (a thumbnail, or renderViews from CAD) is freed straight away: each holds
   // its equirect (~16 MB of half-float) and a PMREM, and four of them resident
-  // on a phone is not acceptable. The live one (or one a switch is loading) stays
-  // — and only those: in CAD, the default environment is freed like any other.
+  // on a phone is not acceptable. One a switch is loading stays, and so does one
+  // that has been on screen, so going back to it downloads nothing — and only
+  // those: the default environment, never shown, is freed like any other.
   // rig.dispose() also disposes the ground textures loadTexture cached — safe:
   // each environment.js ground.texture/roughnessTexture/normalTexture is a
   // distinct file (environments.js), so no two rigs ever share a Texture
@@ -972,10 +998,10 @@ export function createViewer(container, part, {
     const refs = (borrowedRigRefs.get(id) ?? 0) - 1;
     if (refs > 0) { borrowedRigRefs.set(id, refs); return; }
     borrowedRigRefs.delete(id);
-    // Keep only a rig that is (or is about to be) on screen. In CAD the
-    // current environment's id alone is no reason: nothing is showing it, and
-    // a realistic switch reloads it (from the texture cache) when asked.
-    if (realisticRig?.id === id || (realisticPending && id === environmentId)) return;
+    // Keep only a rig that has been (or is about to be) on screen. In CAD the
+    // current environment's id alone is no reason: a realistic switch loads it
+    // when asked.
+    if (shownRigIds.has(id) || (realisticPending && id === environmentId)) return;
     if (rigCache.get(id) !== p) return;
     rigCache.delete(id);
     loadedRigs.delete(id);
@@ -1116,8 +1142,16 @@ export function createViewer(container, part, {
   //
   // An unheld placement with no rig (CAD) forgets the last ground: it described
   // geometry that has since changed, and a later hold must not bring it back.
+  // What the floor would be now goes in `groundInWaiting` instead, by the same
+  // rule: a tab's scene can land while its animation already plays, and must put
+  // the floor where it would be had the scene been there all along. Only setLook's
+  // landing uses it (switchMode), so a capture borrowing a look never does.
   const groundHolds = new Set();
   let lastGround = null;
+  let groundInWaiting = null;
+  // The next placement derives the floor afresh, held or not: the records describe
+  // something other than the view now wanted.
+  function forgetGround() { lastGround = groundInWaiting = null; }
   // Returns whether the ground is still held, by any reason, after the call.
   function holdGround(on, reason = "animation") {
     if (on) groundHolds.add(reason); else groundHolds.delete(reason);
@@ -1129,16 +1163,20 @@ export function createViewer(container, part, {
   // last one, only ever lowered; an unheld one is derived afresh. Realistic and
   // cel both place by it and both store the result in `lastGround`, so a mode
   // switch mid-hold lands its floor where the other mode's was.
-  function floorFromBounds(b) {
-    if (groundHolds.size > 0 && lastGround) return { ...lastGround, y: Math.min(lastGround.y, b.min.y) };
+  function floorFromBounds(b, last = lastGround) {
+    if (groundHolds.size > 0 && last) return { ...last, y: Math.min(last.y, b.min.y) };
     const center = b.getCenter(new THREE.Vector3());
     const size = b.getSize(new THREE.Vector3());
     return { y: b.min.y, centerX: center.x, centerZ: center.z, radius: size.length() / 2, footprintMm: Math.max(size.x, size.z) };
   }
   function placeGround({ force = false } = {}) {
     const groundHeld = groundHolds.size > 0;
-    if (!realisticRig) { if (!groundHeld) lastGround = null; return; }
     const b = getVisibleWorldBounds(); // shared Box3: read it out before anything else runs
+    if (!realisticRig) {
+      if (!groundHeld) forgetGround();
+      if (!b.isEmpty()) groundInWaiting = floorFromBounds(b, groundInWaiting);
+      return;
+    }
     if (b.isEmpty()) return;
     lastGround = floorFromBounds(b);
     realisticRig.setGround(lastGround);
@@ -1478,7 +1516,7 @@ export function createViewer(container, part, {
   // The two synchronous halves of a mode change. `live: false` is for a
   // capture that borrows a look for one synchronous render (it leaves the
   // canvas's pixel ratio alone, and renders the shadow even while parked);
-  // nothing here publishes — setRenderMode does. `reground: false` puts a rig
+  // nothing here publishes — switchMode does. `reground: false` puts a rig
   // back exactly where it was (after a CAD capture borrowed the scene): the
   // ground only moves on showAssembly, never because a capture happened.
   function enterRealistic(rig, { live = true, reground = true } = {}) {
@@ -1513,7 +1551,10 @@ export function createViewer(container, part, {
       refreshFeatureLines();
       // A capture's borrowed look (live: false) is put back at once: the
       // thumbnails still describe the live one.
-      if (live) invalidateMaterialThumbnails();
+      if (live) {
+        shownRigIds.add(rig.id);
+        invalidateMaterialThumbnails();
+      }
     } catch (e) {
       try { enterCad({ live }); } catch (rollback) { console.warn("partforge: rolling back to CAD failed", rollback); }
       throw e;
@@ -1688,76 +1729,133 @@ export function createViewer(container, part, {
     return compiling.then(() => { quad.dispose(); });
   }
 
-  // Resolves to the mode actually in effect. A later setRenderMode or
-  // setEnvironment supersedes this one; a superseded completion changes
-  // nothing (its rig and materials are cached, so there is nothing to undo).
-  async function setRenderMode(next) {
-    if (disposed) return renderMode;
+  // The one way the live mode changes. Resolves to what became of this request:
+  // "ok", "failed", or "superseded" — by any later request (modeToken), or by
+  // dispose. A superseded completion changes nothing (its rig and materials are
+  // cached, so there is nothing to undo).
+  //
+  // `onFail` is what a look that cannot load leaves on screen: "keep", the look
+  // that was there; "cad", CAD. `wholeLook` is setLook's: a kept scene gets back the
+  // environmentChosen it landed with (setLook recorded its own first), a scene whose
+  // floor images are missing has failed, and a scene landing during an animation
+  // puts its floor where the animation found the part.
+  async function switchMode(next, { onFail = "keep", wholeLook = false } = {}) {
+    if (disposed) return "superseded";
     const want = next === "realistic" || next === "cel" ? next : "cad";
     const token = ++modeToken;
+    const leaveForCad = () => {
+      if (renderMode === "cad") return;
+      try { enterCad(); } catch (e) { console.warn(`partforge: leaving the ${renderMode} view failed`, e); }
+    };
+    // Settles a failure before anyone hears of it: into CAD, or back to the scene
+    // still lit. The environment the switch asked for never landed, so its id (and
+    // anyone showing it) goes back to the one on screen.
+    const settleFailure = () => {
+      if (onFail === "cad") leaveForCad();
+      if (renderMode !== "realistic") return;
+      if (wholeLook) environmentChosen = litChosen;
+      if (realisticRig && realisticRig.id !== environmentId) announceEnvironment(realisticRig.id);
+    };
+    const takeWaitingGround = () => { if (wholeLook && groundHolds.size > 0) lastGround ??= groundInWaiting; };
     if (want === "cad") {
       realisticPending = false;
       celPending = false;
-      if (renderMode !== "cad") {
-        try { enterCad(); } catch (e) { console.warn(`partforge: leaving the ${renderMode} view failed`, e); }
-      }
+      leaveForCad();
       publishMode();
-      return renderMode;
+      return "ok";
     }
     if (want === "cel") {
       realisticPending = false;
-      if (renderMode === "cel") { celPending = false; publishMode(); return renderMode; }
+      if (renderMode === "cel") { celPending = false; publishMode(); return "ok"; }
       celPending = true;
       publishMode({ busy: true });
       try {
         await compileCel();
-        if (isStale(token)) return renderMode;
+        if (isStale(token)) return "superseded";
         celPending = false;
+        takeWaitingGround();
         enterCel(); // rolls itself back to CAD if it throws
         publishMode();
+        return "ok";
       } catch (e) {
-        if (isStale(token)) return renderMode;
+        if (isStale(token)) return "superseded";
         celPending = false;
         console.warn("partforge: the cel view failed to load", e);
+        settleFailure();
         publishMode({ error: "couldn't switch to cel" });
+        return "failed";
       }
-      return renderMode;
     }
     const envId = environmentId;
+    celPending = false;
     if (renderMode === "realistic" && realisticRig?.id === envId) {
       realisticPending = false;
+      litChosen = environmentChosen;
       publishMode();
-      return renderMode;
+      return "ok";
     }
     const wasRealistic = renderMode === "realistic";
-    celPending = false;
+    let floorMissing = false;
     realisticPending = true;
     publishMode({ busy: true });
     try {
       const rig = await rigFor(envId);
-      if (isStale(token)) return renderMode;
+      if (isStale(token)) return "superseded";
+      if (wholeLook) retryFloor(envId);
       await compileRealistic(rig);
-      if (isStale(token)) return renderMode;
+      if (isStale(token)) return "superseded";
       // The ground's and materials' maps: without this the floor pops in a
       // frame or two after the switch, untextured first.
       await whenTexturesSettled();
-      if (isStale(token)) return renderMode;
+      if (isStale(token)) return "superseded";
+      // One still unanswered at the cap counts as missing for this switch; its
+      // request stands, and reopening the scene uses the image once it is here.
+      const missing = wholeLook ? missingFloorFiles(envId) : [];
+      if (missing.length) {
+        floorMissing = true;
+        throw new Error(`floor images missing: ${missing.join(", ")}`);
+      }
+      takeWaitingGround();
       enterRealistic(rig);
       realisticPending = false;
+      litChosen = environmentChosen;
       publishMode();
+      return "ok";
     } catch (e) {
-      if (isStale(token)) return renderMode;
+      if (isStale(token)) return "superseded";
       realisticPending = false;
+      // Not kept for a scene nobody saw. Released, never disposed here: a capture
+      // may be borrowing the rig, and then it frees it.
+      if (floorMissing && rigCache.has(envId)) releaseRig(envId, borrowRig(envId));
       console.warn("partforge: the realistic view failed to load", e);
-      // Still realistic means the previous rig is still what's on screen: the
-      // environment the switch asked for never landed, so the id (and anyone
-      // showing it) goes back to the one actually lit.
-      if (renderMode === "realistic" && realisticRig && realisticRig.id !== environmentId) {
-        announceEnvironment(realisticRig.id);
-      }
+      settleFailure();
       publishMode({ error: wasRealistic && renderMode === "realistic" ? "couldn't load that environment" : "couldn't load realistic view" });
+      return "failed";
     }
+  }
+
+  // Resolves to the mode actually in effect.
+  async function setRenderMode(next) {
+    await switchMode(next);
     return renderMode;
+  }
+
+  // Apply a whole look (view-looks.js lookOf) in one switch, so nothing loads but
+  // the scene it ends in. In CAD and cel the scene is only recorded: the one a later
+  // realistic switch uses. Until the look is ready the current one stays on screen.
+  // Options and result are switchMode's.
+  async function setLook({ mode, environment, named }, { onFail = "keep" } = {}) {
+    if (disposed) return "superseded";
+    recordEnvironment({ environment, named });
+    return switchMode(mode, { onFail, wholeLook: true });
+  }
+
+  // The scene a later realistic switch uses, with no switch now and no mode event: how
+  // a caller in CAD or cel takes back a scene that failed to load.
+  function recordEnvironment({ environment, named }) {
+    const id = resolveEnvironmentId(environment).id;
+    environmentChosen = named === true;
+    if (id !== environmentId) announceEnvironment(id);
   }
 
   function announceEnvironment(id) {
@@ -1769,7 +1867,7 @@ export function createViewer(container, part, {
 
   // The id is recorded (and announced) at once; in realistic mode — or on the
   // way into it — the new rig then loads and replaces the current one. If that
-  // load fails while realistic, setRenderMode reverts the id to the rig still
+  // load fails while realistic, switchMode reverts the id to the rig still
   // shown and announces that too; in CAD nothing loads, so the id just stands.
   async function setEnvironment(id) {
     const next = resolveEnvironmentId(id).id;
@@ -1861,6 +1959,7 @@ export function createViewer(container, part, {
     physicalMats.clear();
     for (const t of textureCache.values()) t.dispose();
     textureCache.clear();
+    textureStates.clear();
     pendingTextures.clear();
     pmrem?.dispose();
     pmrem = null;
@@ -3041,6 +3140,11 @@ export function createViewer(container, part, {
     for (const m of Object.values(subMesh)) m.visible = false;
     for (const l of Object.values(subLines)) l.visible = false;
     cutaway.setVisible([]);
+    // A view switch to pieces not built yet comes through here with every hold
+    // released, and the new view's autoplay takes one before they arrive: without
+    // this they would stand on the last view's floor. Under a hold the wait is the
+    // same view's (its animation switched on an unbuilt piece), and its floor stays.
+    if (groundHolds.size === 0) forgetGround();
   }
 
   // --- resize ---------------------------------------------------------------
@@ -3407,14 +3511,16 @@ export function createViewer(container, part, {
   // Run one synchronous capture with the user's cutaway kept (`keep`) or lifted:
   // lifted, the whole part is drawn with no clipping, caps or outlines, and the
   // live view gets its cutaway back exactly — even if `fn` throws (cutaway.lift).
-  // `look` is the look the capture draws in. The realistic contact shadow is a
+  // `look` is the look the capture draws in, and `rig` the scene when that is
+  // realistic (the live one unless given). The realistic contact shadow is a
   // baked texture the cut clips, so when the capture draws the LIVE realistic
   // scene it is rendered whole for the pass and clipped again after; a borrowed
-  // realistic look renders its own on entry (placeGround), and cel's ground
-  // shadow re-renders for every capture anyway (prepareCelGround).
-  function withCutaway(keep, look, fn) {
+  // scene — from another mode, or another scene than the one on screen — renders
+  // its own on entry (placeGround), and cel's ground shadow re-renders for every
+  // capture anyway (prepareCelGround).
+  function withCutaway(keep, look, fn, rig = realisticRig) {
     if (keep || !cutaway.isEnabled || !cutaway.lift) return fn();
-    const liveRealistic = look === "realistic" && renderMode === "realistic" && !!realisticRig;
+    const liveRealistic = look === "realistic" && renderMode === "realistic" && !!realisticRig && rig === realisticRig;
     const movedAt = shadowMovedAt;
     const restore = cutaway.lift();
     try {
@@ -3592,12 +3698,13 @@ export function createViewer(container, part, {
   // sit in one synchronous block, so the canvas never paints a borrowed frame,
   // and nothing is published: the live mode never changed. A parked viewer
   // still captures (offscreen work), so its shadow is rendered on demand.
+  // Realistic under another scene's `rig` is a borrowed look like any other.
   function captureIn(want, rig, capture) {
-    if (want === renderMode) {
+    if (want === renderMode && (want !== "realistic" || rig === realisticRig)) {
       if (want === "realistic" && !active) renderShadow(undefined, { force: true });
       return capture();
     }
-    const liveMode = renderMode, liveRig = realisticRig, movedAt = shadowMovedAt;
+    const liveMode = renderMode, liveRig = realisticRig, movedAt = shadowMovedAt, ground = lastGround;
     // Each enter rolls itself back to CAD if it throws, so a failed borrow
     // leaves a CAD scene for the restore below to put the live look back on.
     try {
@@ -3606,6 +3713,9 @@ export function createViewer(container, part, {
       else enterCad({ live: false });
       return capture();
     } finally {
+      // The borrowed scene's floor was placed from the bounds of the moment. Before
+      // the live look goes back on: cel re-fits its plane to this record.
+      lastGround = ground;
       if (liveMode === "cad") {
         enterCad({ live: false });
       } else {
@@ -3648,23 +3758,7 @@ export function createViewer(container, part, {
       if (disposed) return null;
       await whenTexturesSettled();
       if (disposed) return null;
-      if (renderMode !== "realistic" || realisticRig === rig) return captureIn("realistic", rig, capture);
-      // Realistic in another environment: borrow this rig, then put the live one back.
-      const liveRig = realisticRig, movedAt = shadowMovedAt;
-      try {
-        enterRealistic(rig, { live: false });
-        return capture();
-      } finally {
-        try {
-          enterRealistic(liveRig, { live: false, reground: false });
-          shadowMovedAt = movedAt;
-        } catch (e) {
-          // enterRealistic already rolled the scene back to CAD: make it the live mode.
-          console.warn("partforge: restoring the realistic view after a thumbnail failed", e);
-          try { applyPixelRatio("cad"); } catch { /* the view is CAD either way */ }
-          publishMode({ error: "couldn't load realistic view" });
-        }
-      }
+      return captureIn("realistic", rig, capture);
     } finally {
       releaseRig(id, p);
     }
@@ -3749,14 +3843,14 @@ export function createViewer(container, part, {
 
   // Agent-facing canonical renders in a chosen appearance, whatever the live
   // view shows. CAD is exactly captureCanonicalViews (which is always CAD).
-  // Realistic waits for the current environment's rig and the capture's
-  // shader programs, then borrows the realistic look for the synchronous
-  // capture only if the live view is not already realistic. A rig that fails
+  // Realistic waits for the rig of `environment` (the live one unless given) and
+  // the capture's shader programs, then borrows that look for the synchronous
+  // capture only if the live view is not already showing it. A rig that fails
   // to load rejects rather than silently returning CAD images. Feature lines
   // are CAD-only, so borrowing the realistic look draws without them for free.
   // `cutaway` is captureCanonicalViews': false (the default) draws the whole
   // part, true keeps the user's section.
-  async function renderViews(viewNames, { renderMode: want = "cad", cutaway: keepCutaway = false } = {}) {
+  async function renderViews(viewNames, { renderMode: want = "cad", cutaway: keepCutaway = false, environment = environmentId } = {}) {
     if (disposed) return [];
     const keep = keepCutaway === true;
     if (want === "cel") {
@@ -3767,8 +3861,8 @@ export function createViewer(container, part, {
     if (want !== "realistic") return captureCanonicalViews(viewNames, { cutaway: keep });
     // Borrowed like a thumbnail's rig, so a thumbnail of the same environment
     // finishing first cannot dispose it mid-capture (and, in CAD, it is freed
-    // once this is done — it is not on screen).
-    const id = environmentId;
+    // once this is done, unless it has been on screen).
+    const id = resolveEnvironmentId(environment).id;
     const p = borrowRig(id);
     try {
       const rig = await p;
@@ -3777,7 +3871,7 @@ export function createViewer(container, part, {
       if (disposed) return [];
       await whenTexturesSettled();
       if (disposed) return [];
-      return withCutaway(keep, "realistic", () => captureIn("realistic", rig, () => canonicalViewsInCurrentLook(viewNames, keep)));
+      return withCutaway(keep, "realistic", () => captureIn("realistic", rig, () => canonicalViewsInCurrentLook(viewNames, keep)), rig);
     } finally {
       releaseRig(id, p);
     }
@@ -4367,6 +4461,7 @@ export function createViewer(container, part, {
     requestRender,
     showAssembly,
     hideAssembly,
+    forgetGround,
     setSubGeometry,
     setSubVertices,
     setSubPose,
@@ -4467,10 +4562,13 @@ export function createViewer(container, part, {
     getRenderMode: () => renderMode,
     onRenderModeChange: (cb) => { modeListeners.add(cb); return () => modeListeners.delete(cb); },
     setEnvironment,
+    setLook,
+    recordEnvironment,
     getEnvironment: () => environmentId,
-    // Whether the environment was named through setEnvironment (by the user or
-    // a host) rather than seeded from the part's meta.environment / the
-    // default — so a carried viewer state only pins an environment someone chose.
+    // Whether the environment was named through setEnvironment or setLook (by the
+    // user, a host or the part's view) rather than seeded from the part's
+    // meta.environment / the default — so a carried viewer state only pins an
+    // environment someone chose.
     isEnvironmentChosen: () => environmentChosen,
     // A realistic request is loading (getRenderMode still reads the mode on
     // screen until it lands); false once it lands, fails, or is superseded.

@@ -35,6 +35,7 @@ import { SUBPART_METRICS, VIEW_METRICS } from "../src/framework/verify-metrics.j
 import { VECTOR_UNITS } from "../src/framework/geometry/vector-format.js";
 import { PROFILES } from "../src/framework/oracle/dfm-profiles.js";
 import { CANONICAL_VIEWS, CAMERA_CUE_VIEWS, CAMERA_ORBIT_KEYS } from "../src/framework/view-angles.js";
+import { VIEW_STYLE_IDS } from "../src/framework/view-looks.js";
 
 // Vitest runs from the project root.
 //
@@ -257,6 +258,10 @@ describe("the verify declarations mirror the metric registries", () => {
     // contacts/clearance/held are pair-derived, so verify.js peels them off before
     // the scalar registry loop — they are real `_view` keys with no registry entry.
     expect(sorted(all)).toEqual(sorted([...Object.keys(VIEW_METRICS), "contacts", "clearance", "held"]));
+  });
+
+  test("ViewStyleId declares exactly the view styles", () => {
+    expect(sorted(unionMembers("types/part.d.ts", "ViewStyleId"))).toEqual(sorted(VIEW_STYLE_IDS));
   });
 
   test("DfmProfileName declares exactly the built-in process profiles", () => {

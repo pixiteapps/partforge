@@ -59,7 +59,11 @@ function el(tag, className, attrs = {}) {
   return e;
 }
 
-export function attachViewStyleControls(viewer, { stage, toolbar = null, anchor = null, parts = null } = {}, { tooltip } = {}) {
+// `pick(id)`, when given, is what a style tile does: the caller switches the look and
+// decides what to store (mount.js, whose looks belong to view tabs). Without it a tile
+// drives the viewer and stores the style itself (mount-preview.js). `loading()`, when
+// given, is the style a switch now loading is headed for, whoever asked for it, or null.
+export function attachViewStyleControls(viewer, { stage, toolbar = null, anchor = null, parts = null, pick = null, loading = null } = {}, { tooltip } = {}) {
   const button = el("button", "pf-view-style-button", {
     type: "button", id: "view-style", "aria-label": LABEL,
     "aria-haspopup": "dialog", "aria-expanded": "false", "aria-controls": "pf-view-style-popover",
@@ -188,29 +192,39 @@ export function attachViewStyleControls(viewer, { stage, toolbar = null, anchor 
 
   // --- state -----------------------------------------------------------------
   let pendingStyle = null; // a tile clicked whose switch is still loading
+  let clicks = 0;          // the last click owns the busy mark: an overtaken one clears nothing
   function render() {
-    const current = styleFor(viewer.getRenderMode(), viewer.getEnvironment());
+    const shown = styleFor(viewer.getRenderMode(), viewer.getEnvironment());
+    const headed = loading?.() ?? null;
     for (const [id, { tile }] of tiles) {
-      tile.setAttribute("aria-pressed", String(id === current));
-      if (id === pendingStyle && id !== current) tile.dataset.busy = "true"; else delete tile.dataset.busy;
+      tile.setAttribute("aria-pressed", String(id === (headed ?? shown)));
+      if (id === headed || (id === pendingStyle && id !== shown)) tile.dataset.busy = "true"; else delete tile.dataset.busy;
     }
     tooltipBinding?.sync();
   }
 
-  // What persists is what the viewer says took effect (the realistic-controls
-  // rule this replaces): a failed load settles to CAD and CAD is saved.
+  // Without `pick`, what persists is what the viewer says took effect (the
+  // realistic-controls rule this replaces): a failed load settles to CAD and CAD is saved.
   async function choose(id) {
+    const click = ++clicks;
     pendingStyle = id;
     render();
     try {
-      if (id === "cad" || id === "cel") {
+      if (pick) {
+        await pick(id);
+      } else if (id === "cad" || id === "cel") {
         saveRenderMode(await viewer.setRenderMode(id));
       } else {
         saveEnvironment(await viewer.setEnvironment(id));
         saveRenderMode(await viewer.setRenderMode("realistic"));
       }
     } catch { /* the viewer reports failures through its mode event */ }
-    if (pendingStyle === id) pendingStyle = null;
+    if (click === clicks) pendingStyle = null;
+    render();
+  }
+  function clearBusy() {
+    clicks++;
+    pendingStyle = null;
     render();
   }
 
@@ -376,6 +390,10 @@ export function attachViewStyleControls(viewer, { stage, toolbar = null, anchor 
       if (divider) divider.hidden = !!flag;
     },
     sync: render,
+    // A tile's click, for a caller resuming a pick; and the end of a click's busy mark,
+    // for one whose own switch has overtaken it.
+    choose,
+    clearBusy,
     openCard: (name) => openCard(name),
     setSaveState(state) {
       saveState = state;

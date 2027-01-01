@@ -7,7 +7,7 @@
 import type { BackendName } from "./kernel.js";
 import type { MorphTarget } from "./morph.js";
 import type { AlignedPhoto, AlignPhotoRequest, SavedPhoto, SavedPhotoRequest } from "./oracle.js";
-import type { CameraCue, CameraOrbit, CanonicalView, ParamValue, PartDefinition } from "./part.js";
+import type { CameraCue, CameraOrbit, CanonicalView, ParamValue, PartDefinition, ViewStyleId } from "./part.js";
 
 export * from "./kernel.js";
 export * from "./part.js";
@@ -351,9 +351,9 @@ export interface MountOptions {
   annotateSend?: "viewbar" | "host";
   /**
    * A previous mount's `runtime.getViewerState()`, handed back so this mount
-   * resumes the camera, projection, cutaway, render mode, chosen environment
-   * and per-style feature lines where that one left them (the last three
-   * outrank what is stored). For a
+   * resumes the camera, projection, cutaway and each tab's picked look
+   * (`viewStyles`) where that one left them (the looks outrank what is
+   * stored). For a
    * host that applies edits by REMOUNTING: the part changed, the user's view of
    * it should not.
    *
@@ -363,6 +363,11 @@ export interface MountOptions {
    * dropped, never fatal.
    */
   viewerState?: ViewerState | null;
+  /**
+   * Open with one look over every tab, as `runtime.viewStyle.force` does. Never
+   * carried in `viewerState`: pass it again on a remount.
+   */
+  forceStyle?: ViewStyleId;
   /**
    * A cached preview GLB (from `partforge/gltf`'s `encodePreviewGlb`, or a previous
    * runtime's `exportPreview()`) drawn before the worker is ready and replaced in
@@ -481,9 +486,18 @@ export interface ViewerState {
    */
   projection: "perspective" | "orthographic";
   cutaway: CutawayState | null;
-  /** Always reported by `getViewerState()` — the mode being headed for, so a realistic switch still loading reads `"realistic"` and a cel switch still compiling reads `"cel"` (a failed one settles to the mode it left). Optional on the way back in (a state saved by an older partforge has none). */
+  /**
+   * The looks the person picked in the View style popover, by view key, one whose look
+   * has not loaded yet included. `"realistic"` is a realistic look with no scene named. Holds picks only: never a
+   * look that came from the part, a host call or a forced style. On the way in, a state WITH it
+   * decides every tab's look and its `renderMode` and `environment` are ignored; a state without
+   * it (an older partforge, or a host's own remembered style) has those two read as a pick on the
+   * main tab. Picks for views the part no longer has are dropped. Absent from a preview's state.
+   */
+  viewStyles?: Record<string, ViewStyleId | "realistic">;
+  /** What is on screen; ignored on the way in when `viewStyles` is present. Always reported by `getViewerState()` — the mode being headed for, so a realistic switch still loading reads `"realistic"` and a cel switch still compiling reads `"cel"` (a failed one settles to the mode it left). Optional on the way back in (a state saved by an older partforge has none). */
   renderMode?: RenderMode;
-  /** The realistic environment id, present only when one was CHOSEN (`environment.set`, the picker) — a merely seeded default is left out so the part's own `meta.environment` still applies on remount. An unknown id falls back to `"studio"`. */
+  /** The current tab's realistic environment id; ignored on the way in when `viewStyles` is present. Present only when something NAMED it (a pick, the tab's look, `environment.set`) — a merely seeded default is left out so the part's own `meta.environment` still applies on remount. An unknown id falls back to `"studio"`. */
   environment?: string;
   /** The display unit, present only when it is not `"mm"`. On the way back in, a viewer state decides the unit alone: a missing or invalid value reads `"mm"` and the stored preference is not consulted (it applies only when mount is given no `viewerState`). */
   units?: "mm" | "in";
@@ -955,6 +969,10 @@ export interface PartRuntime {
    * wait indefinitely in two cases — a worker that dies without replying (until
    * `dispose()`, as `ready` does), and an import whose tessellation fails
    * without reporting back — so race it against a timeout.
+   *
+   * Geometry only: a tab's look may still be loading. While the last
+   * `renderMode.onChange` event had `busy: true`, wait for the next one with
+   * `busy: false` before capturing.
    */
   whenSettled(): Promise<boolean>;
   /** The active view (tab) name. Never null once mounted. */
@@ -985,13 +1003,13 @@ export interface PartRuntime {
    */
   setActive(active: boolean): void;
   /**
-   * Snapshot the camera, projection, cutaway, render mode and environment so a REMOUNT can resume them —
+   * Snapshot the camera, projection, cutaway and each tab's picked look so a REMOUNT can resume them —
    * pass the result as the next `mount()`'s `viewerState`. Read at teardown
    * time, so it is the live pose, unlike the camera the viewer persists for a
    * page reload (which only records the end of an orbit drag, and so misses a
    * view-cube click, Reframe, or an animation cue).
    */
-  getViewerState(): ViewerState;
+  getViewerState(): ViewerState & { viewStyles: Record<string, ViewStyleId | "realistic"> };
   /**
    * The display unit: how lengths are SHOWN and typed in the panel, measure mode,
    * pose readouts and custom controls. Parts are always authored and stored in
@@ -1146,8 +1164,32 @@ export interface PartRuntime {
   pickMarker: PickMarkerRuntime;
   /** The selection popover, or `null` without the `selectionPopover` option. */
   selection: SelectionRuntime | null;
+  /** Each view tab's look, and the person's picks in the View style popover. */
+  viewStyle: {
+    /** The look the current tab resolves to. */
+    get(): ViewStyleId;
+    /**
+     * Set the main tab's pick, or clear it with `null`, without firing `onPick`. `"realistic"` names
+     * no scene: `meta.environment`, else studio. Resolves once the current tab's look has settled, or
+     * at once while a pick is still loading on that tab (the pick decides its look).
+     */
+    setMain(id: ViewStyleId | "realistic" | null): Promise<void>;
+    /**
+     * Put one look over every tab until `null` lifts it. Never carried in `getViewerState().viewStyles`
+     * nor reported as a pick. While it holds, clicking a style in the popover does nothing.
+     */
+    force(id: ViewStyleId | null): Promise<void>;
+    /**
+     * Called once for each popover pick, after its look is on screen; one left loading by a tab
+     * switch is reported when its tab is reopened and the look lands. Never for a tab switch, a mount,
+     * a host call or a look that failed to load. `main` is true on the main tab.
+     */
+    onPick(cb: (e: { view: string; style: ViewStyleId; main: boolean }) => void): () => void;
+  };
   /**
-   * Render mode — CAD, realistic or cel (docs "Materials and appearance"). set() resolves to the mode actually
+   * Render mode — CAD, realistic or cel (docs "Materials and appearance"), of the current tab and for this
+   * mount only. `"realistic"` keeps the scene of a tab that is already realistic, else uses
+   * `meta.environment`, else studio. set() resolves to the mode actually
    * in effect: "cad" if realistic's assets failed to load. Cel needs no assets; a cel switch whose shaders fail
    * to compile leaves the previous mode in effect and emits an `error` event.
    */
@@ -1156,7 +1198,7 @@ export interface PartRuntime {
     set(mode: RenderMode): Promise<RenderMode>;
     onChange(cb: (e: RenderModeEvent) => void): () => void;
   };
-  /** The realistic environment. set() resolves to the id in effect — a failed switch while realistic reverts, and onChange hears the revert. */
+  /** The current tab's realistic environment, for this mount only. set() resolves to the id in effect — a failed switch while realistic reverts, and onChange hears the revert. */
   environment: {
     get(): string;
     set(id: string): Promise<string>;
