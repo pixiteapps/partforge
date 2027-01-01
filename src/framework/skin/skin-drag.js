@@ -21,11 +21,11 @@
 // A second kind of base, for a body of one k.subdiv(cage) or several joined together
 // (docs/superpowers/specs/2026-11-22-cage-pose-drag-design.md and 2026-12-27-multi-cage-
 // drag-design.md): a CAGE BASE is a canonical delivery carrying `ties` whose probe entry is
-// trusted and cagePosable and whose ties carry that entry's cage topology keys. A slider
-// change may deform it when, against the live probe: both sides are trusted and
-// cagePosable, the shapeHash (the build less the cages' point positions) is equal, and
-// deformCage accepts every live cage's topology. A sub-part's base is one kind or the other,
-// never both; restore, hold and the drag flag are shared.
+// trusted and cagePosable and whose ties carry that entry's cage keys. A slider change may
+// deform it when, against the live probe: both sides are trusted and cagePosable, the
+// shapeHash (the build less the cages' point positions and their surface strokes' amounts)
+// is equal, and deformCage accepts every live cage. A sub-part's base is one kind or the
+// other, never both; restore, hold and the drag flag are shared.
 //
 // A cage base is cheap until a drag needs it: at delivery it keeps references to the
 // delivered arrays, the ties and its probe entry's snapshots, and nothing else (a phone's
@@ -43,8 +43,9 @@
 // (cage-deform.js's cagePoseValidity); while the drag is live (the sub-part is deformed or
 // held, or a handle is being dragged), a live entry whose build THREW (the probe's
 // `threw`: rotate and scale refuse an edge shorter than 1e-6) fails too. An entry
-// untrusted for any other reason (the build queries geometry) fails nothing: the skin
-// cannot re-pose it, and the exact build takes the change. A pose that fails is not drawn:
+// untrusted for any other reason (the build queries geometry), or whose surface strokes
+// k.subdiv refused (a depth below 0), fails nothing: the skin cannot re-pose it, and the
+// exact build takes the change and says what is wrong. A pose that fails is not drawn:
 // the sub-part HOLDS what it shows (the last valid pose, or its base), the controller
 // reports it held (holdsInvalid), and lastValidParams() names the params of the last pose a
 // cage base drew, or where the drag began. mount.js puts the params back there before a
@@ -107,7 +108,7 @@ const skinnableBetween = (from, to) =>
 // A cage base's entry: cage-deform.js's cagePosableEntry (trusted, cage-posable, one cage to
 // MAX_TIED_CAGES, a defined shapeHash).
 
-// Can a cage body built at `from` be re-posed to `to`? (deformCage checks the topology.)
+// Can a cage body built at `from` be re-posed to `to`? (deformCage checks each cage.)
 const cagePosableBetween = (from, to) =>
   cagePosableEntry(from) && cagePosableEntry(to) && from.shapeHash === to.shapeHash;
 
@@ -155,10 +156,11 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
   // live cage it cannot re-pose), null (valid) or { message }. An entry whose build threw
   // fails only while a cage drag is live (`dragLive`): the cage code threw at this pose.
   // Before that, and for an entry untrusted for any other reason (a build refused its
-  // k.data, which the real build has, included), it is an ordinary change the probe cannot
-  // follow, and the exact build takes it. The base's own build is valid without a check (it
-  // is what the base shows). A trusted entry's verdict is memoized per probe map (one check
-  // per params version).
+  // k.data, which the real build has, included) or one whose surface strokes were refused (a
+  // depth below 0: strokes never stop a drag), it is an ordinary change the probe cannot
+  // follow, and the exact build takes it and shows any error. The base's own build is valid
+  // without a check (it is what the base shows). A trusted entry's verdict is memoized per
+  // probe map (one check per params version).
   // With `ration` (a move the budget leaves out), a check not made yet answers UNCHECKED.
   const verdictMemo = new WeakMap();
   let guarding = false;   // a handle drag's validityGuard is out
@@ -166,7 +168,7 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
     const base = bases.get(name);
     if (base?.kind !== "cage") return undefined;
     const e = map.get(name);
-    if (!e?.trusted) return dragLive && e?.threw && !e.dataRefused ? { message: "subdiv: the cage code failed at this pose" } : undefined;
+    if (!e?.trusted) return dragLive && e?.threw && !e.dataRefused && !e.strokesRefused ? { message: "subdiv: the cage code failed at this pose" } : undefined;
     if (e.baseHash !== undefined && e.baseHash === base.baseHash) return null;
     let memo = verdictMemo.get(map);
     if (!memo) verdictMemo.set(map, (memo = new Map()));
@@ -262,7 +264,7 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
   }
 
   // A delivery with ties becomes a cage base when its probe entry is cage-posable and
-  // the ties carry that entry's cage topologies. False records nothing (record goes
+  // the ties carry that entry's cage keys. False records nothing (record goes
   // on to the implicit rule, which forgets a delivery without bindings). Nothing is built
   // or copied here (see the header): prepareCage does that when a drag needs it.
   function recordCage(name, mesh, at) {
@@ -358,8 +360,8 @@ export function createSkinDrag(part, viewer, { params, getView, getParamsVersion
   // Implicit bases only: mount rebases a stale delivery with bindings mid-drag, because
   // skinning drifts from the exact shape as the pose moves away from the base. A cage
   // base is never rebased: its smooth skin is exact at the live points wherever the drag
-  // goes. (A cut is not redone during a drag, so the seam vertices ride the skin until the
-  // exact build lands.)
+  // goes. What is not redone until the exact build lands: a cut (the seam vertices ride the
+  // skin), and with surface strokes the base's easing and, with no `on`, where they lie.
   function canRebase(name, at) {
     if (!at?.params) return false;
     return skinnableBetween(probeAt(at).get(name), liveProbe().get(name));

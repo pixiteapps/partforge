@@ -15,7 +15,7 @@ import handling.
 
 This directory is its **own git repo** (`pixiteapps/partforge`), independent of
 the surrounding Robot KB wiki. The retired `drum.js` example now lives in the
-separate Drum-Machine repo; `src/parts/` now has thirty-five: `demo.js` (minimal
+separate Drum-Machine repo; `src/parts/` now has thirty-seven: `demo.js` (minimal
 spacer), `planter.js` (rich - facets/taper/twist/verify block), `filleted-box.js`
 (fillet/chamfer dress-ups, mesh-native since contract v3), `bracket.js` (Shape2D union/intersect/cut toolkit),
 `gasket.js` (the profile-editing reference part - curve-native `pathProfile`,
@@ -74,7 +74,7 @@ organic domain's `k.subdiv` reference part and the worked example of the cage se
 of `docs/domains/organic.md` - one mirrored `k.cage` box-modelled into body, tail stock,
 flukes, dorsal and pectoral fins, smoothed by `k.subdiv`, with a flat cut under the belly;
 `length` and `tailLift` controls; the guide shows `whaleCage` verbatim and
-`test/organic-docs.test.js` holds the two equal; no demo page), `cage-hand.js` (the reference part for Pose mode on a `k.subdiv` body and the worked hand of the cage section of `docs/domains/organic.md`, which shows its code from the kinematics import to the end of `poseDigits` verbatim (`test/organic-docs.test.js` holds the two equal) - the cage is built straight and posed by one `cage.skin` call from a `limb` per digit posed in `derive`: a palm seven columns across (a finger, a strip, a finger, …) whose top three rings are the base knuckles, the fingers' `mcp` joints inside the palm, and the thumb's limb from the wrist with `abduct` and `oppose` joints; one angles-mode handle per digit on `<f>Knuckle`/`<f>Curl` (the thumb's on `thumbCurl`, with `abduct`/`oppose` rings); a pose moves cage points, never faces; neighbouring base knuckles more than about 70° apart fold the strip between them, and an opposed thumb can meet closed fingers; `cage-hand.html`), `slime-stand.js` (the goo reference part - a stand-in gamepad held about 80 mm above the desk on forking strands of goo, built from the `partforge/organic` goo helpers (`gooWeb`, `gooSection`, `gooPuddle`, `gooDrip`, `goo`, `onSurface`) as one `k.implicit` tree, its seat and ground cut as mesh booleans after meshing; `slime-stand.html`), `gearbox.js` (the rotary-handle reference part and the
+`test/organic-docs.test.js` holds the two equal; no demo page), `cage-hand.js` (the reference part for Pose mode on a `k.subdiv` body and the worked hand of the cage section of `docs/domains/organic.md`, which shows its code from the kinematics import to the end of `poseDigits` verbatim (`test/organic-docs.test.js` holds the two equal) - the cage is built straight and posed by one `cage.skin` call from a `limb` per digit posed in `derive`: a palm seven columns across (a finger, a strip, a finger, …) whose top three rings are the base knuckles, the fingers' `mcp` joints inside the palm, and the thumb's limb from the wrist with `abduct` and `oppose` joints; one angles-mode handle per digit on `<f>Knuckle`/`<f>Curl` (the thumb's on `thumbCurl`, with `abduct`/`oppose` rings); a pose moves cage points, never faces; neighbouring base knuckles more than about 70° apart fold the strip between them, and an opposed thumb can meet closed fingers; `cage-hand.html`), `skin-hand.js` (the reference part for strokes on a `k.subdiv` body - the cage hand's limbs, controls and handles on a fuller cage, with about 215 folds, soft shapes and nail panels placed from each digit's joints on the straight hand (`on`), the folds inside a joint easing through their depth as it closes; one `skinDepth` slider scales every depth and height, so it drags like a pose; preview stays under 200,000 triangles; `skin-hand.html`, checked by `scripts/check-pose.mjs`), `slime-stand.js` (the goo reference part - a stand-in gamepad held about 80 mm above the desk on forking strands of goo, built from the `partforge/organic` goo helpers (`gooWeb`, `gooSection`, `gooPuddle`, `gooDrip`, `goo`, `onSurface`) as one `k.implicit` tree, its seat and ground cut as mesh booleans after meshing; `slime-stand.html`), `gearbox.js` (the rotary-handle reference part and the
 worked example of `docs/domains/mechanisms.md` - three spur gears placed by one
 `gearTrain` from `partforge/mechanisms` in `derive`, a rotary handle on every gear and a
 crank, all writing one `wrap: true` `driveAngle`, and a `spin` animation that never
@@ -1362,7 +1362,19 @@ the installed package, so let the publish finish before bumping the dep there.
   `MAX_VALIDITY_SKIP` (8), is checked. A drag's first move, and every move while a body is held,
   is checked, and `checkSettled()` checks the pose at a release, before a pause build and before
   a capture. A cage whose BASE pose already fails that check is not checked on that base
-  (`cagePoseValidity`'s `excuseRest`; asked once per base, on the first refusal). `.label()`
+  (`cagePoseValidity`'s `excuseRest`; asked once per base, on the first refusal). A cage with
+  surface strokes (spec `docs/superpowers/specs/2026-12-30-surface-strokes-design.md`) always
+  sends the several-cages shape, its entry carrying `stroked: { refined, weights, ease }`: the
+  deform redraws the strokes from those and never places or refines one. The probe reads
+  `k.subdiv`'s options as the kernel does (`readStrokes`): every stroke is in `baseHash`, and
+  `shapeHash` leaves out their amounts, so a depth drags while a width, a path or `on`
+  rebuilds. Strokes never stop a drag: the check reads the smooth surface, and a crossing only
+  the finer mesh shows ends its warning in `FINER_ONLY`, which sends no value back. A probe
+  entry whose strokes `readStrokes` refused carries `strokesRefused`: the exact build takes it
+  and shows the error. The kernel
+  keeps those arrays, so `jobs.js` copies them and never transfers them. The CAD floor's
+  shadow waits for a pause while one costs over 40 ms. `npm run bench:stroke-drag` times it
+  (the gate: strokes add at most 25 ms a move). `.label()`
   keeps cage space in the probe, since the backend's ties survive it. A build that reads
   `k.data` is probed with the part's data, which mount resolves on the main thread
   (`probe-data.js`): lazily, on the first probe refused it, once per mount and never again

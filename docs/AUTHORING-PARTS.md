@@ -4570,7 +4570,7 @@ without a kernel. A handle shows there when it would show in the editor AND ever
 it writes only moves pieces by their placement — the sub-parts it touches keep the same
 geometry over the parameter's range. A handle that reshapes anything (the drawer box's
 corner handle, which writes `width` and `depth`) is hidden in the preview, never shown
-half-working. One exception: a `k.subdiv` body of one cage whose drag follows the pointer in
+half-working. One exception: a `k.subdiv` body of one cage, with no strokes, whose drag follows the pointer in
 the editor (see the organic guide, "The surface: `k.subdiv`") can be re-posed on a preview file
 written by partforge 0.202.0 or later, so a handle that moves only its cage's points shows
 there too. An older file keeps it hidden, and so does a part whose `collisions` keep pieces
@@ -6755,6 +6755,8 @@ build throws; image names are checked only against a static `images` object)
 builds on OCCT — `meta.backend: "occt"`, a `shell` that routes it there, or a
 `fillet`/`chamfer` with a function selector in any sub-part; the message names the op)
 (error);
+`subdiv-strokes-need-on` (a `k.subdiv` with `detail` on a cage that `skin` posed, and no
+`on`, so the strokes slide over the skin as it moves) (warning);
 `implicit-thin-feature` (the thinnest feature is under 2 cells of the preview grid —
 the spec's `preview` or the automatic choice — or of the print grid) (warning);
 `implicit-blend-eats-child` (a blend's `k`, or a contact `attach` entry's `k`, is

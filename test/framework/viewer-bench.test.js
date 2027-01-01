@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The workbench (createViewer's `floor: "mat"`): the live look, and that no
 // agent-facing capture is drawn in it. The renderer is viewer-capture-view's fake.
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   renderer: null,
@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   shadow: null,
   lineDraws: null,
   targets: null,
+  onShadow: null, // called with the meshes of each contact shadow drawn
 }));
 
 const OriginalResizeObserver = globalThis.ResizeObserver;
@@ -92,6 +93,11 @@ vi.mock("three", async (importOriginal) => {
     }
   }
   return { ...actual, WebGLRenderer: FakeRenderer, WebGLRenderTarget: TrackedRenderTarget };
+});
+
+vi.mock("../../src/framework/contact-shadow.js", async (importOriginal) => {
+  const real = await importOriginal();
+  return { ...real, contactShadowMask: (meshes, ...rest) => { state.onShadow?.(meshes); return real.contactShadowMask(meshes, ...rest); } };
 });
 
 import { createViewer } from "../../src/framework/viewer.js";
@@ -195,4 +201,92 @@ test("the mat drops with the part at once, and rises only once it is still", () 
   frame(250);
   expect(mat().position.y).toBeCloseTo(y0, 1);
   v.dispose();
+});
+
+// The mat's shadow while a pose drag moves the part's vertices: setSubVertices and
+// showAssembly on every move, a frame after each.
+describe("the shadow under a part being dragged", () => {
+  let shadows;   // each one drawn: when, and the height of the pose it was drawn for
+  const CENTRE = 5;   // the first pose, 10 tall, is framed on its middle
+  // A viewer whose shadow takes `cost` ms, settled, and a drag's move to a top at `z`.
+  const heavy = (cost) => {
+    shadows = [];
+    state.onShadow = ([{ positions }]) => { shadows.push({ at: now, top: CENTRE + Math.max(positions[1], positions[4], positions[7]) }); now += cost; };
+    const v = open();
+    frame();
+    frame(300);
+    shadows.length = 0;
+    const move = (z, deformed = true) => { v.setSubVertices("b", payload(0, z), { deformed }); v.showAssembly(["b"]); };
+    // Moves for `ms`, one a frame, ending at a top of 20.
+    const drag = (ms) => { for (let t = 16; t <= ms; t += 16) { move(10 + 10 * Math.min(1, (t + 16) / ms)); frame(); } };
+    return { v, move, drag };
+  };
+  afterEach(() => { state.onShadow = null; });
+
+  test("one that is dear waits for the pause, and then is drawn for the pose shown", () => {
+    const { v, drag } = heavy(90);
+    drag(3000);
+    expect(shadows).toEqual([]);
+    frame(100);
+    expect(shadows).toEqual([]);
+    frame(110);
+    expect(shadows.map((s) => s.top)).toEqual([20]);
+    frame(300);
+    expect(shadows).toHaveLength(1);
+    v.dispose();
+  });
+
+  test.each([[2, 60], [40, 480]])("one of %i ms is drawn as the drag goes, no sooner than every %i ms", (cost, every) => {
+    const { v, drag } = heavy(cost);
+    drag(3000);
+    expect(shadows.length).toBeGreaterThan(Math.floor(3000 / (every + 40)) - 1);
+    for (let i = 1; i < shadows.length; i++) {
+      expect(shadows[i].at - shadows[i - 1].at).toBeGreaterThanOrEqual(every);
+      expect(shadows[i].at - shadows[i - 1].at).toBeLessThan(every + cost + 32);
+    }
+    v.dispose();
+  });
+
+  test("a cancelled drag's shadow is that of the mesh put back, though nothing else is redrawn", () => {
+    const { v, drag } = heavy(90);
+    drag(500);
+    v.setSubVertices("b", payload(0, 10), { deformed: false });
+    v.requestRender();
+    frame();
+    frame(210);
+    expect(shadows.at(-1).top).toBe(10);
+    v.dispose();
+  });
+
+  test("a build that lands after the release gets its own", () => {
+    const { v, drag } = heavy(90);
+    drag(500);
+    v.setSubGeometry("b", payload(0, 25));
+    v.showAssembly(["b"]);
+    frame();
+    frame(210);
+    expect(shadows.at(-1).top).toBe(25);
+    v.dispose();
+  });
+
+  test("a capture mid-drag, or of the exact mesh after a pause, has the shadow of what it shows", () => {
+    const { v, move, drag } = heavy(90);
+    drag(500);
+    v.captureCurrent({ size: 64 });
+    expect(shadows.at(-1).top).toBe(20);
+    move(15);
+    frame();
+    frame(210);
+    v.setSubVertices("b", payload(0, 10), { deformed: false });
+    v.captureCurrent({ size: 64 });
+    expect(shadows.at(-1).top).toBe(10);
+    v.dispose();
+  });
+
+  test("a part whose animation rebuilds it keeps its dear shadow moving, on its budget", () => {
+    const { v } = heavy(90);
+    for (let t = 0; t < 3000; t += 16) { v.setSubGeometry("b", payload(0, 10 + t / 300)); v.showAssembly(["b"]); frame(); }
+    expect(shadows.length).toBeGreaterThan(1);
+    v.dispose();
+  });
 });

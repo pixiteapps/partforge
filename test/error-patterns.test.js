@@ -125,6 +125,19 @@ const BASELINE_IDS = [
   "probes-gate-refused",
   "pathprofile-spiralto-too-fine",
   "pathprofile-stroke-too-many-pieces",
+  "subdiv-stroke-malformed",
+  "subdiv-strokes-on-mismatch",
+  "subdiv-strokes-need-on",
+  "subdiv-stroke-left-out",
+  "subdiv-strokes-eased",
+  "subdiv-strokes-coarse",
+  "subdiv-strokes-finer-crossing",
+  "subdiv-strokes-step-mesh",
+  "subdiv-options-not-an-object",
+  "subdiv-options-unknown-key",
+  "subdiv-detail-not-a-list",
+  "subdiv-on-without-detail",
+  "subdiv-on-not-a-cage",
 ];
 
 const entries = parsePatterns(doc);

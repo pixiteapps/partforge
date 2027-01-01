@@ -32,6 +32,7 @@ export default defineConfig(({ command }) => ({
         robotArm: "robot-arm.html",
         hand: "hand.html",
         cageHand: "cage-hand.html",
+        skinHand: "skin-hand.html",
         slimeStand: "slime-stand.html",
         gearbox: "gearbox.html",
       },

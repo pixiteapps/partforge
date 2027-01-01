@@ -295,6 +295,16 @@ function poseDigits(p) {
   return out;
 }
 
+/**
+ * How the cage follows the limbs: what cageHand passes to cage.skin. For a hand that reshapes
+ * this cage first (./skin-hand.js): it takes the cage at rest, moves it, then skins it.
+ */
+export const HAND_SKIN = (() => {
+  let options;
+  cageHand((box) => ({ ...cage(box), skin: (_limbs, given) => { options = given; } }), {});
+  return options;
+})();
+
 const deg = (key, label, range, description) => ({ key, label, unit: "°", min: range[0], max: range[1], step: 0.1, description });
 
 // A preset is a hand shape: each finger [knuckle°, curl°], the thumb [curl°, opposition°, abduction°].

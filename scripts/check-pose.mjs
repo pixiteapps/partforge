@@ -63,6 +63,9 @@
 //     not pulled back to the arm). The arm has no contact case: its joint limits keep the tool
 //     off the turret and pedestal, and its one self-contact (the wrist yaw turning the hand
 //     into the forearm) is allowed in the part for now (see robot-arm.js).
+//   skin-hand.html (required) — a k.subdiv body with strokes: a digit's drag posts no
+//     `generate` job and commits once, and the body stays solid while it is dragged, so the
+//     main thread redraws it, strokes and all (checkSkinHand).
 //   gearbox.html (required) — generic rotary handles (spec 2026-11-02 generic handles):
 //     the output gear's rim dot dragged one full turn round its rim writes the wrapped
 //     driveAngle 0 -> ~720, past 360 with no backwards frame and no `generate` job, one
@@ -793,6 +796,35 @@ async function checkHand(page, url, errors) {
   return { ...summary, joint, contact, viewSwitch };
 }
 
+/**
+ * The skin hand: a k.subdiv body with strokes. A digit's drag redraws the body on the main
+ * thread: no job is posted, and the body is not ghosted as one waiting for a rebuild is. The
+ * commit waits for the exact build that follows the release.
+ */
+async function checkSkinHand(page, url, errors) {
+  const box = await openPoseApp(page, url);
+  const h = await pickHandle(page, box, "middle");
+  const t0 = await page.evaluate(() => performance.now());
+  let held = null;
+  await dragFrom(page, h, box, async () => {
+    held = await page.evaluate(() => ({ readout: window.__pfRuntime.pose.__dragReadout(), opacity: window.__pfRuntime.pose.__subPart("hand")?.opacity }));
+  });
+  if (!held?.readout) errors.push(`no live readout in the viewbar slot while dragging ${h.handleId}:${h.at}`);
+  if (held?.opacity !== 1) errors.push(`the hand was ghosted during the drag (opacity ${held?.opacity}): it left the fast path`);
+  const log = () => page.evaluate(() => window.__pfWorkerLog);
+  const duringDrag = generates(await log(), t0);
+  if (duringDrag.length) errors.push(`${duringDrag.length} generate job(s) posted during the drag`);
+  await page.mouse.up();
+  await sleep(600);   // well inside the 4 s a chip stays up
+  const after = await page.evaluate(() => ({ readout: window.__pfRuntime.pose.__dragReadout(), chip: window.__pfRuntime.pose.__chip() }));
+  if (after.readout) errors.push(`the live readout stayed up after the ${h.handleId} drag ended (${JSON.stringify(after.readout)})`);
+  if (after.chip) errors.push(`a limb drag left a readout chip (${JSON.stringify(after.chip)}): the chip is for generic handles`);
+  await settle(page);
+  const result = await page.evaluate(() => ({ commits: window.__pfCommits ?? null, defaults: window.__pfPart?.defaults ?? null }));
+  checkCommits(result, errors);
+  return { handle: `${h.handleId}:${h.at}`, ...held, generatesDuringDrag: duringDrag.length, commits: result.commits?.length ?? null, buildMs: lastBuildTime(await log()) };
+}
+
 // ---- collisions --------------------------------------------------------------
 
 let kernelBoot = null;
@@ -1400,6 +1432,7 @@ const PAGES = [
   { entry: "pose-smoke.html", run: checkSmoke, required: true },
   { entry: "robot-arm.html", run: checkRobotArm, required: true },
   { entry: "hand.html", run: checkHand, required: true },
+  { entry: "skin-hand.html", run: checkSkinHand, required: true },
   { entry: "gearbox.html", run: checkGearbox, required: true },
   { entry: "drawer-box.html", run: checkDrawerBox, required: true },
   { entry: "preview-pose.html", run: checkPreviewPose, required: true },

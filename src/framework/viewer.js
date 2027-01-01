@@ -25,6 +25,7 @@ import { createCameraTween } from "./camera-tween.js";
 import { orbitPose } from "./camera-orbit.js";
 import { orthoFrustum, perspectiveDistance, isFaceAligned, FACE_ALIGN_COS } from "./projection.js";
 import { depthRangeFor } from "./depth-range.js";
+import { updateBounds } from "./geometry-bounds.js";
 import { addViewerLights, captureLightPoses, createCaptureLights, createHemisphereLight } from "./viewer-lighting.js";
 import { makeCaptureCamera, recenteredView, captureDepthRange, coverRenderFrame } from "./capture-frame.js";
 import { CANONICAL_VIEWS, cameraPoseForView, cameraCueForPose } from "./view-angles.js";
@@ -32,7 +33,7 @@ import { CANONICAL_VIEWS, cameraPoseForView, cameraCueForPose } from "./view-ang
 import { srgbEncodeInPlace, RENDER_STYLES, getRenderStyle, CAD_LIGHT_THEME, CAD_DARK_THEME, BENCH_LOOK } from "./renderStyles.js";
 import { createCuttingMat, paintUnderPart } from "./cutting-mat.js";
 import { stylePose, modelToWorld } from "./style-camera.js";
-import { contactShadowMask } from "./contact-shadow.js";
+import { contactShadowMask, LIVE_SHADOW_PACE } from "./contact-shadow.js";
 import { CEL, celGroundLightWorld, celField } from "./cel/cel-style.js";
 import { buildCelMaterial, aimCelLight, restCelLight } from "./cel/cel-material.js";
 import { createCelInk, CEL_LAYER } from "./cel/cel-ink.js";
@@ -1400,9 +1401,11 @@ export function createViewer(container, part, {
   // drawing. It rises (and the shadow gets its final render) only once the part
   // has been still for BENCH_SETTLE_MS, so an animation that rebuilds geometry
   // does not slide the floor about. Between, the shadow is refreshed on a budget:
-  // no sooner than BENCH_SHADOW_BUDGET times what the last one cost, which keeps
-  // a heavy part's CPU mask under a tenth of the main thread.
-  const BENCH_SETTLE_MS = 200, BENCH_SHADOW_MIN_MS = 60, BENCH_SHADOW_BUDGET = 12;
+  // no sooner than LIVE_SHADOW_PACE.budget times what the last one cost, which keeps
+  // a heavy part's CPU mask under a tenth of the main thread. That is an average: one that
+  // cost over its hitchMs would stop a pose drag for frames each time, so while a
+  // sub-part is shown deformed it waits until the part is still.
+  const BENCH_SETTLE_MS = 200;
   let benchMovedAt = null;   // performance.now() of a change the bench has not settled on
   let benchStale = false;    // …that this frame has not looked at yet
   let benchMayRise = false;  // geometry or visibility changed, not only a pose
@@ -1451,7 +1454,8 @@ export function createViewer(container, part, {
     if (!benchStale) return;
     benchStale = false;
     moveBench({ rise: false });
-    if (now - benchShadowAt >= Math.max(BENCH_SHADOW_MIN_MS, BENCH_SHADOW_BUDGET * benchShadowCost)) renderBenchShadow();
+    if (deformedSubs.size > 0 && benchShadowCost > LIVE_SHADOW_PACE.hitchMs) return;
+    if (now - benchShadowAt >= Math.max(LIVE_SHADOW_PACE.minMs, LIVE_SHADOW_PACE.budget * benchShadowCost)) renderBenchShadow();
   }
 
   // The lights and the drafting material for the CAD look being drawn: the
@@ -2553,7 +2557,7 @@ export function createViewer(container, part, {
   // it (the exact base put back) shows them again; setSubGeometry clears it too.
   // Everything that read the old positions is invalidated here: the size-match
   // surface memo (generation), the framing support points, the bounds, the cutaway's
-  // section helpers and — in realistic mode — the contact shadow (on its throttle).
+  // section helpers, the workbench and — in realistic mode — the contact shadow (on its throttle).
   function setSubVertices(name, { positions, normals }, { deformed = false } = {}) {
     const geo = subCache[name];
     if (!geo) return false;
@@ -2565,11 +2569,11 @@ export function createViewer(container, part, {
     pos.array.set(positions);
     pos.needsUpdate = true;
     if (nor) { nor.array.set(normals); nor.needsUpdate = true; }
-    geo.computeBoundingBox();
-    geo.computeBoundingSphere();
+    updateBounds(geo);
     supportCache.delete(geo);
     cutaway.updateGeometry(name, geo);
     if (realisticRig) shadowMovedAt = performance.now();
+    benchChanged();
     const wasDeformed = deformedSubs.has(name);
     if (deformed) deformedSubs.add(name); else deformedSubs.delete(name);
     if (wasDeformed !== deformed) applySubOpacity(name);

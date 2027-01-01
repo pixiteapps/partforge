@@ -15,6 +15,9 @@ import { bootManifoldKernel } from "../src/testing/manifold.js";
 import { measure, verify } from "../src/oracle.js";
 import { lintPart } from "../src/lint.js";
 import { limb } from "../src/framework/domains/kinematics/index.js";
+import { matchPattern } from "../src/testing/error-patterns.js";
+import { FINER_ONLY } from "../src/framework/geometry/subdiv/smooth.js";
+import { readStrokes } from "../src/framework/geometry/subdiv/stroke-read.js";
 import * as organic from "../src/framework/domains/organic/index.js";
 import organicManifest from "../src/framework/domains/organic/manifest.js";
 import { NODE_KINDS, DETAIL_KINDS } from "../src/framework/geometry/implicit/grammar.js";
@@ -85,7 +88,7 @@ beforeAll(async () => {
     expect(plain(run()), src).toEqual(evalValue(text));
     checked.push(src);
   };
-  const body = `${fences("js").map(toScript).join("\n")}\nreturn { part, pawSpec, hookPart, hookSpec, countersunk, whaleCage, cageHand, poseDigits, blobSpec };`;
+  const body = `${fences("js").map(toScript).join("\n")}\nreturn { part, pawSpec, hookPart, hookSpec, countersunk, whaleCage, cageHand, poseDigits, blobSpec, stalk, fingerDetail, drawnFinger };`;
   scope = new Function("k", "limb", "implicitDistance", "check", ...Object.keys(organic), body)(k, limb, implicitDistance, check, ...Object.values(organic));
   scope.checked = checked;
 });
@@ -611,6 +614,150 @@ test("every quoted cage and subdiv error is the code's own", async () => {
   k.takeBuildWarnings();
   k.subdiv(folded);
   expect(k.takeBuildWarnings().map(String).join("\n")).toMatch(new RegExp(`[:;] ${fold.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(;|$)`));
+});
+
+// "Drawing on the surface": k.subdiv(cage, { detail, on }).
+const drawing = () => section("Drawing on the surface", "###");
+const messageOf = (f) => { try { f(); } catch (e) { return e.message; } throw new Error(`no throw: ${f}`); };
+const warningsOf = (kk, build) => { kk.takeBuildWarnings(); build(); return kk.takeBuildWarnings(); };
+const bootPrint = async () => {
+  const { createManifoldKernel } = await import("../src/framework/geometry/manifold-backend.js");
+  const wasm = await (await import("manifold-3d")).default(); wasm.setup();
+  return createManifoldKernel(wasm, { quality: "print" });
+};
+
+test("the strokes table lists exactly the kinds and fields k.subdiv takes", () => {
+  const table = tableKinds(drawing());
+  const snap = k.cage({ box: { size: [9, 9, 9] } }).snapshot();
+  const refusal = (stroke) => messageOf(() => readStrokes({ detail: [stroke] }, snap));
+  const words = (text) => text.split(/, | and /).sort();
+  expect(refusal({ kind: "x" })).toContain(`kind must be ${Object.keys(table).map((n) => `"${n}"`).join(", ").replace(/, ([^,]*)$/, " or $1")}`);
+  for (const [kind, [needs, takes]] of Object.entries(table)) {
+    expect(words(/ needs (.*)$/.exec(refusal({ kind }))[1]), kind).toEqual(needs);
+    expect(words(/ takes (.*)$/.exec(refusal({ kind, x: 1 }))[1]), kind).toEqual([...needs, ...takes].sort());
+  }
+});
+
+test("the drawing section's limits and defaults are the code's", () => {
+  const text = drawing().replace(/\s+/g, " ");
+  const snap = k.cage({ box: { size: [9, 9, 9] } }).snapshot();
+  const path = [[0, 0, 9], [1, 0, 9], [1, 1, 9]];
+  const lowered = (stroke) => readStrokes({ detail: [stroke] }, snap).strokes[0];
+  const refused = (stroke) => messageOf(() => lowered(stroke));
+  const fold = { kind: "fold", path, width: 1, depth: 0 };
+  const { fade, rim, wobble } = lowered(fold), { edge } = lowered({ kind: "panel", path, height: 1 });
+  expect(text).toContain(`(0 to 0.5, default ${fade})`);
+  expect(text).toContain(`(0 to 1, default ${rim})`);
+  expect(text).toContain(`(0 to 1, default ${wobble})`);
+  expect(text).toContain(`border is (default ${edge})`);
+  expect(refused({ ...fold, fade: 0.6 })).toContain("from 0 to 0.5");
+  expect(refused({ ...fold, rim: 1.1 })).toContain("from 0 to 1");
+  expect(refused({ ...fold, wobble: 1.1 })).toContain("from 0 to 1");
+  expect(text).toContain("`depth` is 0 or more");
+  expect(refused({ ...fold, depth: -1 })).toContain("0 or more");
+  expect(text).toContain("at most 500 strokes");
+  expect(messageOf(() => readStrokes({ detail: Array(501).fill(fold) }, snap))).toContain("at most 500");
+  expect(refused({ kind: "panel", path: [...path, path[0]], height: 1 })).toContain("closes itself");
+});
+
+test("the drawn finger builds with no warnings at every pose, at both qualities, and a pose changes only amounts", async () => {
+  const { drawnFinger, fingerDetail, stalk } = scope;
+  for (const kk of [k, await bootPrint()])
+    for (const bend of [{ elbow: 0, wrist: 0 }, { elbow: 60, wrist: 40 }, { elbow: 90, wrist: 60 }])
+      expect(warningsOf(kk, () => expect(drawnFinger(kk, bend).volume()).toBeGreaterThan(15000))).toEqual([]);
+  // A pose changes amounts alone, so a drag follows it.
+  const shape = (wrist) => fingerDetail(wrist).map(({ depth, height, ...rest }) => rest);
+  expect(shape(60)).toEqual(shape(0));
+  expect(fingerDetail(30).find((s) => s.name === "inside").depth).toBeCloseTo(0.18, 12);
+  expect(fingerDetail(60).find((s) => s.name === "inside").depth).toBe(0);
+  // `from` ignores the coordinate along it: any y draws the same body.
+  const box = (y) => k.subdiv(stalk(k.cage), { detail: [{ kind: "panel", from: "+y", height: 2, path: [[-3, y, 50], [3, y, 50], [3, y, 56], [-3, y, 56]] }] }).boundingBox();
+  expect(box(0)).toEqual(box(-40));
+  expect(box(0).max[1]).toBeGreaterThan(k.subdiv(stalk(k.cage)).boundingBox().max[1] + 1);
+  expect(box(0).min[1]).toBe(k.subdiv(stalk(k.cage)).boundingBox().min[1]);
+});
+
+test("every stroke in the guide's examples keeps the proportions the guide states", () => {
+  const text = drawing().replace(/\s+/g, " ");
+  expect(text).toContain("depth about a tenth of the width for skin, a quarter for a sharp crease, never over a third");
+  expect(text).toContain("height about a twentieth of the width, never over a fifth");
+  // fingerDetail is the only example with strokes; one added elsewhere belongs in this test.
+  expect(fences("js").filter((block) => /kind: "(fold|soft)"/.test(block))).toEqual(fences("js", drawing()));
+  for (const wrist of [0, 30, 60]) for (const s of scope.fingerDetail(wrist)) {
+    if (s.kind === "fold") expect(s.depth / s.width, s.name).toBeLessThanOrEqual(1 / 4);
+    if (s.kind === "soft") expect(Math.abs(s.height) / s.width, s.name).toBeLessThanOrEqual(1 / 5);
+  }
+});
+
+test("a panel at height 0 still hides the folds inside it, and soft strokes still lift it", () => {
+  expect(drawing().replace(/\s+/g, " ")).toContain("A panel at 0 is flat but still hides the folds inside it");
+  const volume = (...detail) => k.subdiv(scope.stalk(k.cage), { detail }).volume();
+  const fold = (depth) => ({ kind: "fold", from: "+y", width: 3, depth, path: [[-2, 0, 50], [2, 0, 50]] });
+  const patch = { kind: "panel", from: "+y", height: 0, path: [[-5, 0, 45], [5, 0, 45], [5, 0, 55], [-5, 0, 55]] };
+  const pad = (height) => ({ kind: "soft", from: "+y", width: 5, height, path: [[-1, 0, 50], [1, 0, 50]] });
+  expect(volume(fold(0), patch) - volume(fold(0.6), patch)).toBeCloseTo(0, 3);
+  expect(volume(fold(0)) - volume(fold(0.6))).toBeGreaterThan(0.5);
+  expect(volume(pad(0.6), patch) - volume(pad(0), patch)).toBeGreaterThan(1);
+});
+
+test("every message stroke-read.js can throw finds its ERROR-PATTERNS.md entry", () => {
+  const cage = (segs = [1, 1, 1]) => k.cage({ box: { size: [9, 9, 9], segs } });
+  const creased = cage(); creased.crease("+z:0,0");
+  const path = [[0, 0, 9], [1, 0, 9], [1, 1, 9]];
+  const fold = { kind: "fold", path, width: 1, depth: 0.1 }, panel = { kind: "panel", path, height: 1 };
+  const refused = {
+    "subdiv-options-not-an-object": [[fold], "fold"],
+    "subdiv-options-unknown-key": [{ details: [fold] }],
+    "subdiv-detail-not-a-list": [{ detail: fold }, { detail: Array(501).fill(fold) }],
+    "subdiv-on-without-detail": [{ on: cage() }],
+    "subdiv-on-not-a-cage": [{ on: cage().snapshot(), detail: [fold] }],
+    "subdiv-strokes-on-mismatch": [{ on: creased, detail: [fold] }, { on: cage([2, 1, 1]), detail: [fold] }],
+    "subdiv-stroke-malformed": [
+      7, { path }, { ...fold, kind: "x" }, { ...fold, edge: 1 }, { ...fold, width: undefined }, { ...fold, name: "" },
+      { ...fold, name: "lip", depth: -1 }, { ...fold, path: "x" }, { ...fold, path: [path[0]] }, { ...fold, path: [path[0], [1, 2]] },
+      { ...fold, path: [path[0], path[0]] }, { ...panel, path: [...path, path[0]] }, { ...fold, from: "up" },
+    ].map((stroke) => ({ detail: [stroke] })),
+  };
+  const messages = [];
+  for (const [id, options] of Object.entries(refused)) for (const o of options) {
+    const message = messageOf(() => k.subdiv(cage(), o));
+    expect(matchPattern(message)?.id, message).toBe(id);
+    messages.push(message);
+  }
+  // One trigger above for each place the reader refuses, so a new message fails here.
+  const source = read("../src/framework/geometry/subdiv/stroke-read.js");
+  const sites = [...source.matchAll(/\b(?:fail|bad)\((?=["'`])/g)].length;
+  expect(new Set(messages).size).toBe(sites - 1);   // less `bad` itself, which calls fail
+});
+
+test("a cage's mirror does not mirror its strokes, as the guide says", () => {
+  expect(drawing().replace(/\s+/g, " ")).toContain("`mirror` does not mirror strokes");
+  const c = k.cage({ box: { size: [20, 20, 20], segs: [2, 2, 2] }, mirror: "xz" });
+  const b = k.subdiv(c, { detail: [{ kind: "soft", from: "+y", width: 6, height: 2, path: [[-3, 0, 0], [3, 0, 0]] }] }).boundingBox();
+  expect(b.max[1]).toBeGreaterThan(11);
+  expect(b.min[1]).toBeCloseTo(-10, 3);
+});
+
+test("the drawing section's quoted messages are the code's own, and ERROR-PATTERNS.md finds each", async () => {
+  const { stalk } = scope, print = await bootPrint();
+  const fold = (more) => ({ kind: "fold", name: "groove", from: "+y", width: 1, depth: 0.5, path: [[-4, 0, 50], [4, 0, 50]], ...more });
+  const nail = { kind: "panel", name: "nail", from: "+y", height: 0.3, path: [[-10, 0, 65], [3, 0, 65], [3, 0, 70], [-3, 0, 70]] };
+  const [leftOut] = warningsOf(k, () => k.subdiv(stalk(k.cage), { detail: [nail] }));
+  const [eased] = warningsOf(k, () => k.subdiv(stalk(k.cage), { detail: [fold({ depth: 14 })] }));
+  expect(fences("text", drawing())[0].trim().split("\n")).toEqual([leftOut, eased]);
+  const malformed = messageOf(() => k.subdiv(stalk(k.cage), { detail: [fold(), fold(), { ...nail, height: "tall" }] }));
+  expect(malformed.startsWith(/`(subdiv: detail\[2\][^`…]*) …`/.exec(drawing())[1])).toBe(true);
+  const other = messageOf(() => k.subdiv(stalk(k.cage), { on: k.cage({ box: { size: [9, 9, 9] } }), detail: [fold()] }));
+  const [coarse] = warningsOf(print, () => print.subdiv(stalk(print.cage), { detail: [fold({ width: 0.01 })] }));
+  const posed = (kk) => { const c = stalk(kk.cage); c.skin(limb("a", { at: [0, 0, 25], joints: ["j"], lengths: [50], r: [15, 15], toward: [0, 0, 1], bendToward: [0, -1, 0] }).pose({})); return kk.subdiv(c, { detail: [fold()] }); };
+  const needOn = lintPart({ meta: { title: "t" }, parameters: [], defaults: {}, views: { v: { label: "V" } }, parts: { a: { label: "A", views: ["v"], build: posed } } })
+    .warnings.find((f) => f.rule === "subdiv-strokes-need-on").message;
+  const step = /"(subdiv: k\.subdiv with detail has no exact surface)"/.exec(read("../src/framework/geometry/occt-backend.js"))[1];
+  for (const [message, id] of [
+    [malformed, "subdiv-stroke-malformed"], [other, "subdiv-strokes-on-mismatch"], [needOn, "subdiv-strokes-need-on"],
+    [leftOut, "subdiv-stroke-left-out"], [eased, "subdiv-strokes-eased"], [coarse, "subdiv-strokes-coarse"],
+    [`subdiv: a folds through itself${FINER_ONLY}`, "subdiv-strokes-finer-crossing"], [step, "subdiv-strokes-step-mesh"],
+  ]) expect(matchPattern(message)?.id, message).toBe(id);
 });
 
 test("the backend section's subdiv messages are the code's own", () => {

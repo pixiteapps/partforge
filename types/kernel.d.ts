@@ -683,12 +683,65 @@ export interface Cage {
     still: number;
     faces: Record<string, { follow: Record<string, number> }>;
   };
+  /** Whether `skin` has posed this cage. Strokes for a posed cage need the unposed one as `on` ({@link SubdivOptions}). */
+  readonly skinned: boolean;
   centroid(id: string): [number, number, number];
   normal(id: string): [number, number, number];
   size(id: string): [number, number];
   faces(prefix?: string, opts?: CageFacesOptions): string[];
   bounds(): { min: [number, number, number]; max: [number, number, number] };
   snapshot(): { points: number[][]; faces: number[][]; ids: string[]; creases?: [number, number][] };
+}
+
+interface SurfaceStrokeBase {
+  /** Points (mm) in the cage's own coordinates; a smooth curve runs through them. */
+  path: Point3[];
+  /** The side each path point slides in from, onto the first surface met. Without it, the nearest surface point. */
+  from?: "+x" | "-x" | "+y" | "-y" | "+z" | "-z" | Point3;
+  /** Names the stroke in messages (default `detail[i]`). */
+  name?: string;
+}
+interface SurfaceLineStroke extends SurfaceStrokeBase {
+  /** Full visible width (mm), above 0. */
+  width: number;
+  /** The share of the length that tapers at each end, 0 to 0.5 (default 0.4). */
+  fade?: number;
+  /** Irregular width, depth and line, 0 to 1 (default 0). The same path always gives the same pattern. */
+  wobble?: number;
+}
+/** A V groove with soft edges, along a path of two or more points. */
+export interface SurfaceFold extends SurfaceLineStroke {
+  kind: "fold";
+  /** Depth into the body (mm), 0 or more. */
+  depth: number;
+  /** The skin beside the groove rises by this share of the depth, 0 to 1 (default 0.35). */
+  rim?: number;
+}
+/** A smooth rounded ridge or hollow, along a path of two or more points. */
+export interface SurfaceSoftStroke extends SurfaceLineStroke {
+  kind: "soft";
+  /** Height out of the body (mm); negative is a hollow. */
+  height: number;
+}
+/** The area inside a path of three or more points, which closes itself, raised or sunk. */
+export interface SurfacePanel extends SurfaceStrokeBase {
+  kind: "panel";
+  /** Height out of the body (mm); negative is sunken. */
+  height: number;
+  /** Width of the panel's edge (mm), above 0 (default 0.35). */
+  edge?: number;
+}
+/** One entry of k.subdiv's `detail`. */
+export type SurfaceStroke = SurfaceFold | SurfaceSoftStroke | SurfacePanel;
+/** k.subdiv's options. */
+export interface SubdivOptions {
+  /** Relief drawn on the smooth surface, at most 500 strokes. */
+  detail?: SurfaceStroke[];
+  /**
+   * The cage the strokes are placed on, at the shape their paths were written for; they are
+   * then carried to the cage being built. Same faces as that cage. Default: the cage being built.
+   */
+  on?: Cage;
 }
 
 /** One frame in a k.implicitFrames report: its origin and unit axes in part coordinates. */
@@ -823,8 +876,11 @@ export interface GeometryKernel {
   implicitFrames(o: ImplicitOptions): ImplicitFrameSet;
   /** A subdivision cage: a coarse closed quad mesh the build edits in place. Plain data, no geometry. */
   cage(o: CageOptions): Cage;
-  /** The cage's smooth (Catmull-Clark) limit surface as a Solid, read at the call. Mesh-native: OCCT throws. */
-  subdiv(cage: Cage): Solid;
+  /**
+   * The cage's smooth (Catmull-Clark) limit surface as a Solid, read at the call, with the
+   * folds, soft shapes and panels of `options.detail` drawn on it. Mesh-native: OCCT throws.
+   */
+  subdiv(cage: Cage, options?: SubdivOptions): Solid;
   /** A finished closed surface as a smooth-shaded Solid, its points kept as given. Mesh-native: OCCT throws. */
   mesh(o: SurfaceMeshOptions): Solid;
 

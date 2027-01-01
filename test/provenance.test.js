@@ -2,6 +2,7 @@ import { beforeAll, expect, test } from "vitest";
 import { bootManifoldKernel } from "../src/testing.js";
 import { createProvenance, provenanceKernel } from "../src/framework/geometry/provenance.js";
 import { newReadSink, orderedReads, recorder } from "../src/framework/read-recorder.js";
+import { limb } from "../src/framework/domains/kinematics/index.js";
 let k; beforeAll(async () => { k = await bootManifoldKernel(); });
 
 function buildWith(build, params) {
@@ -101,4 +102,16 @@ test("originsFor skips a run that has no triangles", () => {
   expect(o.origins).toEqual([["b"]]);
   expect(Array.from(o.originIds)).toEqual([1, 1]);
   expect(prov.origins).toEqual([["b"]]);
+});
+
+test("a tracked cage says whether it was skinned, after skin too", () => {
+  const seen = [];
+  buildWith((k, p) => {
+    const c = k.cage({ box: { size: [10, 10, p.h], center: [0, 0, p.h / 2], segs: [1, 1, 4] } });
+    seen.push(c.skinned);
+    c.skin(limb("arm", { at: [0, 0, 0], toward: [0, 0, 1], bendToward: [0, -1, 0], joints: ["a"], lengths: [p.h], r: [9, 9] }).pose({}));
+    seen.push(c.skinned);
+    return k.subdiv(c);
+  }, { h: 40 });
+  expect(seen).toEqual([false, true]);
 });

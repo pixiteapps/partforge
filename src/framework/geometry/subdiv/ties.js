@@ -16,6 +16,12 @@
 // top-level key or level, where tri[v] is a limit triangle of cages[cage[v]]. One cage keeps
 // { key, level, tri, w }, so whatever reads only one cage takes ties with no `key` as none.
 //
+// A cage with surface strokes is tied to its finished, stroked mesh, and its entry in `cages`
+// is { key, level, stroked }: `key` is strokedKey's, `level` the level of the plan its mesh is
+// refined from, and `stroked` meshStroked's { refined, weights, ease }, which with the plan
+// draws that mesh for any pose. A body holding one has the several-cage shape even when it is
+// the only cage.
+//
 // Pure: no kernel, no DOM.
 
 // Two weights per vertex: for corners A and B of its limit triangle (C's is 1 − w0 − w1).
@@ -129,6 +135,36 @@ export function tiesForCages({ positions, faceTri, faceCage, cages }) {
     }
   });
   return { cage, tri, w, untied };
+}
+
+/**
+ * Gives each vertex that lies on a corner of its triangle, but for float32 rounding, that
+ * corner's exact weights, in place. Only for the ties of a stroked mesh: beside a stroke it
+ * has slivers far thinner than any smooth mesh's, on which a rounding error puts a weight
+ * outside what tiesHold allows. A corner's own weights cannot carry a vertex out of its
+ * triangle at any pose.
+ * @param {{ tri: Uint32Array, w: Float32Array, cage?: Uint8Array }} ties
+ * @param {ArrayLike<number>} positions  the delivered positions
+ * @param {ArrayLike<number>} limitPositions  the mesh the ties were made against
+ * @param {ArrayLike<number>} limitIndices
+ * @param {number} [only]  the cage whose vertices to snap, for ties of several
+ */
+export function snapToCorners({ tri, w, cage }, positions, limitPositions, limitIndices, only) {
+  const P = limitPositions, I = limitIndices;
+  for (let v = 0; v < tri.length; v++) {
+    if (cage && cage[v] !== only) continue;
+    const o = 3 * v, x = positions[o], y = positions[o + 1], z = positions[o + 2];
+    let corner = 0, nearest = Infinity;   // squared
+    for (let c = 0; c < 3; c++) {
+      const a = 3 * I[3 * tri[v] + c], dx = P[a] - x, dy = P[a + 1] - y, dz = P[a + 2] - z;
+      const d = dx * dx + dy * dy + dz * dz;
+      if (d < nearest) { nearest = d; corner = c; }
+    }
+    if (!(nearest <= TIE_ROUNDING_MAX_REACH ** 2)) continue;
+    if (!(Math.sqrt(nearest) <= TIE_ROUNDING_ULPS * ulp32(Math.max(Math.abs(x), Math.abs(y), Math.abs(z))))) continue;
+    w[2 * v] = corner === 0 ? 1 : 0;
+    w[2 * v + 1] = corner === 1 ? 1 : 0;
+  }
 }
 
 /**

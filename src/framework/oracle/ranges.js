@@ -146,7 +146,7 @@ export function rangePoses(part, { random = 24, seed = 1, ends = 0 } = {}) {
   return poses;
 }
 
-// The cage faces a subdiv self-intersection message names (subdiv/index.js's
+// The cage faces a subdiv self-intersection message names (subdiv/smooth.js's
 // throughMessage): "… passes through itself between A and B; C and D; E folds through itself",
 // or "…: E folds through itself". Each face once per message.
 const THROUGH_RE = /^subdiv: the body passes through itself(?: between |: )(.*)$/;

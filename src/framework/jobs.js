@@ -236,6 +236,8 @@ async function scoreMatchTargets(built, targets, onProgress) {
 
 // A progressive generate hands over its built sub-parts at most this often (ms).
 const PROGRESSIVE_BATCH_MS = 300;
+// Not a stroked cage's `ties.cages[].stroked`: those arrays are the kernel's kept placement,
+// which the next build uses again, so the message carries copies of them.
 const transferOf = (meshes) => meshes.flatMap((m) =>
   [m.positions.buffer, m.normals?.buffer, m.indices?.buffer, m.edges?.buffer, m.featureIds?.buffer, m.originIds?.buffer,
     m.bindings?.frameA.buffer, m.bindings?.frameB.buffer, m.bindings?.weight.buffer, m.ties?.cage?.buffer, m.ties?.tri.buffer, m.ties?.w.buffer].filter(Boolean));

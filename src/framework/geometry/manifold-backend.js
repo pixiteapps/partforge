@@ -14,10 +14,11 @@ import { createSampleCache } from "./implicit/sample-cache.js";
 import { implicitFrames } from "./implicit/frame-report.js";
 import { bindVertices, MAX_BIND_FRAMES } from "./implicit/bindings.js";
 import { implicitShapeHash } from "./implicit/call-id.js";
-import { createCage, isCage, meshSubdiv } from "./subdiv/index.js";
+import { createCage, isCage, meshSubdiv, meshStroked } from "./subdiv/index.js";
 import { readSurfaceMesh, meshKey } from "./surface-mesh.js";
 import { topologyKey } from "./subdiv/surface.js";
-import { tiesFor, tiesForCages, tiesHold, tiesHoldFor, MAX_TIED_CAGES } from "./subdiv/ties.js";
+import { readStrokes, strokedKey, strokedSolidKey } from "./subdiv/stroke-read.js";
+import { tiesFor, tiesForCages, tiesHold, tiesHoldFor, snapToCorners, MAX_TIED_CAGES } from "./subdiv/ties.js";
 import { encodeBindingProps, decodeBindings, BIND_PROPS } from "./mesh-bindings.js";
 import { createSolidCache } from "./solid-cache.js";
 import { filterDebris } from "./mesh-debris.js";
@@ -370,8 +371,13 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
   // A preview k.subdiv body with no creases, by the originalID its one run carries (and,
   // after a label(), the fresh id that run is re-stamped to): its rest limit mesh, the
   // cage's topology key and the level built. What toMesh({ ties: true }) ties the
-  // delivered vertices to (subdiv/ties.js). Entries live as long as the cache entry.
+  // delivered vertices to (subdiv/ties.js). Entries live as long as the cache entry. A body
+  // with strokes has its stroked mesh here, strokedKey's key, and meshStroked's `stroked`.
   const subdivSkins = new Map();
+  // meshStroked's memo: where the last strokes lie, used again by a new pose or new depths.
+  // meshStroked bounds it by count (four at preview, one at print); setCacheBudget and
+  // cacheBytes, which are about retained solids, do not count it. dropCache empties it.
+  const strokePlacements = new Map();
   // A k.implicit surface's field normals, by each originalID its runs carry (and, after a
   // label(), the fresh ids they are re-stamped to): fieldNormalRecord's { positions, normals }
   // in the original's frame. meshOut shades those runs from them (field-normals.js). Entries
@@ -627,7 +633,9 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
   // The delivered (non-indexed, triVerts-order) mesh's ties to the limit meshes of the
   // k.subdiv bodies it is made of (subdiv/ties.js), or null: { key, level, tri, w } for one
   // body, { cages: [{ key, level }, …], cage, tri, w } for two or more, `cages` in the order
-  // the bodies first appear in the mesh's runs. Null unless every skin run is a preview,
+  // the bodies first appear in the mesh's runs. One with strokes is { key, level, stroked } in
+  // `cages`, and is listed there even alone; its arrays are the kernel's own, not to be
+  // changed or transferred. Null unless every skin run is a preview,
   // crease-free k.subdiv body with no transform on it (a moved body would be placed in the
   // wrong frame), there are at most MAX_TIED_CAGES of them, and every vertex is tied — a
   // unioned plain piece's own vertices are not, so it sends none. Last, every vertex placed
@@ -654,15 +662,20 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
       if (j < 0) continue;
       for (let t = ri[r] / 3; t < ri[r + 1] / 3; t++) { faceTri[t] = fid[t]; faceCage[t] = j; }
     }
+    const cages = skins.map(({ key, level, stroked }) => ({ key, level, ...(stroked && { stroked }) }));
     if (skins.length === 1) {
-      const [skin] = skins;
-      const t = tiesFor({ positions, faceTri, limitPositions: skin.positions, limitIndices: skin.indices });
-      if (t.untied !== 0 || !tiesHold(t, positions, skin.positions, skin.indices)) return null;
-      return { key: skin.key, level: skin.level, tri: t.tri, w: t.w };
+      const [{ positions: P, indices, key, level, stroked }] = skins;
+      const t = tiesFor({ positions, faceTri, limitPositions: P, limitIndices: indices });
+      if (t.untied !== 0) return null;
+      if (stroked) snapToCorners(t, positions, P, indices);
+      if (!tiesHold(t, positions, P, indices)) return null;
+      return stroked ? { cages, cage: new Uint8Array(t.tri.length), tri: t.tri, w: t.w } : { key, level, tri: t.tri, w: t.w };
     }
     const t = tiesForCages({ positions, faceTri, faceCage, cages: skins });
-    if (t.untied !== 0 || !tiesHoldFor(t, positions, skins)) return null;
-    return { cages: skins.map(({ key, level }) => ({ key, level })), cage: t.cage, tri: t.tri, w: t.w };
+    if (t.untied !== 0) return null;
+    skins.forEach(({ stroked, positions: P, indices }, j) => { if (stroked) snapToCorners(t, positions, P, indices, j); });
+    if (!tiesHoldFor(t, positions, skins)) return null;
+    return { cages, cage: t.cage, tri: t.tri, w: t.w };
   }
   // Fails closed: a missing or short transform is not identity. The one exception is a
   // mesh of ONE run with no transform array at all: Manifold gives a fresh original (an
@@ -1731,14 +1744,16 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
     // call (a later edit to it changes no solid already built). Cached per tier on the
     // snapshot; meshSubdiv's warnings live beside the cached value and are recorded again
     // on every hit. No pose bindings and no two-stage union delivery: it stays out of
-    // implicitMs and implicitCalls.
-    subdiv: (cage) => {
+    // implicitMs and implicitCalls. `options` ({ detail, on }) draws strokes on the surface
+    // (subdiv/stroked.js); with none it is k.subdiv(cage), the same key and the same mesh.
+    subdiv: (cage, options) => {
       if (!isCage(cage)) throw new Error("subdiv: expected a cage from k.cage(...)");
       const snapshot = cage.snapshot();
       const tier = quality === "print" ? "print" : "preview";
-      const key = h("subdiv", snapshot, tier);
+      const lowered = readStrokes(options, snapshot);
+      const key = lowered ? strokedSolidKey(snapshot, tier, lowered) : h("subdiv", snapshot, tier);
       const solid = cache.lookup(key, () => {
-        const out = meshSubdiv(snapshot, tier);
+        const out = lowered ? meshStroked(snapshot, tier, lowered, { memo: strokePlacements }) : meshSubdiv(snapshot, tier);
         // One surface, or one per part when creases split the skin (shading-policy.js
         // CREASED_SKIN: a crease is a hard seam with a line, any other seam between two
         // parts is a same-surface edge).
@@ -1750,7 +1765,10 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
         const faceID = skin ? Uint32Array.from({ length: out.indices.length / 3 }, (_, t) => t) : null;
         const m = T(out.triRegion ? manifoldFromWeldedMesh(wasm, out.positions, out.indices, undefined, out.triRegion, ids)
           : manifoldFromWeldedMesh(wasm, out.positions, out.indices, id, null, null, null, faceID));
-        if (skin) subdivSkins.set(id, { positions: out.positions, indices: out.indices, key: topologyKey(snapshot), level: out.level });
+        if (skin) {
+          const topology = topologyKey(snapshot);
+          subdivSkins.set(id, { positions: out.positions, indices: out.indices, level: out.level, stroked: out.stroked, key: lowered ? strokedKey(topology, lowered) : topology });
+        }
         ids.forEach((oid, part) => {
           if (!out.triRegion) { oidPolicies.set(oid, ORGANIC); return; }
           const hard = new Set();
@@ -1944,7 +1962,7 @@ export function createManifoldKernel(wasm, { quality = "preview", meshFieldBudge
     beginProvenance: (prov) => { activeProv = prov; },
     endProvenance: () => { activeProv = null; },
     sweepCache: () => cache.sweep(),
-    dropCache: () => { cache.clear(); sampleCache.clear(); meshFields.clear(); meshFieldBytes = 0; },
+    dropCache: () => { cache.clear(); sampleCache.clear(); meshFields.clear(); meshFieldBytes = 0; strokePlacements.clear(); },
     setCacheBudget: (bytes) => cache.setBudget(bytes),
     trimCache: () => cache.trim(),
     cacheBytes: () => cache.retainedBytes(),
