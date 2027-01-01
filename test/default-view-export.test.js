@@ -2,9 +2,10 @@
 // (partforge-cloud's preview job) must open the same view mount() does, or the
 // cached preview and the live build disagree and the swap visibly jumps.
 import { expect, test } from "vitest";
-import { resolveDefaultView as fromMain } from "../src/index.js";
+import { resolveDefaultView as fromMain, resolveMainLookView as leadFromMain } from "../src/index.js";
 import { resolveDefaultView as fromTesting } from "../src/testing.js";
 import { resolveDefaultView } from "../src/framework/default-view.js";
+import { resolveMainLookView } from "../src/framework/view-looks.js";
 
 const part = {
   defaults: {},
@@ -24,4 +25,8 @@ test("it names the view placing the most sub-parts, unless one is flagged defaul
   expect(fromMain(part)).toBe("assembly");
   expect(fromTesting({ ...part, views: { ...part.views, lid: { label: "Lid", default: true } } })).toBe("lid");
   expect(fromMain({ parts: {} })).toBeNull();
+});
+
+test("the tab that leads the looks is exported too, for a host that writes viewStyles", () => {
+  expect(leadFromMain).toBe(resolveMainLookView);
 });

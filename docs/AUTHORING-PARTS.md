@@ -221,8 +221,11 @@ placing the most sub-parts, else the first key. The first rule that applies to a
 
 1. The look the person picked on that tab in the View style popover.
 2. The tab's `style`.
-3. A tab whose key is exactly `print`, and is not the main tab, opens in `print-bed`.
+3. A tab whose key is exactly `print` opens in `print-bed`.
 4. The main tab opens in `cad`. Any other tab shows whatever the main tab is showing.
+
+A `print` tab never acts as the main tab here, even when the part opens on it: the next
+default among the other tabs leads instead.
 
 A person's pick always outranks the part. A pick on the main tab is remembered in that
 browser and applies to the main tab of every part opened there; a pick on another tab

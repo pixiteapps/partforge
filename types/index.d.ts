@@ -1426,6 +1426,14 @@ export function viewSubParts(
  */
 export function resolveDefaultView(part: PartDefinition): string | null;
 
+/**
+ * The main tab for looks: the one plain tabs follow and `viewStyle.setMain` sets. It is
+ * the default view, except that a `print` tab never leads; then the next default among the
+ * other tabs does. `""` for a part with no views, `null` when `print` is the only one. A
+ * host that fills in `viewStyles` itself keys the remembered style by this.
+ */
+export function resolveMainLookView(part: PartDefinition): string | null;
+
 /** One view, and the animations it declares, in `listViewAnimations`' catalog. */
 export interface ViewCatalogEntry {
   /** The key it is declared under in `views`. */

@@ -197,7 +197,8 @@ style popover. `runtime.viewStyle` is a host's side of that. A style id is `"cad
   screen, and returns an unsubscribe. It is the only sign that a person chose a look:
   tab switches, mounts, host calls and failed loads never fire it, while
   `renderMode.onChange` and `environment.onChange` fire for all of them. `main` is true
-  on the main tab.
+  on the main tab: the one `resolveMainLookView(part)` names, which is the tab the part
+  opens on, but never a `print` tab.
 - `setMain(id)` sets the main tab's pick, for a host that remembers the style itself.
   `null` clears it; `"realistic"` means realistic with no scene named.
 - `force(id)` puts one look over every tab until `force(null)`. While it holds, clicking a

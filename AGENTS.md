@@ -348,7 +348,8 @@ the installed package, so let the publish finish before bumping the dep there.
   diffs them) - to check by eye after any preset or shader change.
 - **`src/framework/view-looks.js`** (`createViewLooks`) - the ONLY place that decides which
   look a view tab has: the person's pick, the view's `style`, the `print` rule, then CAD on
-  the main tab and the main tab's look on any other; a host's `setHost` values, then a
+  the main tab and the main tab's look on any other (the main tab is `resolveMainLookView`:
+  the default view, but never `print`, which opens on the bed even when the part opens on it); a host's `setHost` values, then a
   forced look, sit over those. Pure (no DOM, no three: lint imports it). `mount.js` asks it
   and `viewer.setLook(look, { onFail })` shows the answer in one switch, keeping the old
   look on screen until the new one is ready and resolving to `"ok"`, `"failed"` or
