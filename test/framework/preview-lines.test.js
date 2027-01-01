@@ -267,6 +267,24 @@ test("with the part, the part's colour replaces the one the file baked", async (
   handle.dispose();
 });
 
+test("a line the part now hides draws no tube from the file, beside a drawn line or alone", async () => {
+  const hidden = { ...capstan.lines.rope, hidden: true };
+  // `rope2` keeps the scene alive; the file holds only the rope
+  const both = { ...capstan, lines: { rope: hidden, rope2: { ...capstan.lines.rope, line: "rope" } } };
+  const handle = mountPreview(makeStage(), { glb: await glbAt({ motorAngle: 0 }), part: both });
+  await handle.ready;
+  const [scene] = scenes;
+  for (const [entries] of scene.draw.mock.calls) expect(entries.map((l) => l.line)).not.toContain("rope");
+  expect(scene.group().getObjectByName("line:rope")).toBeUndefined();
+  expect(scene.group().getObjectByName("line:rope2").visible).toBe(true);
+  handle.dispose();
+  scenes.length = 0;
+  const alone = mountPreview(makeStage(), { glb: await glbAt({ motorAngle: 0 }), part: { ...capstan, lines: { rope: hidden } } });
+  await alone.ready;
+  expect(scenes).toHaveLength(0);
+  alone.dispose();
+});
+
 test("a part that shows the view but no longer declares the line hides the file's tube", async () => {
   const lineless = { ...capstan, lines: undefined };
   const handle = mountPreview(makeStage(), { glb: await glbAt({ motorAngle: 0 }), part: lineless });

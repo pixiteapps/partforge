@@ -9,6 +9,8 @@ import { runSweeps, SWEEP_UNREADABLE } from "../src/framework/oracle/sweep.js";
 import { concentricCapstan, slackCapstan, staticSlackCapstan, make } from "./fixtures/capstan-fixtures.js";
 import { collideBar } from "./fixtures/collide-bar.js";
 import { lineContactsPart } from "./fixtures/line-contacts-fixture.js";
+import { cable, cablePart, twist } from "./fixtures/cable-lines-fixture.js";
+import { lintPart } from "../src/lint.js";
 
 let k;
 beforeAll(async () => { k = await bootManifoldKernel(); });
@@ -237,5 +239,144 @@ describe("lineContacts", () => {
     const part = lineContactsPart({ postIn: 1 });
     const c = gateOf(run({ ...part, verify: { ...part.verify, expect: { _view: { lineContacts: "0" } } } }, true), "lineContacts");
     expect(c).toMatchObject({ status: "fail", actual: 1 });
+  });
+});
+
+describe("lineLimits", () => {
+  const m = VIEW_METRICS.lineLimits;
+  const view = { lineLimits: 0 };
+  const dip = (h) => 9.8 + Math.abs(h - 90) / 10;
+  it("fails with the line, the limit and the motion value", () => {
+    const v = run(cablePart((h) => ({ bus: cable({ minBend: dip(h) }) }), { view }));
+    const c = gateOf(v, "lineLimits");
+    expect(c).toMatchObject({ status: "fail", kind: "gate", actual: 1, pattern: "line-limits", hint: m.hint, note: 'line "bus": bend 9.8 mm, limit 12 mm (at 90)' });
+    expect(v.ok).toBe(false);
+  });
+  it("passes when every limit is ok, and for a straight line with no bend to judge", () => {
+    for (const at of [() => ({ bus: cable({ limits: [twist(100)] }) }), () => ({ bus: cable({ minBend: null }) })]) {
+      const v = run(cablePart(at, { view }));
+      const c = gateOf(v, "lineLimits");
+      expect(c).toMatchObject({ status: "pass", actual: 0 });
+      expect(c.note).toBeUndefined();
+      expect(v.ok).toBe(true);
+    }
+  });
+  it("counts each (line, limit) pair once, at the pose and along the sweeps", () => {
+    const bad = () => cable({ minBend: 9, limits: [twist(400)] });
+    const c = gateOf(run(cablePart(() => ({ bus: bad(), power: bad() }), { view })), "lineLimits");
+    expect(c).toMatchObject({ status: "fail", actual: 4 });
+  });
+  it("the note takes a pair's worst reading, and leaves `at` off at the pose", () => {
+    const l = (value) => ({ what: "kink", value, limit: 5, unit: "°", ok: value <= 5 });
+    const facts = { lines: [{ name: "bus", limits: [l(8)] }], sweeps: [{ name: "a", lines: [{ name: "bus", limits: [{ ...l(20), at: 41.5 }] }] }] };
+    expect(m.note(facts)).toBe('line "bus": kink 20°, limit 5° (at 41.5)');
+    expect(m.note({ lines: facts.lines })).toBe('line "bus": kink 8°, limit 5°');
+    expect(m.extract(facts)).toBe(1);
+  });
+  it("is withheld when a line cannot be read, as lineBend is", () => {
+    const part = cablePart(() => ({ bus: cable() }), { view: { ...view, lineBend: ">=1" } });
+    part.derive = (p) => ({ wiring: { lineInfo: () => { if (p.hinge > 100) throw new Error("snapped"); return { kind: "partforge.lines", lines: { bus: cable() } }; } } });
+    const v = run(part);
+    const c = gateOf(v, "lineLimits");
+    expect(c).toMatchObject({ status: "skip", unevaluated: true });
+    expect(c.message).toMatch(/^not evaluated — line "bus" could not be read along sweep "hinge" \(at [\d.]+\): snapped$/);
+    expect(c.message).toBe(gateOf(v, "lineBend").message);
+    expect(v.ok).toBe(null);
+  });
+  it("is withheld, never 0, when a limit's number is not finite", () => {
+    for (const value of [Infinity, NaN]) {
+      // at the pose, and only along the sweep
+      for (const from of [0, 90]) {
+        const bad = { what: "twist", value, limit: 360, unit: "°/m", ok: false };
+        const v = run(cablePart((h) => ({ bus: cable({ limits: h >= from ? [bad] : [] }) }), { view: { ...view, lineBend: ">=1", lineDrift: "<=1" } }));
+        for (const metric of ["lineLimits", "lineBend", "lineDrift"]) {
+          const c = gateOf(v, metric);
+          expect(c, metric).toMatchObject({ status: "skip", unevaluated: true });
+          expect(c.message, metric).toContain(`limits[1].value is ${value}, not a finite number`);
+        }
+        expect(v.ok).toBe(null);
+      }
+    }
+  });
+  it("still fails on a limit passed before the line stopped reading along the sweep", () => {
+    const part = cablePart(() => ({ bus: cable() }), { view });
+    part.derive = (p) => ({ wiring: { lineInfo: () => {
+      if (p.hinge > 100) throw new Error("snapped");
+      return { kind: "partforge.lines", lines: { bus: cable({ limits: [twist(p.hinge * 5)] }) } };
+    } } });
+    const v = run(part);
+    expect(gateOf(v, "lineLimits")).toMatchObject({ status: "fail", actual: 1 });
+    expect(gateOf(v, "lineLimits").note).toMatch(/^line "bus": twist \d+(\.\d+)?°\/m, limit 360°\/m \(at [\d.]+\)$/);
+    expect(v.ok).toBe(false);
+  });
+  it("the note's two numbers never print the same", () => {
+    expect(m.note({ lines: [{ name: "bus", limits: [{ what: "bend", value: 11.998, limit: 12, unit: "mm", ok: false }] }] })).toBe('line "bus": bend 11.998 mm, limit 12 mm');
+  });
+  it("a limit known to be passed fails it, whatever else is unread (as lineContacts)", () => {
+    const known = { lines: [{ name: "bus", limits: [twist(400)] }, { name: "x", error: "boom" }] };
+    expect(m.extract(known)).toBe(1);
+    expect(m.withheld(known)).toBe(null);
+    const unknown = { lines: [{ name: "bus", limits: [twist(4)] }, { name: "x", error: "boom" }] };
+    expect(m.extract(unknown)).toBe(null);
+    expect(m.withheld(unknown)).toBe('not evaluated — line "x" could not be read at the measured pose: boom');
+  });
+  it("covers a rope's declared minimum ratio, at the pose and along a sweep", () => {
+    expect(m.note({ lines: [{ name: "rope", bendRatio: 15, minBendRatio: 18 }] })).toBe('line "rope": bend ratio 15, limit 18');
+    expect(m.extract({ lines: [{ name: "rope", bendRatio: 18, minBendRatio: 18 }] })).toBe(0);
+    const swept = { lines: [{ name: "rope", bendRatio: 20, minBendRatio: 18 }], sweeps: [{ name: "a", lines: [{ name: "rope", bendMin: 15, bendMinAt: 30, minBendRatio: 18 }] }] };
+    expect(m.extract(swept)).toBe(1);
+    expect(m.note(swept)).toBe('line "rope": bend ratio 15, limit 18 (at 30)');
+    const strict = { ...concentricCapstan, derive: (p) => ({ drive: { ...make(p.motorAngle), lineInfo: () => {
+      const info = make(p.motorAngle).lineInfo();
+      return { ...info, lines: { rope: { ...info.lines.rope, minBendRatio: 18 } } };
+    } } }) };
+    expect(gateOf(run(gated(strict, view)), "lineLimits")).toMatchObject({ status: "fail", actual: 1, note: 'line "rope": bend ratio 10, limit 18' });
+  });
+  it("has no verdict when no line in the view has a limit", () => {
+    const access = { name: "boardAccess", mode: "slack", minBend: null, minBendLimit: null };
+    const free = { name: "rope", mode: "taut", bendRatio: 15, minBendRatio: null };
+    for (const lines of [[access], [free], [access, free]]) {
+      expect(m.extract({ lines })).toBe(null);
+      expect(m.withheld({ lines })).toBe("not evaluated — no line in this view has a limit to be held to");
+    }
+    // nor along a sweep; and one line that has a limit is enough, straight or not
+    const row = (l) => ({ lines: [free], sweeps: [{ name: "a", lines: [{ name: "bus", mode: "slack", ...l }] }] });
+    expect(m.extract(row({}))).toBe(null);
+    expect(m.extract(row({ minBendLimit: 12 }))).toBe(0);
+    expect(m.extract(row({ limits: [{ ...twist(100), at: 3 }] }))).toBe(0);
+    expect(m.extract({ lines: [access, { ...access, name: "bus", minBendLimit: 12 }] })).toBe(0);
+    expect(m.extract({ lines: [{ ...free, bendRatio: null, minBendRatio: 18 }] })).toBe(0);
+    const v = run(gated(concentricCapstan, view));
+    expect(gateOf(v, "lineLimits")).toMatchObject({ status: "skip", unevaluated: true });
+    expect(gateOf(v, "lineLimits").hint).toMatch(/minBendRatio/);
+    expect(v.ok).toBe(null);
+  });
+  it("a hidden access line beside a cable neither passes nor blocks it", () => {
+    const access = { ...cable({ minBend: null, minBendLimit: null }) };
+    expect(gateOf(run(cablePart(() => ({ bus: cable(), access }), { view })), "lineLimits")).toMatchObject({ status: "pass", actual: 0 });
+    expect(gateOf(run(cablePart(() => ({ access }), { view })), "lineLimits")).toMatchObject({ status: "skip", unevaluated: true });
+  });
+  it("judges a slack line on its bend and the least allowed when it gives no bend limit", () => {
+    const bare = (h) => ({ ...cable({ minBend: dip(h) }), limits: [] });
+    expect(gateOf(run(cablePart((h) => ({ bus: bare(h) }), { view })), "lineLimits")).toMatchObject({ status: "fail", actual: 1, note: 'line "bus": bend 9.8 mm, limit 12 mm (at 90)' });
+  });
+  it("words a joint past its range by the degrees it is outside", () => {
+    const range = { what: "range", value: 12.5, limit: 0, unit: "°", ok: false };
+    expect(m.note({ lines: [{ name: "bus", limits: [range] }] })).toBe('line "bus": 12.5° outside a joint\'s range');
+  });
+  it("a line's own bend limit stands in for the ratio, never beside it", () => {
+    const own = (ok) => ({ what: "bend", value: ok ? 14 : 9, limit: 12, unit: "mm", ok });
+    expect(m.extract({ lines: [{ name: "bus", bendRatio: 15, minBendRatio: 18, limits: [own(false)] }] })).toBe(1);
+    expect(m.extract({ lines: [{ name: "bus", bendRatio: 15, minBendRatio: 18, limits: [own(true)] }] })).toBe(0);
+    expect(m.extract({ lines: [{ name: "bus", bendRatio: 15, minBendRatio: 18, limits: [twist(400)] }] })).toBe(2);
+  });
+  it("reads the pose alone on a quick lap, and skips with no line", () => {
+    const bad = cablePart(() => ({ bus: cable({ minBend: 9 }) }), { view });
+    expect(gateOf(run(bad, true), "lineLimits")).toMatchObject({ status: "fail", actual: 1, note: 'line "bus": bend 9 mm, limit 12 mm' });
+    expect(gateOf(run({ ...collideBar, verify: { expect: { _view: view } } }), "lineLimits")).toMatchObject({ status: "skip", message: m.skipMessage });
+  });
+  it("lint knows the metric", () => {
+    const r = lintPart(cablePart(() => ({ bus: cable() }), { view }));
+    expect([...r.errors, ...r.warnings].filter((f) => f.rule === "verify-unknown-metric")).toEqual([]);
   });
 });

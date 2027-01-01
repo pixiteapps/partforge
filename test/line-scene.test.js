@@ -7,6 +7,7 @@ import { LINE_COLOR } from "../src/framework/lines/tube.js";
 import { lineDriftBound } from "../src/framework/lines/meshes.js";
 import { CEL_LAYER } from "../src/framework/cel/cel-ink.js";
 import { concentricCapstan, make } from "./fixtures/capstan-fixtures.js";
+import { cable, cablePart, twist } from "./fixtures/cable-lines-fixture.js";
 
 // addDisplayObject as the viewer's: parents the object and calls onLook with the mode now
 // and on each look change (`v.setLook(mode)` here).
@@ -142,6 +143,29 @@ describe("createLineScene", () => {
     expect(rope(v).material.color.getHex()).toBe(LINE_LIMIT_COLOR);
     scene.update("assembly", bent(10, 8));
     expect(rope(v).material.color.getHex()).toBe(LINE_COLOR);
+  });
+
+  test("tints a line past any limit it declares", () => {
+    const v = fakeViewer();
+    let bus = cable({ minBend: 9.8 });
+    const part = cablePart(() => ({ bus }));
+    const scene = createLineScene(v, part);
+    const hex = (l) => { bus = l; scene.update("assembly", part.derive({ hinge: 0 })); return v.parent.getObjectByName("line:bus").material.color.getHex(); };
+    expect(hex(cable({ minBend: 9.8 }))).toBe(LINE_LIMIT_COLOR);
+    expect(hex(cable())).toBe(LINE_COLOR);
+    expect(hex(cable({ limits: [twist(400)] }))).toBe(LINE_LIMIT_COLOR);
+    expect(hex(cable({ minBend: null }))).toBe(LINE_COLOR);
+  });
+
+  test("readout: a slack line's bend radius against its minimum; its length when straight", () => {
+    const v = fakeViewer();
+    let bus = cable();
+    const part = cablePart(() => ({ bus }));
+    const scene = createLineScene(v, part);
+    const read = (l) => { bus = l; scene.update("assembly", part.derive({ hinge: 0 })); return scene.readout(new Map([["bus", { length: 72.1 }]])); };
+    expect(read(cable())).toEqual([{ key: "line:bus", label: "bus", unit: "mm", value: 14.2, text: "bend R14.2 (min 12.0)" }]);
+    expect(read(cable({ minBendLimit: null }))[0].text).toBe("bend R14.2");
+    expect(read(cable({ minBend: null }))).toEqual([{ key: "line:bus", label: "bus", unit: "mm", value: 72.1, text: "72.10 (+0.00)" }]);
   });
 
   test("a setLimit before the line's first update tints it when it is built", () => {

@@ -40,6 +40,1363 @@
     "declared": 0,
     "evaluated": 0
   },
+  "cable-arm.js#assembly": {
+    "ok": true,
+    "view": "assembly",
+    "cases": [
+      {
+        "name": "defaults",
+        "params": {
+          "waist": 20,
+          "elbow": 70,
+          "roll": 30
+        },
+        "checks": [
+          {
+            "scope": "view",
+            "subpart": null,
+            "metric": "bbox",
+            "kind": "gate",
+            "expr": "<=[256,256,256]",
+            "actual": [
+              243.75206,
+              148.162849,
+              240.955994
+            ],
+            "status": "pass",
+            "pass": true,
+            "message": "[243.75205993652344,148.16284942626953,240.95599365234375] <= [256,256,256]"
+          },
+          {
+            "scope": "view",
+            "subpart": null,
+            "metric": "lineLimits",
+            "kind": "gate",
+            "expr": "0",
+            "actual": 0,
+            "status": "pass",
+            "pass": true,
+            "message": "0 == 0"
+          },
+          {
+            "scope": "view",
+            "subpart": null,
+            "metric": "lineContacts",
+            "kind": "gate",
+            "expr": "0",
+            "actual": 0,
+            "status": "pass",
+            "pass": true,
+            "message": "0 == 0"
+          },
+          {
+            "scope": "view",
+            "subpart": null,
+            "metric": "lineDrift",
+            "kind": "gate",
+            "expr": "<=0.01",
+            "actual": 0,
+            "status": "pass",
+            "pass": true,
+            "message": "0 <= 0.01"
+          },
+          {
+            "scope": "view",
+            "subpart": null,
+            "metric": "sweepContacts",
+            "kind": "gate",
+            "expr": "0",
+            "actual": 0,
+            "status": "pass",
+            "pass": true,
+            "message": "0 == 0"
+          },
+          {
+            "scope": "view",
+            "subpart": "forearm×wrist",
+            "metric": "nearMiss",
+            "kind": "warn",
+            "expr": "intent undeclared",
+            "actual": 0.397233968,
+            "status": "warn",
+            "pass": false,
+            "message": "0.397mm gap",
+            "hint": "sub-parts nearly touch here — if they should meet, declare the pair in verify.expect._view.contacts and close the gap; if a free fit is intended, declare it under clearance",
+            "pattern": "near-miss-gap",
+            "location": [
+              121.973466,
+              44.0816372,
+              215.924058
+            ]
+          },
+          {
+            "scope": "subpart",
+            "subpart": "base",
+            "metric": "minWall",
+            "kind": "warn",
+            "expr": ">=1.2",
+            "actual": 1.89989962,
+            "status": "pass",
+            "pass": true,
+            "message": "1.8998996185302734 >= 1.2"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "base",
+            "metric": "overhangArea",
+            "kind": "cost",
+            "expr": "<=1",
+            "accepted": false,
+            "actual": 193.662019,
+            "status": "cost",
+            "pass": false,
+            "message": "193.6620191291308 not <= 1",
+            "note": "steepest unsupported face 90.0° from vertical",
+            "hint": "unsupported downward-facing surface at the reported location — reorient the part so the face is vertical or on the bed, chamfer it to the process's overhang angle, split it into a bridged or supported feature; when the user chooses supports instead, record it with verify.accept: [\"supports\"]",
+            "location": [
+              94.6666667,
+              -61.6666667,
+              16
+            ]
+          },
+          {
+            "scope": "subpart",
+            "subpart": "base",
+            "metric": "bedContactPct",
+            "kind": "gate",
+            "expr": ">=50",
+            "actual": 100,
+            "status": "pass",
+            "pass": true,
+            "message": "100 >= 50"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "base",
+            "metric": "footprintPct",
+            "kind": "cost",
+            "expr": ">=10",
+            "accepted": false,
+            "actual": 100,
+            "status": "pass",
+            "pass": true,
+            "message": "100 >= 10"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "turntable",
+            "metric": "minWall",
+            "kind": "warn",
+            "expr": ">=1.2",
+            "actual": 1.89989962,
+            "status": "pass",
+            "pass": true,
+            "message": "1.8998996185302737 >= 1.2"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "turntable",
+            "metric": "overhangArea",
+            "kind": "cost",
+            "expr": "<=1",
+            "accepted": false,
+            "actual": 42.5999962,
+            "status": "cost",
+            "pass": false,
+            "message": "42.599996230198485 not <= 1",
+            "note": "steepest unsupported face 90.0° from vertical",
+            "hint": "unsupported downward-facing surface at the reported location — reorient the part so the face is vertical or on the bed, chamfer it to the process's overhang angle, split it into a bridged or supported feature; when the user chooses supports instead, record it with verify.accept: [\"supports\"]",
+            "location": [
+              -15.1260544,
+              -18.4883809,
+              8.39999962
+            ]
+          },
+          {
+            "scope": "subpart",
+            "subpart": "turntable",
+            "metric": "bedContactPct",
+            "kind": "gate",
+            "expr": ">=50",
+            "actual": 100,
+            "status": "pass",
+            "pass": true,
+            "message": "100 >= 50"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "turntable",
+            "metric": "footprintPct",
+            "kind": "cost",
+            "expr": ">=10",
+            "accepted": false,
+            "actual": 99.9718224,
+            "status": "pass",
+            "pass": true,
+            "message": "99.97182243682785 >= 10"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "upperArm",
+            "metric": "minWall",
+            "kind": "warn",
+            "expr": ">=1.2",
+            "actual": 1.89989914,
+            "status": "pass",
+            "pass": true,
+            "message": "1.899899137451225 >= 1.2"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "upperArm",
+            "metric": "overhangArea",
+            "kind": "cost",
+            "expr": "<=1",
+            "accepted": false,
+            "actual": 148.001166,
+            "status": "cost",
+            "pass": false,
+            "message": "148.00116577384614 not <= 1",
+            "note": "steepest unsupported face 90.0° from vertical",
+            "hint": "unsupported downward-facing surface at the reported location — reorient the part so the face is vertical or on the bed, chamfer it to the process's overhang angle, split it into a bridged or supported feature; when the user chooses supports instead, record it with verify.accept: [\"supports\"]",
+            "location": [
+              -24.0994238,
+              -11.5383355,
+              65
+            ]
+          },
+          {
+            "scope": "subpart",
+            "subpart": "upperArm",
+            "metric": "bedContactPct",
+            "kind": "gate",
+            "expr": ">=50",
+            "actual": 100,
+            "status": "pass",
+            "pass": true,
+            "message": "100 >= 50"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "upperArm",
+            "metric": "footprintPct",
+            "kind": "cost",
+            "expr": ">=10",
+            "accepted": false,
+            "actual": 97.1439738,
+            "status": "pass",
+            "pass": true,
+            "message": "97.14397376699921 >= 10"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "forearm",
+            "metric": "minWall",
+            "kind": "warn",
+            "expr": ">=1.2",
+            "actual": 1.89989955,
+            "status": "pass",
+            "pass": true,
+            "message": "1.899899553182944 >= 1.2"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "forearm",
+            "metric": "overhangArea",
+            "kind": "cost",
+            "expr": "<=1",
+            "accepted": false,
+            "actual": 176.395837,
+            "status": "cost",
+            "pass": false,
+            "message": "176.39583697103785 not <= 1",
+            "note": "steepest unsupported face 90.0° from vertical",
+            "hint": "unsupported downward-facing surface at the reported location — reorient the part so the face is vertical or on the bed, chamfer it to the process's overhang angle, split it into a bridged or supported feature; when the user chooses supports instead, record it with verify.accept: [\"supports\"]",
+            "location": [
+              130.252827,
+              38.5432453,
+              210.473536
+            ]
+          },
+          {
+            "scope": "subpart",
+            "subpart": "forearm",
+            "metric": "bedContactPct",
+            "kind": "gate",
+            "expr": ">=50",
+            "actual": 100,
+            "status": "pass",
+            "pass": true,
+            "message": "100 >= 50"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "forearm",
+            "metric": "footprintPct",
+            "kind": "cost",
+            "expr": ">=10",
+            "accepted": false,
+            "actual": 100,
+            "status": "pass",
+            "pass": true,
+            "message": "100 >= 10"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "wrist",
+            "metric": "minWall",
+            "kind": "warn",
+            "expr": ">=1.2",
+            "actual": 1.99989792,
+            "status": "pass",
+            "pass": true,
+            "message": "1.9998979220540072 >= 1.2"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "wrist",
+            "metric": "overhangArea",
+            "kind": "cost",
+            "expr": "<=1",
+            "accepted": false,
+            "actual": 874.171182,
+            "status": "cost",
+            "pass": false,
+            "message": "874.1711815490817 not <= 1",
+            "note": "steepest unsupported face 90.0° from vertical",
+            "hint": "unsupported downward-facing surface at the reported location — reorient the part so the face is vertical or on the bed, chamfer it to the process's overhang angle, split it into a bridged or supported feature; when the user chooses supports instead, record it with verify.accept: [\"supports\"]",
+            "location": [
+              136.537786,
+              48.0445801,
+              218.455236
+            ]
+          },
+          {
+            "scope": "subpart",
+            "subpart": "wrist",
+            "metric": "bedContactPct",
+            "kind": "gate",
+            "expr": ">=50",
+            "actual": 100,
+            "status": "pass",
+            "pass": true,
+            "message": "100 >= 50"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "wrist",
+            "metric": "footprintPct",
+            "kind": "cost",
+            "expr": ">=10",
+            "accepted": false,
+            "actual": 99.8194706,
+            "status": "pass",
+            "pass": true,
+            "message": "99.81947055001446 >= 10"
+          }
+        ]
+      }
+    ],
+    "failures": [],
+    "warnings": [
+      {
+        "case": "defaults",
+        "scope": "view",
+        "subpart": "forearm×wrist",
+        "metric": "nearMiss",
+        "kind": "warn",
+        "expr": "intent undeclared",
+        "actual": 0.397233968,
+        "status": "warn",
+        "pass": false,
+        "message": "0.397mm gap",
+        "hint": "sub-parts nearly touch here — if they should meet, declare the pair in verify.expect._view.contacts and close the gap; if a free fit is intended, declare it under clearance",
+        "pattern": "near-miss-gap",
+        "location": [
+          121.973466,
+          44.0816372,
+          215.924058
+        ]
+      }
+    ],
+    "costs": [
+      {
+        "case": "defaults",
+        "scope": "subpart",
+        "subpart": "base",
+        "metric": "overhangArea",
+        "kind": "cost",
+        "expr": "<=1",
+        "accepted": false,
+        "actual": 193.662019,
+        "status": "cost",
+        "pass": false,
+        "message": "193.6620191291308 not <= 1",
+        "note": "steepest unsupported face 90.0° from vertical",
+        "hint": "unsupported downward-facing surface at the reported location — reorient the part so the face is vertical or on the bed, chamfer it to the process's overhang angle, split it into a bridged or supported feature; when the user chooses supports instead, record it with verify.accept: [\"supports\"]",
+        "location": [
+          94.6666667,
+          -61.6666667,
+          16
+        ]
+      },
+      {
+        "case": "defaults",
+        "scope": "subpart",
+        "subpart": "turntable",
+        "metric": "overhangArea",
+        "kind": "cost",
+        "expr": "<=1",
+        "accepted": false,
+        "actual": 42.5999962,
+        "status": "cost",
+        "pass": false,
+        "message": "42.599996230198485 not <= 1",
+        "note": "steepest unsupported face 90.0° from vertical",
+        "hint": "unsupported downward-facing surface at the reported location — reorient the part so the face is vertical or on the bed, chamfer it to the process's overhang angle, split it into a bridged or supported feature; when the user chooses supports instead, record it with verify.accept: [\"supports\"]",
+        "location": [
+          -15.1260544,
+          -18.4883809,
+          8.39999962
+        ]
+      },
+      {
+        "case": "defaults",
+        "scope": "subpart",
+        "subpart": "upperArm",
+        "metric": "overhangArea",
+        "kind": "cost",
+        "expr": "<=1",
+        "accepted": false,
+        "actual": 148.001166,
+        "status": "cost",
+        "pass": false,
+        "message": "148.00116577384614 not <= 1",
+        "note": "steepest unsupported face 90.0° from vertical",
+        "hint": "unsupported downward-facing surface at the reported location — reorient the part so the face is vertical or on the bed, chamfer it to the process's overhang angle, split it into a bridged or supported feature; when the user chooses supports instead, record it with verify.accept: [\"supports\"]",
+        "location": [
+          -24.0994238,
+          -11.5383355,
+          65
+        ]
+      },
+      {
+        "case": "defaults",
+        "scope": "subpart",
+        "subpart": "forearm",
+        "metric": "overhangArea",
+        "kind": "cost",
+        "expr": "<=1",
+        "accepted": false,
+        "actual": 176.395837,
+        "status": "cost",
+        "pass": false,
+        "message": "176.39583697103785 not <= 1",
+        "note": "steepest unsupported face 90.0° from vertical",
+        "hint": "unsupported downward-facing surface at the reported location — reorient the part so the face is vertical or on the bed, chamfer it to the process's overhang angle, split it into a bridged or supported feature; when the user chooses supports instead, record it with verify.accept: [\"supports\"]",
+        "location": [
+          130.252827,
+          38.5432453,
+          210.473536
+        ]
+      },
+      {
+        "case": "defaults",
+        "scope": "subpart",
+        "subpart": "wrist",
+        "metric": "overhangArea",
+        "kind": "cost",
+        "expr": "<=1",
+        "accepted": false,
+        "actual": 874.171182,
+        "status": "cost",
+        "pass": false,
+        "message": "874.1711815490817 not <= 1",
+        "note": "steepest unsupported face 90.0° from vertical",
+        "hint": "unsupported downward-facing surface at the reported location — reorient the part so the face is vertical or on the bed, chamfer it to the process's overhang angle, split it into a bridged or supported feature; when the user chooses supports instead, record it with verify.accept: [\"supports\"]",
+        "location": [
+          136.537786,
+          48.0445801,
+          218.455236
+        ]
+      }
+    ],
+    "unevaluated": [],
+    "declared": 25,
+    "evaluated": 25
+  },
+  "cable-arm.js#print": {
+    "ok": true,
+    "view": "print",
+    "sweeps": [
+      {
+        "name": "waist",
+        "clear": true,
+        "clearance": 0,
+        "steps": 1000,
+        "rebuilds": false,
+        "minClearance": {
+          "distance": 0.397231512,
+          "a": "forearm",
+          "b": "wrist",
+          "at": [
+            1.17832712,
+            -139.030413,
+            201.968727
+          ],
+          "value": -90
+        },
+        "contacts": [],
+        "freeRange": [
+          -90,
+          90
+        ],
+        "lines": [
+          {
+            "name": "cable",
+            "lengthMin": 727.06395,
+            "lengthMinAt": -90,
+            "lengthMax": 727.06395,
+            "lengthMaxAt": -90,
+            "drift": 0,
+            "bendMin": 6,
+            "bendMinAt": -90,
+            "samples": 33,
+            "limits": [
+              {
+                "what": "bend",
+                "value": 12,
+                "limit": 12,
+                "unit": "mm",
+                "ok": true,
+                "at": -90
+              },
+              {
+                "what": "kink",
+                "value": 0,
+                "limit": 5,
+                "unit": "°",
+                "ok": true,
+                "at": -90
+              },
+              {
+                "what": "range",
+                "value": 0,
+                "limit": 0,
+                "unit": "°",
+                "ok": true,
+                "at": -90
+              },
+              {
+                "what": "flip",
+                "value": 0,
+                "limit": 0,
+                "unit": "°",
+                "ok": true,
+                "at": -90
+              },
+              {
+                "what": "twist",
+                "value": 240,
+                "limit": 800,
+                "unit": "°/m",
+                "ok": true,
+                "at": -90
+              }
+            ],
+            "mode": "slack",
+            "minClearance": {
+              "distance": 0.249966097,
+              "b": "base",
+              "at": [
+                -3,
+                -57.4000015,
+                11
+              ],
+              "value": -78.75
+            },
+            "contacts": [],
+            "clearanceSamples": 33
+          },
+          {
+            "name": "boardAccess",
+            "lengthMin": 20,
+            "lengthMinAt": -90,
+            "lengthMax": 20,
+            "lengthMaxAt": -90,
+            "drift": 0,
+            "bendMin": null,
+            "bendMinAt": null,
+            "samples": 33,
+            "mode": "slack",
+            "minClearance": {
+              "distance": 0.864696014,
+              "b": "base",
+              "at": [
+                90,
+                -55,
+                11
+              ],
+              "value": -90
+            },
+            "contacts": [],
+            "clearanceSamples": 33
+          },
+          {
+            "name": "wristAccess",
+            "lengthMin": 18,
+            "lengthMinAt": -90,
+            "lengthMax": 18,
+            "lengthMaxAt": -90,
+            "drift": 0,
+            "bendMin": null,
+            "bendMinAt": null,
+            "samples": 33,
+            "mode": "slack",
+            "minClearance": {
+              "distance": 0.864687463,
+              "b": "wrist",
+              "at": [
+                156.121513,
+                -49.9714346,
+                224.264535
+              ],
+              "value": -16.875
+            },
+            "contacts": [],
+            "clearanceSamples": 33
+          }
+        ],
+        "linesSampled": true,
+        "view": "assembly"
+      },
+      {
+        "name": "elbow",
+        "clear": true,
+        "clearance": 0,
+        "steps": 501,
+        "rebuilds": false,
+        "minClearance": {
+          "distance": 0.397245195,
+          "a": "forearm",
+          "b": "wrist",
+          "at": [
+            8.15555792,
+            -0.839140899,
+            301
+          ],
+          "value": 0
+        },
+        "contacts": [],
+        "freeRange": [
+          0,
+          110
+        ],
+        "lines": [
+          {
+            "name": "cable",
+            "lengthMin": 727.06395,
+            "lengthMinAt": 0,
+            "lengthMax": 727.06395,
+            "lengthMaxAt": 0,
+            "drift": 0,
+            "bendMin": 6,
+            "bendMinAt": 0,
+            "samples": 33,
+            "limits": [
+              {
+                "what": "bend",
+                "value": 12,
+                "limit": 12,
+                "unit": "mm",
+                "ok": true,
+                "at": 0
+              },
+              {
+                "what": "kink",
+                "value": 0,
+                "limit": 5,
+                "unit": "°",
+                "ok": true,
+                "at": 0
+              },
+              {
+                "what": "range",
+                "value": 0,
+                "limit": 0,
+                "unit": "°",
+                "ok": true,
+                "at": 0
+              },
+              {
+                "what": "flip",
+                "value": 0,
+                "limit": 0,
+                "unit": "°",
+                "ok": true,
+                "at": 0
+              },
+              {
+                "what": "twist",
+                "value": 240,
+                "limit": 800,
+                "unit": "°/m",
+                "ok": true,
+                "at": 30.9375
+              }
+            ],
+            "mode": "slack",
+            "minClearance": {
+              "distance": 0.265675875,
+              "b": "base",
+              "at": [
+                -3,
+                -57.4000015,
+                11
+              ],
+              "value": 0
+            },
+            "contacts": [],
+            "clearanceSamples": 33
+          },
+          {
+            "name": "boardAccess",
+            "lengthMin": 20,
+            "lengthMinAt": 0,
+            "lengthMax": 20,
+            "lengthMaxAt": 0,
+            "drift": 0,
+            "bendMin": null,
+            "bendMinAt": null,
+            "samples": 33,
+            "mode": "slack",
+            "minClearance": {
+              "distance": 0.864696014,
+              "b": "base",
+              "at": [
+                90,
+                -55,
+                11
+              ],
+              "value": 0
+            },
+            "contacts": [],
+            "clearanceSamples": 33
+          },
+          {
+            "name": "wristAccess",
+            "lengthMin": 18,
+            "lengthMinAt": 0,
+            "lengthMax": 18,
+            "lengthMaxAt": 0,
+            "drift": 0,
+            "bendMin": null,
+            "bendMinAt": null,
+            "samples": 33,
+            "mode": "slack",
+            "minClearance": {
+              "distance": 0.864685266,
+              "b": "wrist",
+              "at": [
+                133.997369,
+                46.1106163,
+                264.496488
+              ],
+              "value": 55
+            },
+            "contacts": [],
+            "clearanceSamples": 33
+          }
+        ],
+        "linesSampled": true,
+        "view": "assembly"
+      },
+      {
+        "name": "roll",
+        "clear": true,
+        "clearance": 0,
+        "steps": 252,
+        "rebuilds": false,
+        "minClearance": {
+          "distance": 0.399843476,
+          "a": "forearm",
+          "b": "wrist",
+          "at": [
+            130.187277,
+            48.7903324,
+            201.988263
+          ],
+          "value": -90
+        },
+        "contacts": [],
+        "freeRange": [
+          -90,
+          90
+        ],
+        "lines": [
+          {
+            "name": "cable",
+            "lengthMin": 727.06395,
+            "lengthMinAt": -90,
+            "lengthMax": 727.06395,
+            "lengthMaxAt": -90,
+            "drift": 0,
+            "bendMin": 6,
+            "bendMinAt": -90,
+            "samples": 33,
+            "limits": [
+              {
+                "what": "bend",
+                "value": 12,
+                "limit": 12,
+                "unit": "mm",
+                "ok": true,
+                "at": -90
+              },
+              {
+                "what": "kink",
+                "value": 0,
+                "limit": 5,
+                "unit": "°",
+                "ok": true,
+                "at": -90
+              },
+              {
+                "what": "range",
+                "value": 0,
+                "limit": 0,
+                "unit": "°",
+                "ok": true,
+                "at": -90
+              },
+              {
+                "what": "flip",
+                "value": 0,
+                "limit": 0,
+                "unit": "°",
+                "ok": true,
+                "at": -90
+              },
+              {
+                "what": "twist",
+                "value": 720,
+                "limit": 800,
+                "unit": "°/m",
+                "ok": true,
+                "at": -90
+              }
+            ],
+            "mode": "slack",
+            "minClearance": {
+              "distance": 0.265675875,
+              "b": "base",
+              "at": [
+                -3,
+                -57.4000015,
+                11
+              ],
+              "value": -90
+            },
+            "contacts": [],
+            "clearanceSamples": 33
+          },
+          {
+            "name": "boardAccess",
+            "lengthMin": 20,
+            "lengthMinAt": -90,
+            "lengthMax": 20,
+            "lengthMaxAt": -90,
+            "drift": 0,
+            "bendMin": null,
+            "bendMinAt": null,
+            "samples": 33,
+            "mode": "slack",
+            "minClearance": {
+              "distance": 0.864696014,
+              "b": "base",
+              "at": [
+                90,
+                -55,
+                11
+              ],
+              "value": -90
+            },
+            "contacts": [],
+            "clearanceSamples": 33
+          },
+          {
+            "name": "wristAccess",
+            "lengthMin": 18,
+            "lengthMinAt": -90,
+            "lengthMax": 18,
+            "lengthMaxAt": -90,
+            "drift": 0,
+            "bendMin": null,
+            "bendMinAt": null,
+            "samples": 33,
+            "mode": "slack",
+            "minClearance": {
+              "distance": 0.864686067,
+              "b": "wrist",
+              "at": [
+                157.018878,
+                57.1501932,
+                215.497086
+              ],
+              "value": -90
+            },
+            "contacts": [],
+            "clearanceSamples": 33
+          }
+        ],
+        "linesSampled": true,
+        "view": "assembly"
+      }
+    ],
+    "cases": [
+      {
+        "name": "defaults",
+        "params": {
+          "waist": 20,
+          "elbow": 70,
+          "roll": 30
+        },
+        "checks": [
+          {
+            "scope": "view",
+            "subpart": null,
+            "metric": "bbox",
+            "kind": "gate",
+            "expr": "<=[256,256,256]",
+            "actual": [
+              252,
+              243,
+              54
+            ],
+            "status": "pass",
+            "pass": true,
+            "message": "[252,243,54] <= [256,256,256]"
+          },
+          {
+            "scope": "view",
+            "subpart": null,
+            "metric": "lineLimits",
+            "kind": "gate",
+            "expr": "0",
+            "actual": 0,
+            "status": "pass",
+            "pass": true,
+            "message": "0 == 0"
+          },
+          {
+            "scope": "view",
+            "subpart": null,
+            "metric": "lineContacts",
+            "kind": "gate",
+            "expr": "0",
+            "actual": null,
+            "status": "skip",
+            "pass": null,
+            "message": "not measured — no declared line in this view"
+          },
+          {
+            "scope": "view",
+            "subpart": null,
+            "metric": "lineDrift",
+            "kind": "gate",
+            "expr": "<=0.01",
+            "actual": null,
+            "status": "skip",
+            "pass": null,
+            "message": "not measured — lineDrift reads the declared lines along the declared sweeps, which verify runs on one case only (the first it measures); it needs a `lines` entry in this view and verify.sweeps"
+          },
+          {
+            "scope": "view",
+            "subpart": null,
+            "metric": "sweepContacts",
+            "kind": "gate",
+            "expr": "0",
+            "actual": 0,
+            "status": "pass",
+            "pass": true,
+            "message": "0 == 0"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "base",
+            "metric": "minWall",
+            "kind": "warn",
+            "expr": ">=1.2",
+            "actual": 1.89989962,
+            "status": "pass",
+            "pass": true,
+            "message": "1.8998996185302734 >= 1.2"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "base",
+            "metric": "overhangArea",
+            "kind": "cost",
+            "expr": "<=1",
+            "accepted": false,
+            "actual": 193.662019,
+            "status": "cost",
+            "pass": false,
+            "message": "193.6620191291308 not <= 1",
+            "note": "steepest unsupported face 90.0° from vertical",
+            "hint": "unsupported downward-facing surface at the reported location — reorient the part so the face is vertical or on the bed, chamfer it to the process's overhang angle, split it into a bridged or supported feature; when the user chooses supports instead, record it with verify.accept: [\"supports\"]",
+            "location": [
+              94.6666667,
+              -61.6666667,
+              16
+            ]
+          },
+          {
+            "scope": "subpart",
+            "subpart": "base",
+            "metric": "bedContactPct",
+            "kind": "gate",
+            "expr": ">=50",
+            "actual": 100,
+            "status": "pass",
+            "pass": true,
+            "message": "100 >= 50"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "base",
+            "metric": "footprintPct",
+            "kind": "cost",
+            "expr": ">=10",
+            "accepted": false,
+            "actual": 100,
+            "status": "pass",
+            "pass": true,
+            "message": "100 >= 10"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "turntable",
+            "metric": "minWall",
+            "kind": "warn",
+            "expr": ">=1.2",
+            "actual": 1.89989962,
+            "status": "pass",
+            "pass": true,
+            "message": "1.8998996185302737 >= 1.2"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "turntable",
+            "metric": "overhangArea",
+            "kind": "cost",
+            "expr": "<=1",
+            "accepted": false,
+            "actual": 42.6000459,
+            "status": "cost",
+            "pass": false,
+            "message": "42.60004591604229 not <= 1",
+            "note": "steepest unsupported face 90.0° from vertical",
+            "hint": "unsupported downward-facing surface at the reported location — reorient the part so the face is vertical or on the bed, chamfer it to the process's overhang angle, split it into a bridged or supported feature; when the user chooses supports instead, record it with verify.accept: [\"supports\"]",
+            "location": [
+              158.928335,
+              27.9928462,
+              21.6000004
+            ]
+          },
+          {
+            "scope": "subpart",
+            "subpart": "turntable",
+            "metric": "bedContactPct",
+            "kind": "gate",
+            "expr": ">=50",
+            "actual": 100,
+            "status": "pass",
+            "pass": true,
+            "message": "100 >= 50"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "turntable",
+            "metric": "footprintPct",
+            "kind": "cost",
+            "expr": ">=10",
+            "accepted": false,
+            "actual": 99.9718209,
+            "status": "pass",
+            "pass": true,
+            "message": "99.97182092473702 >= 10"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "upperArm",
+            "metric": "minWall",
+            "kind": "warn",
+            "expr": ">=1.2",
+            "actual": 1.89990153,
+            "status": "pass",
+            "pass": true,
+            "message": "1.899901525878903 >= 1.2"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "upperArm",
+            "metric": "overhangArea",
+            "kind": "cost",
+            "expr": "<=1",
+            "accepted": false,
+            "actual": 148.001068,
+            "status": "cost",
+            "pass": false,
+            "message": "148.00106845749542 not <= 1",
+            "note": "steepest unsupported face 90.0° from vertical",
+            "hint": "unsupported downward-facing surface at the reported location — reorient the part so the face is vertical or on the bed, chamfer it to the process's overhang angle, split it into a bridged or supported feature; when the user chooses supports instead, record it with verify.accept: [\"supports\"]",
+            "location": [
+              43,
+              83.4076055,
+              26.6000004
+            ]
+          },
+          {
+            "scope": "subpart",
+            "subpart": "upperArm",
+            "metric": "bedContactPct",
+            "kind": "gate",
+            "expr": ">=50",
+            "actual": 100,
+            "status": "pass",
+            "pass": true,
+            "message": "100 >= 50"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "upperArm",
+            "metric": "footprintPct",
+            "kind": "cost",
+            "expr": ">=10",
+            "accepted": false,
+            "actual": 97.1439752,
+            "status": "pass",
+            "pass": true,
+            "message": "97.1439751991481 >= 10"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "forearm",
+            "metric": "minWall",
+            "kind": "warn",
+            "expr": ">=1.2",
+            "actual": 1.89989962,
+            "status": "pass",
+            "pass": true,
+            "message": "1.8998996185302737 >= 1.2"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "forearm",
+            "metric": "overhangArea",
+            "kind": "cost",
+            "expr": "<=1",
+            "accepted": false,
+            "actual": 176.395918,
+            "status": "cost",
+            "pass": false,
+            "message": "176.39591831527707 not <= 1",
+            "note": "steepest unsupported face 90.0° from vertical",
+            "hint": "unsupported downward-facing surface at the reported location — reorient the part so the face is vertical or on the bed, chamfer it to the process's overhang angle, split it into a bridged or supported feature; when the user chooses supports instead, record it with verify.accept: [\"supports\"]",
+            "location": [
+              -62.6666667,
+              160.656825,
+              20.2321898
+            ]
+          },
+          {
+            "scope": "subpart",
+            "subpart": "forearm",
+            "metric": "bedContactPct",
+            "kind": "gate",
+            "expr": ">=50",
+            "actual": 100,
+            "status": "pass",
+            "pass": true,
+            "message": "100 >= 50"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "forearm",
+            "metric": "footprintPct",
+            "kind": "cost",
+            "expr": ">=10",
+            "accepted": false,
+            "actual": 100,
+            "status": "pass",
+            "pass": true,
+            "message": "100 >= 10"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "wrist",
+            "metric": "minWall",
+            "kind": "warn",
+            "expr": ">=1.2",
+            "actual": 1.9999,
+            "status": "pass",
+            "pass": true,
+            "message": "1.9998999999999967 >= 1.2"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "wrist",
+            "metric": "overhangArea",
+            "kind": "cost",
+            "expr": "<=1",
+            "accepted": false,
+            "actual": 874.171192,
+            "status": "cost",
+            "pass": false,
+            "message": "874.1711917203211 not <= 1",
+            "note": "steepest unsupported face 90.0° from vertical",
+            "hint": "unsupported downward-facing surface at the reported location — reorient the part so the face is vertical or on the bed, chamfer it to the process's overhang angle, split it into a bridged or supported feature; when the user chooses supports instead, record it with verify.accept: [\"supports\"]",
+            "location": [
+              123.629964,
+              -46.5239576,
+              34
+            ]
+          },
+          {
+            "scope": "subpart",
+            "subpart": "wrist",
+            "metric": "bedContactPct",
+            "kind": "gate",
+            "expr": ">=50",
+            "actual": 100,
+            "status": "pass",
+            "pass": true,
+            "message": "100 >= 50"
+          },
+          {
+            "scope": "subpart",
+            "subpart": "wrist",
+            "metric": "footprintPct",
+            "kind": "cost",
+            "expr": ">=10",
+            "accepted": false,
+            "actual": 99.8194914,
+            "status": "pass",
+            "pass": true,
+            "message": "99.8194913746085 >= 10"
+          }
+        ]
+      }
+    ],
+    "failures": [],
+    "warnings": [],
+    "costs": [
+      {
+        "case": "defaults",
+        "scope": "subpart",
+        "subpart": "base",
+        "metric": "overhangArea",
+        "kind": "cost",
+        "expr": "<=1",
+        "accepted": false,
+        "actual": 193.662019,
+        "status": "cost",
+        "pass": false,
+        "message": "193.6620191291308 not <= 1",
+        "note": "steepest unsupported face 90.0° from vertical",
+        "hint": "unsupported downward-facing surface at the reported location — reorient the part so the face is vertical or on the bed, chamfer it to the process's overhang angle, split it into a bridged or supported feature; when the user chooses supports instead, record it with verify.accept: [\"supports\"]",
+        "location": [
+          94.6666667,
+          -61.6666667,
+          16
+        ]
+      },
+      {
+        "case": "defaults",
+        "scope": "subpart",
+        "subpart": "turntable",
+        "metric": "overhangArea",
+        "kind": "cost",
+        "expr": "<=1",
+        "accepted": false,
+        "actual": 42.6000459,
+        "status": "cost",
+        "pass": false,
+        "message": "42.60004591604229 not <= 1",
+        "note": "steepest unsupported face 90.0° from vertical",
+        "hint": "unsupported downward-facing surface at the reported location — reorient the part so the face is vertical or on the bed, chamfer it to the process's overhang angle, split it into a bridged or supported feature; when the user chooses supports instead, record it with verify.accept: [\"supports\"]",
+        "location": [
+          158.928335,
+          27.9928462,
+          21.6000004
+        ]
+      },
+      {
+        "case": "defaults",
+        "scope": "subpart",
+        "subpart": "upperArm",
+        "metric": "overhangArea",
+        "kind": "cost",
+        "expr": "<=1",
+        "accepted": false,
+        "actual": 148.001068,
+        "status": "cost",
+        "pass": false,
+        "message": "148.00106845749542 not <= 1",
+        "note": "steepest unsupported face 90.0° from vertical",
+        "hint": "unsupported downward-facing surface at the reported location — reorient the part so the face is vertical or on the bed, chamfer it to the process's overhang angle, split it into a bridged or supported feature; when the user chooses supports instead, record it with verify.accept: [\"supports\"]",
+        "location": [
+          43,
+          83.4076055,
+          26.6000004
+        ]
+      },
+      {
+        "case": "defaults",
+        "scope": "subpart",
+        "subpart": "forearm",
+        "metric": "overhangArea",
+        "kind": "cost",
+        "expr": "<=1",
+        "accepted": false,
+        "actual": 176.395918,
+        "status": "cost",
+        "pass": false,
+        "message": "176.39591831527707 not <= 1",
+        "note": "steepest unsupported face 90.0° from vertical",
+        "hint": "unsupported downward-facing surface at the reported location — reorient the part so the face is vertical or on the bed, chamfer it to the process's overhang angle, split it into a bridged or supported feature; when the user chooses supports instead, record it with verify.accept: [\"supports\"]",
+        "location": [
+          -62.6666667,
+          160.656825,
+          20.2321898
+        ]
+      },
+      {
+        "case": "defaults",
+        "scope": "subpart",
+        "subpart": "wrist",
+        "metric": "overhangArea",
+        "kind": "cost",
+        "expr": "<=1",
+        "accepted": false,
+        "actual": 874.171192,
+        "status": "cost",
+        "pass": false,
+        "message": "874.1711917203211 not <= 1",
+        "note": "steepest unsupported face 90.0° from vertical",
+        "hint": "unsupported downward-facing surface at the reported location — reorient the part so the face is vertical or on the bed, chamfer it to the process's overhang angle, split it into a bridged or supported feature; when the user chooses supports instead, record it with verify.accept: [\"supports\"]",
+        "location": [
+          123.629964,
+          -46.5239576,
+          34
+        ]
+      }
+    ],
+    "unevaluated": [],
+    "declared": 25,
+    "evaluated": 23
+  },
   "cage-hand.js#assembly": {
     "ok": true,
     "view": "assembly",

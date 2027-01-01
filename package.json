@@ -1,6 +1,6 @@
 {
   "name": "partforge",
-  "version": "0.247.0",
+  "version": "0.248.0",
   "description": "Turn a declarative part definition into a parametric-CAD web app (three.js + Manifold/Replicad). Requires a Vite-based consumer.",
   "type": "module",
   "license": "MIT",
@@ -87,6 +87,10 @@
       "types": "./types/organic.d.ts",
       "default": "./src/framework/domains/organic/index.js"
     },
+    "./wiring": {
+      "types": "./types/wiring.d.ts",
+      "default": "./src/framework/domains/wiring/index.js"
+    },
     "./morph": {
       "types": "./types/morph.d.ts",
       "default": "./src/morph.js"
@@ -141,6 +145,9 @@
       ],
       "organic": [
         "./types/organic.d.ts"
+      ],
+      "wiring": [
+        "./types/wiring.d.ts"
       ],
       "morph": [
         "./types/morph.d.ts"
