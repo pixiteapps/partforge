@@ -184,6 +184,10 @@ export function makeHandle({ ready, dispose, viewer, setParams, whenSettled, lis
     // may draw over it, so consume it (new VideoFrame(canvas), drawImage) first.
     // Null when nothing is built or the viewer is gone.
     renderCurrent: (opts) => prepared(() => viewer.renderCurrent?.(framingFor(opts)) ?? null),
+    // The stage as the user sees it now, floor included, as a canvas the caller keeps:
+    // for a host that remounts to apply an edit and holds the old picture up meanwhile
+    // (see `reveal`). Null with no part on the stage, or parked.
+    snapshotLive: () => viewer.snapshotLive?.() ?? null,
     // After a frame has drawn to the live canvas, in the same task as the draw
     // (the loop draws on demand, so an idle tick calls nobody). Returns an
     // unsubscribe. A throwing callback costs that callback, never the loop.
@@ -660,6 +664,10 @@ function createCleanupStack() {
 //                                         // baked autoplay animation (encoder version 4) is drawn
 //                                         // in its opening pose and never played here (playing it is
 //                                         // mountPreview's); the first live build replaces it.
+// reveal: boolean | (() => boolean)      // whether the part and its mat ease in when they first
+//                                         // appear (default true; CAD only, never under reduced
+//                                         // motion). A function is asked as they appear. False for a
+//                                         // host that covers the stage and uncovers it itself.
 // panelState: PanelState                 // a previous mount's runtime.getPanelState(): the transient
 //                                         // state of the part's custom controls (a selected tile), keyed
 //                                         // by param. Same remount story as viewerState; omit on a first
@@ -720,6 +728,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
                               selectionPopover,
                               cacheBudgetMB,
                               progressiveBuild = false,
+                              reveal = true,
                               container: legacyContainer, controls: legacyControls } = {}) {
   // The top-level `display` map, merged into each named sub-part's own block
   // once, here: everything below reads `part.parts[name].display` as before.
@@ -761,7 +770,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
 
   const cleanup = createCleanupStack();
   try {
-    const viewer = createViewer(els.viewer, part, { floor: "mat" });
+    const viewer = createViewer(els.viewer, part, { floor: "mat", reveal });
     cleanup.defer(() => viewer.dispose());
     const tooltip = createTooltipPresenter({ id: null });
     cleanup.defer(() => tooltip.dispose());
@@ -2123,7 +2132,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
         showView(needed.filter((n) => viewer.hasSubMesh(n)));
         ui.setExportEnabled(false);
       } else {
-        viewer.hideAssembly();
+        viewer.hideAssembly({ keepFloor: framedView === view() || partialView === view() });
         // The lines go with the sub-parts (a view switch waiting for its builds must not
         // show the last view's rope); the next showView draws the view's lines again.
         if (lineScene) { lineScene.hide(); lineView = null; }

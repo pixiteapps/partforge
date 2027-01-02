@@ -429,6 +429,14 @@ is not part of `getViewerState()`, so a remount comes up with picking on: send
 it again after each remount. Without `onPick` it is a stand-in whose
 `isEnabled()` is always false.
 
+**The opening, and remounting without a blank stage (0.250.0+).** The cutting mat
+is drawn only while a part is on it, and the two ease in together when a part first
+appears (CAD only, never under reduced motion). `mount({ reveal: false })`, or a
+function that returns false, turns the ease off. A host that applies an edit by
+remounting can hold the old picture up meanwhile: take `runtime.snapshotLive()`
+before `dispose()`, show that canvas over the new mount (with `reveal: false`), and
+fade it out on the first `onRendered` after `whenSettled()`.
+
 **Render an animation to video frames (0.204.0+).** Four parts of the runtime
 handle do this:
 

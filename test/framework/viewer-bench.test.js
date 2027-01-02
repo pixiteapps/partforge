@@ -290,3 +290,118 @@ describe("the shadow under a part being dragged", () => {
     v.dispose();
   });
 });
+
+describe("before there is a part, and as it appears", () => {
+  const animate = vi.fn();
+  let over;
+  beforeEach(() => {
+    animate.mockReset().mockImplementation(() => ({ finish: vi.fn(() => over()), finished: new Promise((resolve) => { over = resolve; }) }));
+    HTMLCanvasElement.prototype.animate = animate;
+  });
+  afterEach(() => { delete HTMLCanvasElement.prototype.animate; });
+  const bare = (options) => createViewer(createContainer(), { meta: {}, parts: { b: {} } }, { floor: "mat", ...options });
+  const fill = (v, options = { frame: true }) => { v.setSubGeometry("b", payload(0, 10)); v.showAssembly(["b"], options); };
+
+  test("the stage has no mat until there is a part on it", () => {
+    const v = bare();
+    expect(frame()).toMatchObject({ mat: false, shadow: false });
+    v.setTheme("light");
+    expect(frame().mat).toBe(false);
+    v.showAssembly([], { frame: true }); // a view with nothing in it
+    expect(frame().mat).toBe(false);
+    fill(v);
+    expect(frame()).toMatchObject({ mat: true, shadow: true });
+    v.dispose();
+  });
+
+  test("the grid of a viewer without the mat is always there", () => {
+    const v = bare({ floor: "grid" });
+    frame();
+    expect(state.lastRenderScene.children.find((o) => o.type === "GridHelper").visible).toBe(true);
+    fill(v);
+    frame();
+    expect(animate).not.toHaveBeenCalled();
+    v.dispose();
+  });
+
+  test("a view not built yet takes the mat and shadow away, and one that is coming back does not", () => {
+    const v = bare();
+    fill(v);
+    frame();
+    v.hideAssembly({ keepFloor: true });
+    expect(frame().mat).toBe(true);
+    v.hideAssembly();
+    expect(frame()).toMatchObject({ mat: false, shadow: false });
+    v.dispose();
+  });
+
+  test("both ease in once, from the first frame that has them", () => {
+    const v = bare();
+    frame();
+    fill(v);
+    expect(animate).not.toHaveBeenCalled();
+    frame();
+    expect(animate).toHaveBeenCalledTimes(1);
+    fill(v, {}); // an edit of what is there
+    frame();
+    expect(animate).toHaveBeenCalledTimes(1);
+    v.hideAssembly();
+    fill(v);
+    frame();
+    expect(animate).toHaveBeenCalledTimes(2);
+    v.dispose();
+  });
+
+  test("the background behind it is the scene's, and is put back", async () => {
+    const v = bare();
+    const { style } = v.domElement.parentElement;
+    v.setTheme("light");
+    fill(v);
+    frame();
+    expect(style.backgroundColor).toBe(`#${BENCH_LOOK.bg.toString(16)}`);
+    v.domElement.dispatchEvent(new Event("pointerdown")); // ends it at once
+    expect(animate.mock.results[0].value.finish).toHaveBeenCalledTimes(1);
+    await Promise.resolve(); await Promise.resolve();
+    expect(style.backgroundColor).toBe("");
+    v.dispose();
+  });
+
+  test("not when the host says no, asked as they appear, nor under reduced motion", () => {
+    let allowed = true;
+    const v = bare({ reveal: () => allowed });
+    fill(v);
+    allowed = false;
+    frame();
+    v.dispose();
+    const off = bare({ reveal: false });
+    fill(off);
+    frame();
+    off.dispose();
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    const still = bare();
+    fill(still);
+    frame();
+    still.dispose();
+    vi.unstubAllGlobals();
+    expect(animate).not.toHaveBeenCalled();
+  });
+
+  test("snapshotLive draws what the user sees and copies it, and has nothing to copy on a bare stage", () => {
+    const copies = [];
+    HTMLCanvasElement.prototype.getContext = () => ({ drawImage: (from) => copies.push(from) });
+    const v = bare();
+    expect(v.snapshotLive()).toBeNull();
+    fill(v);
+    let copy;
+    expect(last(() => { copy = v.snapshotLive(); }).mat).toBe(true);
+    expect(copy).not.toBe(v.domElement);
+    expect(copies).toEqual([v.domElement]);
+    v.setActive(false);
+    expect(v.snapshotLive()).toBeNull();
+    v.setActive(true);
+    v.hideAssembly();
+    expect(v.snapshotLive()).toBeNull();
+    v.dispose();
+    expect(v.snapshotLive()).toBeNull();
+  });
+});
