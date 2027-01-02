@@ -108,7 +108,7 @@ for (const on of coreMode === "both" ? [false, true] : [coreMode === "on"]) {
         if (on) {
           sess = new NativeSession(core());
           [, ts] = time(() => {
-            plan.textures.forEach((t) => sess.addTexture(t)); (plan.textures.meshes ?? []).forEach((f) => sess.addMesh(f));
+            sess.addTables(plan.textures);
             plan.programs.forEach((p) => sess.addProgram(p));
             if (owner) sess.setContact(owner);
             sess.sample(plan, { readBack: false });
