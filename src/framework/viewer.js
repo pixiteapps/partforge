@@ -214,9 +214,11 @@ function fitTextureCap(width, height, cap) {
 // grid (cutting-mat.js) with a contact shadow that follows the part, and, in the
 // light theme, BENCH_LOOK's brighter scene. It is a LIVE look: every agent-facing
 // capture steps out of it (withCaptureLook). Ignored by a transparent viewer.
+// The mat is drawn only while there is something on it. `reveal` (true, false or a
+// function asked each time) says whether the scene eases in when it first has.
 export function createViewer(container, part, {
   transparent = false, contactShadow = false, zoom = true, pan = true, frameFill = null, frameSwept = false,
-  edgeWidth = 1, edgeOpacity = 1, framePoses = null, floor = "grid",
+  edgeWidth = 1, edgeOpacity = 1, framePoses = null, floor = "grid", reveal = true,
 } = {}) {
   const names = Object.keys(part.parts);
   // Membership for host-supplied names. subMesh, cadMats and part.parts are
@@ -333,7 +335,10 @@ export function createViewer(container, part, {
   // The mat sits a hair under the floor: coplanar with the part's bottom face it
   // would shimmer through it.
   const placeGrid = () => { grid.position.y = mat ? floorY - 1e-3 * mat.half : floorY; };
-  grid.visible = cadGrid;
+  // The mat has no size of its own until a part is on it, and the camera no distance:
+  // drawn bare, it filled the screen. The grid has always been there.
+  let floorShown = !mat;
+  grid.visible = cadGrid && floorShown;
   scene.add(grid);
 
   // --- material + part groups -----------------------------------------------
@@ -1587,7 +1592,7 @@ export function createViewer(container, part, {
       scene.environmentRotation.set(0, 0, 0);
     });
     attempt(() => { for (const l of Object.values(liveLights)) l.visible = true; });
-    attempt(() => { grid.visible = cadGrid; });
+    attempt(() => { grid.visible = cadGrid && floorShown; });
     for (const n of names) attempt(() => { if (baseMats[n] !== cadMats[n]) rebaseSubMaterial(n, cadMats[n]); else applySubOpacity(n); });
     attempt(() => cutaway.setTheme(currentTheme, hatchInkForMode())); // the hatch and clipped lines back in the theme's colour
     attempt(lookDisplayObjects);
@@ -3045,6 +3050,11 @@ export function createViewer(container, part, {
       }
     }
     if (frame) frameTo(visibleNames);
+    if (!floorShown && (visibleNames.length > 0 || !getVisibleWorldBounds().isEmpty())) {
+      floorShown = true;
+      if (renderMode === "cad") grid.visible = cadGrid;
+      revealScene();
+    }
     cutaway.setVisible(effectiveVisible());
     placeFloor(); // the ground comes to the part (realistic re-renders its shadow; cel refits its plane)
     if (mat) { if (frame) settleBench(); else benchChanged(); }
@@ -3052,6 +3062,37 @@ export function createViewer(container, part, {
     for (const cb of [...assemblyListeners]) {
       try { cb(); } catch (e) { console.warn("partforge: assembly listener failed", e); }
     }
+  }
+
+  // The part and its mat come in together: a short fade and a slight growth of the
+  // canvas, over its own background, so neither the camera nor the scene is touched and
+  // no capture can see it. CAD only: a realistic scene's backdrop is already up.
+  // Started from the first frame that has the part, before that frame is painted.
+  const REVEAL_MS = 350;
+  let offReveal = null;
+  function revealScene() {
+    offReveal?.();
+    offReveal = onRendered(() => {
+      offReveal();
+      offReveal = null;
+      const el = renderer.domElement;
+      if (renderMode !== "cad" || !el.animate || !(typeof reveal === "function" ? reveal() : reveal)) return;
+      if (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+      const before = container.style.backgroundColor;
+      if (scene.background) container.style.backgroundColor = `#${scene.background.getHexString()}`;
+      const animation = el.animate(
+        [{ opacity: 0, transform: "scale(0.96)" }, { opacity: 1, transform: "none" }],
+        { duration: REVEAL_MS, easing: "cubic-bezier(0.2, 0.7, 0.2, 1)" },
+      );
+      // A press aims at where things will be, so they are there at once.
+      const finish = () => animation.finish();
+      el.addEventListener("pointerdown", finish, { once: true, capture: true });
+      const over = () => {
+        el.removeEventListener("pointerdown", finish, { capture: true });
+        container.style.backgroundColor = before;
+      };
+      animation.finished.then(over, over);
+    });
   }
 
   // Re-frame whatever is currently visible (the reframe button).
@@ -3134,8 +3175,15 @@ export function createViewer(container, part, {
     for (const cb of [...themeListeners]) cb(currentTheme);
   }
 
-  function hideAssembly() {
+  // `keepFloor`: the same view will be back on the mat it stands on (a slider asked for
+  // a piece not built yet). Without it the stage is bare until the next showAssembly.
+  function hideAssembly({ keepFloor = false } = {}) {
     matchGeneration++;
+    if (mat && !keepFloor) {
+      floorShown = false;
+      grid.visible = false;
+      disposeLiveShadow();
+    }
     lastShown = [];
     for (const m of Object.values(subMesh)) m.visible = false;
     for (const l of Object.values(subLines)) l.visible = false;
@@ -4093,6 +4141,12 @@ export function createViewer(container, part, {
     // Nothing asked for a frame: the canvas keeps showing the last one.
     if (!renderRequested && performance.now() >= renderUntil) return;
     renderRequested = false;
+    drawLive();
+    for (const cb of [...renderedListeners]) {
+      try { cb(); } catch (e) { console.warn("partforge: rendered listener failed", e); }
+    }
+  }
+  function drawLive() {
     // After the frame listeners, before anything reads the camera to draw with:
     // a playback frame may have moved sub-parts or the camera itself, and both
     // change where the planes belong.
@@ -4110,11 +4164,23 @@ export function createViewer(container, part, {
     }
     renderWithBackdrop(scene, activeCamera);
     cutaway.renderOverlay(renderer, activeCamera);
-    for (const cb of [...renderedListeners]) {
-      try { cb(); } catch (e) { console.warn("partforge: rendered listener failed", e); }
-    }
   }
   renderer.setAnimationLoop(renderFrame);
+
+  // The live canvas as it is now, floor and all, copied to a canvas of the caller's own.
+  // Drawn again first: the drawing buffer does not outlive the task that drew it. Null
+  // when there is no part on the stage, or the viewer is parked.
+  function snapshotLive() {
+    if (disposed || !active || lastShown.length === 0) return null;
+    drawLive();
+    const from = renderer.domElement, copy = document.createElement("canvas");
+    copy.width = from.width;
+    copy.height = from.height;
+    const ctx = copy.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(from, 0, 0);
+    return copy;
+  }
 
   // --- active / parked ------------------------------------------------------
   // For a host that HIDES the viewer without unmounting it. partforge's own
@@ -4485,6 +4551,7 @@ export function createViewer(container, part, {
     captureCanonicalViews,
     captureCurrent,
     renderCurrent,
+    snapshotLive,
     renderMeshPayloads,
     renderViews,
     renderStyleThumbnail,
