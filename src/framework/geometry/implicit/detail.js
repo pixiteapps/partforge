@@ -6,7 +6,7 @@ import { pfCos, pfAtan2 } from "../js-math.js";
 import { xformPoint, xformDir } from "./frames.js";
 import { valueNoise } from "./noise.js";
 import { sampleTexture } from "./textures.js";
-import { emitExprProgram, runProgram, evalBatchContact } from "./program.js";
+import { emitExprProgram, callProgram, runProgram, evalBatchContact } from "./program.js";
 import { projectVertices } from "./project.js";
 import { DETAIL_SEAM_FADE, ATTACH_STRIDE, attachWeight } from "./contact.js";
 
@@ -24,7 +24,7 @@ export const DETAIL_PROJECTION = Object.freeze({ planar: 0, cylindrical: 1, trip
 export const DF = Object.freeze({ KIND: 0, HAS_INV: 1, INV: 2, RADIUS: 14, HAS_SIDE: 15, SIDE: 16, AMPLITUDE: 19, WAVELENGTH: 20,
   AXIS: 21, SLOT: 22, PROJECTION: 23, SIZE0: 24, SIZE1: 25, TARGET: 26, PROG: 27 });
 
-function flattenEntry(F, o, e, programs) {
+function flattenEntry(F, o, e, programs, formulas) {
   F[o + DF.KIND] = DETAIL_KIND[e.kind] ?? 0;
   F[o + DF.HAS_INV] = e.inv ? 1 : 0;
   for (let i = 0; i < 12; i++) F[o + DF.INV + i] = e.inv ? e.inv[i] : 0;
@@ -40,13 +40,17 @@ function flattenEntry(F, o, e, programs) {
   F[o + DF.SIZE1] = e.size ? e.size[1] : 0;
   F[o + DF.TARGET] = e.target;
   F[o + DF.PROG] = -1;
-  if (e.kind === "expr") { F[o + DF.PROG] = programs.length; programs.push(emitExprProgram(e.height)); }
+  if (e.kind === "expr") {
+    F[o + DF.PROG] = programs.length;
+    const slot = formulas?.slotOf.get(e.height);
+    programs.push(slot === undefined ? emitExprProgram(e.height) : callProgram(slot));
+  }
 }
 
-/** The detail entries as flat data: { entries: Float64Array (DETAIL_STRIDE per entry), programs: expr-height programs }. */
+/** The detail entries as flat data: { entries: Float64Array (DETAIL_STRIDE per entry), programs: expr-height programs, a long one a CALL of the tree's formula table }. */
 export function flattenDetail(compiled) {
   const entries = new Float64Array(DETAIL_STRIDE * compiled.detail.length), programs = [];
-  compiled.detail.forEach((e, k) => flattenEntry(entries, DETAIL_STRIDE * k, e, programs));
+  compiled.detail.forEach((e, k) => flattenEntry(entries, DETAIL_STRIDE * k, e, programs, compiled.textures.formulas));
   return { entries, programs };
 }
 
@@ -118,7 +122,7 @@ function entryHeight(F, o, programs, textures, x, y, z, nx, ny, nz) {
 /** The height one lowered detail entry adds at (x, y, z) with normal n — read through its flattened form. */
 export function detailHeight(e, textures, x, y, z, nx, ny, nz) {
   const F = new Float64Array(DETAIL_STRIDE), programs = [];
-  flattenEntry(F, 0, e, programs);
+  flattenEntry(F, 0, e, programs, textures?.formulas);
   return entryHeight(F, 0, programs, textures, x, y, z, nx, ny, nz);
 }
 

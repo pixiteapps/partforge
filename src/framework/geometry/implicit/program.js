@@ -68,14 +68,14 @@ export const MIN_SHARED_OPS = 32;   // a shorter expr is emitted in place
 
 /**
  * The compiled tree's formula table: one entry per expr of MIN_SHARED_OPS ops or more, in node
- * order, as { expr, prog, ops, digest } — `slotOf` maps the lowered expr to its index. ir.js hangs it on
+ * order and then the surface detail's expr heights, as { expr, prog, ops, digest } — `slotOf` maps the lowered expr to its index. ir.js hangs it on
  * the texture list, as it does the mesh table.
  */
-export function formulaTable(nodes, digest) {
+export function formulaTable(nodes, detail, digest) {
   const table = [];
   table.slotOf = new Map();
-  for (const n of nodes) {
-    const L = n.kind === "expr" ? n.expr : n.kind === "displace" ? n.by : null;
+  const exprs = nodes.map((n) => (n.kind === "expr" ? n.expr : n.kind === "displace" ? n.by : null));
+  for (const L of [...exprs, ...detail.map((e) => (e.kind === "expr" ? e.height : null))]) {
     if (!L || L.ops.length < MIN_SHARED_OPS || table.slotOf.has(L)) continue;
     const prog = emitExprProgram(L);
     table.slotOf.set(L, table.length);

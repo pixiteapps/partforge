@@ -366,7 +366,7 @@ export function lowerSpec(spec, { images = new Map(), meshFieldOf = defaultMeshF
     e.target = Math.max(e.size[0] / t.width, e.size[1] / t.height);
   }
   checkTextureBudget(textures);
-  textures.formulas = formulaTable(nodes, (prog) => JSON.stringify(prog, byteAwareReplacer));
+  textures.formulas = formulaTable(nodes, detail, (prog) => JSON.stringify(prog, byteAwareReplacer));
   const digests = textures.map((t) => t.digest);
   if (hasContact) digests.push(regionDigest(nodes));   // regions are part of the content hash
   // The root-reachable contact node (through refs alone), whose children own the surface.

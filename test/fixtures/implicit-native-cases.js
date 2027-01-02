@@ -29,10 +29,10 @@ export function nativeCases() {
   ];
 }
 
-/** A native session holding the plan's textures and programs, in plan order. */
+/** A native session holding the plan's tables and programs, in plan order. */
 export function sessionFor(plan) {
   const s = new NativeSession(core());
-  for (const t of plan.textures) s.addTexture(t);
+  s.addTables(plan.textures);
   for (const p of plan.programs) s.addProgram(p);
   return s;
 }

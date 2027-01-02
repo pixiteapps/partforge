@@ -188,6 +188,11 @@ samples a texture, the scalar build, an engine that refuses the module and
 `globalThis.PARTFORGE_FORMULA_JIT = false` all leave it to the interpreter. The planner's
 block-centre probes (`expr-probe.js`) call the same modules from JS, on a small memory of their own.
 
+A surface detail `expr` height of that length joins the same table, after the tree's own formulas,
+and its detail program is the one CALL. `ip_detail` displaces vertices in blocks of `BATCH`, so an
+expr height (long or short) is evaluated for a block of points at a time where detail.js runs them one
+by one. Each vertex still sums its entries in order from its own position, so the bits are the same.
+
 The `contact` node's two ops keep `contact.js`'s order per lane (planning stays
 in JS; a program carries its clearance `cl` baked in):
 
