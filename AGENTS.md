@@ -145,12 +145,12 @@ npx partforge trace    <image.png> --out <base> --colors name=#rrggbb,…   # an
 npx partforge trace-edit <base> <recolor|erase|fill|despeckle|smooth|merge|undo> …   # one change to a trace; rewrites its files
 ```
 
-CI (`.github/workflows/ci.yml`) runs in parallel jobs: `unit` (lint, typecheck,
-`npm test`), `smoke` (the smoke check against the app list in ci.yml, split over
-two shards — add a new page to the lighter one) and `pose`. The required `test`
-check is a final job that passes only when all of them did. Playwright's Chromium is
-required for the smoke check only: `npm i -D playwright && npx playwright
-install chromium`.
+CI (`.github/workflows/ci.yml`) runs in parallel jobs: `lint` (lint, dead code,
+typecheck), `unit` (`npm test`, which vitest splits over two shards), `smoke` (the
+smoke check against the app list in ci.yml, split over two shards — add a new page to
+the lighter one) and `pose`. The required `test` check is a final job that passes only
+when all of them did. Playwright's Chromium is required for the smoke check only:
+`npm i -D playwright && npx playwright install chromium`.
 
 ## Releasing
 
