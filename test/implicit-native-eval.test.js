@@ -84,7 +84,7 @@ describe("native program interpreter", () => {
       }
       const s = new NativeSession(core());
       try {
-        for (const t of c.textures) s.addTexture(t);
+        s.addTables(c.textures);
         for (const prog of progs) {
           const idx = s.addProgram(prog);
           const [X, Y, Z] = points(2000, ext);
@@ -119,7 +119,7 @@ describe("native program interpreter", () => {
       const prog = emitProgram(c, fullDecision(c));
       const s = new NativeSession(core());
       try {
-        for (const t of c.textures) s.addTexture(t);
+        s.addTables(c.textures);
         const js = new Float64Array(N);
         evalBatch(prog, c.textures, X, Y, Z, js);
         const nat = s.eval(s.addProgram(prog), X, Y, Z);
@@ -134,8 +134,8 @@ describe("native program interpreter", () => {
     const b = lowerSpec(CASES.allFunctions.spec, { images: imagesB });
     const sa = new NativeSession(core()), sb = new NativeSession(core());
     try {
-      for (const t of a.textures) sa.addTexture(t);
-      for (const t of b.textures) sb.addTexture(t);
+      sa.addTables(a.textures);
+      sb.addTables(b.textures);
       const pa = sa.addProgram(emitProgram(a, fullDecision(a))), pb = sb.addProgram(emitProgram(b, fullDecision(b)));
       const [X, Y, Z] = points(700, 8);
       const ja = new Float64Array(700), jb = new Float64Array(700);
@@ -349,7 +349,7 @@ describe.each([["SIMD", true], ["scalar", false]])("native contact capture (%s b
       const s = new NativeSession(core());
       let pruned = 0, inside = 0;
       try {
-        for (const t of c.textures) s.addTexture(t);
+        s.addTables(c.textures);
         for (const prog of progs) {
           const idx = s.addProgram(prog);
           const N = 2000, [X, Y, Z] = inBounds(c, N);
@@ -463,8 +463,7 @@ describe.each([["SIMD", true], ["scalar", false]])("native MESH op (%s build)", 
   const evalBoth = (c, prog, X, Y, Z) => {
     const s = new NativeSession(core());
     try {
-      for (const t of c.textures) s.addTexture(t);
-      c.meshes.forEach((f, i) => expect(s.addMesh(f)).toBe(i));
+      s.addTables(c.textures);
       const js = new Float64Array(X.length);
       evalBatch(prog, c.textures, X, Y, Z, js);
       return { js, nat: s.eval(s.addProgram(prog), X, Y, Z) };

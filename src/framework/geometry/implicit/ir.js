@@ -22,6 +22,8 @@ import { contactRegions, regionDigest } from "./regions.js";
 import { ImplicitSpecError } from "./errors.js";
 import { MeshFieldError } from "./mesh-field.js";
 import { meshFieldBuilder } from "./mesh-field-slot.js";
+import { formulaTable } from "./program.js";
+import { byteAwareReplacer } from "../solid-hash.js";
 
 const INF = Infinity;
 const AXIS_INDEX = { yz: 0, xz: 1, xy: 2 };
@@ -364,6 +366,7 @@ export function lowerSpec(spec, { images = new Map(), meshFieldOf = defaultMeshF
     e.target = Math.max(e.size[0] / t.width, e.size[1] / t.height);
   }
   checkTextureBudget(textures);
+  textures.formulas = formulaTable(nodes, (prog) => JSON.stringify(prog, byteAwareReplacer));
   const digests = textures.map((t) => t.digest);
   if (hasContact) digests.push(regionDigest(nodes));   // regions are part of the content hash
   // The root-reachable contact node (through refs alone), whose children own the surface.

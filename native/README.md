@@ -168,6 +168,26 @@ included. A program whose MESH slot the session lacks is refused, as a missing
 texture slot is (`ipe::runnable`). The sample cache's leaf keys are made in JS
 (`leafKeys`) and carry each mesh's digest, so the native cache path needs nothing more.
 
+**The CALL op** (`[27, dst, p, slot]`) runs a shared formula: an expr of
+`MIN_SHARED_OPS` (32) ops or more, held once per tree in `textures.formulas` however
+many programs read it (program.js's `formulaTable`; `ip_formula_add` takes it, after the
+textures). A goo field splits into thousands of programs that differ only in their
+primitives, and each used to carry its own copy of every formula. Its leaf keys carry the
+digests of the formulas a program calls, and `programOps` weighs a CALL as its formula's ops,
+so the preview grid chosen is the one the inlined ops gave.
+
+On the SIMD build a formula is also **compiled** to a WebAssembly function of its own
+(`src/framework/core/formula-jit.js`), put in the module's exported function table and
+called in place of the interpreter (`ip_formula_compiled`): about a quarter of the
+time per point on a 1,100-op formula. It is the same contract as everything here, held by
+`test/formula-jit.test.js`: one exact lane op per interpreter op, in its order. What it may do
+is merge equal ops, run constant ops once per call, and work on `UNROLL` pairs of lanes
+side by side. Constants are read from memory, so a slider edit reuses the module. A change to
+`un_fn` / `bin_fn` / `ter_fn` or `pf_sin` / `pf_cos` is a change there too. A formula that
+samples a texture, the scalar build, an engine that refuses the module and
+`globalThis.PARTFORGE_FORMULA_JIT = false` all leave it to the interpreter. The planner's
+block-centre probes (`expr-probe.js`) call the same modules from JS, on a small memory of their own.
+
 The `contact` node's two ops keep `contact.js`'s order per lane (planning stays
 in JS; a program carries its clearance `cl` baked in):
 

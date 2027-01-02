@@ -137,8 +137,7 @@ describe("the sharpen stage's output is pinned", () => {
       const s = new NativeSession(core());
       let nat;
       try {
-        plan.textures.forEach((t) => s.addTexture(t));
-        (plan.textures.meshes ?? []).forEach((f) => s.addMesh(f));
+        s.addTables(plan.textures);
         plan.programs.forEach((p) => s.addProgram(p));
         if (owner) s.setContact(owner);
         s.sample(plan, { readBack: false });

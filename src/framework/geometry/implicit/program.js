@@ -10,7 +10,7 @@ import { sampleTexture } from "./textures.js";
 import { contactValue, clearance, bulgeOffset, ATTACH_STRIDE, BULGE_STRIDE } from "./contact.js";
 import { meshDistance } from "./mesh-field.js";
 
-export const OP = Object.freeze({ END: 0, XFORM: 1, XDIR: 2, PRIM: 3, UNION: 4, INTER: 5, NEG: 6, MIN2: 7, MIRRORP: 8, ADDC: 9, ONION: 10, WARP: 11, DISP: 12, SANITIZE: 13, CONTACT: 14, BULGE: 15, UNION_D: 16, INTER_D: 17, GET: 20, CONST: 21, UN: 22, BIN: 23, TER: 24, TEX: 25, MESH: 26 });
+export const OP = Object.freeze({ END: 0, XFORM: 1, XDIR: 2, PRIM: 3, UNION: 4, INTER: 5, NEG: 6, MIN2: 7, MIRRORP: 8, ADDC: 9, ONION: 10, WARP: 11, DISP: 12, SANITIZE: 13, CONTACT: 14, BULGE: 15, UNION_D: 16, INTER_D: 17, GET: 20, CONST: 21, UN: 22, BIN: 23, TER: 24, TEX: 25, MESH: 26, CALL: 27 });
 export const UN_NAMES = Object.keys(UN), BIN_NAMES = Object.keys(BIN), TER_NAMES = Object.keys(TER);
 // The fn codes UN/BIN/TER ops carry. Pinned by test: the native tables index these
 // arrays, so reordering or inserting a function is a program-format change.
@@ -59,13 +59,49 @@ export function emitExprProgram(L) {
 //   [MESH, dst, p, slot]   → meshDistance(textures.meshes[slot], p)
 //     the mesh table rides on the texture list (ir.js sets textures.meshes), as TEX's
 //     images do, so runProgram's signature is unchanged.
+// And the shared formula's:
+//   [CALL, dst, p, slot]   → formula `slot` of textures.formulas, run at points p
+//     a formula is emitExprProgram's output, held once however many programs read it. A field's
+//     thousands of programs differ in their primitives, not in their exprs, so copying a long
+//     expr into each one costs far more than the program it sits in.
+export const MIN_SHARED_OPS = 32;   // a shorter expr is emitted in place
+
+/**
+ * The compiled tree's formula table: one entry per expr of MIN_SHARED_OPS ops or more, in node
+ * order, as { expr, prog, ops, digest } — `slotOf` maps the lowered expr to its index. ir.js hangs it on
+ * the texture list, as it does the mesh table.
+ */
+export function formulaTable(nodes, digest) {
+  const table = [];
+  table.slotOf = new Map();
+  for (const n of nodes) {
+    const L = n.kind === "expr" ? n.expr : n.kind === "displace" ? n.by : null;
+    if (!L || L.ops.length < MIN_SHARED_OPS || table.slotOf.has(L)) continue;
+    const prog = emitExprProgram(L);
+    table.slotOf.set(L, table.length);
+    table.push({ expr: L, prog, ops: L.ops.length, digest: digest(prog) });
+  }
+  return table;
+}
+
+/** The program that only calls formula `slot`. */
+export const callProgram = (slot) => Float64Array.of(1, 1, OP.CALL, 0, 0, slot, OP.END, 0);
+
+// The formula slots each emitted program calls, ascending: what its identity needs beyond its bytes.
+const called = new WeakMap();
+const NO_CALLS = Object.freeze([]);
+export const formulasCalled = (prog) => called.get(prog) ?? NO_CALLS;
+
 export function emitProgram(compiled, dec, inputs = null) {
   const code = [];
   let nP = 1, nV = 0;
   const newP = () => nP++, newV = () => nV++;
   const nodes = compiled.ir.nodes;
+  const slots = compiled.textures?.formulas?.slotOf, calls = new Set();
 
   function emitExpr(L, p) {
+    const slot = slots?.get(L);
+    if (slot !== undefined) { const v = newV(); calls.add(slot); code.push(OP.CALL, v, p, slot); return v; }
     const base = nV; nV += L.nregs;
     emitExprOps(code, L, p, base);
     return base + L.result;
@@ -156,7 +192,10 @@ export function emitProgram(compiled, dec, inputs = null) {
 
   const root = emit(dec, 0);
   code.push(OP.END, root);
-  return Float64Array.from([nP, nV, ...code]);
+  const prog = new Float64Array(code.length + 2);
+  prog[0] = nP; prog[1] = nV; prog.set(code, 2);
+  if (calls.size) called.set(prog, [...calls].sort((a, b) => a - b));
+  return prog;
 }
 
 // A MESH op's weight per BVH level, in program instructions (programOps). Fitted on native-core
@@ -168,10 +207,11 @@ export const MESH_OP_WEIGHT = 16;
  * A program's per-sample work, in instructions: one per instruction, plus one per operand of an
  * n-ary op (UNION/INTER/CONTACT), per contact attachment and per bulge region, and
  * MESH_OP_WEIGHT × ceil(log2(tris)) per MESH op (its BVH descent; `meshes` is the compiled
- * mesh table). Walks the same layouts runProgram reads; the preview-grid chooser weighs
+ * mesh table). A CALL weighs its formula's ops (`formulas` is the formula table), as if they were
+ * emitted in place. Walks the same layouts runProgram reads; the preview-grid chooser weighs
  * leaves by it (preview-edge.js).
  */
-export function programOps(prog, meshes = []) {
+export function programOps(prog, meshes = [], formulas = []) {
   let pc = 2, ops = 0;
   for (;;) {
     const op = prog[pc];
@@ -187,6 +227,7 @@ export function programOps(prog, meshes = []) {
       case OP.MIN2: case OP.MIRRORP: case OP.ADDC: case OP.ONION: case OP.GET: case OP.UN: pc += 4; break;
       case OP.DISP: case OP.BIN: case OP.TEX: pc += 5; break;
       case OP.TER: pc += 6; break;
+      case OP.CALL: { const f = formulas[prog[pc + 3]]; if (!f) throw new Error(`implicit: no formula in slot ${prog[pc + 3]}`); ops += f.ops - 1; pc += 4; break; }
       case OP.MESH: { const f = meshes[prog[pc + 3]]; if (!f) throw new Error(`implicit: no mesh in slot ${prog[pc + 3]}`); ops += MESH_OP_WEIGHT * Math.ceil(Math.log2(f.tris)); pc += 4; break; }
       default: throw new Error(`implicit: bad opcode ${op} at ${pc}`);
     }
@@ -198,6 +239,7 @@ export function programOps(prog, meshes = []) {
 let PX = [], PY = [], PZ = [], V = [];
 const ensure = (arr, count) => { while (arr.length < count) arr.push(new Float64Array(BATCH)); return arr; };
 const tmp = [0, 0, 0];
+let FX = [], FY = [], FZ = [], FV = [];   // the files a CALLed formula runs on
 let gather = new Float64Array(64);   // UNION/INTER/CONTACT operand gather, grown on demand
 let cScratch = new Float64Array(64), wScratch = new Float64Array(64);   // CONTACT's per-slot and per-attachment scratch
 let shScratch = new Float64Array(64);   // the capture's per-slot shares
@@ -297,6 +339,15 @@ export function runProgram(prog, textures, X, Y, Z, n, out, cap = null, off = 0)
         const d = V[prog[pc + 1]], s = prog[pc + 2], f = textures.meshes[prog[pc + 3]];
         const sx = PX[s], sy = PY[s], sz = PZ[s];
         for (let i = 0; i < n; i++) d[i] = meshDistance(f, sx[i], sy[i], sz[i]);
+        pc += 4; break;
+      }
+      case OP.CALL: {
+        const d = V[prog[pc + 1]], s = prog[pc + 2], f = textures.formulas[prog[pc + 3]];
+        // The formula runs on its own register files; a formula holds no CALL, so one swap is enough.
+        const swap = () => { [PX, PY, PZ, V, FX, FY, FZ, FV] = [FX, FY, FZ, FV, PX, PY, PZ, V]; };
+        const x = PX[s], y = PY[s], z = PZ[s];
+        swap();
+        try { runProgram(f.prog, textures, x, y, z, n, d); } finally { swap(); }
         pc += 4; break;
       }
       default: throw new Error(`implicit: bad opcode ${op} at ${pc}`);
