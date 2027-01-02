@@ -369,6 +369,13 @@ export interface MountOptions {
    */
   forceStyle?: ViewStyleId;
   /**
+   * 0.250.0: whether the part and the mat it sits on ease in when they first
+   * appear (default true; CAD only, never under reduced motion). A function is
+   * asked as they appear. Pass false from a host that covers the stage while it
+   * builds and uncovers it itself.
+   */
+  reveal?: boolean | (() => boolean);
+  /**
    * A cached preview GLB (from `partforge/gltf`'s `encodePreviewGlb`, or a previous
    * runtime's `exportPreview()`) drawn before the worker is ready and replaced in
    * place, sub-part by sub-part, by the first live build — the camera is kept.
@@ -949,6 +956,13 @@ export interface PartRuntime {
    * from `onRendered` keeps the live view drawing.
    */
   renderCurrent(opts?: RenderCurrentOptions): HTMLCanvasElement | null;
+  /**
+   * 0.250.0: the stage exactly as the user sees it, floor included, copied to a
+   * canvas the caller keeps. For a host that applies edits by remounting and holds
+   * the old picture up until the new build is drawn. Null with no part on the
+   * stage, when parked, and when disposed.
+   */
+  snapshotLive(): HTMLCanvasElement | null;
   /**
    * 0.204.0: call `cb` after each frame has drawn to the live canvas, in the
    * same task as the draw — the only time the live canvas reads back reliably
