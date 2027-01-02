@@ -240,6 +240,8 @@ async function openPoseApp(page, url) {
       resolve(pts.length > 0 && read() === a);
     }));
   }), null, { timeout: 15000, polling: 50 });
+  // The part and its mat ease in by scaling the canvas, so its box is only right afterwards.
+  await page.waitForFunction((sel) => document.querySelector(sel).getAnimations().length === 0, VIEWER_CANVAS, { timeout: 15000 });
   return page.locator(VIEWER_CANVAS).boundingBox();
 }
 
