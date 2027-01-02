@@ -9,6 +9,7 @@ import { lowerSpec } from "../src/framework/geometry/implicit/ir.js";
 import { planLeaves, evaluateLeaves } from "../src/framework/geometry/implicit/sparse.js";
 import { meshStore } from "../src/framework/geometry/implicit/mesher.js";
 import { cleanupMesh, CLEANUP, PREVIEW_CLEANUP } from "../src/framework/geometry/implicit/cleanup.js";
+import { callProgram, emitExprProgram } from "../src/framework/geometry/implicit/program.js";
 import { applySurfaceDetail, flattenDetail } from "../src/framework/geometry/implicit/detail.js";
 import { handSpec, vaseSpec } from "./fixtures/implicit-trees.js";
 import { sessionFor } from "./fixtures/implicit-native-cases.js";
@@ -44,6 +45,9 @@ const handNoise = () => {
 };
 const vase = vaseSpec();
 
+// Long enough to join the formula table, so the core runs it compiled.
+const bumps = (n) => `float h = -9.0; ${Array.from({ length: n }, (_, i) => `h = smax(h, 1.1 - length(p - vec3(${(5 * Math.cos(i * 2.4)).toFixed(3)}, ${(5 * Math.sin(i * 2.4)).toFixed(3)}, ${((i / n) * 8 - 4).toFixed(3)})) * r, 0.1);`).join(" ")} return 0.3 * max(h, 0.0);`;
+
 const CASES = [
   // The hand's creases reach the skin (radius = the joint's finger radius + 6·s): they
   // refine the dorsal band of each PIP/DIP joint and move its vertices.
@@ -64,6 +68,15 @@ const CASES = [
     spec: { root: { kind: "sphere", r: 5 }, detail: [
       { kind: "expr", height: "return 0.3 * texture(t, p.xy * 0.1 + vec2(0.5, 0.5)) - 0.05 * sin(p.z * 2.0);", textures: { t: { image: "r" } }, wavelength: 1.5, side: [0, 0, 1] },
       { kind: "expr", height: "return sqrt(-1.0 - p.x * p.x);", radius: 3, at: [0, 0, -5] },
+    ] } },
+  // Entries of every sort in one sum: a long formula, one that reads NaN on part of the surface, a short one
+  // limited to a ball and a side, and a crease between them (the order of the sum is the JS's).
+  { name: "long and short expr details between other kinds", images: new Map(), edges: [1.0, 0.5],
+    spec: { root: { kind: "sphere", r: 5 }, detail: [
+      { kind: "expr", height: bumps(20), uniforms: { r: 0.8 }, wavelength: 1.5 },
+      { kind: "creases", amplitude: 0.1, wavelength: 1.5, axis: "y", side: [0, 0, 1] },
+      { kind: "expr", height: `${bumps(9).replace("return", "float g = ")} return g * sqrt(p.x);`, uniforms: { r: 0.5 }, at: [1, 0, 2], radius: 4 },
+      { kind: "expr", height: "return 0.05 * sin(p.x * 3.0);", side: [1, 0, 0] },
     ] } },
 ];
 
@@ -124,6 +137,25 @@ describe("native surface detail", () => {
       same("vertLeaf", nat.vertLeaf, js.vertLeaf);
       same("normals", nat.normals, js.normals);
     } finally { s.destroy(); }
+  });
+
+  test("a long detail formula is a call into the tree's table, and compiled or not it moves the surface the same", () => {
+    const { spec } = CASES.at(-1), compiled = lowerSpec(spec, { images: new Map() });
+    expect(compiled.textures.formulas).toHaveLength(2);
+    const { programs } = flattenDetail(compiled);
+    expect([...programs[0]]).toEqual([...callProgram(0)]);
+    expect([...programs[1]]).toEqual([...callProgram(1)]);
+    expect(programs[2]).toHaveLength(emitExprProgram(compiled.detail[3].height).length);
+    const run = () => {
+      const plan = planLeaves(compiled, 0.5), s = sessionFor(plan);
+      try {
+        s.sample(plan, { readBack: false }); s.mesh({ readBack: false }); s.cleanup(CLEANUP, { readBack: false });
+        return s.detail(flattenDetail(compiled));
+      } finally { s.destroy(); }
+    };
+    const fast = run();
+    globalThis.PARTFORGE_FORMULA_JIT = false;
+    try { same("positions", run().positions, fast.positions); } finally { delete globalThis.PARTFORGE_FORMULA_JIT; }
   });
 
   test("a flat's expr programs join the session once, however often it is applied", () => {

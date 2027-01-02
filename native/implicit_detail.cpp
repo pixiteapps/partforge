@@ -38,6 +38,7 @@
 //     child order), less max(gap, 0), through smoothstep(0, DETAIL_SEAM_FADE);
 //     crease and pinned vertices fade to 0, and h * fade is tested for zero as the
 //     JS tests it.
+#include <memory>
 #include <cmath>
 #include <cstdint>
 #include <vector>
@@ -149,12 +150,32 @@ double entryHeight(Ctx& c, int k, double x, double y, double z, double nx, doubl
     } else v = planar(t, axis, p[0], p[1], p[2], size0, size1);
     return amplitude * v * w;
   }
-  if (kind == 4) {
-    double out;
-    ipe::run(c.s, *c.progs[(size_t)k], &p[0], &p[1], &p[2], 1, &out);
-    return (out == out ? out : 0) * w;
+  return 0;   // an expr height is exprHeights'
+}
+
+// One block of an expr entry's points: those with a weight, packed, and the heights they get.
+struct Lanes {
+  double x[ipe::BATCH], y[ipe::BATCH], z[ipe::BATCH], w[ipe::BATCH], out[ipe::BATCH];
+  int at[ipe::BATCH];
+};
+
+// Adds expr entry k's height to h[i] for the n <= BATCH vertices v[i]. detail.js runs the program one
+// point at a time; a lane's bits do not depend on its neighbours, so a block of points gives the same.
+void exprHeights(Ctx& c, int k, const std::vector<double>& P, const std::vector<double>& N, const size_t* v, int n, double* h, Lanes& L) {
+  const int o = STRIDE * k;
+  int m = 0;
+  for (int i = 0; i < n; i++) {
+    const double *q = &P[3 * v[i]], *nn = &N[3 * v[i]];
+    double p[3], ln[3];
+    localPoint(p, c.F, o, q[0], q[1], q[2]);
+    bool haveN = false;
+    const double w = weight(c.F, o, p, nn[0], nn[1], nn[2], ln, haveN);
+    if (w == 0) continue;   // adds 0 in the JS, and h is never -0 (it starts at 0)
+    L.x[m] = p[0]; L.y[m] = p[1]; L.z[m] = p[2]; L.w[m] = w; L.at[m++] = i;
   }
-  return 0;
+  if (!m) return;
+  ipe::run(c.s, *c.progs[(size_t)k], L.x, L.y, L.z, m, L.out);
+  for (int j = 0; j < m; j++) h[L.at[j]] += (L.out[j] == L.out[j] ? L.out[j] : 0) * L.w[j];
 }
 
 // detail.js's targetAt.
@@ -360,14 +381,31 @@ int detail(ipe::Session& s, const double* F, int count, const int32_t* progIndex
   const size_t nv = P.size() / 3;
   std::vector<double> fade;
   if (owned && seamFade(s, fade) != 0) return 5;   // before any vertex moves
-  for (size_t v = 0; v < nv; v++) {
-    const double nx = N[3 * v], ny = N[3 * v + 1], nz = N[3 * v + 2];
-    if (nx == 0 && ny == 0 && nz == 0) continue;   // no direction to move along
-    double h = 0;
-    for (int k = 0; k < count; k++) h += entryHeight(c, k, P[3 * v], P[3 * v + 1], P[3 * v + 2], nx, ny, nz);
-    if (owned) h *= fade[v];
-    if (h == 0) continue;
-    P[3 * v] += nx * h; P[3 * v + 1] += ny * h; P[3 * v + 2] += nz * h;
+  // In blocks, for the expr entries' sake: each vertex still sums its entries in order, from its own
+  // position alone, before it moves.
+  auto lanes = std::make_unique<Lanes>();   // not on the stack: it is small
+  size_t at[ipe::BATCH];
+  double h[ipe::BATCH];
+  for (size_t v = 0; v < nv;) {
+    int n = 0;
+    for (; v < nv && n < ipe::BATCH; v++) {
+      if (N[3 * v] == 0 && N[3 * v + 1] == 0 && N[3 * v + 2] == 0) continue;   // no direction to move along
+      h[n] = 0;
+      at[n++] = v;
+    }
+    for (int k = 0; k < count; k++) {
+      if (c.progs[(size_t)k]) { exprHeights(c, k, P, N, at, n, h, *lanes); continue; }
+      for (int i = 0; i < n; i++) {
+        const size_t q = 3 * at[i];
+        h[i] += entryHeight(c, k, P[q], P[q + 1], P[q + 2], N[q], N[q + 1], N[q + 2]);
+      }
+    }
+    for (int i = 0; i < n; i++) {
+      const size_t q = 3 * at[i];
+      if (owned) h[i] *= fade[at[i]];
+      if (h[i] == 0) continue;
+      P[q] += N[q] * h[i]; P[q + 1] += N[q + 1] * h[i]; P[q + 2] += N[q + 2] * h[i];
+    }
   }
   return 0;
 }
