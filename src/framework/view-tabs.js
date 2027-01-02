@@ -117,7 +117,8 @@ function fitSelect(select) {
   select.style.width = `${Math.ceil(textWidth + extra) + 1}px`;
 }
 
-export function createViewTabs(el, part, { onChange, measure } = {}) {
+// `initial` is the tab to open on (a remount's carried one); a name that is no tab is ignored.
+export function createViewTabs(el, part, { onChange, measure, initial } = {}) {
   const generated = !!(el && part.views);
   const partKey = part?.meta?.title ?? "";
   const resolved = resolveDefaultView(part);
@@ -158,11 +159,12 @@ export function createViewTabs(el, part, { onChange, measure } = {}) {
     if (select) { select.value = btn.dataset.part; if (el.dataset.pfTabs === "menu") fitSelect(select); }
   };
 
-  // Initial view: the session-saved one if it still matches a tab, else the active
+  // Initial view: the carried one, else the session-saved one if it still matches a tab, else the active
   // button — the resolved default for a generated bar, or whatever the page's own
   // markup marked `on` for a hand-written one.
   const defaultView = el.querySelector("button.on")?.dataset.part ?? el.querySelector("button")?.dataset.part;
-  const saved = loadView(partKey);
+  const isTab = (name) => tabs.some((b) => b.dataset.part === name);
+  const saved = isTab(initial) ? initial : loadView(partKey);
   const savedBtn = saved ? tabs.find((b) => b.dataset.part === saved) : null;
   let view = savedBtn ? saved : defaultView;
   // Unconditional now (it used to run only for a restored view): the dropdown

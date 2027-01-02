@@ -142,7 +142,7 @@ runtime.setUnits("in");        // switch the display unit; no param changes, no 
 runtime.onUnitsChange((u) => {});  // every display unit change; returns an unsubscribe
 // The mm | in switch is drawn into `[data-pf-units-slot]` in the rail when the host has one
 // (ship it `hidden`; a row of its own in the rail foot, above the download actions, is the intended place), else at the top of the controls.
-const carried = runtime.getViewerState();  // camera + projection + cutaway, as plain JSON
+const carried = runtime.getViewerState();  // open tab + camera + projection + cutaway, as plain JSON
 runtime.getMorphTarget();      // the model on screen and its camera, for partforge/morph's
                                // become() (see "Play something while a model is made"); null
                                // while a cached preview shows, anything is unbuilt, or disposed
@@ -178,6 +178,11 @@ default framing, so the camera snaps back and the cutaway closes every time the
 user changes anything. Snapshot with `runtime.getViewerState()` *before*
 `dispose()` and hand the result to the next `mount()` as `viewerState`: the
 part changes, the user's view of it does not.
+
+The open tab is part of that state (`view`, 0.250.0). An edit can change only pieces the
+open tab does not show, so ask `viewAfterEdit(before, after, view, { params })` which tab to
+open and put its answer in the state: it keeps the open tab unless the change shows only in
+others. It compares the two parts without building either.
 
 Restore is best-effort per field, so a state that no longer fits is dropped
 rather than fatal. The cut plane's world pose is restored exactly; its

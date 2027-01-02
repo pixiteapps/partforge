@@ -20,6 +20,8 @@ export { SECTION_LABELS, cutSectionIds } from "./framework/export/kit/options.js
 // (a cached preview, a server-side render) and must agree with it.
 export { resolveDefaultView } from "./framework/default-view.js";
 export { resolveMainLookView } from "./framework/view-looks.js";
+// Which tab to open after an edit, for a host that remounts on every edit (0.250.0).
+export { viewAfterEdit } from "./framework/view-after-edit.js";
 // Every view and the animations it declares (0.194.0): a host caching a preview per
 // (view, animation) keys on these names.
 export { listViewAnimations } from "./framework/view-catalog.js";

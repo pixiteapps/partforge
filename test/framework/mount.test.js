@@ -2746,6 +2746,29 @@ test("annotateSend: 'host' keeps Send out of the sketch toolbar", () => {
 // closes on every turn. getViewerState() is the snapshot; mount's `viewerState`
 // option is the restore.
 
+test("the open tab rides getViewerState into the next mount, which opens on it", () => {
+  const { createWorker } = makeWorkers();
+  const two = (title) => ({
+    ...makePart(), meta: { title, backend: "manifold" },
+    views: { main: { label: "Main" }, lid: { label: "Lid" } },
+    parts: { body: { ...makePart().parts.body, views: ["main", "lid"] } },
+  });
+  const open = (title, viewerState, onViewChange) => mount(two(title), { createWorker, elements: makeElements(), viewerState, onViewChange });
+  const first = open("Before");
+  first.setView("lid");
+  const carried = first.getViewerState();
+  expect(carried.view).toBe("lid");
+  first.dispose();
+  const views = [];
+  const next = open("After", carried, (v) => views.push(v)); // another title: nothing session-saved
+  expect(next.getView()).toBe("lid");
+  expect(views).toEqual(["lid"]); // never the default tab first
+  next.dispose();
+  const gone = open("Renamed", { ...carried, view: "gone" });
+  expect(gone.getView()).toBe("main");
+  gone.dispose();
+});
+
 test("getViewerState reports the live camera, projection and cutaway", () => {
   const els = makeElements();
   const { createWorker } = makeWorkers();

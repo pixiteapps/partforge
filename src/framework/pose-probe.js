@@ -22,7 +22,7 @@ import { h, byteAwareReplacer } from "./geometry/solid-hash.js";
 // names which asset, and the cost of that is only a rebuild on an asset change.
 // Serialized with byteAwareReplacer, not h(): h() reads an ArrayBuffer as {},
 // so two byte-valued fonts would hash alike — the same bug one level down.
-function assetSources(part, p) {
+export function assetSources(part, p) {
   return [fontsFor(part, p) ?? null, imagesFor(part, p) ?? null, vectorsFor(part, p) ?? null, dataFor(part) ?? null];
 }
 
