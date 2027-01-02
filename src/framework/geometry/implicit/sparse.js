@@ -6,7 +6,7 @@
 // Two halves: planLeaves (traversal, programs) and evaluateLeaves (samples) — the
 // native core plugs in at the seam and evaluates the same plan.
 import { blockDecision, fullDecision, decisionKey } from "./interval.js";
-import { emitProgram, evalBatch, evalBatchContact } from "./program.js";
+import { emitProgram, evalBatch, evalBatchContact, formulasCalled } from "./program.js";
 import { ImplicitSizeError } from "./errors.js";
 import { byteAwareReplacer } from "../solid-hash.js";
 
@@ -196,7 +196,7 @@ export function evaluateLeaves(plan, hooks = {}) {
 // A program's identity for leaf keys: its bytes and the textures and mesh fields it may
 // read, by content (byteAwareReplacer fingerprints the Float64Array; a mesh field by its
 // vertex digest, mesh-field.js). The `mesh` member is there only when the plan has mesh
-// fields, so a plan without one keeps its exact key bytes. Memoized per program OBJECT, not per
+// fields, and `formula` only when the program calls a shared formula, so others keep their exact key bytes. Memoized per program OBJECT, not per
 // content: safe because each planLeaves call emits fresh program arrays (emitProgram) and
 // nothing writes one afterwards, so an object's digest can never go stale.
 const programDigests = new WeakMap(), programIds = new WeakMap();
@@ -204,9 +204,11 @@ export function programDigest(plan, i) {
   const prog = plan.programs[i];
   let d = programDigests.get(prog);
   if (d === undefined) {
-    const meshes = plan.textures.meshes ?? [];
-    const id = meshes.length ? { prog, tex: plan.textures.map((t) => t.digest), mesh: meshes.map((m) => m.digest) }
-      : { prog, tex: plan.textures.map((t) => t.digest) };
+    const meshes = plan.textures.meshes ?? [], calls = formulasCalled(prog);
+    const id = { prog, tex: plan.textures.map((t) => t.digest) };
+    if (meshes.length) id.mesh = meshes.map((m) => m.digest);
+    // Only the formulas this program calls: editing one leaves every other program's leaves cached.
+    if (calls.length) id.formula = calls.map((s) => plan.textures.formulas[s].digest);
     d = JSON.stringify(id, byteAwareReplacer);
     programDigests.set(prog, d);
   }

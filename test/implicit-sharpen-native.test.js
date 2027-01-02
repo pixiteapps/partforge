@@ -68,7 +68,7 @@ describe("the sharpen stage's native port", () => {
       expect(js).toEqual([0, 1, 1]);   // the JS unit test's answer: [], [0], [0]
       const s = new NativeSession(c);
       try {
-        plan.textures.forEach((t) => s.addTexture(t));
+        s.addTables(plan.textures);
         plan.programs.forEach((p) => s.addProgram(p));
         s.sample(plan, { readBack: false });
         const p1 = c.copyIn(Float64Array.from(P1)), p2 = c.copyIn(Float64Array.from(P2)), out = c.alloc(12);

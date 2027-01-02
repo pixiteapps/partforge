@@ -85,7 +85,7 @@ namespace {
 
 enum Op { END = 0, XFORM = 1, XDIR = 2, PRIM = 3, UNION = 4, INTER = 5, NEG = 6, MIN2 = 7, MIRRORP = 8, ADDC = 9,
           ONION = 10, WARP = 11, DISP = 12, SANITIZE = 13, CONTACT = 14, BULGE = 15, UNION_D = 16, INTER_D = 17, GET = 20, CONST = 21, UN = 22, BIN = 23, TER = 24, TEX = 25,
-          MESH = 26 };
+          MESH = 26, CALL = 27 };
 
 // FN_CODES (program.js), pinned by test/implicit-program.test.js.
 enum Un { U_NEG, U_ABS, U_FLOOR, U_FRACT, U_SQRT, U_SIN, U_COS, U_NOT, U_COUNT };
@@ -433,7 +433,7 @@ double mesh_distance(const MeshField& f, double x, double y, double z) {
 }
 
 bool runnable(const Session& s, const Program& p) {
-  return p.ok && p.maxSlot < (int)s.textures.size() && p.maxMesh < (int)s.meshes.size();
+  return p.ok && p.maxSlot < (int)s.textures.size() && p.maxMesh < (int)s.meshes.size() && p.maxFormula < (int)s.formulas.size();
 }
 
 double sample_texture(const Texture& t, double u, double v) {
@@ -454,6 +454,7 @@ void validate(Program& p) {
   p.ok = false;
   p.maxSlot = -1;
   p.maxMesh = -1;
+  p.maxFormula = -1;
   p.maxKid = -1;
   const std::vector<double>& c = p.code;
   const size_t len = c.size();
@@ -562,6 +563,10 @@ void validate(Program& p) {
       case MESH:   // [MESH, dst, p, slot]
         if (!has(4) || !isV(pc + 1) || !isP(pc + 2) || !is_index(c[pc + 3], 1e9)) return;
         if ((int)c[pc + 3] > p.maxMesh) p.maxMesh = (int)c[pc + 3];
+        pc += 4; break;
+      case CALL:   // [CALL, dst, p, slot]
+        if (!has(4) || !isV(pc + 1) || !isP(pc + 2) || !is_index(c[pc + 3], 1e9)) return;
+        if ((int)c[pc + 3] > p.maxFormula) p.maxFormula = (int)c[pc + 3];
         pc += 4; break;
       default: return;
     }
@@ -703,7 +708,7 @@ void decode(Program& p) {
         I.c = (int32_t)c[pc + 5]; pc += 6; break;
       case TEX:
         I.sub = (int32_t)c[pc + 2]; I.d = (int32_t)c[pc + 1]; I.a = (int32_t)c[pc + 3]; I.b = (int32_t)c[pc + 4]; pc += 5; break;
-      case MESH: I.d = (int32_t)c[pc + 1]; I.a = (int32_t)c[pc + 2]; I.sub = (int32_t)c[pc + 3]; pc += 4; break;
+      case CALL: case MESH: I.d = (int32_t)c[pc + 1]; I.a = (int32_t)c[pc + 2]; I.sub = (int32_t)c[pc + 3]; pc += 4; break;
       default: return;   // unreachable: decode runs on validated programs only
     }
     out.push_back(I);
@@ -799,16 +804,25 @@ void damped_lanes(Session& s, const double* const* src, int cnt, double k, int n
 
 }  // namespace
 
+namespace {
+void run_at(Session& s, const Program& p, const double* X, const double* Y, const double* Z, int n, double* out,
+            const Capture* cap, int off, const Focus* focus, double* PX, double* PY, double* PZ, double* V);
+}
+
 void run(Session& s, const Program& p, const double* X, const double* Y, const double* Z, int n, double* out,
          const Capture* cap, int off, const Focus* focus) {
-  const size_t needP = (size_t)p.nP * BATCH, needV = (size_t)(p.nV > 0 ? p.nV : 1) * BATCH;
+  // A CALL runs its formula on the blocks past the program's own: one point register, formulaV values.
+  const bool calls = p.maxFormula >= 0;
+  const size_t needP = (size_t)(p.nP + calls) * BATCH, needV = (size_t)((p.nV > 0 ? p.nV : 1) + (calls ? s.formulaV : 0)) * BATCH;
   if (s.PX.size() < needP) { s.PX.resize(needP); s.PY.resize(needP); s.PZ.resize(needP); }
   if (s.V.size() < needV) s.V.resize(needV);
   if (s.um.size() < (size_t)BATCH) { s.um.resize(BATCH); s.us.resize(BATCH); s.uam.resize(BATCH); }
-  double* PX = s.PX.data();
-  double* PY = s.PY.data();
-  double* PZ = s.PZ.data();
-  double* V = s.V.data();
+  run_at(s, p, X, Y, Z, n, out, cap, off, focus, s.PX.data(), s.PY.data(), s.PZ.data(), s.V.data());
+}
+
+namespace {
+void run_at(Session& s, const Program& p, const double* X, const double* Y, const double* Z, int n, double* out,
+            const Capture* cap, int off, const Focus* focus, double* PX, double* PY, double* PZ, double* V) {
   auto px = [&](int32_t r) { return PX + (size_t)r * BATCH; };
   auto py = [&](int32_t r) { return PY + (size_t)r * BATCH; };
   auto pz = [&](int32_t r) { return PZ + (size_t)r * BATCH; };
@@ -1090,10 +1104,17 @@ void run(Session& s, const Program& p, const double* X, const double* Y, const d
         for (int i = 0; i < n; i++) d[i] = mesh_distance(f, sx[i], sy[i], sz[i]);
         break;
       }
+      case CALL: {
+        const Program& f = s.formulas[(size_t)I.sub];
+        if (f.compiled) f.compiled(px(I.a), py(I.a), pz(I.a), f.consts.data(), n, vr(I.d));
+        else run_at(s, f, px(I.a), py(I.a), pz(I.a), n, vr(I.d), nullptr, 0, nullptr, px(p.nP), py(p.nP), pz(p.nP), vr(p.nV));
+        break;
+      }
       default: return;   // unreachable for a validated program
     }
   }
 }
+}  // namespace
 
 namespace {
 
@@ -1300,6 +1321,32 @@ int ip_mesh_field_add(int id, const double* verts9, int tris, const double* norm
   f->bvh = bvh_build(f->verts.data(), (uint32_t)tris, 1, 0);
   s->meshes.push_back(std::move(f));
   return (int)s->meshes.size() - 1;
+}
+
+// Copies a shared formula (emitExprProgram's output) and validates it; returns its slot, or -1 for
+// an unknown session or a formula no CALL may run: malformed, more than one point register, a CALL
+// or MESH of its own, or a texture the session does not hold yet. Formulas go in after the textures.
+int ip_formula_add(int id, const double* prog, int len) {
+  ipe::Session* s = ipe::session(id);
+  if (!s || len < 0) return -1;
+  ipe::Program p;
+  p.code.assign(prog, prog + len);
+  ipe::validate(p);
+  if (!p.ok || p.nP != 1 || p.maxFormula >= 0 || p.maxMesh >= 0 || !ipe::runnable(*s, p)) return -1;
+  if (p.nV > s->formulaV) s->formulaV = p.nV;
+  s->formulas.push_back(std::move(p));
+  return (int)s->formulas.size() - 1;
+}
+
+// Gives formula `slot` its compiled twin: a function-table index (formula-jit.js) and the
+// constants it reads. 0 ok; nonzero for an unknown session or slot, or index 0 (never a function).
+int ip_formula_compiled(int id, int slot, int fn, const double* consts, int count) {
+  ipe::Session* s = ipe::session(id);
+  if (!s || slot < 0 || (size_t)slot >= s->formulas.size() || fn < 1 || count < 0) return 1;
+  ipe::Program& f = s->formulas[(size_t)slot];
+  f.consts.assign(consts, consts + count);
+  f.compiled = reinterpret_cast<ipe::Compiled>((uintptr_t)fn);
+  return 0;
 }
 
 // Copies the program and validates it; returns its index, or -1 for an

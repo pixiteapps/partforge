@@ -1,6 +1,6 @@
 // Preview-only world-space expression grids. Match exact programs (including
 // uniforms) and lattice coordinates. Only the private WASM instance owns data.
-import { emitExprProgram } from "./program.js";
+import { emitExprProgram, callProgram } from "./program.js";
 import { LEAF, interior } from "./sparse.js";
 
 const MiB = 2 ** 20;
@@ -80,7 +80,11 @@ export function createFieldCache({ maxBytes = fieldBudget(), idleMs = 30_000, se
       bytes += f.size * 8;
     }
     if (!bytes || bytes > maxBytes) return clear();
-    for (const [expr, field] of fields) field.program = emitExprProgram(expr);
+    for (const [expr, field] of fields) {
+      field.program = emitExprProgram(expr);   // the grid's identity
+      const slot = plan.textures.formulas?.slotOf.get(expr);
+      field.run = slot === undefined ? field.program : callProgram(slot);
+    }
     if (lattice && !equal(lattice, shape)) clear();
     lattice = shape;
     plan.fieldLayout = { fields, nx, plane };
@@ -111,7 +115,7 @@ export function createFieldCache({ maxBytes = fieldBudget(), idleMs = 30_000, se
         f.data = index < 0 ? allocate(f.size) : grids.splice(index, 1)[0].data;
         view(f).fill(NaN);
       }
-      f.id = session.addProgram(f.program);
+      f.id = session.addProgram(f.run);
     }
     grids.forEach(free);
     grids = [...fields.values()];

@@ -12,6 +12,7 @@
 //
 // meshImplicitCore runs a whole meshImplicit on one session; implicit/index.js
 // dispatches to it when the core is on.
+import { compiledFormula, MAX_COMPILED } from "./formula-jit.js";
 import { fullCore, countRefusedMesh, OUT_OF_MEMORY, poisonCore, releaseIfIdle } from "./core.js";
 import { CLEANUP, guardCos2 } from "../geometry/implicit/cleanup.js";
 import { DETAIL_STRIDE, flattenDetail } from "../geometry/implicit/detail.js";
@@ -109,6 +110,24 @@ export class NativeSession {
     return slot;
   }
 
+  /** A shared formula (program.js's formulaTable, `prog`), for the programs' CALL ops; returns its slot. */
+  addFormula({ prog, expr }) {
+    const { c } = this, slot = this.#add("ip_formula_add", prog);
+    const fast = slot < 0 || slot >= MAX_COMPILED ? null : compiledFormula(c, expr);
+    if (fast) this.#call(() => {
+      const ptr = c.copyIn(fast.consts);
+      try { c.x.ip_formula_compiled(this.id, slot, fast.index, ptr, fast.consts.length); } finally { if (ptr) c.x.free(ptr); }
+    });
+    return slot;
+  }
+
+  /** The tables a compiled tree's programs read, in slot order: textures (and their `meshes` and `formulas`). */
+  addTables(textures) {
+    textures.forEach((t, i) => { if (this.addTexture(t) !== i) throw refusal("implicit: the core numbered a texture out of plan order"); });
+    (textures.meshes ?? []).forEach((f, i) => { if (this.addMesh(f) !== i) throw refusal("implicit: the core numbered a mesh field out of plan order"); });
+    (textures.formulas ?? []).forEach((f, i) => { if (this.addFormula(f) !== i) throw refusal("implicit: the core numbered a formula out of plan order"); });
+  }
+
   /** Grows the memory by `bytes` ahead of many small allocations (a refused growth is no fault: they then grow it themselves). */
   reserve(bytes) {
     if (bytes > 1 << 20) try { this.c.x.memory.grow(Math.ceil((bytes * 1.35) / 65536)); } catch { /* as before */ }
@@ -116,12 +135,16 @@ export class NativeSession {
 
   /** An emitted program (program.js's Float64Array format); returns its index. */
   addProgram(prog) {
+    return this.#add("ip_prog_add", prog);
+  }
+
+  #add(fn, prog) {
     const { c } = this;
     if (!(prog instanceof Float64Array)) throw refusal("implicit: a program is a Float64Array");
     return this.#call(() => {
       const ptr = c.copyIn(prog);
       try {
-        return c.x.ip_prog_add(this.id, ptr, prog.length);
+        return c.x[fn](this.id, ptr, prog.length);
       } finally {
         if (ptr) c.x.free(ptr);
       }
@@ -665,8 +688,7 @@ export function meshImplicitCore(compiled, edge, plan, opts = CLEANUP, { owners 
     // Plan order: a leaf's progIndex and a program's texture and mesh slots are session
     // indices (plan.textures IS compiled.textures, so the detail's slots name the same ones,
     // and plan.textures.meshes IS compiled.meshes, in first-use order).
-    plan.textures.forEach((t, i) => { if (s.addTexture(t) !== i) throw refusal("implicit: the core numbered a texture out of plan order"); });
-    (plan.textures.meshes ?? []).forEach((f, i) => { if (s.addMesh(f) !== i) throw refusal("implicit: the core numbered a mesh field out of plan order"); });
+    s.addTables(plan.textures);
     // Room for every program at once: the module's allocator grows its memory a little at a time,
     // and each growth detaches every view of it. A program is held twice, as its code and as its
     // decoded ops (32 bytes each, in a vector that doubles), so its bytes are counted 2.2 times.

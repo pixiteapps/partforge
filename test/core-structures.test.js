@@ -242,7 +242,7 @@ test("implicit cleanup: the collapse's CSR incident lists see every triangle the
   const store = evaluateLeaves(plan);
   const s = new NativeSession(core());
   try {
-    for (const t of plan.textures) s.addTexture(t);
+    s.addTables(plan.textures);
     for (const p of plan.programs) s.addProgram(p);
     s.sample(plan, { readBack: false });
     for (const [noise, collapseFrac, seed] of [[0.6, 0.5, 1], [0.6, 0.5, 3], [0.6, 0.6, 2], [0.7, 0.6, 1], [0.8, 0.5, 4]]) {
@@ -274,7 +274,7 @@ test("implicit cleanup: decimation's repeated passes and angle guard decide what
   const store = evaluateLeaves(plan);
   const s = new NativeSession(core());
   try {
-    for (const t of plan.textures) s.addTexture(t);
+    s.addTables(plan.textures);
     for (const p of plan.programs) s.addProgram(p);
     s.sample(plan, { readBack: false });
     let decimated = 0, runs = 0;

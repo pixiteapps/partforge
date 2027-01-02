@@ -59,15 +59,22 @@ struct Inst {
 
 struct PlaneBlend { double x, y, bias, radius; };
 
+// A formula compiled to WebAssembly of its own (formula-jit.js): field values at n points, n rounded
+// up to a whole number of its strides, so every pointer is a BATCH-lane block.
+using Compiled = void (*)(const double* x, const double* y, const double* z, const double* consts, int n, double* out);
+
 struct Program {
   std::vector<double> code;     // program.js's Float64Array format, verbatim
   bool ok = false;              // passed validate(): every op well-formed
   int nP = 0, nV = 0;
   int maxSlot = -1;             // highest texture slot a TEX op reads
   int maxMesh = -1;             // highest mesh slot a MESH op reads
+  int maxFormula = -1;          // highest formula slot a CALL op runs
   int maxKid = -1;              // highest child index a CONTACT's child map names
   std::vector<PlaneBlend> planes; // decoded constants for blended affine expressions
   std::vector<Inst> insts;      // the decoded ops, END last (only when ok)
+  Compiled compiled = nullptr;  // a formula's compiled twin (the same bits), run in its place
+  std::vector<double> consts;   // what `compiled` reads its constants from
   bool narrows = false;         // a union tree of many primitives: eval narrows it to each cluster of points
 };
 
@@ -81,6 +88,8 @@ struct Focus {
 struct Session {
   std::vector<Texture> textures;
   std::vector<std::unique_ptr<MeshField>> meshes;
+  std::vector<Program> formulas;   // program.js's formula table: CALL runs one; none holds a CALL
+  int formulaV = 0;                // the largest formula's value registers
   std::vector<Program> programs;
   // Register files: nP point registers (x, y, z) and nV value registers, each a
   // block of BATCH lanes; grown on demand, never shrunk, reused across runs.
@@ -152,6 +161,7 @@ struct Session {
 
 // Can the session run `p`: it passed validate(), and every texture and mesh slot it
 // reads is present. Every caller checks this before run().
+// A formula is checked when it is added, against the textures the session then has.
 bool runnable(const Session& s, const Program& p);
 
 // Checks a program's structure once (op codes, operand counts, register and fn

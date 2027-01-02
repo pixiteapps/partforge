@@ -1335,7 +1335,11 @@ the installed package, so let the publish finish before bumping the dep there.
   editing a ported JS pass means editing its C++ in the same PR and rebuilding
   (`test/core-wasm.test.js` fails on stale WebAssembly). The ported passes call
   `hypot3` (`geometry/js-math.js`), never `Math.hypot`, which JavaScriptCore and
-  V8 compute differently. `native/README.md` has the floating-point rules.
+  V8 compute differently. A long `expr` is held
+  once and called by every program (the CALL op), and on the SIMD build runs as a WebAssembly
+  function compiled for it at run time (`core/formula-jit.js`), bit for bit the interpreter's
+  (`test/formula-jit.test.js`): an edit to an expr function in JS or C++ is an edit there too.
+  `native/README.md` has the floating-point rules.
   `setCoreEnabled(false)` (partforge/oracle, partforge/testing) or
   `globalThis.PARTFORGE_CORE = false` (read on every use) turns it off per realm.
   `test/core-guards.test.js` pins the failure handling. The C++ may hold data

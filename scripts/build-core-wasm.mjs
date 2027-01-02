@@ -48,7 +48,7 @@ export const BASE_EXPORTS = [
 export const EXPORTS = [
   ...BASE_EXPORTS,
   "ip_math_probe", "ip_bracket_probe",
-  "ip_session_create", "ip_session_destroy", "ip_tex_add", "ip_mesh_field_add", "ip_prog_add", "ip_eval", "ip_eval_contact",
+  "ip_session_create", "ip_session_destroy", "ip_tex_add", "ip_mesh_field_add", "ip_formula_add", "ip_formula_compiled", "ip_prog_add", "ip_eval", "ip_eval_contact",
   "ip_field_preload", "ip_sample", "ip_sample_cached", "ip_leaf_vals", "ip_leaf_owners", "ip_clipped",
   "ip_mesh", "ip_vertex_count", "ip_positions", "ip_index_count", "ip_indices", "ip_vert_leaf",
   "ip_mesh_load", "ip_project", "ip_cleanup", "ip_normals", "ip_detail",
@@ -75,7 +75,9 @@ const exported = (names) => `-sEXPORTED_FUNCTIONS=${names.map((e) => `_${e}`).jo
 // an engine without wasm SIMD still gets the whole core; the parity suites run both.
 // The base module is scalar only: its passes gain little from SIMD, and a second
 // variant would double what every part's first load downloads.
-export const SIMD_FLAGS = ["-msimd128"];
+// It also exports its function table, growable: formula-jit.js puts each compiled formula there
+// for the evaluator to call. Compiled formulas are SIMD code, so the other builds need no table.
+export const SIMD_FLAGS = ["-msimd128", "-sALLOW_TABLE_GROWTH=1", "-Wl,--export-table"];
 
 // The hash covers every source file's bytes (sorted by name) and the flags.
 export function sourceHash() {
