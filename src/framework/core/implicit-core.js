@@ -668,8 +668,9 @@ export function meshImplicitCore(compiled, edge, plan, opts = CLEANUP, { owners 
     plan.textures.forEach((t, i) => { if (s.addTexture(t) !== i) throw refusal("implicit: the core numbered a texture out of plan order"); });
     (plan.textures.meshes ?? []).forEach((f, i) => { if (s.addMesh(f) !== i) throw refusal("implicit: the core numbered a mesh field out of plan order"); });
     // Room for every program at once: the module's allocator grows its memory a little at a time,
-    // and each growth detaches every view of it.
-    s.reserve(plan.programs.reduce((sum, p) => sum + p.byteLength, 0));
+    // and each growth detaches every view of it. A program is held twice, as its code and as its
+    // decoded ops (32 bytes each, in a vector that doubles), so its bytes are counted 2.2 times.
+    s.reserve(plan.programs.reduce((sum, p) => sum + p.byteLength, 0) * 2.2);
     plan.programs.forEach((p, i) => { if (s.addProgram(p) !== i) throw refusal("implicit: the core numbered a program out of plan order"); });
     if (ownerPath) s.setContact(compiled.ir.nodes[compiled.ownerRoot]);
     ({ clipped, cacheHits } = s.sample(plan, { readBack: false, cache }));
