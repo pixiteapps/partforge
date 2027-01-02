@@ -272,3 +272,27 @@ export function probeSubPartPose(sp, { view, purpose = "display", p, d }, { scop
     return { trusted: false, threw: true, ...refusal(), ...(session?.state.strokesRefused ? { strokesRefused: true } : {}), implicitSpecs: [], skinnable: false, cages: [], cagePosable: false, shapeHash: undefined };
   }
 }
+
+// For telling two EDITS of a part apart (view-after-edit.js), where the probes above tell
+// two params apart: a sub-part's build runs once, then `signer(view)` is a string that
+// changes when the piece or its place in that view does. The stub kernel numbers functions
+// and answers queries the same way every time, so an untrusted build still signs; its
+// source text goes in beside the hash, for what those two cannot show. Never throws.
+export function createSubPartSigner(sp, { p, d }) {
+  const { kernel, state } = makeProbeSession();
+  const unsure = () => state.queried || state.unhashable || state.dataRefused;
+  let built = null;
+  try { built = sp.build(kernel, p, d); } catch { /* signed by its text below */ }
+  const ok = !!built?.__poseToken;
+  const buildText = ok && !unsure() ? "" : String(sp.build);
+  const place = placeOf(sp);
+  return (view) => {
+    if (!place) return h("piece", ok ? built.__folded() : "", buildText);
+    const placeText = () => String(typeof sp.place === "function" ? sp.place : "") + String(sp.views?.[view] ?? "");
+    state.queried = state.unhashable = state.dataRefused = false; // this placement's own, whichever view came before
+    let placed = null;
+    try { placed = ok ? place(built, { view, purpose: "display", p, d }) : null; } catch { /* as above */ }
+    const folded = placed?.__poseToken ? placed.__folded() : "";
+    return h("piece", folded, buildText, folded && !unsure() ? "" : placeText());
+  };
+}

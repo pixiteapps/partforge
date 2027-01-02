@@ -221,6 +221,8 @@ export function makeHandle({ ready, dispose, viewer, setParams, whenSettled, lis
       return true;
     },
     getViewerState: () => ({
+      // The open tab; left out for a part with none.
+      ...(getView?.() ? { view: getView() } : {}),
       camera: viewer.getCameraState(),
       projection: viewer.getProjection?.() ?? "perspective",
       // A carried cutaway not yet restored (the preview holds it back) is still
@@ -877,6 +879,7 @@ export function mount(part, { createWorker, elements = {}, onBuild, onPick, pick
     // the active view; declared here because tabsCtl's onChange reads it.
     const viewChangeListeners = new Set();
     const tabsCtl = createViewTabs(els.tabs, part, {
+      initial: viewerState?.view,
       onChange: (name) => {
         // FIRST: the outgoing animation restores its param snapshot, so the
         // incoming view composes its assembly from un-animated params. Anything

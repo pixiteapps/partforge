@@ -346,6 +346,11 @@ the installed package, so let the publish finish before bumping the dep there.
   sheets beside an unburnt twin that differs only by the burn;
   `scripts/capture-contact-sheet.mjs` renders both in every environment and
   diffs them) - to check by eye after any preset or shader change.
+- **`src/framework/view-after-edit.js`** (`viewAfterEdit`, 0.250.0) - the tab a remounting
+  host opens after an edit: the open one unless the change shows only in other tabs. It signs
+  each piece per tab with the pose probe's stub kernel (`createSubPartSigner`), never a real
+  build, and answers "stay" wherever it cannot tell: a build steered by a measured size, a
+  change to a declared line alone, or past its 250 ms budget.
 - **`src/framework/view-looks.js`** (`createViewLooks`) - the ONLY place that decides which
   look a view tab has: the person's pick, the view's `style`, the `print` rule, then CAD on
   the main tab and the main tab's look on any other (the main tab is `resolveMainLookView`:

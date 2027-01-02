@@ -206,3 +206,12 @@ test("select(current) is a no-op that still reports true", () => {
   expect(ok).toBe(true);
   expect(onChange).not.toHaveBeenCalled();
 });
+
+test("a carried tab opens first, over the session's; one the part lacks is ignored", () => {
+  const two = { meta: { title: "Carried" }, views: { a: { label: "A" }, b: { label: "B" }, c: { label: "C" } }, parts: {} };
+  const open = (initial) => { const el = document.createElement("div"); const t = createViewTabs(el, two, { onChange: () => {}, initial }); return [t.current(), el.querySelector("button.on").dataset.part]; };
+  sessionStorage.setItem("partforge:view:Carried", "b");
+  expect(open("c")).toEqual(["c", "c"]);
+  expect(open("gone")).toEqual(["b", "b"]);
+  expect(open(undefined)).toEqual(["b", "b"]);
+});

@@ -471,6 +471,8 @@ export interface CutawayState {
  * `MountOptions.viewerState`.
  */
 export interface ViewerState {
+  /** The open tab. The next mount opens on it, or on its own first tab when the part has none by that name. Absent for a part with no views. */
+  view?: string;
   /** The open selection popover, reopened by the next mount if the sub-part is still in the view. */
   selection?: { subPart: string | null; point: [number, number, number]; page: "spot" | "appearance" };
   /** Pose mode's pins, as `"<handle>:<at>"` ids; present only while one is set. */
@@ -1433,6 +1435,22 @@ export function resolveDefaultView(part: PartDefinition): string | null;
  * host that fills in `viewStyles` itself keys the remembered style by this.
  */
 export function resolveMainLookView(part: PartDefinition): string | null;
+
+/**
+ * The tab to open after an edit, for a host that remounts: `view`, the one that was open,
+ * unless what the edit changed shows only in other tabs. Then it is the default view if the
+ * change shows there, else the first tab where it does. A tab the edit added is never the
+ * answer. `view` gone from `after` gives its default view; no views gives `null`.
+ * `params` are the settings `before` was showing, so that saving them as defaults counts as
+ * no change. Builds nothing, and where it cannot tell it answers `view`. Hand the answer to
+ * the next mount as `viewerState.view`.
+ */
+export function viewAfterEdit(
+  before: PartDefinition,
+  after: PartDefinition,
+  view: string,
+  options?: { params?: Record<string, unknown> },
+): string | null;
 
 /** One view, and the animations it declares, in `listViewAnimations`' catalog. */
 export interface ViewCatalogEntry {
